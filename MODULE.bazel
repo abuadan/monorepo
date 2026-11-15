@@ -42,7 +42,7 @@ bazel_dep(name = "rules_android", version = "0.7.1")
 bazel_dep(name = "rules_jvm_external", version = "6.10")
 bazel_dep(name = "rules_pkg", version = "1.1.0")
 bazel_dep(name = "googletest", version = "1.15.2")
-bazel_dep(name = "toolchains_llvm", version = "1.6.0")
+bazel_dep(name = "toolchains_llvm", version = "1.13.0")
 bazel_dep(name = "rules_multitool", version = "1.9.0")
 bazel_dep(name = "aspect_rules_lint", version = "1.10.2")
 bazel_dep(name = "aspect_bazel_lib", version = "2.21.2")
@@ -141,11 +141,11 @@ use_repo(multitool, "multitool")
 ################################################################################
 llvm = use_extension("@toolchains_llvm//toolchain/extensions:llvm.bzl", "llvm")
 llvm.toolchain(
-    llvm_versions = {
-        "": "18.1.8",
-        "darwin-aarch64": "18.1.8",
-        "darwin-x86_64": "18.1.8",
+    linker = {
+        "darwin-aarch64": "auto",
+        "darwin-x86_64": "auto",
     },
+    llvm_version = "19.1.0",
 )
 use_repo(llvm, "llvm_toolchain", "llvm_toolchain_llvm")
 

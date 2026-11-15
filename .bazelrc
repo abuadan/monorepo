@@ -20,6 +20,8 @@ startup --windows_enable_symlinks
 common --@rules_python//python/config_settings:bootstrap_impl=script
 
 common --enable_bzlmod
+build --java_runtime_version=remotejdk_21
+build --tool_java_runtime_version=remotejdk_21
 coverage --java_runtime_version=remotejdk_11
 
 build --symlink_prefix=build/bazel-
