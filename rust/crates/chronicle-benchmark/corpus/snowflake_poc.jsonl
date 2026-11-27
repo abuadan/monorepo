@@ -1,0 +1,1 @@
+{"id": "snowflake_qualify", "sql": "SELECT x FROM @stage QUALIFY x"}

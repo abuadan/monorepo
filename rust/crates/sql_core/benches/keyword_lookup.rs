@@ -50,13 +50,19 @@ fn bench_keyword_lookup(c: &mut Criterion) {
     let mut group = c.benchmark_group("keyword_lookup");
     group.throughput(Throughput::Elements(probes.len() as u64));
 
-    group.bench_function(BenchmarkId::new("hashmap_classify_keyword", probes.len()), |b| {
-        b.iter(|| {
-            for probe in &probes {
-                black_box(matches!(classify_keyword(black_box(probe)), sql_core::keywords::Keyword::Known(_)));
-            }
-        });
-    });
+    group.bench_function(
+        BenchmarkId::new("hashmap_classify_keyword", probes.len()),
+        |b| {
+            b.iter(|| {
+                for probe in &probes {
+                    black_box(matches!(
+                        classify_keyword(black_box(probe)),
+                        sql_core::keywords::Keyword::Known(_)
+                    ));
+                }
+            });
+        },
+    );
 
     group.bench_function(BenchmarkId::new("hashset_membership", probes.len()), |b| {
         b.iter(|| {

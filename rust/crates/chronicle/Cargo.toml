@@ -1,0 +1,14 @@
+[package]
+name = "chronicle"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+clap = { workspace = true, features = ["derive"] }
+chronicle-lexer = { path = "../chronicle-lexer" }
+chronicle-parser = { path = "../chronicle-parser" }
+chronicle-syntax = { path = "../chronicle-syntax" }
+miette = { workspace = true, features = ["fancy-no-backtrace"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

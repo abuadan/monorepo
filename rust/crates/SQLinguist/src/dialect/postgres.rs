@@ -1,6 +1,6 @@
 use super::{DialectRules, QualifiedName};
-use sqlparser::dialect::PostgreSqlDialect as SqlPostgreSqlDialect;
 use sqlparser::dialect::Dialect as SqlDialect;
+use sqlparser::dialect::PostgreSqlDialect as SqlPostgreSqlDialect;
 use std::sync::Arc;
 
 pub struct PostgresRules;

@@ -1,0 +1,1 @@
+{"id": "bigquery_keyword_identifiers", "sql": "SELECT OFFSET, EXPLAIN, ANALYZE, SORT, TOP, VIEW FROM T"}

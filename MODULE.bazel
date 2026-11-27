@@ -33,6 +33,24 @@ bazel_dep(name = "rules_shell", version = "0.6.1")
 bazel_dep(name = "rules_swift", version = "3.4.0")
 bazel_dep(name = "rules_swift_package_manager", version = "1.11.0")
 bazel_dep(name = "rules_oci", version = "2.2.7")
+
+oci = use_extension("@rules_oci//oci:extensions.bzl", "oci")
+oci.pull(
+    name = "renovate_base",
+    digest = "sha256:7dba1a3b916a2cf302ba0df458ddcc8fcbac3c92d0fe9882ac13ba0363de656b",
+    image = "ghcr.io/renovatebot/renovate",
+    platforms = [
+        "linux/amd64",
+        "linux/arm64",
+    ],
+)
+use_repo(
+    oci,
+    "renovate_base",
+    "renovate_base_linux_amd64",
+    "renovate_base_linux_arm64",
+)
+
 bazel_dep(name = "rules_cc", version = "0.2.14")
 bazel_dep(name = "rules_foreign_cc", version = "0.15.0")
 bazel_dep(name = "rules_kotlin", version = "2.2.0")

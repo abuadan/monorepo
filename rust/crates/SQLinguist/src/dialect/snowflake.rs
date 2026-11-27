@@ -1,6 +1,6 @@
 use super::{DialectRules, QualifiedName};
-use sqlparser::dialect::SnowflakeDialect as SqlSnowflakeDialect;
 use sqlparser::dialect::Dialect as SqlDialect;
+use sqlparser::dialect::SnowflakeDialect as SqlSnowflakeDialect;
 use std::sync::Arc;
 
 pub struct SnowflakeRules;

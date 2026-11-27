@@ -198,14 +198,13 @@ where
         .map(|query| CreateDefinition::AsQuery(Box::new(query)))
         .boxed();
 
-    let prefix = sql_macro::keyword!(CREATE)
-        .ignore_then(
-            sql_macro::keyword!(OR)
-                .ignore_then(sql_macro::keyword!(REPLACE))
-                .to(true)
-                .or_not()
-                .map(|value| value.unwrap_or(false)),
-        );
+    let prefix = sql_macro::keyword!(CREATE).ignore_then(
+        sql_macro::keyword!(OR)
+            .ignore_then(sql_macro::keyword!(REPLACE))
+            .to(true)
+            .or_not()
+            .map(|value| value.unwrap_or(false)),
+    );
 
     let if_not_exists = sql_macro::keyword!(IF)
         .ignore_then(sql_macro::keyword!(NOT))
@@ -221,13 +220,15 @@ where
         .then(object_name.clone())
         .then(table_definition)
         .map_with(
-            |((((or_replace, object_type), if_not_exists), name), definition), extra| CreateStatement {
-                or_replace,
-                object_type,
-                if_not_exists,
-                name,
-                definition,
-                span: extra.span(),
+            |((((or_replace, object_type), if_not_exists), name), definition), extra| {
+                CreateStatement {
+                    or_replace,
+                    object_type,
+                    if_not_exists,
+                    name,
+                    definition,
+                    span: extra.span(),
+                }
             },
         )
         .boxed();
@@ -238,13 +239,15 @@ where
         .then(object_name)
         .then(view_definition)
         .map_with(
-            |((((or_replace, object_type), if_not_exists), name), definition), extra| CreateStatement {
-                or_replace,
-                object_type,
-                if_not_exists,
-                name,
-                definition,
-                span: extra.span(),
+            |((((or_replace, object_type), if_not_exists), name), definition), extra| {
+                CreateStatement {
+                    or_replace,
+                    object_type,
+                    if_not_exists,
+                    name,
+                    definition,
+                    span: extra.span(),
+                }
             },
         )
         .boxed();
@@ -321,7 +324,8 @@ where
         .ignore_then(
             sql_macro::keyword!(TABLE)
                 .map(|span| (std::borrow::Cow::Borrowed("TABLE"), span))
-                .or(sql_macro::keyword!(VIEW).map(|span| (std::borrow::Cow::Borrowed("VIEW"), span))),
+                .or(sql_macro::keyword!(VIEW)
+                    .map(|span| (std::borrow::Cow::Borrowed("VIEW"), span))),
         )
         .then(object_name)
         .then(choice((add_column, rename_to)))

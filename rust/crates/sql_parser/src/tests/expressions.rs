@@ -11,7 +11,10 @@ fn chained_comparisons_via_and() {
     let s = select("SELECT * FROM t WHERE a > 0 AND a < 100");
     assert!(matches!(
         s.selection.as_ref().expect("where"),
-        Expr::Binary { op: BinaryOp::And, .. }
+        Expr::Binary {
+            op: BinaryOp::And,
+            ..
+        }
     ));
 }
 
@@ -20,7 +23,10 @@ fn complex_boolean_expression() {
     let s = select("SELECT * FROM t WHERE (a = 1 OR b = 2) AND c = 0");
     assert!(matches!(
         s.selection.as_ref().expect("where"),
-        Expr::Binary { op: BinaryOp::And, .. }
+        Expr::Binary {
+            op: BinaryOp::And,
+            ..
+        }
     ));
 }
 

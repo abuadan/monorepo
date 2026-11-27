@@ -1,0 +1,28 @@
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+cargo_build_script(
+    name = "build_script",
+    srcs = ["build.rs"],
+    data = ["data/keywords.txt"],
+    edition = "2024",
+)
+
+rust_library(
+    name = "chronicle-parser",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    deps = [
+        ":build_script",
+        "//rust/crates/chronicle-lexer",
+        "//rust/crates/chronicle-syntax",
+        "@crates//:miette",
+    ],
+)
+
+rust_test(
+    name = "chronicle_parser_test",
+    crate = ":chronicle-parser",
+)

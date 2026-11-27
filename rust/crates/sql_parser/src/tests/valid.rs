@@ -23,7 +23,10 @@ fn select_wildcard() {
 #[test]
 fn select_qualified_wildcard() {
     let s = select("SELECT t.* FROM t");
-    assert!(matches!(s.projection[0].expr, Expr::QualifiedWildcard { .. }));
+    assert!(matches!(
+        s.projection[0].expr,
+        Expr::QualifiedWildcard { .. }
+    ));
 }
 
 #[test]
@@ -151,7 +154,10 @@ fn where_compound_and() {
     let s = select("SELECT * FROM t WHERE a = 1 AND b = 2");
     assert!(matches!(
         s.selection.as_ref().expect("where"),
-        Expr::Binary { op: BinaryOp::And, .. }
+        Expr::Binary {
+            op: BinaryOp::And,
+            ..
+        }
     ));
 }
 
@@ -160,7 +166,10 @@ fn where_compound_or() {
     let s = select("SELECT * FROM t WHERE a = 1 OR b = 2");
     assert!(matches!(
         s.selection.as_ref().expect("where"),
-        Expr::Binary { op: BinaryOp::Or, .. }
+        Expr::Binary {
+            op: BinaryOp::Or,
+            ..
+        }
     ));
 }
 
@@ -169,7 +178,10 @@ fn where_not_negation() {
     let s = select("SELECT * FROM t WHERE NOT active");
     assert!(matches!(
         s.selection.as_ref().expect("where"),
-        Expr::Unary { op: UnaryOp::Not, .. }
+        Expr::Unary {
+            op: UnaryOp::Not,
+            ..
+        }
     ));
 }
 
@@ -323,7 +335,10 @@ fn arithmetic_addition() {
     let s = select("SELECT price + tax FROM orders");
     assert!(matches!(
         s.projection[0].expr,
-        Expr::Binary { op: BinaryOp::Add, .. }
+        Expr::Binary {
+            op: BinaryOp::Add,
+            ..
+        }
     ));
 }
 
@@ -336,7 +351,13 @@ fn arithmetic_multiplication_precedence() {
         ..
     } = &s.projection[0].expr
     {
-        assert!(matches!(*right.as_ref(), Expr::Binary { op: BinaryOp::Mul, .. }));
+        assert!(matches!(
+            *right.as_ref(),
+            Expr::Binary {
+                op: BinaryOp::Mul,
+                ..
+            }
+        ));
     } else {
         panic!("expected Add at the top level");
     }
@@ -383,14 +404,20 @@ fn unary_negation() {
     let s = select("SELECT -price FROM items");
     assert!(matches!(
         s.projection[0].expr,
-        Expr::Unary { op: UnaryOp::Neg, .. }
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            ..
+        }
     ));
 }
 
 #[test]
 fn placeholder_positional_dollar() {
     let s = select("SELECT * FROM t WHERE id = $1");
-    assert!(matches!(s.selection.as_ref().expect("where"), Expr::Binary { .. }));
+    assert!(matches!(
+        s.selection.as_ref().expect("where"),
+        Expr::Binary { .. }
+    ));
 }
 
 #[test]
@@ -411,7 +438,13 @@ fn subquery_in_projection() {
 #[test]
 fn comparison_lt() {
     let s = select("SELECT * FROM t WHERE a < b");
-    assert!(matches!(s.selection.as_ref().expect("where"), Expr::Binary { op: BinaryOp::Lt, .. }));
+    assert!(matches!(
+        s.selection.as_ref().expect("where"),
+        Expr::Binary {
+            op: BinaryOp::Lt,
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -429,7 +462,13 @@ fn comparison_lte() {
 #[test]
 fn comparison_gt() {
     let s = select("SELECT * FROM t WHERE a > b");
-    assert!(matches!(s.selection.as_ref().expect("where"), Expr::Binary { op: BinaryOp::Gt, .. }));
+    assert!(matches!(
+        s.selection.as_ref().expect("where"),
+        Expr::Binary {
+            op: BinaryOp::Gt,
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -464,7 +503,8 @@ fn update_single_column() {
 
 #[test]
 fn update_multiple_columns() {
-    let stmt = parse_statement("UPDATE users SET name = 'Alice', active = true WHERE id = 1").unwrap();
+    let stmt =
+        parse_statement("UPDATE users SET name = 'Alice', active = true WHERE id = 1").unwrap();
     if let Statement::Update(u) = stmt {
         assert_eq!(u.assignments.len(), 2);
     } else {
@@ -554,7 +594,8 @@ fn alter_table_statement() {
 
 #[test]
 fn alter_view_rename_statement() {
-    let stmt = parse_statement("ALTER VIEW reporting.old_name RENAME TO reporting.new_name").unwrap();
+    let stmt =
+        parse_statement("ALTER VIEW reporting.old_name RENAME TO reporting.new_name").unwrap();
     match stmt {
         Statement::Alter(alter) => match alter.action {
             AlterAction::RenameTo(name) => assert_eq!(&*name[1].0, "new_name"),
@@ -599,7 +640,9 @@ fn handles_nested_block_comments() {
 
 #[test]
 fn insert_with_partition() {
-    let stmt = parse_statement("INSERT INTO TABLE target PARTITION (year, month) SELECT id FROM src").unwrap();
+    let stmt =
+        parse_statement("INSERT INTO TABLE target PARTITION (year, month) SELECT id FROM src")
+            .unwrap();
     if let Statement::Insert(q) = stmt {
         let insert = match &q.body {
             sql_core::ast::QueryBody::Insert(i) => i,
@@ -654,11 +697,12 @@ fn cte_with_update_body() {
 
 #[test]
 fn cte_with_insert_body() {
-    let q = parse_query(
-        "WITH cte AS (INSERT INTO TABLE target SELECT 1) SELECT * FROM cte",
-    )
-    .unwrap();
+    let q =
+        parse_query("WITH cte AS (INSERT INTO TABLE target SELECT 1) SELECT * FROM cte").unwrap();
     assert_eq!(q.with.len(), 1);
     let inner_query = q.with[0].query.as_query().expect("nested query body");
-    assert!(matches!(inner_query.body, sql_core::ast::QueryBody::Insert(_)));
+    assert!(matches!(
+        inner_query.body,
+        sql_core::ast::QueryBody::Insert(_)
+    ));
 }

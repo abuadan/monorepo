@@ -1,0 +1,29 @@
+{"id": "select_literal", "sql": "SELECT 1"}
+{"id": "select_columns", "sql": "SELECT id, name, email FROM users"}
+{"id": "select_wildcard", "sql": "SELECT * FROM t"}
+{"id": "select_from_qualified_table", "sql": "SELECT id FROM mydb.public.users"}
+{"id": "select_alias_as", "sql": "SELECT id AS user_id FROM users"}
+{"id": "select_alias_implicit", "sql": "SELECT id user_id FROM users"}
+{"id": "where_equality", "sql": "SELECT * FROM t WHERE id = 1"}
+{"id": "where_boolean", "sql": "SELECT * FROM t WHERE a = 1 AND b = 2"}
+{"id": "expression_precedence", "sql": "SELECT 2 + 3 * 4"}
+{"id": "expression_nested_parens", "sql": "SELECT ((((1 + 2))))"}
+{"id": "expression_functions", "sql": "SELECT COALESCE(name, 'anon') FROM users"}
+{"id": "expression_deep_boolean", "sql": "SELECT * FROM t WHERE (a = 1 OR b = 2) AND c = 0"}
+{"id": "expression_in_list", "sql": "SELECT * FROM t WHERE id IN (1, 2, 3)"}
+{"id": "expression_subquery", "sql": "SELECT * FROM t WHERE id IN (SELECT id FROM other WHERE active = true)"}
+{"id": "select_join_chain", "sql": "SELECT * FROM a INNER JOIN b ON a.id = b.id LEFT JOIN c ON b.id = c.id"}
+{"id": "select_group_having", "sql": "SELECT dept, COUNT(*) AS cnt FROM t GROUP BY dept HAVING cnt > 5"}
+{"id": "select_order_limit", "sql": "SELECT * FROM t ORDER BY name DESC LIMIT 10 OFFSET 20"}
+{"id": "single_cte", "sql": "WITH cte AS (SELECT 1) SELECT * FROM cte"}
+{"id": "multiple_cte_chain", "sql": "WITH a AS (SELECT 1), b AS (SELECT id FROM a), c AS (SELECT id FROM b) SELECT * FROM c"}
+{"id": "nested_cte", "sql": "WITH outer_cte AS (WITH inner_cte AS (SELECT 1 AS id) SELECT id FROM inner_cte) SELECT * FROM outer_cte"}
+{"id": "derived_table", "sql": "SELECT sub.id FROM (SELECT id FROM users) AS sub"}
+{"id": "set_union", "sql": "SELECT a UNION ALL SELECT b"}
+{"id": "comments_multiline", "sql": "SELECT /* projection */ id,\n name FROM users -- source table\n"}
+{"id": "malformed_empty", "sql": ""}
+{"id": "malformed_select_no_projection", "sql": "SELECT FROM users"}
+{"id": "malformed_trailing_comma", "sql": "SELECT id, FROM users"}
+{"id": "malformed_missing_cte_body", "sql": "WITH cte AS (SELECT 1)"}
+{"id": "malformed_dangling_operator", "sql": "SELECT * FROM t WHERE a = 1 AND"}
+{"id": "malformed_unclosed_derived", "sql": "SELECT * FROM (SELECT id FROM users"}

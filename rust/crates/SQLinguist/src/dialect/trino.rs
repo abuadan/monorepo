@@ -1,6 +1,6 @@
 use super::{DialectRules, QualifiedName};
-use sqlparser::dialect::GenericDialect as SqlGenericDialect;
 use sqlparser::dialect::Dialect as SqlDialect;
+use sqlparser::dialect::GenericDialect as SqlGenericDialect;
 use std::sync::Arc;
 
 pub struct TrinoRules;

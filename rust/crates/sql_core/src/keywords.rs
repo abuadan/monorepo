@@ -107,8 +107,8 @@ const ALL: &[&str] = &[
 ];
 
 const RESERVED_FOR_TABLE_ALIAS: &[&str] = &[
-    "CROSS", "FULL", "GROUP", "HAVING", "INNER", "JOIN", "LEFT", "LIMIT", "OFFSET", "ON",
-    "ORDER", "RIGHT", "USING", "WHERE", "WITH",
+    "CROSS", "FULL", "GROUP", "HAVING", "INNER", "JOIN", "LEFT", "LIMIT", "OFFSET", "ON", "ORDER",
+    "RIGHT", "USING", "WHERE", "WITH",
 ];
 
 const RESERVED_FOR_COLUMN_ALIAS: &[&str] = &[
@@ -216,7 +216,9 @@ mod tests {
 
     #[test]
     fn classifies_statement_keywords_used_by_macros() {
-        for keyword in ["SELECT", "INSERT", "UPDATE", "CREATE", "ALTER", "TABLE", "VIEW"] {
+        for keyword in [
+            "SELECT", "INSERT", "UPDATE", "CREATE", "ALTER", "TABLE", "VIEW",
+        ] {
             assert!(matches!(classify_keyword(keyword), Keyword::Known(value) if value == keyword));
         }
     }
@@ -230,7 +232,9 @@ mod tests {
 
     #[test]
     fn keyword_map_contains_statement_keywords() {
-        for keyword in ["SELECT", "INSERT", "UPDATE", "CREATE", "ALTER", "TABLE", "VIEW"] {
+        for keyword in [
+            "SELECT", "INSERT", "UPDATE", "CREATE", "ALTER", "TABLE", "VIEW",
+        ] {
             assert!(keyword_map().contains_key(keyword));
         }
     }

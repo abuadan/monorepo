@@ -192,4 +192,3 @@ fn create_table_missing_name() {
 fn alter_table_missing_name() {
     assert_parse_err("ALTER TABLE ADD COLUMN id INT");
 }
-

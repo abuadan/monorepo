@@ -1,0 +1,17 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "chronicle-syntax",
+    srcs = ["src/lib.rs"],
+    edition = "2024",
+    deps = [
+        "@crates//:rowan",
+    ],
+)
+
+rust_test(
+    name = "chronicle_syntax_test",
+    crate = ":chronicle-syntax",
+)

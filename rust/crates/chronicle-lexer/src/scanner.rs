@@ -1,0 +1,215 @@
+//! Raw token dispatch and token-family scanners.
+
+use super::cursor::Cursor;
+use crate::{LexErrorKind, RawKind, RawToken};
+
+pub(super) fn next_token(cursor: &mut Cursor<'_>) -> Option<RawToken> {
+    let start = cursor.offset();
+    let byte = cursor.peek()?;
+    let (kind, error) = match byte {
+        b if b.is_ascii_whitespace() => scan_whitespace(cursor),
+        b'-' if cursor.starts_with("--") => scan_line_comment(cursor),
+        b'/' if cursor.starts_with("/*") => scan_block_comment(cursor),
+        b'\'' | b'"' | b'`' | b'[' => scan_quoted_candidate(cursor),
+        b'0'..=b'9' => scan_number_candidate(cursor),
+        b'$' if has_dollar_quote_delimiter(cursor) => scan_dollar_quoted_candidate(cursor),
+        _ if is_word_candidate_start(cursor) => scan_word_candidate(cursor),
+        _ => scan_punctuation(cursor),
+    };
+    Some(RawToken {
+        kind,
+        len: cursor.offset() - start,
+        error,
+    })
+}
+
+fn scan_whitespace(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
+    cursor.eat_while(|byte| byte.is_ascii_whitespace());
+    (RawKind::Whitespace, None)
+}
+
+fn scan_line_comment(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
+    cursor.advance_by(2);
+    cursor.eat_while(|byte| byte != b'\n');
+    (RawKind::LineComment, None)
+}
+
+fn scan_block_comment(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
+    cursor.advance_by(2);
+    while cursor.peek().is_some() && !cursor.starts_with("*/") {
+        let width = cursor.current_char_len();
+        cursor.advance_by(width);
+    }
+    if cursor.peek().is_some() {
+        cursor.advance_by(2);
+        (RawKind::BlockComment, None)
+    } else {
+        (
+            RawKind::BlockComment,
+            Some(LexErrorKind::UnterminatedBlockComment),
+        )
+    }
+}
+
+fn scan_quoted_candidate(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
+    let opening = cursor
+        .peek()
+        .expect("scanner dispatch requires a character");
+    let closing = if opening == b'[' { b']' } else { opening };
+    cursor.advance_by(1);
+    while let Some(byte) = cursor.peek() {
+        if byte == closing {
+            cursor.advance_by(1);
+            if cursor.peek() == Some(closing) {
+                cursor.advance_by(1);
+            } else {
+                break;
+            }
+        } else {
+            cursor.advance_by(cursor.current_char_len());
+        }
+    }
+    (RawKind::Candidate, None)
+}
+
+fn scan_number_candidate(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
+    cursor.eat_while(|byte| byte.is_ascii_digit());
+    if cursor.peek() == Some(b'.')
+        && cursor
+            .remaining()
+            .as_bytes()
+            .get(1)
+            .is_some_and(u8::is_ascii_digit)
+    {
+        cursor.advance_by(1);
+        cursor.eat_while(|byte| byte.is_ascii_digit());
+    }
+
+    // Keep malformed exponent/name-like suffixes attached to this candidate.
+    // Classification decides whether the complete spelling is numeric.
+    while let Some(ch) = cursor.remaining().chars().next() {
+        if ch.is_alphanumeric() || ch == '_' || ch == '$' {
+            cursor.advance_by(ch.len_utf8());
+            if matches!(ch, 'e' | 'E') && matches!(cursor.peek(), Some(b'+' | b'-')) {
+                cursor.advance_by(1);
+            }
+        } else {
+            break;
+        }
+    }
+    (RawKind::Candidate, None)
+}
+
+fn scan_word_candidate(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
+    while let Some(ch) = cursor.remaining().chars().next() {
+        if ch.is_alphanumeric() || ch == '_' || ch == '$' {
+            cursor.advance_by(ch.len_utf8());
+        } else {
+            break;
+        }
+    }
+    (RawKind::Candidate, None)
+}
+
+fn is_word_candidate_start(cursor: &Cursor<'_>) -> bool {
+    cursor
+        .remaining()
+        .chars()
+        .next()
+        .is_some_and(|ch| ch.is_alphanumeric() || ch == '_' || ch == '$')
+}
+
+fn has_dollar_quote_delimiter(cursor: &Cursor<'_>) -> bool {
+    let tail = cursor.remaining();
+    let Some(close) = tail[1..].find('$') else {
+        return false;
+    };
+    tail[1..=close]
+        .chars()
+        .all(|ch| ch.is_alphanumeric() || ch == '_')
+}
+
+fn scan_dollar_quoted_candidate(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
+    let tail = cursor.remaining();
+    let close = tail[1..]
+        .find('$')
+        .expect("delimiter checked by dispatcher")
+        + 1;
+    let delimiter = &tail[..=close];
+    cursor.advance_by(delimiter.len());
+    while cursor.peek().is_some() && !cursor.starts_with(delimiter) {
+        cursor.advance_by(cursor.current_char_len());
+    }
+    if cursor.peek().is_some() {
+        cursor.advance_by(delimiter.len());
+    }
+    (RawKind::Candidate, None)
+}
+
+fn scan_punctuation(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
+    const PUNCTUATION: &[(&str, RawKind)] = &[
+        (",", RawKind::Comma),
+        (".", RawKind::Dot),
+        ("*", RawKind::Star),
+        ("(", RawKind::LParen),
+        (")", RawKind::RParen),
+        (";", RawKind::Semicolon),
+    ];
+    if let Some((spelling, kind)) = PUNCTUATION
+        .iter()
+        .find(|(spelling, _)| cursor.starts_with(spelling))
+    {
+        cursor.advance_by(spelling.len());
+        return (*kind, None);
+    }
+
+    const OPERATORS: &[&str] = &[
+        "<=", ">=", "<>", "!=", "||", "::", "+", "-", "/", "%", "^", "=", "<", ">",
+    ];
+    if let Some(operator) = OPERATORS
+        .iter()
+        .filter(|operator| cursor.starts_with(operator))
+        .max_by_key(|operator| operator.len())
+    {
+        cursor.advance_by(operator.len());
+        return (RawKind::Operator, None);
+    }
+
+    let byte = cursor
+        .peek()
+        .expect("scanner dispatch requires a character");
+    if byte.is_ascii() {
+        cursor.advance_by(1);
+        (RawKind::Punctuation, None)
+    } else {
+        let width = cursor.current_char_len();
+        cursor.advance_by(width);
+        (RawKind::Unknown, Some(LexErrorKind::UnexpectedCharacter))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_token;
+    use crate::{RawKind, cursor::Cursor};
+
+    #[test]
+    fn scanner_returns_whole_unclassified_candidates() {
+        for source in ["1eg3", "1e+", "$ign", "'open", "\"two words\""] {
+            let mut cursor = Cursor::new(source);
+            let raw = next_token(&mut cursor).unwrap();
+            assert_eq!(raw.kind, RawKind::Candidate, "source: {source}");
+            assert_eq!(raw.len, source.len(), "source: {source}");
+            assert_eq!(cursor.offset(), source.len(), "source: {source}");
+        }
+    }
+
+    #[test]
+    fn scanner_keeps_dollar_quoted_candidate_as_one_span() {
+        let source = "$tag$hello world$tag$";
+        let mut cursor = Cursor::new(source);
+        let raw = next_token(&mut cursor).unwrap();
+        assert_eq!(raw.kind, RawKind::Candidate);
+        assert_eq!(raw.len, source.len());
+    }
+}

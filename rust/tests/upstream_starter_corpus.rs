@@ -74,9 +74,7 @@ fn documents_missing_upstream_trino_suite() {
         "sqlparser_hive.rs",
     ];
 
-    assert!(
-        known_test_modules
-            .iter()
-            .all(|name| !name.contains("trino"))
-    );
+    assert!(known_test_modules
+        .iter()
+        .all(|name| !name.contains("trino")));
 }

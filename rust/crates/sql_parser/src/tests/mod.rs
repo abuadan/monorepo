@@ -10,7 +10,11 @@ mod valid;
 
 fn select(sql: &'static str) -> SelectStatement<'static> {
     let query = parse_query(sql).expect("expected valid SQL");
-    query.body.as_select().expect("expected SELECT body").clone()
+    query
+        .body
+        .as_select()
+        .expect("expected SELECT body")
+        .clone()
 }
 
 fn assert_parse_err(sql: &'static str) {

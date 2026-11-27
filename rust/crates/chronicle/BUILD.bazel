@@ -1,0 +1,38 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "chronicle",
+    srcs = ["src/lib.rs"],
+    edition = "2024",
+    deps = [
+        "//rust/crates/chronicle-lexer",
+        "//rust/crates/chronicle-parser",
+        "//rust/crates/chronicle-syntax",
+        "@crates//:miette",
+    ],
+)
+
+rust_binary(
+    name = "chronicle_bin",
+    srcs = ["src/main.rs"],
+    edition = "2024",
+    deps = [
+        ":chronicle",
+        "@crates//:clap",
+    ],
+)
+
+rust_test(
+    name = "chronicle_lib_test",
+    crate = ":chronicle",
+)
+
+rust_test(
+    name = "chronicle_bin_test",
+    crate = ":chronicle_bin",
+    deps = [
+        "@crates//:tempfile",
+    ],
+)

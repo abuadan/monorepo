@@ -1,0 +1,93 @@
+# Scanner and lexer boundary
+
+This document specifies Chronicle's current two-stage lexical interface. It is
+an implementation contract for source preservation and stage ownership; it is
+not yet a claim that every rule matches a selected SQL-standard edition. The
+authoritative SQL lexical reference and conformance method remain open in
+`../chronicle/plan.md`.
+
+## Stage ownership
+
+`Scanner` answers: **what source extent did the scanner consume?** It returns a
+`RawToken` containing a `RawKind`, byte length, and optional scanner error fact.
+For identifier-like, numeric-looking, and quote-delimited material, it emits
+`RawKind::Candidate`; it does not decide whether that slice is a number, word,
+string, or quoted identifier.
+
+`Lexer` answers: **what context-free lexical category fits that exact slice?**
+It returns a `Token` with `TokenKind`, borrowed source text, a half-open UTF-8
+byte span, and any lexical error fact. It must not change or split the scanner's
+extent. The parser may use the token's category, spelling, and span in a
+grammar position; grammar acceptance is not part of `Scanner` or `Lexer`.
+
+The scanner and lexer have no dialect parameter. Dialect configuration is
+currently applied by the parser's `LexerSource` adapter. This keeps lexical
+classification independent of parser context; it does not settle the future
+dialect extension API.
+
+## Current scanner extent rules
+
+These describe the current code, not verified SQL conformance:
+
+- Whitespace is emitted as one trivia extent.
+- `--` and `/* ... */` are recognized as comments by the scanner. A block
+  comment carries an unterminated-comment fact if EOF arrives first.
+- Single quotes, double quotes, backticks, and brackets start a candidate scan
+  through a matching closer (doubled closing delimiters are consumed as part
+  of the candidate), or through EOF if no closer appears.
+- A `$tag$`-shaped opener starts a candidate scan through the next matching
+  delimiter, or EOF. A `$`-containing word without such an opener is scanned
+  as one candidate.
+- A digit starts a numeric-looking candidate. The scanner includes digits,
+  an optional decimal portion, identifier-like suffix characters, and a sign
+  immediately after `e`/`E`; classification decides whether the whole slice
+  matches Chronicle's current number form.
+- A letter, Unicode alphanumeric character, `_`, or `$` starts a word-like
+  candidate; continuation accepts Unicode alphanumeric characters, `_`, and
+  `$`. This intentionally lets the classifier see complete forms such as
+  `1eg3` and `$ign`, but the exact SQL identifier grammar still needs a
+  standard-backed decision.
+- Known punctuation/operators use the scanner's punctuation table, with
+  longest-match selection for operators. Unknown ASCII punctuation is returned
+  as generic punctuation for the parser adapter to interpret; unknown
+  non-ASCII characters carry an unexpected-character fact.
+- Multiword grammar phrases such as `NOT LIKE` remain multiple lexical tokens.
+
+## Current candidate classification
+
+- A complete single-quoted candidate is `String`; a complete double-quoted,
+  backtick-quoted, or bracket-quoted candidate is `QuotedIdentifier`.
+- A complete dollar-delimited candidate is `String`.
+- A candidate matching the current decimal/scientific-number recognizer is
+  `Number`.
+- Any other candidate is `Word`. An unterminated quote is currently
+  word-classified **and** carries an unterminated-quote error fact; parser
+  adapters report that fact before grammar consumes the token.
+- `Word` means only this context-free lexical category. It does not establish
+  that the spelling is a valid unquoted SQL identifier, column, alias, or name
+  in its current grammar position.
+
+## Required invariants
+
+- Scanner lengths are positive for every emitted token and are UTF-8 byte
+  counts ending at character boundaries.
+- Lexer classification preserves the scanner's start/end range and borrows the
+  exact source slice; it does not normalize, drop, duplicate, or silently split
+  source text.
+- Concatenating lexer token text reconstructs the original input exactly,
+  including whitespace and comments.
+- Errors retain the full relevant token extent, and scanning makes progress
+  after malformed input.
+- Parser recovery and diagnostics may use grammar expectations plus lexical
+  facts, but must not reinterpret a word-like category as a valid name without
+  applying the eventual SQL lexical/name rules.
+
+## Deferred validation
+
+Before expanding grammar or claiming SQL conformance, choose the authoritative
+SQL lexical reference and validate numeric, identifier, quoting, comment, and
+operator boundaries against it. Add dialect-specific lexical variation only
+after separating universally shared rules from documented dialect rules. The
+rustc_lexer comparison is architectural only: preserve token extent and error
+facts, then use parser context for diagnostics. Rust literal suffix rules do
+not define Chronicle's SQL behavior.

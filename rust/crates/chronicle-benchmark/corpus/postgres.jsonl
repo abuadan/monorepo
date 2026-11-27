@@ -1,0 +1,2 @@
+{"id": "expression_concat_chain", "sql": "SELECT first_name || ' ' || last_name FROM users"}
+{"id": "postgres_operator", "sql": "SELECT 'abc' !~~ '^a'"}

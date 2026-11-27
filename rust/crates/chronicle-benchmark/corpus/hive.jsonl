@@ -1,0 +1,1 @@
+{"id": "hive_join_query", "sql": "SELECT a, b FROM db.table_name JOIN a"}

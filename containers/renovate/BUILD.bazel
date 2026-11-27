@@ -1,0 +1,63 @@
+load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
+load("@rules_pkg//:pkg.bzl", "pkg_tar")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    "Dockerfile",
+    "config.js",
+    "entrypoint.sh",
+    "run-local.sh",
+])
+
+# ------------------------------------------------------------------------------
+# 1. Package configuration files into an OCI image layer
+# ------------------------------------------------------------------------------
+pkg_tar(
+    name = "config_layer",
+    srcs = [
+        "config.js",
+        "entrypoint.sh",
+    ],
+    mode = "0755",
+    package_dir = "/usr/src/app",
+)
+
+# ------------------------------------------------------------------------------
+# 2. Assemble OCI image using rules_oci on top of Renovate base
+# ------------------------------------------------------------------------------
+oci_image(
+    name = "image",
+    base = "@renovate_base",
+    entrypoint = ["/usr/src/app/entrypoint.sh"],
+    env = {
+        "RENOVATE_CONFIG_FILE": "/usr/src/app/config.js",
+    },
+    tars = [
+        ":config_layer",
+    ],
+    workdir = "/usr/src/app",
+)
+
+# ------------------------------------------------------------------------------
+# 3. Build & load image into container daemon via rules_oci:
+#    Run `bazel run //containers/renovate:load`
+# ------------------------------------------------------------------------------
+oci_load(
+    name = "load",
+    image = ":image",
+    repo_tags = ["monorepo-renovate:latest"],
+)
+
+# ------------------------------------------------------------------------------
+# 4. Executable runner to execute Renovate locally against the workspace
+#    Run `bazel run //containers/renovate:run`
+# ------------------------------------------------------------------------------
+sh_binary(
+    name = "run",
+    srcs = ["run-local.sh"],
+    data = [
+        ":load",
+    ],
+)

@@ -192,7 +192,10 @@ fn non_trivia_tokens<'a>(tokens: &[LexedToken<'a>]) -> Vec<LexedToken<'a>> {
         .collect()
 }
 
-fn lex_tokens<'src>(source: &'src str, options: &ParserOptions) -> Result<Vec<LexedToken<'src>>, ParseError> {
+fn lex_tokens<'src>(
+    source: &'src str,
+    options: &ParserOptions,
+) -> Result<Vec<LexedToken<'src>>, ParseError> {
     tokenize_with_options(source, options).map_err(|err| match err {
         sql_core::error::LexError::InvalidToken { span } => ParseError::UnexpectedToken {
             found: "invalid token".to_owned(),

@@ -1,0 +1,32 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "chronicle-benchmark",
+    srcs = ["src/lib.rs"],
+    compile_data = glob(["corpus/*.jsonl"]),
+    edition = "2024",
+    deps = [
+        "//rust/crates/chronicle",
+        "@crates//:serde",
+    ],
+)
+
+rust_binary(
+    name = "corpus_report",
+    srcs = ["src/bin/corpus_report.rs"],
+    edition = "2024",
+    deps = [
+        ":chronicle-benchmark",
+        "//rust/crates/chronicle",
+    ],
+)
+
+rust_test(
+    name = "chronicle_benchmark_test",
+    crate = ":chronicle-benchmark",
+    deps = [
+        "@crates//:serde_json",
+    ],
+)
