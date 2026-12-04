@@ -16,7 +16,7 @@ fn text_range(start: usize, end: usize) -> TextRange {
 use super::ParseErrorKind;
 use chronicle_dialect::operators::{Assoc, Level, LevelPlacement, Operator};
 use chronicle_dialect::spec::{
-    self, Anchor, ClauseSpec, FormSpec, NodeRef, Role, Rule, SourceSpec,
+    self, Anchor, ClauseSpec, FormSpec, NodeRef, Role, Rule, SourceSpec, Terminal,
 };
 use chronicle_lexer::TokenKind;
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
@@ -1254,14 +1254,14 @@ fn rules_are_interpreted_with_optional_alternative_and_list_parts() {
     let error = first_error("SELECT x FROM t FETCH LAST 1", &dialect);
     assert_eq!(
         error.expected(),
-        Some(&Expectation::Named("one of `FIRST`, `NEXT`".into()))
+        Some(&Expectation::OneOf(Box::new([
+            Terminal::Word("FIRST".into()),
+            Terminal::Word("NEXT".into())
+        ])))
     );
     assert_eq!(error.span(), TextRange::new(22.into(), 26.into()));
     let error = first_error("SELECT x FROM t FETCH FIRST", &dialect);
-    assert_eq!(
-        error.expected(),
-        Some(&Expectation::Named("a literal".into()))
-    );
+    assert_eq!(error.expected(), Some(&Expectation::Literal));
     let error = first_error("SELECT x FROM t FETCH FIRST 1,", &dialect);
     assert!(matches!(error.kind(), ParseErrorKind::UnexpectedEof { .. }));
 }
@@ -1905,7 +1905,7 @@ fn a_cast_takes_a_data_type_with_optional_sizes() {
     // `::` still binds tighter than arithmetic.
     assert_eq!(grouping("a + b::int", &d), "(+ a (:: b int))");
     let error = first_error("SELECT a::numeric(x)", &d);
-    assert_eq!(error.expected(), Some(&Expectation::Named("a size".into())));
+    assert_eq!(error.expected(), Some(&Expectation::TypeSize));
     let error = first_error("SELECT a::", &d);
     assert_eq!(
         error.expected(),
@@ -2577,7 +2577,10 @@ fn create_statements_come_from_the_dialect_spec_with_defining_names() {
     assert!(parse("CREATE TABLE t AS WITH c AS (SELECT 1) SELECT * FROM c", &d).is_ok());
     assert_eq!(
         first_error("CREATE INDEX i", &d).expected(),
-        Some(&Expectation::Named("one of `TABLE`, `VIEW`".into()))
+        Some(&Expectation::OneOf(Box::new([
+            Terminal::Word("TABLE".into()),
+            Terminal::Word("VIEW".into())
+        ])))
     );
     assert_eq!(
         first_error("CREATE TABLE t SELECT 1", &d).expected(),
@@ -2754,4 +2757,30 @@ fn recovery_always_terminates_and_stays_lossless_on_hostile_input() {
         }
     }
     assert!(count > 20_000);
+}
+
+#[test]
+fn a_name_rule_reports_the_position_the_dialect_gave_it() {
+    let dialect = Dialect::builder("x")
+        .reserve(["PIVOT"])
+        .select_clause(clause(
+            "pivot",
+            after("having"),
+            private("PivotClause"),
+            spec::seq([
+                spec::word("PIVOT"),
+                spec::name_of(
+                    spec::NameShape::Single,
+                    spec::NameRole::Use,
+                    spec::NamePosition::Schema,
+                ),
+            ]),
+        ))
+        .build()
+        .unwrap();
+    let error = first_error("SELECT a FROM t PIVOT 1", &dialect);
+    assert_eq!(
+        error.expected(),
+        Some(&Expectation::Name(super::NamePosition::Schema))
+    );
 }

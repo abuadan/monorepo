@@ -209,3 +209,4 @@ Branch `chronicle-roadmap`, one commit per item. Design: W18 and W3 in [plan-imp
 - M2.5 step 1 (`c288158`): exhaustive spec enums, `catalog!` for `Role` and `Primitive`, wildcard arms removed from the engine. The M2.5 plan, the later roadmap (`chronicle-catalog`, `chronicle-lineage`, `chronicle-auth`, connectors) and the decision record are written into the plan files. **Next:** M2.5 step 2 (typed names and positions).
 - Milestones renumbered: M6 catalog and lineage, M7 auth and connectors, M8 lint and LSP (was M6 tooling).
 - Plan: M2.6 Grammar completion added after M2.5 (window functions, `ANY`/`ALL`, string forms, set-operation `ORDER BY`/`LIMIT`, DML, richer DDL, recovery, name policy).
+- M2.5 step 2: `Rule::Name(NameSpec { shape, role, position })` replaces the four name primitives, so a dialect chooses the position its errors report; `NamePosition` moved to `chronicle-dialect`; `Expectation::{Literal, TypeSize, OneOf}` replace string descriptions.

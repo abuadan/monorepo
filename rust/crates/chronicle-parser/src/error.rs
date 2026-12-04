@@ -10,6 +10,7 @@
 //! - Messages are built lazily in `Display`; the error stores facts, not text.
 
 use crate::{Input, keywords::Keyword};
+pub use chronicle_dialect::spec::{NamePosition, Terminal};
 use chronicle_lexer::{LexError, LexErrorKind, SourceTooLarge, TextRange, TextSize, Token};
 use chronicle_syntax::SyntaxKind;
 use miette::{Diagnostic, LabeledSpan, Severity, SourceSpan};
@@ -76,37 +77,17 @@ pub enum Expectation {
     Word(Box<str>),
     /// A specific punctuation token, spelled as it appears in SQL.
     Token(Box<str>),
+    /// A literal value: a number or a string.
+    Literal,
+    /// A size argument of a data type, such as the `10` in `numeric(10)`.
+    TypeSize,
+    /// Any of these words, symbols or tokens, from the first terminals of the alternatives. Empty
+    /// means the alternatives do not begin with a terminal.
+    OneOf(Box<[Terminal]>),
     /// Something a dialect describes in its own words, such as "a `@` name".
     Named(Box<str>),
     /// A `;` or the end of input, after a complete statement.
     StatementEnd,
-}
-
-/// The role a name plays, so messages and lints can say more than "a name".
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum NamePosition {
-    Column,
-    Table,
-    Alias,
-    CteName,
-    Function,
-    Schema,
-    DataType,
-}
-
-impl fmt::Display for NamePosition {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Column => "a column name",
-            Self::Table => "a table name",
-            Self::Alias => "an alias",
-            Self::CteName => "a common table expression name",
-            Self::Function => "a function name",
-            Self::Schema => "a schema name",
-            Self::DataType => "a data type",
-        })
-    }
 }
 
 /// A paired delimiter. More are added as the grammar grows.
@@ -163,6 +144,22 @@ impl fmt::Display for Expectation {
             Self::Keyword(keyword) => write!(f, "keyword `{keyword}`"),
             Self::Word(word) => write!(f, "keyword `{word}`"),
             Self::Token(token) => write!(f, "`{token}`"),
+            Self::Literal => f.write_str("a literal"),
+            Self::TypeSize => f.write_str("a size"),
+            Self::OneOf(terminals) if terminals.is_empty() => f.write_str("a valid alternative"),
+            Self::OneOf(terminals) => {
+                f.write_str("one of ")?;
+                for (index, terminal) in terminals.iter().enumerate() {
+                    if index > 0 {
+                        f.write_str(", ")?;
+                    }
+                    match terminal {
+                        Terminal::Word(text) | Terminal::Symbol(text) => write!(f, "`{text}`")?,
+                        Terminal::Token(name) => write!(f, "a `{name}` token")?,
+                    }
+                }
+                Ok(())
+            }
             Self::Named(description) => f.write_str(description),
             Self::StatementEnd => f.write_str("`;` or end of input"),
         }

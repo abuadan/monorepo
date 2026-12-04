@@ -17,6 +17,7 @@ use crate::error::Delimiter;
 use crate::keywords::Keyword;
 use crate::parser::Parser;
 use crate::{Expectation, NamePosition, ParseError};
+use chronicle_dialect::spec::{NameRole, NameShape, NameSpec};
 use chronicle_syntax::SyntaxKind;
 
 /// One or more names joined by dots, each a `NameRef`, inside a `Path`.
@@ -116,7 +117,7 @@ pub(super) fn parse_data_type(parser: &mut Parser<'_>) -> Result<(), ParseError>
         parser.delimited(Delimiter::Parenthesis, |parser| {
             loop {
                 if !parser.peek().is_some_and(crate::parser::is_literal) {
-                    return Err(parser.error(Expectation::Named("a size".into())));
+                    return Err(parser.error(Expectation::TypeSize));
                 }
                 parser.bump();
                 if !parser.at_kind(SyntaxKind::Comma) {
@@ -128,4 +129,14 @@ pub(super) fn parse_data_type(parser: &mut Parser<'_>) -> Result<(), ParseError>
     }
     parser.finish();
     Ok(())
+}
+
+/// A name rule from a dialect spec: one name or a path, as a use or a definition.
+pub(super) fn parse_spec(parser: &mut Parser<'_>, spec: NameSpec) -> Result<(), ParseError> {
+    match (spec.shape, spec.role) {
+        (NameShape::Single, NameRole::Use) => parse_name_ref(parser, spec.position),
+        (NameShape::Single, NameRole::Define) => parse_name(parser, spec.position),
+        (NameShape::Path, NameRole::Use) => parse_path(parser, spec.position),
+        (NameShape::Path, NameRole::Define) => parse_defined_path(parser, spec.position),
+    }
 }

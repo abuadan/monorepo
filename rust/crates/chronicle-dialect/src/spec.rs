@@ -135,17 +135,71 @@ catalog! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Primitive {
     Expr => "expr",
-    Name => "name",
-    QualifiedName => "qualified_name",
     Literal => "literal",
     Query => "query",
     TableReference => "table_reference",
     DataType => "data_type",
-    /// A name that defines something (a new table, a column): a `Name` node, not a `NameRef`.
-    DefinedName => "defined_name",
-    /// A dotted name that defines something: a `Path` of `Name`s.
-    DefinedPath => "defined_path",
 }
+}
+
+/// The role a name plays, so messages and lints can say more than "a name".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NamePosition {
+    Column,
+    Table,
+    Alias,
+    CteName,
+    Function,
+    Schema,
+    DataType,
+}
+
+impl std::fmt::Display for NamePosition {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Column => "a column name",
+            Self::Table => "a table name",
+            Self::Alias => "an alias",
+            Self::CteName => "a common table expression name",
+            Self::Function => "a function name",
+            Self::Schema => "a schema name",
+            Self::DataType => "a data type",
+        })
+    }
+}
+
+/// One name, or names joined by dots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NameShape {
+    Single,
+    Path,
+}
+
+/// Whether a name refers to something that exists (a `NameRef`) or defines something new (a
+/// `Name`, such as a table a `CREATE` makes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NameRole {
+    Use,
+    Define,
+}
+
+/// A name in a rule: its shape, its role, and what it names, which decides the node the parser
+/// builds and the words in an error message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct NameSpec {
+    pub shape: NameShape,
+    pub role: NameRole,
+    pub position: NamePosition,
+}
+
+impl NameSpec {
+    pub const fn new(shape: NameShape, role: NameRole, position: NamePosition) -> Self {
+        Self {
+            shape,
+            role,
+            position,
+        }
+    }
 }
 
 /// What a construct looks like. A plain tree; the parser's engine interprets it.
@@ -167,6 +221,8 @@ pub enum Rule {
     Token(String),
     /// Hand over to the core grammar.
     Core(Primitive),
+    /// A name or dotted name, as a use or as a definition.
+    Name(NameSpec),
     /// A Rust extension the host provides, by name.
     Extension(String),
     /// Wrap what `rule` parses in a node of this kind, so the tree groups it.
@@ -195,6 +251,7 @@ impl Rule {
             | Self::Symbol(_)
             | Self::Token(_)
             | Self::Core(_)
+            | Self::Name(_)
             | Self::Extension(_) => &[],
         }
     }
@@ -247,11 +304,17 @@ pub fn extension(name: &str) -> Rule {
 pub fn expr() -> Rule {
     Rule::Core(Primitive::Expr)
 }
-pub fn name() -> Rule {
-    Rule::Core(Primitive::Name)
+/// A name rule with every part stated.
+pub fn name_of(shape: NameShape, role: NameRole, position: NamePosition) -> Rule {
+    Rule::Name(NameSpec::new(shape, role, position))
 }
+/// A reference to a column.
+pub fn name() -> Rule {
+    name_of(NameShape::Single, NameRole::Use, NamePosition::Column)
+}
+/// A reference to a table, possibly qualified.
 pub fn qualified_name() -> Rule {
-    Rule::Core(Primitive::QualifiedName)
+    name_of(NameShape::Path, NameRole::Use, NamePosition::Table)
 }
 pub fn literal() -> Rule {
     Rule::Core(Primitive::Literal)
@@ -262,11 +325,13 @@ pub fn query() -> Rule {
 pub fn table_reference() -> Rule {
     Rule::Core(Primitive::TableReference)
 }
+/// A column the statement defines.
 pub fn defined_name() -> Rule {
-    Rule::Core(Primitive::DefinedName)
+    name_of(NameShape::Single, NameRole::Define, NamePosition::Column)
 }
+/// A table the statement defines, possibly qualified.
 pub fn defined_path() -> Rule {
-    Rule::Core(Primitive::DefinedPath)
+    name_of(NameShape::Path, NameRole::Define, NamePosition::Table)
 }
 pub fn data_type() -> Rule {
     Rule::Core(Primitive::DataType)
@@ -587,7 +652,7 @@ pub(crate) fn dispatch_keys_of(rule: &Rule) -> BTreeSet<Vec<Terminal>> {
             Rule::Word(w) => extend(prefixes, Terminal::Word(w.to_ascii_uppercase())),
             Rule::Symbol(s) => extend(prefixes, Terminal::Symbol(s.clone())),
             Rule::Token(t) => extend(prefixes, Terminal::Token(t.clone())),
-            Rule::Core(_) | Rule::Extension(_) => stop(prefixes),
+            Rule::Core(_) | Rule::Name(_) | Rule::Extension(_) => stop(prefixes),
             Rule::Seq(rules) => rules.iter().fold(prefixes, |acc, rule| go(rule, acc)),
             Rule::Opt(inner) | Rule::Many(inner) => {
                 let mut all = prefixes.clone();
@@ -694,9 +759,10 @@ mod tests {
         assert!(!Role::WindowFilter.fits(Place::TableSource));
         assert!(Role::TableSource.fits(Place::TableSource));
         assert_eq!(Role::from_name("nope"), None);
+        assert_eq!(Primitive::from_name("literal"), Some(Primitive::Literal));
         assert_eq!(
-            Primitive::from_name("qualified_name"),
-            Some(Primitive::QualifiedName)
+            qualified_name(),
+            name_of(NameShape::Path, NameRole::Use, NamePosition::Table)
         );
     }
 }

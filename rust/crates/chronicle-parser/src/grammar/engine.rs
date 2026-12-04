@@ -18,7 +18,7 @@
 use super::{expr, from, name, query, select};
 use crate::keywords::Keyword;
 use crate::parser::{Parser, Recover, is_literal, is_quoted_or_literal};
-use crate::{Expectation, NamePosition, ParseError};
+use crate::{Expectation, ParseError};
 use chronicle_dialect::Dialect;
 use chronicle_dialect::spec::{NodeRef, Primitive, Role, Rule, Terminal};
 use chronicle_lexer::{TextRange, Token, TokenKind};
@@ -334,13 +334,10 @@ fn starts(parser: &Parser<'_>, dialect: &Dialect, rule: &Rule) -> bool {
         Rule::Word(word) => at_word(parser, 0, word),
         Rule::Symbol(symbol) => at_symbol(parser, 0, symbol),
         Rule::Token(name) => at_token_form(parser, dialect, 0, name),
+        Rule::Name(_) => parser.peek().is_some_and(|token| parser.is_name(token)),
         Rule::Core(primitive) => parser.peek().is_some_and(|token| match primitive {
             Primitive::Expr => expr::at_expr_start(parser),
-            Primitive::Name
-            | Primitive::QualifiedName
-            | Primitive::DefinedName
-            | Primitive::DefinedPath
-            | Primitive::DataType => parser.is_name(token),
+            Primitive::DataType => parser.is_name(token),
             Primitive::Literal => is_literal(token),
             Primitive::Query => {
                 token.kind() == TokenKind::LParen
@@ -405,6 +402,7 @@ fn parse_rule(parser: &mut Parser<'_>, dialect: &Dialect, rule: &Rule) -> Result
             }
         }
         Rule::Core(primitive) => parse_primitive(parser, *primitive),
+        Rule::Name(spec) => name::parse_spec(parser, *spec),
         Rule::Extension(name) => Err(parser.error(Expectation::Named(
             format!("the `{name}` extension, which is not available").into(),
         ))),
@@ -433,7 +431,7 @@ fn parse_rule(parser: &mut Parser<'_>, dialect: &Dialect, rule: &Rule) -> Result
         }
         Rule::OneOf(rules) => match rules.iter().find(|rule| starts(parser, dialect, rule)) {
             Some(rule) => parse_rule(parser, dialect, rule),
-            None => Err(parser.error(Expectation::Named(describe_alternatives(rules).into()))),
+            None => Err(parser.error(Expectation::OneOf(alternatives(rules)))),
         },
         Rule::List { item, sep } => {
             parse_rule(parser, dialect, item)?;
@@ -455,16 +453,12 @@ pub(super) fn parse_primitive(
 ) -> Result<(), ParseError> {
     match primitive {
         Primitive::Expr => expr::parse_expr(parser),
-        Primitive::Name => name::parse_name_ref(parser, NamePosition::Column),
-        Primitive::QualifiedName => name::parse_path(parser, NamePosition::Table),
-        Primitive::DefinedName => name::parse_name(parser, NamePosition::Column),
-        Primitive::DefinedPath => name::parse_defined_path(parser, NamePosition::Table),
         Primitive::Literal => match parser.peek() {
             Some(token) if is_literal(token) => {
                 parser.bump();
                 Ok(())
             }
-            _ => Err(parser.error(Expectation::Named("a literal".into()))),
+            _ => Err(parser.error(Expectation::Literal)),
         },
         Primitive::Query => query::parse_query(parser),
         Primitive::TableReference => from::parse_table_reference(parser),
@@ -472,21 +466,13 @@ pub(super) fn parse_primitive(
     }
 }
 
-/// "one of `A`, `B`" from the first terminal of each alternative.
-fn describe_alternatives(rules: &[Rule]) -> String {
-    let mut names: Vec<String> = rules
+/// The first terminal of each alternative, for "one of `A`, `B`".
+fn alternatives(rules: &[Rule]) -> Box<[Terminal]> {
+    let mut terminals: Vec<Terminal> = rules
         .iter()
         .flat_map(|rule| rule.dispatch_keys())
         .filter_map(|key| key.into_iter().next())
-        .map(|terminal| match terminal {
-            Terminal::Word(text) | Terminal::Symbol(text) => format!("`{text}`"),
-            Terminal::Token(name) => format!("a `{name}` token"),
-        })
         .collect();
-    names.dedup();
-    if names.is_empty() {
-        "a valid alternative".to_owned()
-    } else {
-        format!("one of {}", names.join(", "))
-    }
+    terminals.dedup();
+    terminals.into_boxed_slice()
 }
