@@ -187,3 +187,5 @@ Branch `chronicle-roadmap`, one commit per item. Design: W18 and W3 in [plan-imp
 - sqlparser-rs tokenizer organization: https://github.com/apache/datafusion-sqlparser-rs/blob/main/src/tokenizer.rs
 - sqlparser-rs parser organization: https://github.com/apache/datafusion-sqlparser-rs/blob/main/src/parser/mod.rs
 
+
+- W9a-B step 2 addendum: `Rule::try_walk` is the one rule traversal; validation uses it.

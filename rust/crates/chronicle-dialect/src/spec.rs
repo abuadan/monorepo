@@ -127,6 +127,32 @@ pub enum Rule {
     Extension(String),
 }
 
+impl Rule {
+    /// The rules directly inside this one, in order.
+    pub fn children(&self) -> &[Rule] {
+        match self {
+            Self::Seq(rules) | Self::OneOf(rules) => rules,
+            Self::Opt(inner) => std::slice::from_ref(inner),
+            Self::List { item, .. } => std::slice::from_ref(item),
+            Self::Word(_)
+            | Self::Symbol(_)
+            | Self::Token(_)
+            | Self::Core(_)
+            | Self::Extension(_) => &[],
+        }
+    }
+
+    /// Calls `visit` on this rule and then on every rule inside it, parents before children,
+    /// stopping at the first error. This is the one traversal; checks over a whole rule use it
+    /// instead of recursing by hand.
+    pub fn try_walk<E>(&self, visit: &mut impl FnMut(&Rule) -> Result<(), E>) -> Result<(), E> {
+        visit(self)?;
+        self.children()
+            .iter()
+            .try_for_each(|child| child.try_walk(visit))
+    }
+}
+
 /// Combinators, so Rust dialects read like the notation a dialect file will use.
 pub fn seq<I: IntoIterator<Item = Rule>>(rules: I) -> Rule {
     Rule::Seq(rules.into_iter().collect())
@@ -331,6 +357,41 @@ mod tests {
     fn a_rule_that_starts_with_a_non_terminal_has_an_empty_key() {
         assert_eq!(keys(&seq([expr(), word("x")])), [Vec::<String>::new()]);
         assert_eq!(keys(&extension("hook")), [Vec::<String>::new()]);
+    }
+
+    #[test]
+    fn walk_visits_parents_before_children_in_order_and_stops_at_the_first_error() {
+        let rule = seq([
+            word("a"),
+            opt(list(word("b"), ",")),
+            one_of([symbol("("), word("c")]),
+        ]);
+        let mut seen = Vec::new();
+        let result: Result<(), ()> = rule.try_walk(&mut |node| {
+            seen.push(match node {
+                Rule::Word(w) | Rule::Symbol(w) => w.clone(),
+                Rule::Seq(_) => "seq".into(),
+                Rule::Opt(_) => "opt".into(),
+                Rule::List { .. } => "list".into(),
+                Rule::OneOf(_) => "one_of".into(),
+                _ => "other".into(),
+            });
+            Ok(())
+        });
+        assert!(result.is_ok());
+        assert_eq!(seen, ["seq", "a", "opt", "list", "b", "one_of", "(", "c"]);
+        let mut count = 0;
+        let stopped = rule.try_walk(&mut |node| {
+            count += 1;
+            if matches!(node, Rule::Word(w) if w == "b") {
+                Err("b")
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(stopped, Err("b"));
+        assert_eq!(count, 5, "nothing after the failing node is visited");
+        assert!(word("x").children().is_empty());
     }
 
     #[test]

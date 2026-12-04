@@ -318,28 +318,20 @@ fn validate_rule(
     token_forms: &[TokenForm],
     declared: &dyn Fn(&str) -> bool,
 ) -> Result<(), DialectError> {
-    match rule {
-        Rule::Seq(rules) | Rule::OneOf(rules) => rules
-            .iter()
-            .try_for_each(|rule| validate_rule(construct, rule, token_forms, declared)),
-        Rule::Opt(inner) => validate_rule(construct, inner, token_forms, declared),
-        Rule::List { item, sep } => {
-            if !is_symbol(sep) {
-                return Err(DialectError::InvalidSymbol {
-                    symbol: sep.clone(),
-                });
-            }
-            validate_rule(construct, item, token_forms, declared)
-        }
+    rule.try_walk(&mut |node| match node {
+        Rule::List { sep, .. } if !is_symbol(sep) => Err(DialectError::InvalidSymbol {
+            symbol: sep.clone(),
+        }),
         Rule::Word(word) => {
             let upper = word.to_ascii_uppercase();
-            if !is_word_token(&upper) || !declared(&upper) {
-                return Err(DialectError::UndeclaredWord {
+            if is_word_token(&upper) && declared(&upper) {
+                Ok(())
+            } else {
+                Err(DialectError::UndeclaredWord {
                     word: upper,
                     used_by: construct.to_owned(),
-                });
+                })
             }
-            Ok(())
         }
         Rule::Symbol(symbol) if !is_symbol(symbol) => Err(DialectError::InvalidSymbol {
             symbol: symbol.clone(),
@@ -348,8 +340,8 @@ fn validate_rule(
             Err(DialectError::UnknownTokenForm { name: name.clone() })
         }
         Rule::Extension(name) if !is_snake_name(name) => Err(invalid("extension", name)),
-        Rule::Symbol(_) | Rule::Token(_) | Rule::Extension(_) | Rule::Core(_) => Ok(()),
-    }
+        _ => Ok(()),
+    })
 }
 
 /// Two forms that begin identically within the lookahead cannot be told apart, so a dialect that
