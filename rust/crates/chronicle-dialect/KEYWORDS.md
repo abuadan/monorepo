@@ -19,13 +19,13 @@ list, not a conformance authority.
 Refresh the newest edition listed by Modern SQL with:
 
 ```sh
-python3 crates/chronicle-parser/scripts/update_keywords.py
+python3 crates/chronicle-dialect/scripts/update_keywords.py
 ```
 
 Check whether the checked-in source list is current without changing it:
 
 ```sh
-python3 crates/chronicle-parser/scripts/update_keywords.py --check
+python3 crates/chronicle-dialect/scripts/update_keywords.py --check
 ```
 
 The updater discovers the newest SQL edition on Modern SQL's standards index,
@@ -34,7 +34,7 @@ size, sorts/deduplicates the entries, then updates `data/keywords.txt`. A new
 edition or a source-page change therefore produces a reviewable text diff.
 
 `build.rs` reads that file and generates `for_all_keywords!` at compile time.
-`src/keywords.rs` invokes the macro to define the `Keyword` enum and its
+`src/keywords.rs` in this crate invokes the macro to define the `Keyword` enum and its
 case-insensitive spelling lookup. This follows the useful data-file → generated
 macro → enum pattern in [LakeSail's SQL parser build script](https://github.com/lakehq/sail/blob/main/crates/sail-sql-parser/build.rs),
 which reads its [`data/keywords.txt`](https://github.com/lakehq/sail/blob/main/crates/sail-sql-parser/data/keywords.txt)

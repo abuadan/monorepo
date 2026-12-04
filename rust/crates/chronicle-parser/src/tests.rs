@@ -162,26 +162,6 @@ fn dialect_keyword_interpretation_is_above_the_raw_lexer() {
 }
 
 #[test]
-fn keyword_enum_uses_the_sql_2023_reserved_word_baseline() {
-    assert_eq!(super::keywords::Keyword::ALL.len(), 376);
-    assert_eq!(
-        super::keywords::Keyword::from_word("select"),
-        Some(super::keywords::Keyword::Select)
-    );
-    assert_eq!(super::keywords::Keyword::Select.as_str(), "SELECT");
-    assert_eq!(
-        super::keywords::Keyword::from_word("end-exec"),
-        Some(super::keywords::Keyword::EndExec)
-    );
-    assert_eq!(super::keywords::Keyword::from_word("QUALIFY"), None);
-
-    let source = Input::new(src("CREATE"), Dialect::STANDARD);
-    let token = source.nth(0).unwrap();
-    assert!(source.is_keyword(token, "CREATE"));
-    assert_eq!(source.syntax_kind(token), SyntaxKind::Keyword);
-}
-
-#[test]
 fn reports_malformed_input_offsets_and_expectations() {
     let error = parse("SELECT FROM t", Dialect::STANDARD)
         .unwrap_err()
@@ -611,57 +591,6 @@ fn quoted_reserved_words_are_quoted_identifier_names() {
 }
 
 #[test]
-fn keyword_implements_the_std_traits() {
-    use super::keywords::{Keyword, UnknownKeyword};
-
-    assert_eq!("select".parse::<Keyword>(), Ok(Keyword::Select));
-    assert_eq!(Keyword::Select.to_string(), "SELECT");
-    assert_eq!(Keyword::EndExec.to_string(), "END-EXEC");
-    let spelling: &str = Keyword::Select.as_ref();
-    assert_eq!(spelling, "SELECT");
-
-    let error = "frobnicate".parse::<Keyword>().unwrap_err();
-    assert_eq!(
-        error,
-        UnknownKeyword {
-            input: "frobnicate".to_owned()
-        }
-    );
-    assert_eq!(
-        error.to_string(),
-        "`frobnicate` is not an SQL reserved word"
-    );
-    fn assert_error<E: std::error::Error + Send + Sync + 'static>() {}
-    assert_error::<UnknownKeyword>();
-
-    assert_eq!(Keyword::iter().count(), Keyword::ALL.len());
-    for keyword in Keyword::iter() {
-        assert_eq!(keyword.to_string().parse::<Keyword>(), Ok(keyword));
-    }
-}
-
-#[test]
-fn keyword_classes_distinguish_reserved_and_non_reserved_words() {
-    use super::keywords::{KeywordClass, NON_RESERVED, classify};
-
-    assert_eq!(classify("select"), Some(KeywordClass::Reserved));
-    assert_eq!(classify("JSON"), Some(KeywordClass::Reserved));
-    assert_eq!(classify("absolute"), Some(KeywordClass::NonReserved));
-    assert_eq!(classify("LIMIT"), Some(KeywordClass::NonReserved));
-    // Dialect words and unknown words are not standard keywords.
-    assert_eq!(classify("qualify"), None);
-    assert_eq!(classify("frobnicate"), None);
-    // The two lists are disjoint and sorted, so a word has one class.
-    assert!(NON_RESERVED.windows(2).all(|pair| pair[0] < pair[1]));
-    assert!(
-        NON_RESERVED
-            .iter()
-            .all(|word| super::keywords::Keyword::from_word(word).is_none())
-    );
-    assert_eq!(NON_RESERVED.len(), 330);
-}
-
-#[test]
 fn unexpected_select_item_has_a_typed_kind_and_exact_span() {
     use super::ParseErrorKind;
     let error = parse("SELECT FROM t", Dialect::STANDARD)
@@ -999,4 +928,12 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
         emitted, owned,
         "node kinds emitted vs listed in NODE_KIND_OWNERS"
     );
+}
+
+#[test]
+fn standard_reserved_words_are_keyword_tokens_in_the_input() {
+    let input = Input::new(src("CREATE"), Dialect::STANDARD);
+    let token = input.nth(0).unwrap();
+    assert!(input.is_keyword(token, "CREATE"));
+    assert_eq!(input.syntax_kind(token), SyntaxKind::Keyword);
 }

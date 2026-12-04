@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+chronicle-dialect = { path = "../chronicle-dialect" }
 chronicle-lexer = { path = "../chronicle-lexer" }
 chronicle-syntax = { path = "../chronicle-syntax" }
 miette = { workspace = true }

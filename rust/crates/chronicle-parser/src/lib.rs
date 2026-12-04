@@ -8,11 +8,7 @@ mod error;
 mod event;
 mod grammar;
 mod input;
-#[macro_use]
-mod keyword_macros {
-    include!(concat!(env!("OUT_DIR"), "/keywords.rs"));
-}
-pub mod keywords;
+pub use chronicle_dialect::keywords;
 mod parser;
 mod sink;
 #[cfg(test)]
