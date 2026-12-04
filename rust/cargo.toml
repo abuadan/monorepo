@@ -97,6 +97,7 @@ default-members = [
   "crates/chronicle",
   "crates/chronicle-lexer",
   "crates/chronicle-parser",
+  "crates/chronicle-source",
   "crates/chronicle-syntax",
   "crates/chronicle-benchmark",
 ]
