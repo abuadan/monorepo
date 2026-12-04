@@ -244,6 +244,46 @@ pub enum BracketMode {
     Subscript,
 }
 
+/// Letters written directly before a `'` that make it a prefixed string (`E'..'`, `X'..'`).
+/// ASCII letters and digits only, kept in the case it was written in and compared without regard
+/// to case.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StringPrefix(Box<str>);
+
+/// A string prefix that is empty or has a character other than an ASCII letter or digit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidStringPrefix(pub String);
+
+impl fmt::Display for InvalidStringPrefix {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "`{}` is not a valid string prefix (ASCII letters and digits only)",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for InvalidStringPrefix {}
+
+impl StringPrefix {
+    pub fn new(text: &str) -> Result<Self, InvalidStringPrefix> {
+        if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+            return Err(InvalidStringPrefix(text.to_owned()));
+        }
+        Ok(Self(text.into()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Whether `word` is this prefix, in any case.
+    pub fn is(&self, word: &str) -> bool {
+        self.0.eq_ignore_ascii_case(word)
+    }
+}
+
 /// Which parameter placeholders the dialect has. Each style is off by default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct ParameterStyles {
@@ -266,7 +306,7 @@ pub struct LexicalConfig {
     pub nested_block_comments: bool,
     /// Letters that, written directly before a `'`, belong to the string: `E'..'`, `X'..'`.
     /// ASCII letters and digits only, compared without regard to case.
-    pub string_prefixes: Vec<String>,
+    pub string_prefixes: Vec<StringPrefix>,
     pub parameters: ParameterStyles,
     /// Operators beyond the standard ones, such as `->` or `|>`. The longest match wins.
     pub extra_operators: Vec<Symbol>,
@@ -899,7 +939,10 @@ mod lexical_config_tests {
     #[test]
     fn declared_prefixes_join_the_string_after_them() {
         let config = LexicalConfig {
-            string_prefixes: vec!["E".into(), "x".into()],
+            string_prefixes: vec![
+                StringPrefix::new("E").unwrap(),
+                StringPrefix::new("x").unwrap(),
+            ],
             ..Default::default()
         };
         assert_eq!(

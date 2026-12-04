@@ -11,7 +11,7 @@
 //!
 //! let acme = Dialect::builder("acme")
 //!     .reserve([Word::other("QUALIFY")])
-//!     .token_form("stage", "@")
+//!     .token_form("stage", '@')
 //!     .table_source(SourceSpec::new(
 //!         "stage_reference",
 //!         NodeRef::Private("StageReference".into()),

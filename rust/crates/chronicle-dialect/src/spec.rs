@@ -971,7 +971,7 @@ pub struct TokenForm {
     /// Lower-case name that rules refer to.
     pub name: String,
     /// One ASCII punctuation character.
-    pub prefix: String,
+    pub prefix: char,
 }
 
 impl TokenForm {

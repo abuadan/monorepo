@@ -45,7 +45,7 @@ pub(crate) struct SyntaxInput {
     pub(crate) brackets: Option<chronicle_lexer::BracketMode>,
     pub(crate) backslash_escapes: Option<bool>,
     pub(crate) nested_block_comments: Option<bool>,
-    pub(crate) string_prefixes: Vec<String>,
+    pub(crate) string_prefixes: Vec<chronicle_lexer::StringPrefix>,
     pub(crate) parameters: Option<chronicle_lexer::ParameterStyles>,
     pub(crate) types: Vec<TypeSpec>,
     pub(crate) clauses: Vec<ClauseSpec>,
@@ -129,10 +129,6 @@ fn is_node_name(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
-fn is_symbol_text(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|b| b.is_ascii_punctuation())
-}
-
 fn is_word_token(text: &str) -> bool {
     text.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
 }
@@ -165,14 +161,11 @@ pub(crate) fn compile(
         config.lexical.parameters = parameters;
     }
     for prefix in input.string_prefixes {
-        if prefix.is_empty() || !prefix.bytes().all(|b| b.is_ascii_alphanumeric()) {
-            return Err(DialectError::InvalidStringPrefix { prefix });
-        }
         if !config
             .lexical
             .string_prefixes
             .iter()
-            .any(|p| p.eq_ignore_ascii_case(&prefix))
+            .any(|p| p.is(prefix.as_str()))
         {
             config.lexical.string_prefixes.push(prefix);
         }
@@ -188,8 +181,7 @@ pub(crate) fn compile(
         if !is_snake_name(&form.name) {
             return Err(invalid("token form", &form.name));
         }
-        let mut chars = form.prefix.chars();
-        if !matches!((chars.next(), chars.next()), (Some(ch), None) if ch.is_ascii_punctuation()) {
+        if !form.prefix.is_ascii_punctuation() {
             return Err(DialectError::InvalidPrefix {
                 prefix: form.prefix,
             });

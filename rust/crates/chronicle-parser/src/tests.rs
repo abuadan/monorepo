@@ -958,7 +958,7 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
     // recovery. A node kind that appears here but is not in the table (or the reverse) fails.
     // A dialect whose table source uses the core `TableSource` role.
     let role_source = Dialect::builder("role-source")
-        .token_form("stage", "@")
+        .token_form("stage", '@')
         .table_source(SourceSpec::new(
             "stage",
             NodeRef::Role(Role::TableSource),
@@ -1080,7 +1080,7 @@ fn a_dialect_built_at_runtime_changes_what_parses() {
 
     // A prefix declared on the dialect glues to the following word.
     let staged = Dialect::builder("staged")
-        .token_form("stage", "@")
+        .token_form("stage", '@')
         .build()
         .unwrap();
     // ...but a token with no rule that uses it is not a table.
@@ -1332,7 +1332,7 @@ fn a_dialect_without_clauses_still_rejects_trailing_words() {
 
 fn stage_dialect(node: NodeRef) -> Dialect {
     Dialect::builder("stages")
-        .token_form("stage", "@")
+        .token_form("stage", '@')
         .table_source(SourceSpec::new("stage", node, spec::token("stage")))
         .build()
         .unwrap()
@@ -3248,7 +3248,10 @@ fn lexical_dialect() -> Dialect {
         .extends(Dialect::standard())
         .backslash_escapes(true)
         .nested_block_comments(true)
-        .string_prefixes(["E", "X"])
+        .string_prefixes([
+            chronicle_dialect::StringPrefix::new("E").unwrap(),
+            chronicle_dialect::StringPrefix::new("X").unwrap(),
+        ])
         .parameters(chronicle_dialect::ParameterStyles {
             dollar_number: true,
             colon_name: true,
@@ -3295,10 +3298,7 @@ fn dialect_lexical_options_reach_the_parser() {
 
 #[test]
 fn bad_lexical_declarations_are_rejected_when_the_dialect_is_built() {
-    let bad_prefix = Dialect::builder("x").string_prefixes(["U&"]).build();
-    assert!(matches!(
-        bad_prefix,
-        Err(chronicle_dialect::DialectError::InvalidStringPrefix { .. })
-    ));
+    let bad_prefix = chronicle_dialect::StringPrefix::new("U&");
+    assert!(bad_prefix.is_err());
     assert!(chronicle_dialect::operator_form::Symbol::custom("a>").is_err());
 }

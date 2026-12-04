@@ -183,12 +183,7 @@ fn scan_word_candidate(
     }
     // `E'..'`: a prefix the dialect declares, directly against a quote, joins the string.
     let word = &before[..before.len() - cursor.remaining().len()];
-    if cursor.peek() == Some(b'\'')
-        && config
-            .string_prefixes
-            .iter()
-            .any(|prefix| prefix.eq_ignore_ascii_case(word))
-    {
+    if cursor.peek() == Some(b'\'') && config.string_prefixes.iter().any(|prefix| prefix.is(word)) {
         scan_string_body(cursor, config.backslash_escapes);
     }
     (RawKind::Candidate, None)

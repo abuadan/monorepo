@@ -339,7 +339,7 @@ fn at_token_form(parser: &Parser<'_>, dialect: &Dialect, offset: usize, name: &s
         .token_forms()
         .iter()
         .find(|form| form.name == name)
-        .is_some_and(|form| is_token_form(token, &form.prefix))
+        .is_some_and(|form| is_token_form(token, form.prefix))
 }
 
 /// Whether `token` is the punctuation or operator `symbol`.
@@ -347,9 +347,9 @@ fn is_symbol_token(token: Token<'_>, symbol: &str) -> bool {
     token.kind() != TokenKind::Word && !is_quoted_or_literal(token.kind()) && token.text == symbol
 }
 
-fn is_token_form(token: Token<'_>, prefix: &str) -> bool {
+fn is_token_form(token: Token<'_>, prefix: char) -> bool {
     token.kind() == TokenKind::Custom
-        && token.text.len() > prefix.len()
+        && token.text.len() > prefix.len_utf8()
         && token.text.starts_with(prefix)
 }
 
@@ -436,7 +436,8 @@ pub(super) fn parse_rule(
                     .token_forms()
                     .iter()
                     .find(|form| &form.name == name)
-                    .map_or("", |form| form.prefix.as_str());
+                    .map(|form| form.prefix.to_string())
+                    .unwrap_or_default();
                 Err(parser.error(Expectation::Named(format!("a `{prefix}` name").into())))
             }
         }

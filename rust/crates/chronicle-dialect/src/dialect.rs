@@ -13,7 +13,7 @@
 //!     .extends(Dialect::standard())
 //!     .reserve([Word::other("QUALIFY")])       // a new reserved word
 //!     .unreserve([Word::other("USER")])        // a standard word this dialect allows as a name
-//!     .token_form("stage", "@")   // `@stage` is one token
+//!     .token_form("stage", '@')   // `@stage` is one token
 //!     .build()?;
 //!
 //! assert_eq!(acme.keyword_class("qualify"), Some(KeywordClass::Reserved));
@@ -34,6 +34,7 @@ use crate::spec::{
 };
 use crate::syntax::{self, PRIVATE_KIND_BASE, SyntaxConfig, SyntaxInput};
 use crate::type_catalog::TypeSpec;
+use chronicle_lexer::StringPrefix;
 use std::{collections::BTreeMap, error::Error, fmt, str::FromStr, sync::Arc, sync::LazyLock};
 
 /// Words a name can never be, because a clause or statement begins with them. A dialect adds its own
@@ -129,7 +130,7 @@ impl Dialect {
                 .extends(Dialect::standard())
                 .reserve([Word::other("QUALIFY")])
                 // `@stage` is one token, usable as a table in FROM.
-                .token_form("stage", "@")
+                .token_form("stage", '@')
                 .table_source(SourceSpec::new(
                     "stage_reference",
                     NodeRef::Private("StageReference".into()),
@@ -258,7 +259,7 @@ impl Dialect {
             .syntax
             .token_forms
             .iter()
-            .any(|form| form.prefix == text)
+            .any(|form| text.chars().eq([form.prefix]))
     }
 
     /// The node kind number of the token that `text` forms, if it is a token form of this dialect
@@ -269,7 +270,7 @@ impl Dialect {
             .syntax
             .token_forms
             .iter()
-            .find(|form| text.starts_with(form.prefix.as_str()))?;
+            .find(|form| text.starts_with(form.prefix))?;
         self.private_kind(&form.kind_name())
     }
 }
@@ -341,11 +342,7 @@ pub enum DialectError {
     },
     /// A word prefix must be one ASCII punctuation character.
     InvalidPrefix {
-        prefix: String,
-    },
-    /// A string prefix must be ASCII letters and digits.
-    InvalidStringPrefix {
-        prefix: String,
+        prefix: char,
     },
     /// A name (of a level, clause, source, token form, node or extension) is not well formed.
     InvalidName {
@@ -426,10 +423,6 @@ impl fmt::Display for DialectError {
             Self::InvalidPrefix { prefix } => write!(
                 f,
                 "`{prefix}` is not a valid word prefix (one ASCII punctuation character)"
-            ),
-            Self::InvalidStringPrefix { prefix } => write!(
-                f,
-                "`{prefix}` is not a valid string prefix (ASCII letters and digits only)"
             ),
             Self::InvalidName { what, name } => write!(
                 f,
@@ -546,10 +539,10 @@ impl DialectBuilder {
     /// token). The token gets its own node kind, named after the form (`StageToken`). Only
     /// characters the scanner leaves as generic punctuation take effect until the lexical options
     /// of plan W10 exist.
-    pub fn token_form(mut self, name: &str, prefix: &str) -> Self {
+    pub fn token_form(mut self, name: &str, prefix: char) -> Self {
         self.input.token_forms.push(TokenForm {
             name: name.to_owned(),
-            prefix: prefix.to_owned(),
+            prefix,
         });
         self
     }
@@ -593,16 +586,9 @@ impl DialectBuilder {
         self
     }
 
-    /// Letters that, directly before a `'`, belong to the string: `E'..'`, `X'..'`. ASCII letters
-    /// and digits only.
-    pub fn string_prefixes<I, S>(mut self, prefixes: I) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: AsRef<str>,
-    {
-        self.input
-            .string_prefixes
-            .extend(prefixes.into_iter().map(|p| p.as_ref().to_owned()));
+    /// Prefixes that, directly before a `'`, belong to the string: `E'..'`, `X'..'`.
+    pub fn string_prefixes(mut self, prefixes: impl IntoIterator<Item = StringPrefix>) -> Self {
+        self.input.string_prefixes.extend(prefixes);
         self
     }
 
@@ -776,7 +762,7 @@ mod tests {
             .reserve([Word::other("sample")])
             .non_reserved([Word::other("Vector")])
             .unreserve([Word::other("set"), Word::other("user")])
-            .token_form("at", "@")
+            .token_form("at", '@')
             .build()
             .unwrap();
         assert_eq!(acme.keyword_class("SAMPLE"), Some(KeywordClass::Reserved));
@@ -791,7 +777,7 @@ mod tests {
         assert!(!acme.is_reserved_as_name("SET"));
         assert_eq!(acme.keyword_class("user"), Some(KeywordClass::Reserved));
         assert!(!acme.is_reserved_as_name("user"));
-        assert_eq!(acme.token_forms()[0].prefix, "@");
+        assert_eq!(acme.token_forms()[0].prefix, '@');
         // Everything else is the baseline.
         assert!(acme.is_reserved_as_name("select"));
         assert_eq!(acme.keyword_class("qualify"), None);
@@ -801,13 +787,13 @@ mod tests {
     fn extends_inherits_a_base_and_later_layers_win() {
         let base = Dialect::builder("base")
             .reserve([Word::other("QUALIFY")])
-            .token_form("at", "@")
+            .token_form("at", '@')
             .build()
             .unwrap();
         let derived = Dialect::builder("derived")
             .extends(base.clone())
             .unreserve([Word::other("qualify")])
-            .token_form("hash", "#")
+            .token_form("hash", '#')
             .build()
             .unwrap();
         assert!(base.is_reserved_as_name("qualify"));
@@ -847,10 +833,10 @@ mod tests {
             err(Dialect::builder("x").reserve([Word::other("A"), Word::other("a")])),
             DialectError::ConflictingWord { word: "A".into() }
         );
-        for bad in ["", "@@", "a", " ", "é"] {
+        for bad in ['a', ' ', 'é'] {
             assert_eq!(
                 err(Dialect::builder("x").token_form("x", bad)),
-                DialectError::InvalidPrefix { prefix: bad.into() },
+                DialectError::InvalidPrefix { prefix: bad },
                 "{bad:?}"
             );
         }
@@ -930,7 +916,7 @@ mod tests {
         let qualify = poc.select_clauses()[4].spec.as_ref().unwrap();
         assert_eq!(qualify.node, NodeRef::Role(Role::WindowFilter));
         assert_eq!(poc.table_sources().len(), 1);
-        assert_eq!(poc.token_forms()[0].prefix, "@");
+        assert_eq!(poc.token_forms()[0].prefix, '@');
         // A role needs no private kind. The `@` token form gets one, then the stage reference.
         assert_eq!(poc.private_kind("StageToken"), Some(PRIVATE_KIND_BASE));
         assert_eq!(poc.private_kind("StageReference"), Some(1025));
@@ -1354,8 +1340,8 @@ mod tests {
         );
         assert_eq!(
             err(Dialect::builder("x")
-                .token_form("stage", "@")
-                .token_form("stage", "#")),
+                .token_form("stage", '@')
+                .token_form("stage", '#')),
             DialectError::DuplicateName {
                 what: "token form",
                 name: "stage".into()
