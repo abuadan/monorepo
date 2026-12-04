@@ -8,8 +8,9 @@ pub use chronicle_lexer::{
     TextSize, Token, TokenClassification, TokenKind,
 };
 pub use chronicle_parser::{
-    Dialect, Event, Input, ParseError, ParseOutput, RowanSink, TreeSink, build_tree, parse,
-    parse_events, parse_events_with_recovery, parse_with_recovery,
+    Dialect, ErrorCode, Event, Expectation, FoundToken, Help, Input, NamePosition, ParseError,
+    ParseErrorKind, ParseOutput, RowanSink, TreeSink, build_tree, parse, parse_events,
+    parse_events_with_recovery, parse_with_recovery,
 };
 pub use chronicle_syntax::{GreenNode, Sql, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 

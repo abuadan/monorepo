@@ -10,7 +10,7 @@ mod query;
 mod select;
 
 use crate::parser::{Parser, lexical_error};
-use crate::{Event, Input, ParseError};
+use crate::{Event, Expectation, Input, ParseError};
 use chronicle_syntax::SyntaxKind;
 
 pub(super) fn parse_with_recovery(input: &Input<'_>) -> (Vec<Event>, Vec<ParseError>) {
@@ -22,7 +22,7 @@ pub(super) fn parse_with_recovery(input: &Input<'_>) -> (Vec<Event>, Vec<ParseEr
             consume_remaining_as_error(&mut p);
         }
         Ok(()) if p.peek().is_some() => {
-            let err = p.error("end of input");
+            let err = p.error(Expectation::EndOfInput);
             p.errors.push(err);
             consume_remaining_as_error(&mut p);
         }
@@ -58,7 +58,7 @@ fn consume_remaining_as_error(p: &mut Parser<'_>) {
     while let Some(token) = p.peek() {
         // The token the grammar failed on was already reported by `Parser::error`.
         if let Some(err) = lexical_error(token)
-            && p.errors.last().map(|last| last.span) != Some(err.span)
+            && p.errors.last().map(|last| last.span()) != Some(err.span())
         {
             p.errors.push(err);
         }

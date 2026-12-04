@@ -101,8 +101,8 @@ fn error_spans_are_in_bounds_and_token_aligned() {
                 edges.insert(usize::from(token.span.end()));
             }
             for error in &output.errors {
-                let start = usize::from(error.span.start());
-                let end = usize::from(error.span.end());
+                let start = usize::from(error.span().start());
+                let end = usize::from(error.span().end());
                 assert!(start <= end && end <= input.len(), "out of bounds: {error}");
                 assert!(
                     input.is_char_boundary(start) && input.is_char_boundary(end),

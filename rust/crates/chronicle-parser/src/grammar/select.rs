@@ -1,7 +1,8 @@
 //! SELECT statement and clause productions.
 
-use crate::ParseError;
+use crate::keywords::Keyword;
 use crate::parser::Parser;
+use crate::{Expectation, ParseError};
 use chronicle_lexer::TokenKind;
 use chronicle_syntax::SyntaxKind;
 
@@ -15,7 +16,7 @@ pub(super) fn parse_select_statement(parser: &mut Parser<'_>) -> Result<(), Pars
 
 fn parse_core(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     parser.start(SyntaxKind::SelectCore);
-    parser.expect_keyword("SELECT")?;
+    parser.expect_keyword(Keyword::Select)?;
     parse_list(parser)?;
     if parser.at_keyword("FROM") {
         parse_from(parser)?;
@@ -34,7 +35,7 @@ fn parse_list(parser: &mut Parser<'_>) -> Result<(), ParseError> {
             }
             _ => {
                 return Err(parser.error_with_help(
-                    "a select item",
+                    Expectation::SelectItem,
                     "In SQL, the SELECT list supplies values to return, commonly column references or expressions; a nested SELECT may also appear as an item.",
                 ));
             }
@@ -51,7 +52,7 @@ fn parse_list(parser: &mut Parser<'_>) -> Result<(), ParseError> {
 
 fn parse_from(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     parser.start(SyntaxKind::FromClause);
-    parser.expect_keyword("FROM")?;
+    parser.expect_keyword(Keyword::From)?;
     parser.start(SyntaxKind::TableReference);
     match parser.peek() {
         Some(token) if parser.is_name(token) => {
@@ -65,7 +66,7 @@ fn parse_from(parser: &mut Parser<'_>) -> Result<(), ParseError> {
         Some(token) if token.kind() == TokenKind::LParen => {
             super::query::parse_parenthesized_query(parser)?
         }
-        _ => return Err(parser.error("a table reference")),
+        _ => return Err(parser.error(Expectation::TableReference)),
     }
     parser.finish();
     parser.finish();
@@ -82,7 +83,7 @@ fn parse_extension_clauses(parser: &mut Parser<'_>) -> Result<(), ParseError> {
             Some(token) if parser.is_name_or_literal(token) => {
                 parser.bump_name_or_literal();
             }
-            _ => return Err(parser.error("an expression")),
+            _ => return Err(parser.error(Expectation::Expression)),
         }
         parser.finish();
     }

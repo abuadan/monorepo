@@ -70,13 +70,14 @@
 //! function per operator.
 
 use super::select;
-use crate::ParseError;
+use crate::keywords::Keyword;
 use crate::parser::Parser;
+use crate::{Expectation, NamePosition, ParseError};
 use chronicle_syntax::SyntaxKind;
 
 pub(super) fn parse_query_statement(p: &mut Parser<'_>) -> Result<(), ParseError> {
     if !p.at_keyword("WITH") && !p.at_keyword("SELECT") && !p.at_kind(SyntaxKind::LParen) {
-        return Err(p.error("a query statement (SELECT, WITH, or parenthesized query)"));
+        return Err(p.error(Expectation::QueryStatement));
     }
     parse_query(p, true)
 }
@@ -96,7 +97,7 @@ fn parse_query(p: &mut Parser<'_>, statement_terminator: bool) -> Result<(), Par
 
 fn parse_with_clause(p: &mut Parser<'_>) -> Result<(), ParseError> {
     p.start(SyntaxKind::WithClause);
-    p.expect_keyword("WITH")?;
+    p.expect_keyword(Keyword::With)?;
     if p.at_keyword("RECURSIVE") {
         p.bump();
     }
@@ -113,8 +114,8 @@ fn parse_with_clause(p: &mut Parser<'_>) -> Result<(), ParseError> {
 
 fn parse_cte(p: &mut Parser<'_>) -> Result<(), ParseError> {
     p.start(SyntaxKind::CommonTableExpression);
-    p.expect_name("a common table expression name")?;
-    p.expect_keyword("AS")?;
+    p.expect_name(NamePosition::CteName)?;
+    p.expect_keyword(Keyword::As)?;
     parse_parenthesized_query(p)?;
     p.finish();
     Ok(())
@@ -157,9 +158,9 @@ fn parse_query_primary(p: &mut Parser<'_>) -> Result<(), ParseError> {
 
 pub(super) fn parse_parenthesized_query(p: &mut Parser<'_>) -> Result<(), ParseError> {
     p.start(SyntaxKind::ParenthesizedQuery);
-    p.expect_kind(SyntaxKind::LParen, "'('")?;
+    p.expect_kind(SyntaxKind::LParen, Expectation::Token("("))?;
     parse_query(p, false)?;
-    p.expect_kind(SyntaxKind::RParen, "')'")?;
+    p.expect_kind(SyntaxKind::RParen, Expectation::Token(")"))?;
     p.finish();
     Ok(())
 }

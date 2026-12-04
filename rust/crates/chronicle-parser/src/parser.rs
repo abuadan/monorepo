@@ -3,8 +3,9 @@
 //! Grammar productions live in `grammar/` and use only the `pub(crate)` methods here. The cursor
 //! sees significant tokens only; trivia is placed by the tree sink (see `sink.rs`).
 
-use crate::{Event, Input, ParseError};
-use chronicle_lexer::{LexError, TextRange, Token, TokenKind};
+use crate::keywords::Keyword;
+use crate::{Event, Expectation, Input, NamePosition, ParseError};
+use chronicle_lexer::{LexError, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
 
 pub(crate) struct Parser<'a> {
@@ -26,12 +27,12 @@ impl<'a> Parser<'a> {
 
     // Cursor and event helpers
 
-    pub(crate) fn expect_keyword(&mut self, keyword: &str) -> Result<(), ParseError> {
-        if self.at_keyword(keyword) {
+    pub(crate) fn expect_keyword(&mut self, keyword: Keyword) -> Result<(), ParseError> {
+        if self.at_keyword(keyword.as_str()) {
             self.bump();
             Ok(())
         } else {
-            Err(self.error("a required keyword"))
+            Err(self.error(Expectation::Keyword(keyword)))
         }
     }
 
@@ -41,24 +42,32 @@ impl<'a> Parser<'a> {
                 self.bump_as(SyntaxKind::SetOperator);
                 Ok(())
             }
-            _ => Err(self.error("a set operator")),
+            _ => Err(self.error(Expectation::SetOperator)),
         }
     }
 
-    pub(crate) fn expect_name(&mut self, expected: &'static str) -> Result<(), ParseError> {
+    pub(crate) fn expect_name(&mut self, position: NamePosition) -> Result<(), ParseError> {
         match self.peek() {
             Some(token) if self.is_name(token) => {
                 self.bump_name();
                 Ok(())
             }
-            _ => Err(self.error(expected)),
+            // A clean reserved word where a name was needed gets its own error and a quoting hint.
+            Some(token)
+                if token.error().is_none()
+                    && self.input.is_identifier(token)
+                    && self.input.is_reserved_as_name(token.text) =>
+            {
+                Err(ParseError::reserved_word_as_name(token))
+            }
+            _ => Err(self.error(Expectation::Name(position))),
         }
     }
 
     pub(crate) fn expect_kind(
         &mut self,
         kind: SyntaxKind,
-        expected: &'static str,
+        expected: Expectation,
     ) -> Result<(), ParseError> {
         if self.at_kind(kind) {
             self.bump();
@@ -134,25 +143,23 @@ impl<'a> Parser<'a> {
     ///
     /// When the next token carries a lexical error, that error is the real problem and is
     /// reported instead, with the token's full extent.
-    pub(crate) fn error(&self, expected: &'static str) -> ParseError {
+    pub(crate) fn error(&self, expected: Expectation) -> ParseError {
         match self.peek() {
             Some(token) => lexical_error(token)
-                .unwrap_or_else(|| ParseError::expected(expected, token.span, Some(token.text))),
-            None => ParseError::expected(expected, self.eof(), None),
+                .unwrap_or_else(|| ParseError::unexpected_token(token, expected, self.input)),
+            None => ParseError::unexpected_eof(self.last_consumed(), expected),
         }
     }
 
-    pub(crate) fn error_with_help(&self, expected: &'static str, help: &'static str) -> ParseError {
-        match self.peek() {
-            Some(token) => lexical_error(token).unwrap_or_else(|| {
-                ParseError::expected_with_help(expected, token.span, Some(token.text), help)
-            }),
-            None => ParseError::expected_with_help(expected, self.eof(), None, help),
-        }
+    pub(crate) fn error_with_help(&self, expected: Expectation, help: &'static str) -> ParseError {
+        self.error(expected).with_help(help)
     }
 
-    fn eof(&self) -> TextRange {
-        TextRange::empty(self.input.eof())
+    /// The last significant token consumed, which is where missing syntax is reported.
+    fn last_consumed(&self) -> Option<Token<'a>> {
+        self.pos
+            .checked_sub(1)
+            .and_then(|index| self.input.nth(index))
     }
 
     pub(crate) fn start(&mut self, kind: SyntaxKind) {
@@ -167,7 +174,7 @@ impl<'a> Parser<'a> {
 /// The lexical error carried by `token`, if any, as a parse error spanning the whole token.
 pub(crate) fn lexical_error(token: Token<'_>) -> Option<ParseError> {
     token.error().map(|kind| {
-        ParseError::lexical(LexError {
+        ParseError::from(LexError {
             kind,
             span: token.span,
         })

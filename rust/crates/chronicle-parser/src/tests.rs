@@ -1,4 +1,6 @@
-use super::{Dialect, Event, Input, SourceText, parse, parse_events};
+use super::{
+    Dialect, Event, Expectation, FoundToken, Help, Input, SourceText, parse, parse_events,
+};
 
 fn src(source: &str) -> SourceText<'_> {
     SourceText::try_from(source).unwrap()
@@ -137,8 +139,8 @@ fn parses_dialect_additions_only_when_selected() {
     );
     let error = parse(source, Dialect::STANDARD).unwrap_err();
     let offset = source.find('@').unwrap();
-    assert_eq!(error.span, text_range(offset, offset + 1));
-    assert_eq!(error.message, "unexpected character");
+    assert_eq!(error.span(), text_range(offset, offset + 1));
+    assert_eq!(error.to_string(), "unexpected character");
 }
 
 #[test]
@@ -179,29 +181,29 @@ fn keyword_enum_uses_the_sql_2023_reserved_word_baseline() {
 #[test]
 fn reports_malformed_input_offsets_and_expectations() {
     let error = parse("SELECT FROM t", Dialect::STANDARD).unwrap_err();
-    assert_eq!(error.span, text_range(7, 11));
-    assert_eq!(error.expected, Some("a select item"));
-    assert_eq!(error.found.as_deref(), Some("FROM"));
+    assert_eq!(error.span(), text_range(7, 11));
+    assert_eq!(error.expected(), Some(Expectation::SelectItem));
+    assert_eq!(error.found(), Some(&FoundToken::Keyword("FROM".into())));
     assert_eq!(
-        error.help.as_deref(),
-        Some(
+        error.help(),
+        Some(&Help::Static(
             "In SQL, the SELECT list supplies values to return, commonly column references or expressions; a nested SELECT may also appear as an item."
-        )
+        ))
     );
 
     let source = "SELECT x FROM";
     let error = parse(source, Dialect::STANDARD).unwrap_err();
-    assert_eq!(error.span, text_range(source.len(), source.len()));
-    assert_eq!(error.expected, Some("a table reference"));
-    assert_eq!(error.found, None);
+    assert_eq!(error.span(), text_range(source.len(), source.len()));
+    assert_eq!(error.expected(), Some(Expectation::TableReference));
+    assert_eq!(error.found(), None);
 
     let source = "SELECT 'oops";
     let error = parse(source, Dialect::STANDARD).unwrap_err();
     assert_eq!(
-        error.span,
+        error.span(),
         text_range(source.find('\'').unwrap(), source.len())
     );
-    assert_eq!(error.message, "unterminated string literal");
+    assert_eq!(error.to_string(), "unterminated string literal");
 }
 
 #[test]
@@ -210,9 +212,9 @@ fn error_span_and_miette_label_use_utf8_byte_offsets() {
     let error = parse(source, Dialect::STANDARD).unwrap_err();
     let start = source.find("FROM").unwrap();
 
-    assert_eq!(error.span, text_range(start, start + 4));
+    assert_eq!(error.span(), text_range(start, start + 4));
     assert_eq!(
-        &source[usize::from(error.span.start())..usize::from(error.span.end())],
+        &source[usize::from(error.span().start())..usize::from(error.span().end())],
         "FROM"
     );
     let label = error.labels().unwrap().next().unwrap();
@@ -226,8 +228,8 @@ fn rejects_dialect_grammar_under_standard_mode() {
     let source = "SELECT x FROM t QUALIFY x";
     let error = parse(source, Dialect::STANDARD).unwrap_err();
     let offset = source.find("QUALIFY").unwrap();
-    assert_eq!(error.span, text_range(offset, offset + 7));
-    assert_eq!(error.expected, Some("end of input"));
+    assert_eq!(error.span(), text_range(offset, offset + 7));
+    assert_eq!(error.expected(), Some(Expectation::EndOfInput));
 }
 
 #[test]
@@ -353,11 +355,11 @@ fn query_entry_point_rejects_non_query_statement_families() {
     ] {
         let error = parse(source, Dialect::STANDARD).unwrap_err();
         assert_eq!(
-            error.expected,
-            Some("a query statement (SELECT, WITH, or parenthesized query)"),
+            error.expected(),
+            Some(Expectation::QueryStatement),
             "{source:?}"
         );
-        assert_eq!(error.span.start(), TextSize::from(0), "{source:?}");
+        assert_eq!(error.span().start(), TextSize::from(0), "{source:?}");
     }
 }
 
@@ -373,15 +375,13 @@ fn word_fallback_does_not_make_digit_leading_text_a_name() {
     for source in ["SELECT 1eg3", "SELECT 1e+"] {
         let error = parse(source, Dialect::STANDARD)
             .expect_err("malformed numeric-looking word is not a name");
-        assert_eq!(error.expected, Some("a select item"), "{source:?}");
         assert_eq!(
-            error.found.as_deref(),
-            Some(if source.ends_with("1eg3") {
-                "1eg3"
-            } else {
-                "1e+"
-            })
+            error.expected(),
+            Some(Expectation::SelectItem),
+            "{source:?}"
         );
+        // The malformed text is neither a name nor a number, and its contents are not kept.
+        assert_eq!(error.found(), Some(&FoundToken::Unrecognized), "{source:?}");
     }
 }
 
@@ -406,8 +406,8 @@ fn oversized_source_yields_an_empty_root_and_one_error_instead_of_panicking() {
     });
     assert_eq!(output.syntax.text().to_string(), "");
     assert_eq!(output.errors.len(), 1);
-    assert!(output.errors[0].message.contains("5000000000 bytes"));
-    assert_eq!(output.errors[0].span, text_range(0, 0));
+    assert!(output.errors[0].to_string().contains("5000000000 bytes"));
+    assert_eq!(output.errors[0].span(), text_range(0, 0));
 }
 
 #[test]
@@ -521,7 +521,7 @@ fn each_lexical_error_is_reported_exactly_once() {
         let lexical = output
             .errors
             .iter()
-            .filter(|error| error.expected.is_none())
+            .filter(|error| error.expected().is_none())
             .count();
         assert_eq!(lexical, expected, "{source:?}: {:?}", output.errors);
         assert_eq!(output.syntax.text().to_string(), source, "{source:?}");
@@ -541,8 +541,8 @@ fn a_dialect_keyword_is_only_reserved_as_a_name_in_that_dialect() {
     let source = "SELECT qualify FROM t";
     parse(source, Dialect::STANDARD).expect("QUALIFY is an ordinary name under STANDARD");
     let error = parse(source, Dialect::SNOWFLAKE_POC).unwrap_err();
-    assert_eq!(error.expected, Some("a select item"));
-    assert_eq!(error.found.as_deref(), Some("qualify"));
+    assert_eq!(error.expected(), Some(Expectation::SelectItem));
+    assert_eq!(error.found(), Some(&FoundToken::Keyword("QUALIFY".into())));
 }
 
 #[test]
@@ -634,4 +634,137 @@ fn keyword_classes_distinguish_reserved_and_non_reserved_words() {
             .all(|word| super::keywords::Keyword::from_word(word).is_none())
     );
     assert_eq!(NON_RESERVED.len(), 330);
+}
+
+#[test]
+fn unexpected_select_item_has_a_typed_kind_and_exact_span() {
+    use super::ParseErrorKind;
+    let error = parse("SELECT FROM t", Dialect::STANDARD).unwrap_err();
+    assert_eq!(
+        error.kind(),
+        &ParseErrorKind::UnexpectedToken {
+            found: FoundToken::Keyword("FROM".into()),
+            expected: Expectation::SelectItem,
+        }
+    );
+    assert_eq!(error.span(), text_range(7, 11));
+    assert_eq!(
+        error.to_string(),
+        "expected a select item, found keyword `FROM`"
+    );
+}
+
+#[test]
+fn a_missing_keyword_names_the_keyword() {
+    let error = parse("SELECT x t", Dialect::STANDARD).unwrap_err();
+    assert_eq!(error.expected(), Some(Expectation::EndOfInput));
+    let error = parse("WITH c (SELECT 1) SELECT x", Dialect::STANDARD).unwrap_err();
+    assert_eq!(
+        error.expected(),
+        Some(Expectation::Keyword(super::keywords::Keyword::As))
+    );
+    assert_eq!(error.to_string(), "expected keyword `AS`, found `(`");
+}
+
+#[test]
+fn missing_syntax_is_reported_right_after_the_last_token_not_after_trivia() {
+    use super::ParseErrorKind;
+    let error = parse("SELECT x FROM   \n", Dialect::STANDARD).unwrap_err();
+    assert_eq!(
+        error.kind(),
+        &ParseErrorKind::UnexpectedEof {
+            expected: Expectation::TableReference
+        }
+    );
+    assert_eq!(error.span(), text_range(13, 13));
+    assert_eq!(error.help(), Some(&Help::AddMissing));
+}
+
+#[test]
+fn literal_contents_never_appear_in_errors() {
+    let error = parse("SELECT x FROM 'secret@example.com'", Dialect::STANDARD).unwrap_err();
+    assert_eq!(error.found(), Some(&FoundToken::String));
+    assert_eq!(
+        error.to_string(),
+        "expected a table reference, found a string literal"
+    );
+    assert!(!format!("{error:?}").contains("secret"));
+
+    let error = parse("SELECT x FROM t WHERE 12345", Dialect::STANDARD).unwrap_err();
+    assert!(!format!("{error:?}").contains("12345"));
+}
+
+#[test]
+fn a_reserved_word_used_as_a_name_gets_a_quoting_hint() {
+    use super::ParseErrorKind;
+    let source = "WITH select AS (SELECT 1) SELECT x";
+    let error = parse(source, Dialect::STANDARD).unwrap_err();
+    assert_eq!(
+        error.kind(),
+        &ParseErrorKind::ReservedWordAsName {
+            word: "SELECT".into()
+        }
+    );
+    assert_eq!(error.span(), text_range(5, 11));
+    assert_eq!(
+        error.help().map(ToString::to_string).as_deref(),
+        Some("`SELECT` is a reserved word; quote it as \"SELECT\" to use it as a name")
+    );
+    let output =
+        super::parse_with_recovery("WITH \"select\" AS (SELECT 1) SELECT x", Dialect::STANDARD);
+    assert!(output.errors.is_empty(), "{:?}", output.errors);
+}
+
+#[test]
+fn every_error_kind_has_a_stable_code_display_and_in_bounds_span() {
+    use chronicle_lexer::{LexError, LexErrorKind};
+    let samples: Vec<(String, Dialect)> = [
+        "SELECT FROM t",
+        "SELECT x FROM",
+        "SELECT 'oops",
+        "SELECT [a",
+        "/* open",
+        "SELECT $t$x",
+        "SELECT x £ y",
+        "WITH select AS (SELECT 1) SELECT x",
+        "UPDATE t SET x = 1",
+    ]
+    .iter()
+    .map(|source| ((*source).to_owned(), Dialect::STANDARD))
+    .collect();
+    let mut codes = std::collections::BTreeSet::new();
+    for (source, dialect) in &samples {
+        let error = parse(source, *dialect).unwrap_err();
+        let code = error.code().as_str();
+        assert!(code.starts_with("chronicle::"), "{source:?}: {code}");
+        assert!(!error.to_string().is_empty(), "{source:?}");
+        assert!(
+            usize::from(error.span().end()) <= source.len(),
+            "{source:?}"
+        );
+        let diagnostic_code = miette::Diagnostic::code(&error).unwrap().to_string();
+        assert_eq!(diagnostic_code, code, "{source:?}");
+        codes.insert(code);
+    }
+    assert!(codes.contains("chronicle::parse::unexpected_token"));
+    assert!(codes.contains("chronicle::parse::unexpected_eof"));
+    assert!(codes.contains("chronicle::parse::reserved_word_as_name"));
+    assert!(codes.contains("chronicle::lex::unterminated_string"));
+    assert!(codes.contains("chronicle::lex::unterminated_block_comment"));
+
+    // A lexical error converts without losing its kind or extent.
+    let lex = LexError {
+        kind: LexErrorKind::UnterminatedString,
+        span: text_range(7, 12),
+    };
+    let error = super::ParseError::from(lex);
+    assert_eq!(error.span(), text_range(7, 12));
+    assert_eq!(error.to_string(), lex.kind.to_string());
+    assert_eq!(error.code().as_str(), "chronicle::lex::unterminated_string");
+    assert_eq!(
+        super::ParseError::from(chronicle_lexer::SourceTooLarge { len: 9 })
+            .code()
+            .as_str(),
+        "chronicle::source::too_large"
+    );
 }

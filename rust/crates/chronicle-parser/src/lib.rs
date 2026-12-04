@@ -19,7 +19,9 @@ mod sink;
 mod tests;
 
 pub use dialect::Dialect;
-pub use error::ParseError;
+pub use error::{
+    ErrorCode, Expectation, FoundToken, Help, NamePosition, ParseError, ParseErrorKind,
+};
 pub use event::Event;
 pub use input::Input;
 pub use sink::{RowanSink, TreeSink, build_tree};
@@ -65,7 +67,7 @@ impl ParseOutput {
         sink.finish_node();
         Self {
             syntax: sink.finish(),
-            errors: vec![ParseError::source_too_large(error)],
+            errors: vec![ParseError::from(error)],
         }
     }
 }
@@ -75,7 +77,7 @@ impl ParseOutput {
 /// Events refer to significant tokens of the returned [`Input`], which also holds the trivia a
 /// tree sink needs; pass both to [`build_tree`].
 pub fn parse_events(source: &str, dialect: Dialect) -> Result<(Input<'_>, Vec<Event>), ParseError> {
-    let source = SourceText::try_from(source).map_err(ParseError::source_too_large)?;
+    let source = SourceText::try_from(source).map_err(ParseError::from)?;
     let input = Input::new(source, dialect);
     let (events, errors) = parse_events_with_recovery(&input);
     match errors.into_iter().next() {

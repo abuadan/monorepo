@@ -21,9 +21,9 @@ fn report(name: &str, cases: Vec<Case>, dialect: Dialect) {
     for (id, sql, error) in rejected {
         println!(
             "    {id}: bytes {}..{}: {}; SQL: {sql:?}",
-            usize::from(error.span.start()),
-            usize::from(error.span.end()),
-            error.message
+            usize::from(error.span().start()),
+            usize::from(error.span().end()),
+            error
         );
     }
 }
