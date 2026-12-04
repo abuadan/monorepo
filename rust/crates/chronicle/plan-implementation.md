@@ -1339,7 +1339,7 @@ dialect_cases!(sqlite, sqlite::dialect(), [
 
 ### 8. Order of work
 
-1. **Now, before more grammar lands:** `SyntaxKind` becomes an open newtype (`kind_from_raw` is total). It is a mechanical change that gets more expensive with every kind W6 and W7 add.
+1. **Done (4 December 2026):** `SyntaxKind` is an open `u16` newtype (`kind_from_raw` is total, so the old panic is gone). Core kinds are associated constants spelled like the old enum variants (`SyntaxKind::Root`), so no call site changed, at the cost of CamelCase constants under a scoped `allow(non_upper_case_globals)`. Dialect kinds start at `CORE_END = 1024`; `from_raw`, `raw` and `is_core` are public. `Debug` prints core names and `Ext(n)` otherwise. **Still to do in W9a:** the per-dialect `KindRegistry` that allocates numbers and names, and `Dialect::kind_name`.
 2. **With W4:** `KeywordClass` and the word table; delete `is_clause_reserved`. Failing test first: `SELECT qualify FROM t` accepted under STANDARD, rejected under SNOWFLAKE_POC.
 3. **W9a core:** create `chronicle-dialect` (Dialect, builder, `build() -> Result`, `Extension`, `Seam`, `ParserApi`, `KindRegistry`); make `Parser`'s public methods the `ParserApi`; reimplement `QUALIFY` and `@stage` in `SNOWFLAKE_POC` as a tier-2 declarative clause and a table-factor form. This is the proof that the API is enough: the in-repo dialect has no privileged access.
 4. **With W10:** the lexical builder options; delete `additional_punctuation`.
