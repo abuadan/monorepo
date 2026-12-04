@@ -2486,3 +2486,18 @@ Steps 1 to 4 land before W6 and W7 add more node kinds and clauses.
 - The exact rule notation for TOML.
 - Tie-breaking when two dialect levels are placed relative to the same level.
 - Whether `Parse` equality should compare dialects.
+
+### Deferred: rewrites, printing and optimisation (decided 4 December 2026: design later, constrain now)
+
+Not designed; recorded so the dialect spec does not absorb it.
+
+- **Rewrites do not run on the CST.** The CST is the lossless syntax layer. Optimisation belongs on the typed AST (W12), the bound model (W14) and, if Chronicle ever wants one, a logical plan.
+- **Roles are the semantic vocabulary.** A rewrite handles `WindowFilter` once and covers QUALIFY in every dialect. Private kinds are opaque; a rewrite skips them unless the dialect supplies a *lowering* to roles and core kinds. A lowering is Rust code attached by name, like an extension; the spec only names it.
+- **Two kinds of rewrite.** Source-to-source edits (lint autofix, formatting, rename) are text edits on CST spans, which preserves comments and layout and needs nothing from the dialect beyond the parse. Semantic rewrites (pushdown, CTE inlining) work on the bound model; emitting SQL again needs a per-dialect printer. The declarative parts of the spec can be run in reverse to print, and an extension that parses needs a paired `print` hook.
+- **Rewrite rules stay in Rust at first.** A declarative pattern-to-replacement format is a separate design, not an extension of the dialect spec.
+- **Open scope question:** engine implementers will often bring their own planner. Chronicle may stop at the bound model plus role semantics plus an edit API, leaving optimisation to engines.
+- **Constraint on W9a-B now:** keep the role catalog deliberate and small, and keep the role versus private-kind distinction.
+
+### W9a-B step 1 status (4 December 2026)
+
+Done: `Expectation` is owned (no longer `Copy`), gains `Word(Box<str>)` for dialect words, and `ParseError::expected()` returns `Option<&Expectation>`. `Token(&'static str)` stays for core punctuation; it becomes owned when a spec can declare punctuation (step 2). All tests pass.

@@ -43,7 +43,7 @@ pub enum ParseErrorKind {
 }
 
 /// What the grammar wanted at this point.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Expectation {
     /// A statement; only query statements are parsed today (plan W8 generalises this).
@@ -54,6 +54,8 @@ pub enum Expectation {
     Name(NamePosition),
     SetOperator,
     Keyword(Keyword),
+    /// A word that only some dialect knows (for example `QUALIFY`), spelled as that dialect spells it.
+    Word(Box<str>),
     /// A specific punctuation token, spelled as it appears in SQL.
     Token(&'static str),
     EndOfInput,
@@ -133,6 +135,7 @@ impl fmt::Display for Expectation {
             Self::Name(position) => position.fmt(f),
             Self::SetOperator => f.write_str("a set operator"),
             Self::Keyword(keyword) => write!(f, "keyword `{keyword}`"),
+            Self::Word(word) => write!(f, "keyword `{word}`"),
             Self::Token(token) => write!(f, "`{token}`"),
             Self::EndOfInput => f.write_str("end of input"),
         }
@@ -346,8 +349,8 @@ impl ParseError {
     }
 
     /// What the grammar wanted, if this error is about grammar.
-    pub fn expected(&self) -> Option<Expectation> {
-        match self.kind {
+    pub fn expected(&self) -> Option<&Expectation> {
+        match &self.kind {
             ParseErrorKind::UnexpectedToken { expected, .. }
             | ParseErrorKind::UnexpectedEof { expected } => Some(expected),
             _ => None,

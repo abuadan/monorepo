@@ -168,7 +168,7 @@ fn reports_malformed_input_offsets_and_expectations() {
         .first()
         .clone();
     assert_eq!(error.span(), text_range(7, 11));
-    assert_eq!(error.expected(), Some(Expectation::SelectItem));
+    assert_eq!(error.expected(), Some(&Expectation::SelectItem));
     assert_eq!(error.found(), Some(&FoundToken::Keyword("FROM".into())));
     assert_eq!(
         error.help(),
@@ -183,7 +183,7 @@ fn reports_malformed_input_offsets_and_expectations() {
         .first()
         .clone();
     assert_eq!(error.span(), text_range(source.len(), source.len()));
-    assert_eq!(error.expected(), Some(Expectation::TableReference));
+    assert_eq!(error.expected(), Some(&Expectation::TableReference));
     assert_eq!(error.found(), None);
 
     let source = "SELECT 'oops";
@@ -227,7 +227,7 @@ fn rejects_dialect_grammar_under_standard_mode() {
         .clone();
     let offset = source.find("QUALIFY").unwrap();
     assert_eq!(error.span(), text_range(offset, offset + 7));
-    assert_eq!(error.expected(), Some(Expectation::EndOfInput));
+    assert_eq!(error.expected(), Some(&Expectation::EndOfInput));
 }
 
 #[test]
@@ -357,7 +357,7 @@ fn query_entry_point_rejects_non_query_statement_families() {
             .clone();
         assert_eq!(
             error.expected(),
-            Some(Expectation::QueryStatement),
+            Some(&Expectation::QueryStatement),
             "{source:?}"
         );
         assert_eq!(error.span().start(), TextSize::from(0), "{source:?}");
@@ -380,7 +380,7 @@ fn word_fallback_does_not_make_digit_leading_text_a_name() {
             .clone();
         assert_eq!(
             error.expected(),
-            Some(Expectation::SelectItem),
+            Some(&Expectation::SelectItem),
             "{source:?}"
         );
         // The malformed text is neither a name nor a number, and its contents are not kept.
@@ -546,7 +546,7 @@ fn a_dialect_keyword_is_only_reserved_as_a_name_in_that_dialect() {
         .unwrap_err()
         .first()
         .clone();
-    assert_eq!(error.expected(), Some(Expectation::SelectItem));
+    assert_eq!(error.expected(), Some(&Expectation::SelectItem));
     assert_eq!(error.found(), Some(&FoundToken::Keyword("QUALIFY".into())));
 }
 
@@ -617,14 +617,14 @@ fn a_missing_keyword_names_the_keyword() {
         .unwrap_err()
         .first()
         .clone();
-    assert_eq!(error.expected(), Some(Expectation::EndOfInput));
+    assert_eq!(error.expected(), Some(&Expectation::EndOfInput));
     let error = parse("WITH c (SELECT 1) SELECT x", &Dialect::standard())
         .unwrap_err()
         .first()
         .clone();
     assert_eq!(
         error.expected(),
-        Some(Expectation::Keyword(super::keywords::Keyword::As))
+        Some(&Expectation::Keyword(super::keywords::Keyword::As))
     );
     assert_eq!(error.to_string(), "expected keyword `AS`, found `(`");
 }
@@ -753,7 +753,7 @@ fn parse_returns_every_error_as_one_error_value() {
 
     let errors = parse("SELECT FROM t £", &Dialect::standard()).unwrap_err();
     assert_eq!(errors.iter().count(), 2);
-    assert_eq!(errors.first().expected(), Some(Expectation::SelectItem));
+    assert_eq!(errors.first().expected(), Some(&Expectation::SelectItem));
     let second = errors.iter().nth(1).unwrap();
     assert_eq!(
         second.kind(),
@@ -815,7 +815,7 @@ fn a_stray_token_before_the_closing_parenthesis_is_unexpected_and_still_points_a
         .unwrap_err()
         .first()
         .clone();
-    assert_eq!(error.expected(), Some(Expectation::Token(")")));
+    assert_eq!(error.expected(), Some(&Expectation::Token(")")));
     assert_eq!(error.found(), Some(&FoundToken::Identifier("junk".into())));
     let open = source.find('(').unwrap();
     assert_eq!(
@@ -970,4 +970,14 @@ fn a_dialect_built_at_runtime_changes_what_parses() {
         .unwrap();
     parse("SELECT x FROM @stage", &staged).expect("stage reference");
     assert!(parse("SELECT x FROM @stage", &Dialect::standard()).is_err());
+}
+
+#[test]
+fn dialect_words_are_owned_so_a_dialect_loaded_at_runtime_can_be_named_in_errors() {
+    // Built from runtime data, not a `&'static str`: the case a TOML-defined dialect needs.
+    let word = String::from("qualify").to_uppercase();
+    let expectation = Expectation::Word(word.into_boxed_str());
+    assert_eq!(expectation.to_string(), "keyword `QUALIFY`");
+    assert_eq!(expectation.clone(), expectation);
+    assert_ne!(expectation, Expectation::Keyword(super::keywords::Keyword::As));
 }
