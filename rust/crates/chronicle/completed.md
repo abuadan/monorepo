@@ -127,6 +127,24 @@ Implemented on branch `chronicle-m0-safety` (uncommitted when written). Design a
 
 **Deferred from M0:** the full W1c redesign (infallible `peek`, no `Result` on helpers) moves to W3; `parse_text` moves to W11; W19 A8 became a W10 feature (leading-dot numbers), A9 is superseded by B1, and A10 waits for W8a.
 
+## M1 foundations checkpoint (4 December 2026)
+
+Branch `chronicle-roadmap`, one commit per item. Design: W18 and W3 in [plan-implementation.md](plan-implementation.md).
+
+- **W18 (parser layout).** `chronicle-parser/src/lib.rs` is split into `dialect`, `error`, `event`, `sink`, `tests`, `token_source` modules (move-only); the `Parser` machinery moved from `grammar.rs` into `parser.rs`; `query.rs` productions are free functions like `select.rs`.
+- **W3 (trivia in the sink).** `Input` lexes the whole source once, applies dialect punctuation rules, and exposes only significant tokens. The grammar no longer handles whitespace or comments: `bump_trivia` and its 27 call sites are gone, and `peek`, `at_keyword` and `at_kind` return plain values. Events carry only a kind; the sink places trivia once. Trivia before a node belongs to the parent, a node never ends in trivia, and leading and trailing trivia belong to the root.
+- **CST change.** Whitespace between `SELECT` and the first item is now a child of `SelectCore` before `SelectList`, not the first child of `SelectList`. The three snapshot tests were updated deliberately.
+- **Lexer.** `Lexer` and `Scanner` implement `Iterator` and `FusedIterator`.
+- **Errors.** A token with a lexical error stays significant (even an unterminated comment). When the grammar fails on such a token, the lexical error is reported, once, with the token's full extent. Recovery no longer creates an empty `Error` node when nothing remains.
+- **Deleted:** `TokenSource`, `LexerSource`, `bump_trivia`, `Parser`'s lookahead/`eof` state and generic parameter, `consume_remaining_as_error`'s method form, the lifetime on `Event`.
+- **Tests added:** trivia never at node edges, leading/trailing trivia belong to the root, no empty `Error` node, each lexical error reported exactly once, `Lexer`/`Scanner` fused.
+
+**Verification.** `cargo test --offline --no-fail-fast` over the five `chronicle-*` crates: 54 passed, 0 failed (including the generator sweeps at the default depth). `cargo build --all-targets` has no warnings. `rustfmt --check --edition 2024` is clean on edited files. Same scratch workspace as M0.
+
+**Not verified:** `cargo clippy`; Bazel (never run, by decision), so the `chronicle-benchmark` and any new-module BUILD wiring is untested.
+
+**Next in M1:** W4 (name tokens and keyword classes), W5 (typed `ParseErrorKind`), W11 (`Parse`, `FileId`, `LineIndex`), then W18 step 4.
+
 ## Research references
 
 - SQL:2023 ISO page: https://www.iso.org/standard/76584.html

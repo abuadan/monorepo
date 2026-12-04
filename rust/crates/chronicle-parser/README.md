@@ -17,8 +17,9 @@ that emits syntax events, followed by a separate sink that builds a Rowan tree.
 `chronicle-lexer` exposes a two-stage pipeline. `Scanner` emits raw source
 extents, byte lengths, and scanner error facts. `Lexer` classifies candidate
 slices without changing their extents and attaches borrowed source text and
-absolute half-open byte spans. The parser's `LexerSource` applies keyword and
-dialect punctuation interpretation before passing tokens to grammar rules.
+absolute half-open byte spans. The parser's `Input` lexes the whole source up front, applies dialect
+punctuation interpretation, and gives grammar rules only significant tokens; the
+tree sink places whitespace and comments.
 `chronicle-syntax` defines Rowan's language adapter and syntax kinds.
 
 The current scanner/classifier contract is documented in

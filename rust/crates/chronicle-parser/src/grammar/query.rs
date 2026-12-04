@@ -70,107 +70,83 @@
 //! function per operator.
 
 use super::select;
+use crate::ParseError;
 use crate::parser::Parser;
-use crate::{ParseError, TokenSource};
 use chronicle_syntax::SyntaxKind;
 
-pub(super) fn parse_query_statement<'src, I: TokenSource<'src>>(
-    p: &mut Parser<'src, I>,
-) -> Result<(), ParseError> {
-    p.bump_trivia()?;
-    if !p.at_keyword("WITH")? && !p.at_keyword("SELECT")? && !p.at_kind(SyntaxKind::LParen)? {
+pub(super) fn parse_query_statement(p: &mut Parser<'_>) -> Result<(), ParseError> {
+    if !p.at_keyword("WITH") && !p.at_keyword("SELECT") && !p.at_kind(SyntaxKind::LParen) {
         return Err(p.error("a query statement (SELECT, WITH, or parenthesized query)"));
     }
     parse_query(p, true)
 }
 
-fn parse_query<'src, I: TokenSource<'src>>(
-    p: &mut Parser<'src, I>,
-    statement_terminator: bool,
-) -> Result<(), ParseError> {
+fn parse_query(p: &mut Parser<'_>, statement_terminator: bool) -> Result<(), ParseError> {
     p.start(SyntaxKind::QueryStatement);
-    p.bump_trivia()?;
-    if p.at_keyword("WITH")? {
+    if p.at_keyword("WITH") {
         parse_with_clause(p)?;
     }
     parse_query_expression(p)?;
-    p.bump_trivia()?;
-    if statement_terminator && p.at_kind(SyntaxKind::Semicolon)? {
+    if statement_terminator && p.at_kind(SyntaxKind::Semicolon) {
         p.bump();
     }
     p.finish();
     Ok(())
 }
 
-fn parse_with_clause<'src, I: TokenSource<'src>>(
-    p: &mut Parser<'src, I>,
-) -> Result<(), ParseError> {
+fn parse_with_clause(p: &mut Parser<'_>) -> Result<(), ParseError> {
     p.start(SyntaxKind::WithClause);
     p.expect_keyword("WITH")?;
-    p.bump_trivia()?;
-    if p.at_keyword("RECURSIVE")? {
+    if p.at_keyword("RECURSIVE") {
         p.bump();
-        p.bump_trivia()?;
     }
     loop {
         parse_cte(p)?;
-        p.bump_trivia()?;
-        if !p.at_kind(SyntaxKind::Comma)? {
+        if !p.at_kind(SyntaxKind::Comma) {
             break;
         }
         p.bump();
-        p.bump_trivia()?;
     }
     p.finish();
     Ok(())
 }
 
-fn parse_cte<'src, I: TokenSource<'src>>(p: &mut Parser<'src, I>) -> Result<(), ParseError> {
+fn parse_cte(p: &mut Parser<'_>) -> Result<(), ParseError> {
     p.start(SyntaxKind::CommonTableExpression);
     p.expect_name("a common table expression name")?;
-    p.bump_trivia()?;
     p.expect_keyword("AS")?;
-    p.bump_trivia()?;
     parse_parenthesized_query(p)?;
     p.finish();
     Ok(())
 }
 
-fn parse_query_expression<'src, I: TokenSource<'src>>(
-    p: &mut Parser<'src, I>,
-) -> Result<(), ParseError> {
+fn parse_query_expression(p: &mut Parser<'_>) -> Result<(), ParseError> {
     p.start(SyntaxKind::QueryExpression);
     parse_query_primary(p)?;
     loop {
-        p.bump_trivia()?;
-        let operator = if p.at_keyword("UNION")? {
+        let operator = if p.at_keyword("UNION") {
             Some("UNION")
-        } else if p.at_keyword("INTERSECT")? {
+        } else if p.at_keyword("INTERSECT") {
             Some("INTERSECT")
-        } else if p.at_keyword("EXCEPT")? {
+        } else if p.at_keyword("EXCEPT") {
             Some("EXCEPT")
         } else {
             None
         };
         let Some(operator) = operator else { break };
         p.expect_operator_keyword(operator)?;
-        p.bump_trivia()?;
-        if p.at_keyword("ALL")? || p.at_keyword("DISTINCT")? {
+        if p.at_keyword("ALL") || p.at_keyword("DISTINCT") {
             p.bump();
         }
-        p.bump_trivia()?;
         parse_query_primary(p)?;
     }
     p.finish();
     Ok(())
 }
 
-fn parse_query_primary<'src, I: TokenSource<'src>>(
-    p: &mut Parser<'src, I>,
-) -> Result<(), ParseError> {
+fn parse_query_primary(p: &mut Parser<'_>) -> Result<(), ParseError> {
     p.start(SyntaxKind::QueryPrimary);
-    p.bump_trivia()?;
-    if p.at_kind(SyntaxKind::LParen)? {
+    if p.at_kind(SyntaxKind::LParen) {
         parse_parenthesized_query(p)?;
     } else {
         select::parse_select_statement(p)?;
@@ -179,14 +155,10 @@ fn parse_query_primary<'src, I: TokenSource<'src>>(
     Ok(())
 }
 
-pub(super) fn parse_parenthesized_query<'src, I: TokenSource<'src>>(
-    p: &mut Parser<'src, I>,
-) -> Result<(), ParseError> {
+pub(super) fn parse_parenthesized_query(p: &mut Parser<'_>) -> Result<(), ParseError> {
     p.start(SyntaxKind::ParenthesizedQuery);
     p.expect_kind(SyntaxKind::LParen, "'('")?;
-    p.bump_trivia()?;
     parse_query(p, false)?;
-    p.bump_trivia()?;
     p.expect_kind(SyntaxKind::RParen, "')'")?;
     p.finish();
     Ok(())

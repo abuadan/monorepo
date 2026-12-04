@@ -30,12 +30,12 @@ A review of all `chronicle-*` crates against the project goals (Rust-style diagn
 
 - `is_dollar_quoted` slices `text[1..]` and panics on a word starting with a multibyte character such as `élan`. Reproduced on a copy of the function in isolation, not yet through the crate. It also classifies `ab$ab$` as a string. (W1a)
 - An unterminated dollar-quoted string produces no lexer error fact. (W1b)
-- Lexer-error tokens are consumed by `LexerSource` but not emitted as events, so recovery likely loses their bytes from the CST. From reading; no test covers it yet. (W1c)
+- Lexer-error tokens were dropped from the CST during recovery. Fixed in M0 and made structural in M1/W3: they are significant tokens that end up in an `Error` node. (W1c)
 - Source larger than `u32::MAX` panics through `expect` in the lexer. (W1d)
 
 **Structural gaps**
 
-- Trivia is placed by 27 `bump_trivia()?` call sites in the grammar with an inconsistent contract (`expect_keyword` bumps trivia, `expect_name` does not), so whitespace lands in whichever node is open and node ranges include trailing trivia. It should be one policy in the sink, and the method should be deleted. (W3, W18)
+- Trivia placement was a call in each production (`bump_trivia`, 27 sites). Resolved in M1/W3: the sink places trivia under one policy and `bump_trivia` is deleted.
 - `grammar.rs` mixes the parser machinery with the grammar entry points, `query.rs` writes productions as `impl Parser` methods while `select.rs` uses free functions, every production repeats a `TokenSource` generic that has one implementation, and `lib.rs` (787 lines, over half tests) mixes seven concerns. (W18)
 - Redundant, dead and illogical code is catalogued in a removal ledger: for example `parse_cte` repeats `parse_parenthesized_query`, the lexer re-scans quoted text the scanner already scanned (the source of the W1a and W1b bugs), an `unreachable!` guards a state the lexer's own enum allows, and `QueryPrimary` is a single-child wrapper node. (W19)
 - Name tokens parsed in name position can still get `SyntaxKind::Keyword`, and `is_clause_reserved` duplicates the generated keyword table. (W4)

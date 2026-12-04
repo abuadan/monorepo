@@ -9,79 +9,60 @@
 mod query;
 mod select;
 
-use crate::parser::Parser;
-use crate::{Event, ParseError, TokenSource};
+use crate::parser::{Parser, lexical_error};
+use crate::{Event, Input, ParseError};
 use chronicle_syntax::SyntaxKind;
 
-pub(super) fn parse_with_recovery<'src, I: TokenSource<'src>>(
-    input: I,
-) -> (Vec<Event<'src>>, Vec<ParseError>) {
-    Parser::new(input).parse_recovering()
+pub(super) fn parse_with_recovery(input: &Input<'_>) -> (Vec<Event>, Vec<ParseError>) {
+    let mut p = Parser::new(input);
+    p.start(SyntaxKind::Root);
+    match query::parse_query_statement(&mut p) {
+        Err(err) => {
+            p.errors.push(err);
+            consume_remaining_as_error(&mut p);
+        }
+        Ok(()) if p.peek().is_some() => {
+            let err = p.error("end of input");
+            p.errors.push(err);
+            consume_remaining_as_error(&mut p);
+        }
+        Ok(()) => {}
+    }
+    // Close any unclosed inner nodes left open by an early Err return
+    // before closing the Root node.
+    let mut depth = 0usize;
+    for event in &p.events {
+        match event {
+            Event::Start(_) => depth += 1,
+            Event::Finish => depth = depth.saturating_sub(1),
+            Event::Token { .. } => {}
+        }
+    }
+    while depth > 1 {
+        p.finish();
+        depth -= 1;
+    }
+    p.finish();
+    (p.events, p.errors)
 }
 
-impl<'src, I: TokenSource<'src>> Parser<'src, I> {
-    fn parse_recovering(mut self) -> (Vec<Event<'src>>, Vec<ParseError>) {
-        self.start(SyntaxKind::Root);
-        if let Err(err) = query::parse_query_statement(&mut self) {
-            self.errors.push(err);
-            self.consume_remaining_as_error();
-        } else {
-            match self.bump_trivia() {
-                Ok(()) => match self.peek() {
-                    Ok(Some(token)) => {
-                        self.errors.push(ParseError::expected(
-                            "end of input",
-                            token.span,
-                            Some(token.text),
-                        ));
-                        self.consume_remaining_as_error();
-                    }
-                    Ok(None) => {}
-                    Err(err) => {
-                        self.errors.push(err);
-                        self.consume_remaining_as_error();
-                    }
-                },
-                Err(err) => {
-                    self.errors.push(err);
-                    self.consume_remaining_as_error();
-                }
-            }
-        }
-        // Close any unclosed inner nodes left open by an early Err return
-        // before closing the Root node.
-        let mut depth = 0usize;
-        for event in &self.events {
-            match event {
-                Event::Start(_) => depth += 1,
-                Event::Finish => depth = depth.saturating_sub(1),
-                Event::Token { .. } => {}
-            }
-        }
-        while depth > 1 {
-            self.finish();
-            depth -= 1;
-        }
-        self.finish();
-        (self.events, self.errors)
+/// Put every remaining token into one `Error` node, reporting each lexical error exactly once.
+///
+/// Tokens with lexical errors are consumed like any other, so their bytes stay in the tree and
+/// the loop always makes progress. No node is started when nothing remains.
+fn consume_remaining_as_error(p: &mut Parser<'_>) {
+    if p.peek().is_none() {
+        return;
     }
-
-    fn consume_remaining_as_error(&mut self) {
-        self.start(SyntaxKind::Error);
-        loop {
-            match self.peek() {
-                Ok(Some(_)) => {
-                    self.bump();
-                }
-                Ok(None) => break,
-                Err(err) => {
-                    self.errors.push(err);
-                    // `peek` keeps a token with a lexical error in `lookahead`, so consuming it
-                    // here both preserves its bytes in the tree and guarantees forward progress.
-                    self.bump();
-                }
-            }
+    p.start(SyntaxKind::Error);
+    while let Some(token) = p.peek() {
+        // The token the grammar failed on was already reported by `Parser::error`.
+        if let Some(err) = lexical_error(token)
+            && p.errors.last().map(|last| last.span) != Some(err.span)
+        {
+            p.errors.push(err);
         }
-        self.finish();
+        p.bump();
     }
+    p.finish();
 }

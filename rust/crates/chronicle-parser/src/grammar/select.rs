@@ -5,9 +5,7 @@ use crate::parser::Parser;
 use chronicle_lexer::TokenKind;
 use chronicle_syntax::SyntaxKind;
 
-pub(super) fn parse_select_statement<'src, I: crate::TokenSource<'src>>(
-    parser: &mut Parser<'src, I>,
-) -> Result<(), ParseError> {
+pub(super) fn parse_select_statement(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     parser.start(SyntaxKind::SelectStatement);
     parse_core(parser)?;
     parse_extension_clauses(parser)?;
@@ -15,28 +13,22 @@ pub(super) fn parse_select_statement<'src, I: crate::TokenSource<'src>>(
     Ok(())
 }
 
-fn parse_core<'src, I: crate::TokenSource<'src>>(
-    parser: &mut Parser<'src, I>,
-) -> Result<(), ParseError> {
+fn parse_core(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     parser.start(SyntaxKind::SelectCore);
     parser.expect_keyword("SELECT")?;
     parse_list(parser)?;
-    parser.bump_trivia()?;
-    if parser.at_keyword("FROM")? {
+    if parser.at_keyword("FROM") {
         parse_from(parser)?;
     }
     parser.finish();
     Ok(())
 }
 
-fn parse_list<'src, I: crate::TokenSource<'src>>(
-    parser: &mut Parser<'src, I>,
-) -> Result<(), ParseError> {
+fn parse_list(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     parser.start(SyntaxKind::SelectList);
     loop {
-        parser.bump_trivia()?;
         parser.start(SyntaxKind::SelectItem);
-        match parser.peek()? {
+        match parser.peek() {
             Some(token) if token.kind() == TokenKind::Star || parser.is_name_or_literal(token) => {
                 parser.bump();
             }
@@ -48,8 +40,7 @@ fn parse_list<'src, I: crate::TokenSource<'src>>(
             }
         }
         parser.finish();
-        parser.bump_trivia()?;
-        if !parser.at_kind(SyntaxKind::Comma)? {
+        if !parser.at_kind(SyntaxKind::Comma) {
             break;
         }
         parser.bump();
@@ -58,14 +49,11 @@ fn parse_list<'src, I: crate::TokenSource<'src>>(
     Ok(())
 }
 
-fn parse_from<'src, I: crate::TokenSource<'src>>(
-    parser: &mut Parser<'src, I>,
-) -> Result<(), ParseError> {
+fn parse_from(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     parser.start(SyntaxKind::FromClause);
     parser.expect_keyword("FROM")?;
-    parser.bump_trivia()?;
     parser.start(SyntaxKind::TableReference);
-    match parser.peek()? {
+    match parser.peek() {
         Some(token) if parser.is_name(token) => {
             parser.bump();
         }
@@ -86,15 +74,11 @@ fn parse_from<'src, I: crate::TokenSource<'src>>(
 
 /// Dialect clause seam, deliberately after the core SELECT grammar.
 /// QUALIFY is a small wiring example, not the final extension API.
-fn parse_extension_clauses<'src, I: crate::TokenSource<'src>>(
-    parser: &mut Parser<'src, I>,
-) -> Result<(), ParseError> {
-    parser.bump_trivia()?;
-    if parser.at_keyword("QUALIFY")? {
+fn parse_extension_clauses(parser: &mut Parser<'_>) -> Result<(), ParseError> {
+    if parser.at_keyword("QUALIFY") {
         parser.start(SyntaxKind::QualifyClause);
         parser.bump();
-        parser.bump_trivia()?;
-        match parser.peek()? {
+        match parser.peek() {
             Some(token) if parser.is_name_or_literal(token) => {
                 parser.bump();
             }

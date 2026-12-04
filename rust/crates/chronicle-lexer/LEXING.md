@@ -21,7 +21,7 @@ extent. The parser may use the token's category, spelling, and span in a
 grammar position; grammar acceptance is not part of `Scanner` or `Lexer`.
 
 The scanner and lexer have no dialect parameter. Dialect configuration is
-currently applied by the parser's `LexerSource` adapter. This keeps lexical
+currently applied by the parser's `Input`. This keeps lexical
 classification independent of parser context; it does not settle the future
 dialect extension API.
 

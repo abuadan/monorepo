@@ -1,4 +1,4 @@
-use super::{Dialect, Event, LexerSource, SourceText, TokenSource, parse, parse_events};
+use super::{Dialect, Event, Input, SourceText, parse, parse_events};
 
 fn src(source: &str) -> SourceText<'_> {
     SourceText::try_from(source).unwrap()
@@ -52,8 +52,8 @@ fn parses_standard_select_and_preserves_source() {
             "Node(SelectStatement)",
             "Node(SelectCore)",
             "Token(Keyword, \"SELECT\")",
-            "Node(SelectList)",
             "Token(Whitespace, \" \")",
+            "Node(SelectList)",
             "Node(SelectItem)",
             "Token(Identifier, \"x\")",
         ]
@@ -62,23 +62,22 @@ fn parses_standard_select_and_preserves_source() {
     let source = "SELECT x, 7 FROM t -- keep me";
     let root = parse(source, Dialect::STANDARD).expect("valid subset");
     assert_eq!(root.text().to_string(), source);
-    let events = parse_events(source, Dialect::STANDARD).unwrap();
-    for event in &events {
-        if let Event::Token { text, span, .. } = event {
-            assert_eq!(
-                &source[usize::from(span.start())..usize::from(span.end())],
-                *text
-            );
-        }
-    }
+    let (input, events) = parse_events(source, Dialect::STANDARD).unwrap();
+    // Events carry no text: each `Token` consumes the next significant token of the input.
+    let mut significant = 0;
     let event_kinds: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
             Event::Start(kind) => Some(format!("Node({kind:?})")),
-            Event::Token { kind, text, .. } => Some(format!("Token({kind:?}, {text:?})")),
+            Event::Token { kind } => {
+                let token = input.nth(significant).unwrap();
+                significant += 1;
+                Some(format!("Token({kind:?}, {:?})", token.text))
+            }
             Event::Finish => None,
         })
         .collect();
+    assert_eq!(significant, input.len());
     assert_eq!(
         event_kinds,
         [
@@ -90,21 +89,15 @@ fn parses_standard_select_and_preserves_source() {
             "Node(SelectCore)",
             "Token(Keyword, \"SELECT\")",
             "Node(SelectList)",
-            "Token(Whitespace, \" \")",
             "Node(SelectItem)",
             "Token(Identifier, \"x\")",
             "Token(Comma, \",\")",
-            "Token(Whitespace, \" \")",
             "Node(SelectItem)",
             "Token(Number, \"7\")",
-            "Token(Whitespace, \" \")",
             "Node(FromClause)",
             "Token(Keyword, \"FROM\")",
-            "Token(Whitespace, \" \")",
             "Node(TableReference)",
             "Token(Identifier, \"t\")",
-            "Token(Whitespace, \" \")",
-            "Token(LineComment, \"-- keep me\")",
         ]
     );
 }
@@ -124,8 +117,8 @@ fn parses_dialect_additions_only_when_selected() {
             "Node(SelectStatement)",
             "Node(SelectCore)",
             "Token(Keyword, \"SELECT\")",
-            "Node(SelectList)",
             "Token(Whitespace, \" \")",
+            "Node(SelectList)",
             "Node(SelectItem)",
             "Token(Identifier, \"x\")",
             "Token(Whitespace, \" \")",
@@ -150,14 +143,14 @@ fn parses_dialect_additions_only_when_selected() {
 
 #[test]
 fn dialect_keyword_interpretation_is_above_the_raw_lexer() {
-    let mut standard = LexerSource::new(src("QUALIFY"), Dialect::STANDARD);
-    let standard_word = standard.current().unwrap().unwrap();
+    let standard = Input::new(src("QUALIFY"), Dialect::STANDARD);
+    let standard_word = standard.nth(0).unwrap();
     assert_eq!(standard_word.kind(), TokenKind::Word);
     assert!(!standard.is_keyword(standard_word, "QUALIFY"));
     assert_eq!(standard.syntax_kind(standard_word), SyntaxKind::Identifier);
 
-    let mut snowflake = LexerSource::new(src("QUALIFY"), Dialect::SNOWFLAKE_POC);
-    let snowflake_word = snowflake.current().unwrap().unwrap();
+    let snowflake = Input::new(src("QUALIFY"), Dialect::SNOWFLAKE_POC);
+    let snowflake_word = snowflake.nth(0).unwrap();
     assert_eq!(snowflake_word.kind(), TokenKind::Word);
     assert!(snowflake.is_keyword(snowflake_word, "QUALIFY"));
     assert_eq!(snowflake.syntax_kind(snowflake_word), SyntaxKind::Keyword);
@@ -177,8 +170,8 @@ fn keyword_enum_uses_the_sql_2023_reserved_word_baseline() {
     );
     assert_eq!(super::keywords::Keyword::from_word("QUALIFY"), None);
 
-    let mut source = LexerSource::new(src("CREATE"), Dialect::STANDARD);
-    let token = source.current().unwrap().unwrap();
+    let source = Input::new(src("CREATE"), Dialect::STANDARD);
+    let token = source.nth(0).unwrap();
     assert!(source.is_keyword(token, "CREATE"));
     assert_eq!(source.syntax_kind(token), SyntaxKind::Keyword);
 }
@@ -296,8 +289,8 @@ fn parses_set_operations_as_a_query_expression() {
             "Node(SelectStatement)",
             "Node(SelectCore)",
             "Token(Keyword, \"SELECT\")",
-            "Node(SelectList)",
             "Token(Whitespace, \" \")",
+            "Node(SelectList)",
             "Node(SelectItem)",
             "Token(Identifier, \"a\")",
             "Token(Whitespace, \" \")",
@@ -309,8 +302,8 @@ fn parses_set_operations_as_a_query_expression() {
             "Node(SelectStatement)",
             "Node(SelectCore)",
             "Token(Keyword, \"SELECT\")",
-            "Node(SelectList)",
             "Token(Whitespace, \" \")",
+            "Node(SelectList)",
             "Node(SelectItem)",
             "Token(Identifier, \"b\")",
         ]
@@ -394,7 +387,7 @@ fn word_fallback_does_not_make_digit_leading_text_a_name() {
 
 #[test]
 fn parse_with_recovery_preserves_partial_cst_and_records_errors() {
-    let source = "SELECT x FROM";
+    let source = "SELECT x FROM )";
     let output = super::parse_with_recovery(source, Dialect::STANDARD);
     assert!(!output.errors.is_empty());
     assert_eq!(output.syntax.text().to_string(), source);
@@ -453,6 +446,84 @@ fn recovery_keeps_every_byte_when_dialect_punctuation_has_no_word() {
     ] {
         let output = super::parse_with_recovery(source, Dialect::SNOWFLAKE_POC);
         assert!(!output.errors.is_empty(), "{source:?}");
+        assert_eq!(output.syntax.text().to_string(), source, "{source:?}");
+    }
+}
+
+fn is_trivia_kind(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::Whitespace | SyntaxKind::LineComment | SyntaxKind::BlockComment
+    )
+}
+
+#[test]
+fn trivia_is_not_inside_nodes_at_the_edges() {
+    let sources = [
+        "  SELECT /*c*/ x ,\n y  -- end",
+        "SELECT x FROM t -- keep me",
+        "-- lead\nWITH c AS ( SELECT x ) SELECT * FROM c ;  ",
+        "SELECT a /* mid */ UNION ALL SELECT b",
+    ];
+    for source in sources {
+        let root = parse(source, Dialect::STANDARD).unwrap();
+        assert_eq!(root.text().to_string(), source, "{source:?}");
+        for node in root.descendants().filter(|n| n.kind() != SyntaxKind::Root) {
+            let first = node.first_token().unwrap().kind();
+            let last = node.last_token().unwrap().kind();
+            assert!(
+                !is_trivia_kind(first),
+                "{source:?}: {:?} starts with trivia",
+                node.kind()
+            );
+            assert!(
+                !is_trivia_kind(last),
+                "{source:?}: {:?} ends with trivia",
+                node.kind()
+            );
+        }
+    }
+}
+
+#[test]
+fn trailing_and_leading_trivia_belong_to_the_root() {
+    let source = "  SELECT x  -- end";
+    let root = parse(source, Dialect::STANDARD).unwrap();
+    let first = root.first_token().unwrap();
+    let last = root.last_token().unwrap();
+    assert_eq!((first.kind(), first.text()), (SyntaxKind::Whitespace, "  "));
+    assert_eq!(last.kind(), SyntaxKind::LineComment);
+    assert_eq!(first.parent().unwrap().kind(), SyntaxKind::Root);
+    assert_eq!(last.parent().unwrap().kind(), SyntaxKind::Root);
+}
+
+#[test]
+fn recovery_creates_no_empty_error_node_when_nothing_remains() {
+    let output = super::parse_with_recovery("SELECT x FROM", Dialect::STANDARD);
+    assert_eq!(output.errors.len(), 1);
+    assert!(
+        output
+            .syntax
+            .descendants()
+            .all(|node| node.kind() != SyntaxKind::Error)
+    );
+}
+
+#[test]
+fn each_lexical_error_is_reported_exactly_once() {
+    for (source, expected) in [
+        ("SELECT 'oops", 1),
+        ("SELECT x £ FROM t", 1),
+        ("/* open", 1),
+        ("SELECT £ FROM t WHERE £", 2),
+    ] {
+        let output = super::parse_with_recovery(source, Dialect::STANDARD);
+        let lexical = output
+            .errors
+            .iter()
+            .filter(|error| error.expected.is_none())
+            .count();
+        assert_eq!(lexical, expected, "{source:?}: {:?}", output.errors);
         assert_eq!(output.syntax.text().to_string(), source, "{source:?}");
     }
 }

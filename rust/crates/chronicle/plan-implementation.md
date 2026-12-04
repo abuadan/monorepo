@@ -2040,3 +2040,15 @@ Implemented on branch `chronicle-m0-safety`; results are recorded in [completed.
 Public API changes (inside the workspace only): `Lexer::new` and `LexerSource::new` take `SourceText`; `green_tree`, `parse_events_with_source`, `chronicle_syntax::to_raw` and the `chronicle-syntax` re-exports of `TextRange`/`TextSize` are gone; the facade re-exports `SourceText` and `SourceTooLarge`.
 
 Known follow-ups surfaced during M0: error spans at end of input still end after trailing trivia (R8, W3/W5); `ParseError` is still a struct of strings (W5); `clippy` needs a toolchain that matches the installed `cargo` before the lint attributes can be checked.
+
+### M1 status (4 December 2026)
+
+Branch `chronicle-roadmap`, one commit per work item. Results are recorded in [completed.md](completed.md).
+
+| Item | Status |
+|---|---|
+| W18 steps 0, 1, 3 | Done. `lib.rs` split into modules (move-only), `Parser` machinery moved to `parser.rs`, `query.rs` restyled to free functions. Step 2 is W3 and step 4 (new modules) is still open. |
+| W3 | Done in two commits. `Iterator`/`FusedIterator` for `Lexer` and `Scanner`; then `Input`, infallible cursor, trivia placed by the sink, `bump_trivia`, `TokenSource` and `LexerSource` deleted. Full W1c redesign included. |
+| W4, W5, W11 | Not started. |
+
+Deviations from the W3 design as written: `Input` takes a `SourceText` rather than `&str`, and has no `IntoIterator` (callers use `nth`/`tokens()`); a token with a lexical error counts as significant even if it is a comment, so an unterminated `/* ...` is reported and kept in the tree; `Parser::error` returns the lexical error when the failing token carries one; and no empty `Error` node is created when nothing remains.

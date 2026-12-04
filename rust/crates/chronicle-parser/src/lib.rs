@@ -7,6 +7,7 @@ mod dialect;
 mod error;
 mod event;
 mod grammar;
+mod input;
 #[macro_use]
 mod keyword_macros {
     include!(concat!(env!("OUT_DIR"), "/keywords.rs"));
@@ -16,13 +17,12 @@ mod parser;
 mod sink;
 #[cfg(test)]
 mod tests;
-mod token_source;
 
 pub use dialect::Dialect;
 pub use error::ParseError;
 pub use event::Event;
+pub use input::Input;
 pub use sink::{RowanSink, TreeSink, build_tree};
-pub use token_source::{LexerSource, TokenSource};
 
 use chronicle_lexer::{SourceText, SourceTooLarge};
 use chronicle_syntax::{SyntaxKind, SyntaxNode};
@@ -51,40 +51,40 @@ pub fn parse_with_recovery(source: &str, dialect: Dialect) -> ParseOutput {
         Ok(source) => source,
         Err(too_large) => return ParseOutput::source_too_large(too_large),
     };
-    let (events, errors) = parse_events_with_recovery(LexerSource::new(source, dialect));
-    let syntax = build_tree(events, RowanSink::default());
+    let input = Input::new(source, dialect);
+    let (events, errors) = parse_events_with_recovery(&input);
+    let syntax = build_tree(events, &input, RowanSink::default());
     ParseOutput { syntax, errors }
 }
 
 impl ParseOutput {
     /// An empty `Root` plus the one error explaining why nothing was parsed.
     fn source_too_large(error: SourceTooLarge) -> Self {
+        let mut sink = RowanSink::default();
+        sink.start_node(SyntaxKind::Root);
+        sink.finish_node();
         Self {
-            syntax: build_tree(
-                [Event::Start(SyntaxKind::Root), Event::Finish],
-                RowanSink::default(),
-            ),
+            syntax: sink.finish(),
             errors: vec![ParseError::source_too_large(error)],
         }
     }
 }
 
 /// Parse SQL into a rust-analyzer-style flat event stream, failing on the first error.
-pub fn parse_events<'src>(
-    source: &'src str,
-    dialect: Dialect,
-) -> Result<Vec<Event<'src>>, ParseError> {
+///
+/// Events refer to significant tokens of the returned [`Input`], which also holds the trivia a
+/// tree sink needs; pass both to [`build_tree`].
+pub fn parse_events(source: &str, dialect: Dialect) -> Result<(Input<'_>, Vec<Event>), ParseError> {
     let source = SourceText::try_from(source).map_err(ParseError::source_too_large)?;
-    let (events, errors) = parse_events_with_recovery(LexerSource::new(source, dialect));
+    let input = Input::new(source, dialect);
+    let (events, errors) = parse_events_with_recovery(&input);
     match errors.into_iter().next() {
         Some(first_error) => Err(first_error),
-        None => Ok(events),
+        None => Ok((input, events)),
     }
 }
 
-/// Parse from any token source, recovering from errors into `SyntaxKind::Error` nodes.
-pub fn parse_events_with_recovery<'src, I: TokenSource<'src>>(
-    input: I,
-) -> (Vec<Event<'src>>, Vec<ParseError>) {
+/// Parse an [`Input`], recovering from errors into `SyntaxKind::Error` nodes.
+pub fn parse_events_with_recovery(input: &Input<'_>) -> (Vec<Event>, Vec<ParseError>) {
     grammar::parse_with_recovery(input)
 }
