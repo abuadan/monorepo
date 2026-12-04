@@ -1107,7 +1107,33 @@ impl Default for Dialect { fn default() -> Self { Dialect::STANDARD } }
 
 ## W9a. Dialects authored outside Chronicle
 
-**Requirement (4 December 2026):** dialects are authored and published outside this repository. Someone must be able to take Chronicle and write the SQL of SQLite, a Postgres-based vendor, or an in-house dialect without forking it, without editing Chronicle, and without a heavy effort. The earlier draft of this section assumed in-repo dialects with a closed list of `Feature` flags; that does not meet the requirement and is replaced.
+**Requirement (4 December 2026):** Chronicle must be usable by people who are not us, in two ways, and the plan serves both.
+
+1. **Dialect authors** write the SQL of a database or product that is not in this repository, without forking or editing Chronicle and without a heavy effort.
+2. **Engine implementers** rewrite or build a database engine, possibly in another language (for example SQLite reimplemented in Rust, or an engine written in Go or Zig). They should not have to write SQL text parsing again. They take Chronicle's tree for their dialect and execute it.
+
+The first draft of this section assumed in-repo dialects with a closed list of `Feature` flags and, in an example, a Postgres-based vendor that was never part of the requirement; the engine-implementer case was not covered at all. Both are addressed below.
+
+### Two audiences, different needs
+
+| | Dialect author | Engine implementer |
+|---|---|---|
+| Wants | to describe differences from a base dialect cheaply | the **complete, exact** SQL of one engine as a tree they can execute, plus errors they can show |
+| Interface | `chronicle-dialect` crate (builder, TOML, `Extension`) | the **tree and error contract**: typed AST (W12), stable error codes (W5), spans |
+| Language | Rust (tiers 1 and 2 also from a data file) | any: Rust directly, others through a serialised tree |
+| Measure of success | a new dialect in tens of lines | accept/reject parity with the reference engine on a corpus |
+
+An engine implementer is usually also the dialect author for that engine, so they meet both columns.
+
+**What the engine implementer case adds beyond dialect authoring:**
+
+1. **The product is the tree, so it must be a contract.** `SyntaxKind` numbers are per dialect (open kinds below), so a serialised tree must name kinds, not number them. A serialised form (JSON first) lists nodes with `{ kind: "SelectStatement", span, children }` and tokens with `{ kind: "Keyword", text, span }`, carries `api_version` and `dialect` name, and round-trips to the source text. The typed AST (W12) is the in-process contract for Rust consumers; the serialised tree is the contract for everyone else. Both are versioned.
+2. **Completeness, not a subset.** An engine needs every statement of its dialect (DDL, DML, transactions, `PRAGMA`-style commands, triggers, `EXPLAIN` forms). W7 and W8 are therefore the critical path for this audience, and "accepts a query subset" is not enough for them. The dialect crate for an engine states which statements it covers and rejects the rest with an error that says so.
+3. **Parity with the reference engine.** Correctness for this audience means "accepts and rejects what the engine accepts and rejects". `chronicle-dialect-testing` gets a differential mode: a corpus of statements, each labelled accept/reject by the reference engine, run in development only. This is the existing plan.md rule that reference engines are optional test oracles and never a runtime dependency; this section makes it a harness feature, so an engine implementer can run it against their own engine.
+4. **Errors they can map.** Each engine has its own error text. W5's stable `ErrorCode` plus the exact span lets them print their own message, and the machine-readable form (W13, W15) is part of the same serialisation.
+5. **Non-Rust access, in this order of cost:** (a) `chronicle parse --format json` on the CLI, an out-of-process boundary that works from any language today with no new crate; (b) a `cdylib` with a C ABI that takes SQL bytes and a dialect name and returns the serialised tree and diagnostics (one function plus a free function), so Go, Python, Zig and C consumers link it directly; (c) a WebAssembly build of the same, for JavaScript and plug-in hosts. Recommendation: do (a) with W15, and (b)/(c) only when an implementer asks, because each is a stable-ABI commitment.
+6. **Syntax only; semantics are theirs.** Chronicle gives the tree and, with W14, optional name resolution. It does not execute, plan or type-check against an engine's rules; an engine implementer is free to ignore W14 and walk the tree.
+
 
 **Problems found (by reading and by test):**
 
@@ -1271,15 +1297,15 @@ Extensions compose: `builder.extension(Arc<dyn Extension>)` may be called many t
 
 ### 5. Building on another dialect
 
-`extends` takes a `Dialect` value, so a vendor starts from a published base instead of STANDARD:
+`extends` takes a `Dialect` value, so a dialect can start from any published base instead of STANDARD, including a dialect for the same engine family. For example an engine that reimplements SQLite and adds its own statements:
 
 ```rust
-// crate chronicle-dialect-vercel-postgres  (a Postgres-compatible vendor)
+// a hypothetical crate for an engine that reimplements SQLite and adds one command
 pub fn dialect() -> Result<Dialect, DialectError> {
-    Dialect::builder("vercel-postgres")
-        .extends(chronicle_dialect_postgres::dialect())
-        .non_reserved(["NEON"])
-        .clause(Seam::SelectClause, "ForUpdateSkip", seq([kw("FOR"), kw("UPDATE"), kw("SKIP"), kw("LOCKED")]))
+    Dialect::builder("my-engine")
+        .extends(chronicle_dialect_sqlite::dialect()?)       // all of SQLite's lexing, words and grammar
+        .non_reserved(["VECTOR"])
+        .statement("VacuumInto", seq([kw("VACUUM"), kw("INTO"), literal()]))
         .build()
 }
 ```
@@ -1317,9 +1343,10 @@ dialect_cases!(sqlite, sqlite::dialect(), [
 2. **With W4:** `KeywordClass` and the word table; delete `is_clause_reserved`. Failing test first: `SELECT qualify FROM t` accepted under STANDARD, rejected under SNOWFLAKE_POC.
 3. **W9a core:** create `chronicle-dialect` (Dialect, builder, `build() -> Result`, `Extension`, `Seam`, `ParserApi`, `KindRegistry`); make `Parser`'s public methods the `ParserApi`; reimplement `QUALIFY` and `@stage` in `SNOWFLAKE_POC` as a tier-2 declarative clause and a table-factor form. This is the proof that the API is enough: the in-repo dialect has no privileged access.
 4. **With W10:** the lexical builder options; delete `additional_punctuation`.
-5. **Then:** the declarative grammar engine and its TOML form, `chronicle-dialect-testing`, and a worked example crate `examples/dialect-sqlite` (PRAGMA, `x'..'` blobs, `?NNN`/`:name`/`@name`/`$name` parameters, `WITHOUT ROWID`, `INSERT OR REPLACE`) kept in the repository as the template authors copy.
+5. **With W15 (cheap, unlocks other languages):** `chronicle parse --format json` emitting the versioned, kind-named tree and diagnostics; schema documented and covered by a round-trip test (the JSON text of tokens concatenates back to the source). The C ABI and WebAssembly builds wait for a concrete request.
+6. **Then:** the declarative grammar engine and its TOML form, `chronicle-dialect-testing`, the differential mode of the harness, and a worked example crate `examples/dialect-sqlite` (PRAGMA, `x'..'` blobs, `?NNN`/`:name`/`@name`/`$name` parameters, `WITHOUT ROWID`, `INSERT OR REPLACE`) kept in the repository as the template authors copy.
 
-**Done when:** `examples/dialect-sqlite` lives outside the `chronicle-parser` crate, depends only on `chronicle-dialect`, parses SQLite's `PRAGMA`, `INSERT OR REPLACE` and `WITHOUT ROWID` tables with exact spans, passes the conformance harness, and adds a reserved word, an un-reserved word, an operator and a new statement in fewer than 40 lines; `SELECT qualify FROM t` is accepted under STANDARD; no `is_clause_reserved`-style list remains in the parser; and `kind_from_raw` cannot panic.
+**Done when:** `chronicle parse --format json` output (built-in dialect) read by a non-Rust program (a short script is enough) reproduces the source text from the token list, and `examples/dialect-sqlite` lives outside the `chronicle-parser` crate, depends only on `chronicle-dialect`, parses SQLite's `PRAGMA`, `INSERT OR REPLACE` and `WITHOUT ROWID` tables with exact spans, passes the conformance harness, and adds a reserved word, an un-reserved word, an operator and a new statement in fewer than 40 lines; `SELECT qualify FROM t` is accepted under STANDARD; no `is_clause_reserved`-style list remains in the parser; and `kind_from_raw` cannot panic.
 
 ---
 

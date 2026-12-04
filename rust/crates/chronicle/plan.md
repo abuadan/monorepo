@@ -46,7 +46,7 @@ A review of all `chronicle-*` crates against the project goals (Rust-style diagn
 - `Dialect` is `Copy` with `&'static` slices and cannot be built from project config. Brackets, operators, string prefixes, escapes, parameters and nested comments are not configurable. (W9, W9a, W10) Dialects must be authorable outside this repository: today `SyntaxKind` is a closed enum whose `kind_from_raw` panics on unknown values, `Parser` is crate-private, and the grammar sees a dialect only as "is this word a keyword" (`STANDARD` even rejects `SELECT qualify FROM t` through a hardcoded `is_clause_reserved`). (W9a)
 - `ParseOutput` holds a `SyntaxNode`, which is not `Send`, so files cannot be parsed in parallel. There is no `FileId` and no `LineIndex` for line/column and UTF-16 positions. (W11)
 - No typed AST layer, and `kind_from_raw` is a hand-numbered match. (W12)
-- The CLI uses first-error `parse()` and only prints a CST; there is no `check` command, JSON output or exit-code policy. (W15)
+- The CLI uses first-error `parse()` and only prints a CST; there is no `check` command, JSON output or exit-code policy. (W15) There is also no serialised, kind-named tree for non-Rust consumers such as engine implementers in other languages. (W9a, W15)
 - No semantic crate, catalog boundary or scope model. (W14)
 
 **Housekeeping**
@@ -61,7 +61,7 @@ A review of all `chronicle-*` crates against the project goals (Rust-style diagn
 | M0 Safety | W1, W2, W16, W19 group A | No known panics; losslessness enforced over generated inputs, including malformed input; behaviour-preserving dead code removed |
 | M1 Foundations | W18, W3, W4, W5, W11 | Parser split into machinery and productions, one trivia policy with `bump_trivia` deleted, correct name tokens, typed errors, `Send` parse results, `LineIndex` |
 | M2 Grammar | W6, W7, W8, W19 groups B and C | Expressions, qualified names, joins, multi-statement files, resilient recovery, simplified CST shape |
-| M3 Dialects | W9, W9a, W10 | Dialects authored outside Chronicle (builder, TOML, declarative grammar, `Extension` trait, open `SyntaxKind`, conformance harness, SQLite example crate); bracket, operator, escape and parameter differences |
+| M3 Dialects | W9, W9a, W10 | Dialects authored outside Chronicle, for dialect authors and for engine implementers who reuse the parser (builder, TOML, declarative grammar, `Extension` trait, open `SyntaxKind`, conformance harness, SQLite example crate); bracket, operator, escape and parameter differences |
 | M4 Diagnostics | W13, W15 | Multi-label Rust-style diagnostics; `chronicle check` with JSON output |
 | M5 Validation | W12, W14 | CTE validation, then table and column resolution, then project-level breakage detection |
 | M6 Tooling | W17 | Lint rules, then LSP |
