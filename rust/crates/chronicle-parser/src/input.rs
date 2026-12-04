@@ -78,6 +78,11 @@ impl<'src> Input<'src> {
             && is_keyword(token.text, self.dialect)
     }
 
+    /// Whether the unquoted `word` may not be a name in this input's dialect.
+    pub fn is_reserved_as_name(&self, word: &str) -> bool {
+        self.dialect.is_reserved_as_name(word)
+    }
+
     /// Reports whether a word token has the lexer's current unquoted-name shape. Keyword status and
     /// grammar-position acceptance are separate.
     pub fn is_identifier(&self, token: Token<'src>) -> bool {

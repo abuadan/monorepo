@@ -30,7 +30,7 @@ fn parse_list(parser: &mut Parser<'_>) -> Result<(), ParseError> {
         parser.start(SyntaxKind::SelectItem);
         match parser.peek() {
             Some(token) if token.kind() == TokenKind::Star || parser.is_name_or_literal(token) => {
-                parser.bump();
+                parser.bump_name_or_literal();
             }
             _ => {
                 return Err(parser.error_with_help(
@@ -55,7 +55,7 @@ fn parse_from(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     parser.start(SyntaxKind::TableReference);
     match parser.peek() {
         Some(token) if parser.is_name(token) => {
-            parser.bump();
+            parser.bump_name();
         }
         Some(token) if token.kind() == TokenKind::Custom && token.text.starts_with('@') => {
             parser.start(SyntaxKind::StageReference);
@@ -80,7 +80,7 @@ fn parse_extension_clauses(parser: &mut Parser<'_>) -> Result<(), ParseError> {
         parser.bump();
         match parser.peek() {
             Some(token) if parser.is_name_or_literal(token) => {
-                parser.bump();
+                parser.bump_name_or_literal();
             }
             _ => return Err(parser.error("an expression")),
         }

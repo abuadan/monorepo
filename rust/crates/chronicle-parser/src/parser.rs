@@ -48,7 +48,7 @@ impl<'a> Parser<'a> {
     pub(crate) fn expect_name(&mut self, expected: &'static str) -> Result<(), ParseError> {
         match self.peek() {
             Some(token) if self.is_name(token) => {
-                self.bump();
+                self.bump_name();
                 Ok(())
             }
             _ => Err(self.error(expected)),
@@ -90,6 +90,26 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Consume a name token. A name is always an `Identifier` or `QuotedIdentifier` in the tree, even
+    /// when its spelling is on the standard reserved word list, so semantic code can find names by kind.
+    pub(crate) fn bump_name(&mut self) {
+        match self.peek() {
+            Some(token) if token.kind() == TokenKind::QuotedIdentifier => {
+                self.bump_as(SyntaxKind::QuotedIdentifier);
+            }
+            Some(_) => self.bump_as(SyntaxKind::Identifier),
+            None => {}
+        }
+    }
+
+    /// Consume a name, number or string token, giving names the kind of a name.
+    pub(crate) fn bump_name_or_literal(&mut self) {
+        match self.peek() {
+            Some(token) if self.is_name(token) => self.bump_name(),
+            _ => self.bump(),
+        }
+    }
+
     pub(crate) fn bump_as(&mut self, kind: SyntaxKind) {
         if self.peek().is_some() {
             self.events.push(Event::Token { kind });
@@ -100,7 +120,7 @@ impl<'a> Parser<'a> {
     /// Whether `token` can stand as a name. A token carrying a lexical error never can.
     pub(crate) fn is_name(&self, token: Token<'a>) -> bool {
         token.error().is_none()
-            && ((self.input.is_identifier(token) && !is_clause_reserved(token.text))
+            && ((self.input.is_identifier(token) && !self.input.is_reserved_as_name(token.text))
                 || token.kind() == TokenKind::QuotedIdentifier)
     }
 
@@ -152,38 +172,4 @@ pub(crate) fn lexical_error(token: Token<'_>) -> Option<ParseError> {
             span: token.span,
         })
     })
-}
-
-fn is_clause_reserved(word: &str) -> bool {
-    const RESERVED: &[&str] = &[
-        "ALL",
-        "ALTER",
-        "AS",
-        "CREATE",
-        "DELETE",
-        "DISTINCT",
-        "DROP",
-        "EXCEPT",
-        "FROM",
-        "GROUP",
-        "HAVING",
-        "INSERT",
-        "INTERSECT",
-        "INTO",
-        "JOIN",
-        "LIMIT",
-        "ON",
-        "ORDER",
-        "QUALIFY",
-        "RECURSIVE",
-        "SELECT",
-        "SET",
-        "UNION",
-        "UPDATE",
-        "USING",
-        "VALUES",
-        "WHERE",
-        "WITH",
-    ];
-    RESERVED.iter().any(|kw| word.eq_ignore_ascii_case(kw))
 }

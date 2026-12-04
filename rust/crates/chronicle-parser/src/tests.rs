@@ -527,3 +527,60 @@ fn each_lexical_error_is_reported_exactly_once() {
         assert_eq!(output.syntax.text().to_string(), source, "{source:?}");
     }
 }
+
+fn significant_tokens(root: &SyntaxNode) -> Vec<(SyntaxKind, String)> {
+    root.descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+        .filter(|token| !is_trivia_kind(token.kind()))
+        .map(|token| (token.kind(), token.text().to_string()))
+        .collect()
+}
+
+#[test]
+fn a_dialect_keyword_is_only_reserved_as_a_name_in_that_dialect() {
+    let source = "SELECT qualify FROM t";
+    parse(source, Dialect::STANDARD).expect("QUALIFY is an ordinary name under STANDARD");
+    let error = parse(source, Dialect::SNOWFLAKE_POC).unwrap_err();
+    assert_eq!(error.expected, Some("a select item"));
+    assert_eq!(error.found.as_deref(), Some("qualify"));
+}
+
+#[test]
+fn name_positions_hold_identifier_tokens_never_keyword_tokens() {
+    // DATE, USER and VALUE are on the standard reserved word list but are accepted as names here.
+    let source = "WITH value AS (SELECT date, user FROM value) SELECT * FROM value";
+    let root = parse(source, Dialect::STANDARD).unwrap();
+    let tokens = significant_tokens(&root);
+    for (kind, text) in &tokens {
+        let is_name_word = ["value", "date", "user"]
+            .iter()
+            .any(|name| text.eq_ignore_ascii_case(name));
+        if is_name_word {
+            assert_eq!(
+                *kind,
+                SyntaxKind::Identifier,
+                "{text:?} is in a name position"
+            );
+        }
+        if *kind == SyntaxKind::Keyword {
+            assert!(
+                ["WITH", "AS", "SELECT", "FROM"]
+                    .iter()
+                    .any(|keyword| text.eq_ignore_ascii_case(keyword)),
+                "{text:?} is not a keyword in this statement"
+            );
+        }
+    }
+}
+
+#[test]
+fn quoted_reserved_words_are_quoted_identifier_names() {
+    let source = "SELECT \"SELECT\", `from` FROM [where]";
+    let root = parse(source, Dialect::STANDARD).unwrap();
+    let quoted: Vec<_> = significant_tokens(&root)
+        .into_iter()
+        .filter(|(kind, _)| *kind == SyntaxKind::QuotedIdentifier)
+        .map(|(_, text)| text)
+        .collect();
+    assert_eq!(quoted, ["\"SELECT\"", "`from`", "[where]"]);
+}
