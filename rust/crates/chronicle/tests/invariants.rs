@@ -52,8 +52,7 @@ fn check_all(name: &str, mut check: impl FnMut(&str)) {
 }
 
 fn lex_all(input: &str) -> Vec<chronicle::Token<'_>> {
-    let mut lexer = Lexer::new(SourceText::try_from(input).unwrap());
-    std::iter::from_fn(|| lexer.next_token()).collect()
+    Lexer::new(SourceText::try_from(input).unwrap()).collect()
 }
 
 #[test]

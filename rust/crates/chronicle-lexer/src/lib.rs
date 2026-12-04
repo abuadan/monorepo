@@ -281,6 +281,26 @@ impl<'src> Lexer<'src> {
     }
 }
 
+impl Iterator for Scanner<'_> {
+    type Item = RawToken;
+
+    fn next(&mut self) -> Option<RawToken> {
+        self.next_token()
+    }
+}
+
+impl std::iter::FusedIterator for Scanner<'_> {}
+
+impl<'src> Iterator for Lexer<'src> {
+    type Item = Token<'src>;
+
+    fn next(&mut self) -> Option<Token<'src>> {
+        self.next_token()
+    }
+}
+
+impl std::iter::FusedIterator for Lexer<'_> {}
+
 fn classify_candidate(text: &str) -> TokenClassification {
     if text.starts_with('\'') {
         return match is_closed_quoted(text, '\'') {
@@ -704,5 +724,19 @@ mod tests {
         assert_eq!(unterminated.kind(), TokenKind::Word);
         assert_eq!(unterminated.error(), Some(LexErrorKind::UnterminatedString));
         assert!(lexer.next_token().is_none());
+    }
+
+    #[test]
+    fn lexer_and_scanner_are_fused_iterators() {
+        let source = "a  b";
+        let mut lexer = lex(source);
+        assert_eq!(lexer.by_ref().count(), 3);
+        assert!(lexer.next().is_none());
+        assert!(lexer.next().is_none());
+
+        let mut scanner = Scanner::new(source);
+        assert_eq!(scanner.by_ref().count(), 3);
+        assert!(scanner.next().is_none());
+        assert!(scanner.next().is_none());
     }
 }
