@@ -12,9 +12,13 @@ mod keyword_macros {
 }
 mod dialect;
 pub mod keywords;
+pub mod operators;
+pub mod spec;
+mod syntax;
 
 pub use dialect::{Dialect, DialectBuilder, DialectError, UnknownDialect};
 pub use keywords::{Keyword, KeywordClass};
+pub use syntax::PRIVATE_KIND_BASE;
 
 #[cfg(test)]
 mod tests {
@@ -65,7 +69,7 @@ mod tests {
 
     #[test]
     fn keyword_classes_distinguish_reserved_and_non_reserved_words() {
-        use super::keywords::{KeywordClass, NON_RESERVED, classify};
+        use super::keywords::{classify, KeywordClass, NON_RESERVED};
 
         assert_eq!(classify("select"), Some(KeywordClass::Reserved));
         assert_eq!(classify("JSON"), Some(KeywordClass::Reserved));
@@ -76,11 +80,9 @@ mod tests {
         assert_eq!(classify("frobnicate"), None);
         // The two lists are disjoint and sorted, so a word has one class.
         assert!(NON_RESERVED.windows(2).all(|pair| pair[0] < pair[1]));
-        assert!(
-            NON_RESERVED
-                .iter()
-                .all(|word| super::keywords::Keyword::from_word(word).is_none())
-        );
+        assert!(NON_RESERVED
+            .iter()
+            .all(|word| super::keywords::Keyword::from_word(word).is_none()));
         assert_eq!(NON_RESERVED.len(), 330);
     }
 }

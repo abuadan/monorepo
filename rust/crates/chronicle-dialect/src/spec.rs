@@ -1,0 +1,350 @@
+//! The vocabulary a dialect uses to describe syntax: roles, rules, clause slots, table sources and
+//! token forms. Everything here is plain data with owned strings, so the same model can be built
+//! from Rust code or loaded from a file later. Nothing here parses.
+//!
+//! A [`Rule`] says what a construct looks like; the parser's engine interprets it. A construct is
+//! tagged with a [`NodeRef`]: a [`Role`] (a kind the core owns and understands, so tools treat it
+//! the same in every dialect) or a private name (an opaque kind the dialect owns).
+
+use std::collections::BTreeSet;
+
+/// A kind of construct that the core understands. A dialect supplies the words; the core owns the
+/// node kind, so one lint or rewrite covers the construct in every dialect.
+///
+/// The catalog is deliberately small. Adding a role is a decision about meaning, not a convenience.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Role {
+    /// A filter evaluated after window functions: `QUALIFY` in Snowflake, BigQuery and Databricks.
+    /// Valid as a select clause.
+    WindowFilter,
+    /// A table-like source in `FROM` other than a name or subquery. Valid as a table source.
+    TableSource,
+}
+
+impl Role {
+    /// The role's name as written in a dialect file.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::WindowFilter => "window_filter",
+            Self::TableSource => "table_source",
+        }
+    }
+
+    /// The role with this name.
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::WindowFilter, Self::TableSource]
+            .into_iter()
+            .find(|role| role.name() == name)
+    }
+
+    pub(crate) fn fits(self, place: Place) -> bool {
+        matches!(
+            (self, place),
+            (Self::WindowFilter, Place::SelectClause) | (Self::TableSource, Place::TableSource)
+        )
+    }
+}
+
+/// Where a construct sits, used to check that a role is used where it makes sense.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    SelectClause,
+    TableSource,
+}
+
+/// The node kind a construct produces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodeRef {
+    /// A kind the core owns, chosen by role.
+    Role(Role),
+    /// An opaque kind this dialect names. It is allocated a number when the dialect is built;
+    /// tools that do not know the dialect treat it as a leaf.
+    Private(String),
+}
+
+/// A part of the core grammar that a rule can hand over to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Primitive {
+    Expr,
+    Name,
+    QualifiedName,
+    Literal,
+    Query,
+    TableReference,
+    DataType,
+}
+
+impl Primitive {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Expr => "expr",
+            Self::Name => "name",
+            Self::QualifiedName => "qualified_name",
+            Self::Literal => "literal",
+            Self::Query => "query",
+            Self::TableReference => "table_reference",
+            Self::DataType => "data_type",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [
+            Self::Expr,
+            Self::Name,
+            Self::QualifiedName,
+            Self::Literal,
+            Self::Query,
+            Self::TableReference,
+            Self::DataType,
+        ]
+        .into_iter()
+        .find(|primitive| primitive.name() == name)
+    }
+}
+
+/// What a construct looks like. A plain tree; the parser's engine interprets it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rule {
+    Seq(Vec<Rule>),
+    Opt(Box<Rule>),
+    OneOf(Vec<Rule>),
+    /// One or more `item`s separated by `sep`.
+    List {
+        item: Box<Rule>,
+        sep: String,
+    },
+    /// A keyword, which the dialect must declare (reserved or not).
+    Word(String),
+    /// Punctuation, spelled as in SQL.
+    Symbol(String),
+    /// A token form the dialect declared, by name.
+    Token(String),
+    /// Hand over to the core grammar.
+    Core(Primitive),
+    /// A Rust extension the host provides, by name.
+    Extension(String),
+}
+
+/// Combinators, so Rust dialects read like the notation a dialect file will use.
+pub fn seq<I: IntoIterator<Item = Rule>>(rules: I) -> Rule {
+    Rule::Seq(rules.into_iter().collect())
+}
+pub fn opt(rule: Rule) -> Rule {
+    Rule::Opt(Box::new(rule))
+}
+pub fn one_of<I: IntoIterator<Item = Rule>>(rules: I) -> Rule {
+    Rule::OneOf(rules.into_iter().collect())
+}
+pub fn list(item: Rule, sep: &str) -> Rule {
+    Rule::List {
+        item: Box::new(item),
+        sep: sep.to_owned(),
+    }
+}
+pub fn word(word: &str) -> Rule {
+    Rule::Word(word.to_owned())
+}
+pub fn symbol(symbol: &str) -> Rule {
+    Rule::Symbol(symbol.to_owned())
+}
+pub fn token(name: &str) -> Rule {
+    Rule::Token(name.to_owned())
+}
+pub fn extension(name: &str) -> Rule {
+    Rule::Extension(name.to_owned())
+}
+pub fn expr() -> Rule {
+    Rule::Core(Primitive::Expr)
+}
+pub fn name() -> Rule {
+    Rule::Core(Primitive::Name)
+}
+pub fn qualified_name() -> Rule {
+    Rule::Core(Primitive::QualifiedName)
+}
+pub fn literal() -> Rule {
+    Rule::Core(Primitive::Literal)
+}
+pub fn query() -> Rule {
+    Rule::Core(Primitive::Query)
+}
+pub fn table_reference() -> Rule {
+    Rule::Core(Primitive::TableReference)
+}
+pub fn data_type() -> Rule {
+    Rule::Core(Primitive::DataType)
+}
+
+/// Where a select clause goes, relative to a clause that already exists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Anchor {
+    After(String),
+    Before(String),
+}
+
+/// An extra clause of a SELECT, placed in the ordered list of clause slots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClauseSpec {
+    /// Unique among clauses; used in errors and as an anchor for later dialects.
+    pub name: String,
+    pub anchor: Anchor,
+    pub node: NodeRef,
+    pub rule: Rule,
+}
+
+/// An extra form of a table in `FROM`, such as `@stage`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceSpec {
+    pub name: String,
+    pub node: NodeRef,
+    pub rule: Rule,
+}
+
+/// A glued prefix and word that become one named token (`@stage`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TokenForm {
+    /// Lower-case name that rules refer to.
+    pub name: String,
+    /// One ASCII punctuation character.
+    pub prefix: String,
+}
+
+/// One slot in a select's ordered clause list: a core clause, or one a dialect added.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClauseSlot {
+    pub name: String,
+    /// `None` for a core clause the parser's own code handles.
+    pub spec: Option<ClauseSpec>,
+}
+
+/// The clauses of a standard SELECT after the select list, in order, with the words each begins
+/// with. The core grammar implements the ones it implements; the names exist so a dialect can place
+/// a clause relative to any of them, and the words so a dialect clause cannot shadow one.
+pub(crate) const CORE_SELECT_CLAUSES: &[(&str, &[&str])] = &[
+    ("from", &["FROM"]),
+    ("where", &["WHERE"]),
+    ("group_by", &["GROUP", "BY"]),
+    ("having", &["HAVING"]),
+    ("window", &["WINDOW"]),
+    ("order_by", &["ORDER", "BY"]),
+    ("limit", &["LIMIT"]),
+];
+
+/// One terminal that a rule begins with, used to tell two forms apart by lookahead.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Terminal {
+    Word(String),
+    Symbol(String),
+    Token(String),
+}
+
+/// The most terminals the engine looks at to choose between forms.
+pub(crate) const LOOKAHEAD: usize = 2;
+
+/// Every distinct way a rule can begin, as up to [`LOOKAHEAD`] terminals each. A way that begins
+/// with a non-terminal comes back empty, which the caller rejects.
+pub(crate) fn dispatch_keys(rule: &Rule) -> BTreeSet<Vec<Terminal>> {
+    // A prefix is the terminals so far and whether it already ended at a non-terminal.
+    type Prefix = (Vec<Terminal>, bool);
+    fn go(rule: &Rule, prefixes: Vec<Prefix>) -> Vec<Prefix> {
+        let extend = |prefixes: Vec<Prefix>, terminal: Terminal| -> Vec<Prefix> {
+            prefixes
+                .into_iter()
+                .map(|(mut terms, stopped)| {
+                    if !stopped && terms.len() < LOOKAHEAD {
+                        terms.push(terminal.clone());
+                    }
+                    (terms, stopped)
+                })
+                .collect()
+        };
+        let stop = |prefixes: Vec<Prefix>| -> Vec<Prefix> {
+            prefixes
+                .into_iter()
+                .map(|(terms, _)| (terms, true))
+                .collect()
+        };
+        match rule {
+            Rule::Word(w) => extend(prefixes, Terminal::Word(w.to_ascii_uppercase())),
+            Rule::Symbol(s) => extend(prefixes, Terminal::Symbol(s.clone())),
+            Rule::Token(t) => extend(prefixes, Terminal::Token(t.clone())),
+            Rule::Core(_) | Rule::Extension(_) => stop(prefixes),
+            Rule::Seq(rules) => rules.iter().fold(prefixes, |acc, rule| go(rule, acc)),
+            Rule::Opt(inner) => {
+                let mut all = prefixes.clone();
+                all.extend(go(inner, prefixes));
+                all
+            }
+            Rule::OneOf(rules) => rules
+                .iter()
+                .flat_map(|rule| go(rule, prefixes.clone()))
+                .collect(),
+            Rule::List { item, .. } => go(item, prefixes),
+        }
+    }
+    go(rule, vec![(Vec::new(), false)])
+        .into_iter()
+        .map(|(terms, _)| terms)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys(rule: &Rule) -> Vec<Vec<String>> {
+        dispatch_keys(rule)
+            .into_iter()
+            .map(|key| {
+                key.into_iter()
+                    .map(|t| match t {
+                        Terminal::Word(w) => w,
+                        Terminal::Symbol(s) => format!("sym:{s}"),
+                        Terminal::Token(t) => format!("tok:{t}"),
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_rule_is_dispatched_by_at_most_two_leading_terminals() {
+        assert_eq!(keys(&seq([word("qualify"), expr()])), [["QUALIFY"]]);
+        assert_eq!(
+            keys(&seq([word("group"), word("by"), word("all")])),
+            [["GROUP", "BY"]]
+        );
+        assert_eq!(keys(&token("stage")), [["tok:stage"]]);
+    }
+
+    #[test]
+    fn optional_and_alternative_starts_each_produce_a_key() {
+        let rule = seq([word("for"), one_of([word("update"), word("share")])]);
+        assert_eq!(keys(&rule), [vec!["FOR", "SHARE"], vec!["FOR", "UPDATE"]]);
+        let rule = seq([word("sample"), opt(word("bernoulli")), expr()]);
+        assert_eq!(keys(&rule), [vec!["SAMPLE"], vec!["SAMPLE", "BERNOULLI"]]);
+    }
+
+    #[test]
+    fn a_rule_that_starts_with_a_non_terminal_has_an_empty_key() {
+        assert_eq!(keys(&seq([expr(), word("x")])), [Vec::<String>::new()]);
+        assert_eq!(keys(&extension("hook")), [Vec::<String>::new()]);
+    }
+
+    #[test]
+    fn roles_round_trip_by_name_and_know_where_they_fit() {
+        for role in [Role::WindowFilter, Role::TableSource] {
+            assert_eq!(Role::from_name(role.name()), Some(role));
+        }
+        assert!(Role::WindowFilter.fits(Place::SelectClause));
+        assert!(!Role::WindowFilter.fits(Place::TableSource));
+        assert!(Role::TableSource.fits(Place::TableSource));
+        assert_eq!(Role::from_name("nope"), None);
+        assert_eq!(
+            Primitive::from_name("qualified_name"),
+            Some(Primitive::QualifiedName)
+        );
+    }
+}

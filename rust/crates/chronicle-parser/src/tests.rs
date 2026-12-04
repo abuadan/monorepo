@@ -981,3 +981,8 @@ fn dialect_words_are_owned_so_a_dialect_loaded_at_runtime_can_be_named_in_errors
     assert_eq!(expectation.clone(), expectation);
     assert_ne!(expectation, Expectation::Keyword(super::keywords::Keyword::As));
 }
+
+#[test]
+fn private_kind_numbers_start_where_the_core_kinds_end() {
+    assert_eq!(chronicle_dialect::PRIVATE_KIND_BASE, chronicle_syntax::SyntaxKind::CORE_END);
+}

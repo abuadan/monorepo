@@ -174,7 +174,7 @@ Branch `chronicle-roadmap`, one commit per item. Design: W18 and W3 in [plan-imp
 - **Behaviour is unchanged for the two built-in dialects.** The reserved-as-name baseline is still the small structural list, not the 376-word SQL list (open decision).
 - **Not yet:** the grammar extension API (`Seam`, `Extension`, `ParserApi`), which is next and will be reviewed before it is implemented; the SQLite example waits until the Snowflake POC has proved that API.
 
-**Next:** review the revised W9a-B design (dialects as a spec), then implement its steps 1 to 4 before W6 and W7; then M2.
+**Next:** W9a-B step 3, the clause slot engine (QUALIFY through the spec, hard-coded code deleted); then step 4; then W6.
 
 ## Research references
 

@@ -1,0 +1,287 @@
+//! Operators and precedence as data.
+//!
+//! An [`OperatorTable`] is an ordered list of levels, loosest first, each with an associativity and
+//! the operators that live there. A dialect inserts a level relative to an existing one and adds
+//! operators to a level by name; it never writes a number. [`OperatorTable`] turns the order into
+//! binding powers for a Pratt parser, so the parser reads the same table whether the operator is
+//! standard or added by a dialect.
+
+use crate::spec::NodeRef;
+
+/// How operators on one level group when chained.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Assoc {
+    /// `a - b - c` is `(a - b) - c`.
+    Left,
+    /// `a ^ b ^ c` is `a ^ (b ^ c)`.
+    Right,
+    /// Chaining is an error, as with `a < b < c` in standard SQL.
+    NonAssoc,
+}
+
+/// Where an operator sits relative to its operands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpKind {
+    Infix,
+    Prefix,
+    Postfix,
+}
+
+/// An operator form: one word or symbol, or several in order (`IS`, `DISTINCT`, `FROM`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Operator {
+    pub kind: OpKind,
+    /// Upper-cased words and symbols as written.
+    pub form: Vec<String>,
+    /// A private node for the expression this builds; `None` uses the core binary/unary node.
+    pub node: Option<NodeRef>,
+}
+
+impl Operator {
+    pub fn infix(form: &[&str]) -> Self {
+        Self::new(OpKind::Infix, form)
+    }
+    pub fn prefix(form: &[&str]) -> Self {
+        Self::new(OpKind::Prefix, form)
+    }
+    pub fn postfix(form: &[&str]) -> Self {
+        Self::new(OpKind::Postfix, form)
+    }
+    fn new(kind: OpKind, form: &[&str]) -> Self {
+        Self {
+            kind,
+            form: form.iter().map(|token| (*token).to_owned()).collect(),
+            node: None,
+        }
+    }
+
+    /// Build a private node kind named `name` instead of the core expression node.
+    pub fn node(mut self, name: &str) -> Self {
+        self.node = Some(NodeRef::Private(name.to_owned()));
+        self
+    }
+}
+
+/// One precedence level.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Level {
+    pub name: String,
+    pub assoc: Assoc,
+    pub operators: Vec<Operator>,
+}
+
+impl Level {
+    pub fn new(name: &str, assoc: Assoc, operators: impl IntoIterator<Item = Operator>) -> Self {
+        Self {
+            name: name.to_owned(),
+            assoc,
+            operators: operators.into_iter().collect(),
+        }
+    }
+}
+
+/// Where a new level goes relative to an existing one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LevelPlacement {
+    /// Binds tighter than the named level, immediately after it.
+    TighterThan(String),
+    /// Binds looser than the named level, immediately before it.
+    LooserThan(String),
+}
+
+/// How an operator found in a table binds, in the numbers a Pratt loop wants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Binding {
+    /// Binding power against the operand on the left (0 for a prefix operator).
+    pub left: u8,
+    /// Binding power against the operand on the right (0 for a postfix operator).
+    pub right: u8,
+    /// A chain of this operator is an error rather than being grouped.
+    pub non_associative: bool,
+}
+
+/// The compiled, ordered operator levels of a dialect.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperatorTable {
+    levels: Vec<Level>,
+}
+
+/// The levels of standard SQL, loosest first. `NOT` binds looser than comparison, as in the
+/// standard (`NOT a = b` is `NOT (a = b)`); the multi-word predicates (`IS NULL`, `IN`, `LIKE`,
+/// `BETWEEN`) arrive with W6.
+pub(crate) fn standard_levels() -> Vec<Level> {
+    vec![
+        Level::new("or", Assoc::Left, [Operator::infix(&["OR"])]),
+        Level::new("and", Assoc::Left, [Operator::infix(&["AND"])]),
+        Level::new("not", Assoc::Right, [Operator::prefix(&["NOT"])]),
+        Level::new(
+            "comparison",
+            Assoc::NonAssoc,
+            ["=", "<>", "!=", "<", "<=", ">", ">="].map(|op| Operator::infix(&[op])),
+        ),
+        Level::new(
+            "additive",
+            Assoc::Left,
+            ["+", "-", "||"].map(|op| Operator::infix(&[op])),
+        ),
+        Level::new(
+            "multiplicative",
+            Assoc::Left,
+            ["*", "/", "%"].map(|op| Operator::infix(&[op])),
+        ),
+        Level::new(
+            "unary",
+            Assoc::Right,
+            [Operator::prefix(&["+"]), Operator::prefix(&["-"])],
+        ),
+        Level::new("postfix", Assoc::Left, [Operator::postfix(&["::"])]),
+    ]
+}
+
+impl OperatorTable {
+    pub(crate) fn new(levels: Vec<Level>) -> Self {
+        Self { levels }
+    }
+
+    /// The levels, loosest first.
+    pub fn levels(&self) -> &[Level] {
+        &self.levels
+    }
+
+    pub(crate) fn levels_mut(&mut self) -> &mut Vec<Level> {
+        &mut self.levels
+    }
+
+    pub(crate) fn position(&self, level: &str) -> Option<usize> {
+        self.levels.iter().position(|l| l.name == level)
+    }
+
+    /// The operator of this kind whose form is the longest prefix of `tokens` (compared ASCII
+    /// case-insensitively), with its binding and how many tokens it used.
+    pub fn longest_match(
+        &self,
+        kind: OpKind,
+        tokens: &[&str],
+    ) -> Option<(&Operator, Binding, usize)> {
+        let mut best: Option<(&Operator, Binding, usize)> = None;
+        for (index, level) in self.levels.iter().enumerate() {
+            for operator in level.operators.iter().filter(|op| op.kind == kind) {
+                let len = operator.form.len();
+                let matches = len <= tokens.len()
+                    && operator
+                        .form
+                        .iter()
+                        .zip(tokens)
+                        .all(|(form, token)| form.eq_ignore_ascii_case(token));
+                if matches && best.is_none_or(|(_, _, best_len)| len > best_len) {
+                    best = Some((operator, binding(index, level.assoc, kind), len));
+                }
+            }
+        }
+        best
+    }
+
+    /// The binding of the level with this name.
+    pub fn binding_of(&self, level: &str, kind: OpKind) -> Option<Binding> {
+        let index = self.position(level)?;
+        Some(binding(index, self.levels[index].assoc, kind))
+    }
+}
+
+/// Levels are spaced two apart so a left-associative infix can bind slightly tighter on its right
+/// and a right-associative one slightly tighter on its left. `u8` holds 127 levels, and
+/// `DialectBuilder::build` rejects more.
+fn binding(index: usize, assoc: Assoc, kind: OpKind) -> Binding {
+    let base = u8::try_from(index * 2 + 2).unwrap_or(u8::MAX);
+    match kind {
+        OpKind::Prefix => Binding {
+            left: 0,
+            right: base,
+            non_associative: false,
+        },
+        OpKind::Postfix => Binding {
+            left: base,
+            right: 0,
+            non_associative: false,
+        },
+        OpKind::Infix => match assoc {
+            Assoc::Right => Binding {
+                left: base,
+                right: base - 1,
+                non_associative: false,
+            },
+            Assoc::Left | Assoc::NonAssoc => Binding {
+                left: base - 1,
+                right: base,
+                non_associative: assoc == Assoc::NonAssoc,
+            },
+        },
+    }
+}
+
+/// The most levels a table can have.
+pub(crate) const MAX_LEVELS: usize = 120;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tighter_levels_get_larger_binding_powers() {
+        let table = OperatorTable::new(standard_levels());
+        let power = |op: &str| table.longest_match(OpKind::Infix, &[op]).unwrap().1;
+        assert!(power("OR").left < power("AND").left);
+        assert!(power("AND").left < power("=").left);
+        assert!(power("=").right < power("+").left);
+        assert!(power("+").right < power("*").left);
+    }
+
+    #[test]
+    fn associativity_shapes_the_two_sides() {
+        let table = OperatorTable::new(standard_levels());
+        let minus = table.longest_match(OpKind::Infix, &["-"]).unwrap().1;
+        assert!(
+            minus.left < minus.right,
+            "left assoc: right side binds tighter"
+        );
+        assert!(!minus.non_associative);
+        let lt = table.longest_match(OpKind::Infix, &["<"]).unwrap().1;
+        assert!(lt.non_associative);
+        let mut levels = standard_levels();
+        levels.push(Level::new("power", Assoc::Right, [Operator::infix(&["^"])]));
+        let table = OperatorTable::new(levels);
+        let pow = table.longest_match(OpKind::Infix, &["^"]).unwrap().1;
+        assert!(pow.left > pow.right, "right assoc: left side binds tighter");
+    }
+
+    #[test]
+    fn prefix_and_postfix_bind_on_one_side_only() {
+        let table = OperatorTable::new(standard_levels());
+        let neg = table.longest_match(OpKind::Prefix, &["-"]).unwrap().1;
+        assert_eq!((neg.left, neg.right > 0), (0, true));
+        let cast = table.longest_match(OpKind::Postfix, &["::"]).unwrap().1;
+        assert_eq!((cast.right, cast.left > 0), (0, true));
+        // NOT binds looser than comparison: `NOT a = b` groups as `NOT (a = b)`.
+        let not = table.longest_match(OpKind::Prefix, &["not"]).unwrap().1;
+        let eq = table.longest_match(OpKind::Infix, &["="]).unwrap().1;
+        assert!(not.right < eq.left);
+    }
+
+    #[test]
+    fn the_longest_form_wins_and_matching_ignores_case() {
+        let mut levels = standard_levels();
+        levels[3]
+            .operators
+            .push(Operator::infix(&["IS", "DISTINCT", "FROM"]));
+        levels[3].operators.push(Operator::infix(&["IS"]));
+        let table = OperatorTable::new(levels);
+        let (op, _, used) = table
+            .longest_match(OpKind::Infix, &["is", "distinct", "from", "x"])
+            .unwrap();
+        assert_eq!((op.form.len(), used), (3, 3));
+        let (_, _, used) = table.longest_match(OpKind::Infix, &["IS", "NULL"]).unwrap();
+        assert_eq!(used, 1);
+        assert!(table.longest_match(OpKind::Infix, &["??"]).is_none());
+        assert!(table.longest_match(OpKind::Prefix, &["="]).is_none());
+    }
+}

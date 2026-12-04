@@ -2501,3 +2501,15 @@ Not designed; recorded so the dialect spec does not absorb it.
 ### W9a-B step 1 status (4 December 2026)
 
 Done: `Expectation` is owned (no longer `Copy`), gains `Word(Box<str>)` for dialect words, and `ParseError::expected()` returns `Option<&Expectation>`. `Token(&'static str)` stays for core punctuation; it becomes owned when a spec can declare punctuation (step 2). All tests pass.
+
+### W9a-B step 2 status (4 December 2026)
+
+Done in `chronicle-dialect` (data and validation only; the parser does not use any of it yet):
+
+- `spec`: `Role` (`WindowFilter`, `TableSource`), `NodeRef`, `Primitive`, `Rule` plus combinators, `ClauseSpec` with `Anchor`, `SourceSpec`, `TokenForm`, and the dispatch-key computation (at most two leading terminals).
+- `operators`: `Level`, `Operator`, `Assoc`, `LevelPlacement`, `OperatorTable` with `longest_match` and compiled `Binding` powers. Standard levels, loosest first: or, and, not, comparison, additive, multiplicative, unary, postfix. **Deviation from `plan-precedence.md`:** it listed `NOT` as a tight unary operator; standard SQL has `NOT` looser than comparison (`NOT a = b` is `NOT (a = b)`), so it is its own level between `and` and `comparison`. W6 adds the multi-word predicates (`IS NULL`, `IN`, `LIKE`, `BETWEEN`).
+- `Dialect`: `operators()`, `select_clauses()`, `table_sources()`, `token_forms()`, `private_kind(name)`, `private_kind_name(raw)`, `private_kinds()`, and the builder methods `token_form`, `operator_level`, `operator`, `select_clause`, `table_source`.
+- `build()` rejects, each with its own `DialectError`: unknown level or clause, duplicate names, undeclared words, a role used in the wrong place, a rule that does not begin with a terminal, an unknown token form, bad punctuation, malformed operators, duplicate operators, ambiguous forms (same first two terminals), and too many levels.
+- Decisions taken: levels placed against the same level apply in declaration order and the later one sits nearer the anchor; a longer form beats a shorter one that is its prefix (`LIMIT BY` over `LIMIT`); statements are deferred to W8; `PRIVATE_KIND_BASE` (1024) is checked against `SyntaxKind::CORE_END` by a parser test.
+- The Snowflake POC now *declares* `QUALIFY` (role `WindowFilter`, after `having`) and `@stage` (private `StageReference`) through the public builder. The parser still hard-codes both until step 3 and step 4.
+- Not done: `Token(&'static str)` in `Expectation` is still static; it becomes owned when the engine needs spec punctuation (step 3).
