@@ -19,6 +19,13 @@ use chronicle_syntax::SyntaxKind;
 pub(super) fn parse_from(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     parser.start(SyntaxKind::FromClause);
     parser.expect_keyword(Keyword::From)?;
+    parse_table_reference(parser)?;
+    parser.finish();
+    Ok(())
+}
+
+/// One table in `FROM`: a name, a dialect form such as `@stage`, or a subquery.
+pub(super) fn parse_table_reference(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     parser.start(SyntaxKind::TableReference);
     match parser.peek() {
         Some(token) if parser.is_name(token) => {
@@ -34,7 +41,6 @@ pub(super) fn parse_from(parser: &mut Parser<'_>) -> Result<(), ParseError> {
         }
         _ => return Err(parser.error(Expectation::TableReference)),
     }
-    parser.finish();
     parser.finish();
     Ok(())
 }

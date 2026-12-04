@@ -13,6 +13,8 @@ fn text_range(start: usize, end: usize) -> TextRange {
         TextSize::from(u32::try_from(end).unwrap()),
     )
 }
+use super::ParseErrorKind;
+use chronicle_dialect::spec::{self, Anchor, ClauseSpec, NodeRef, Role, Rule};
 use chronicle_lexer::TokenKind;
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
 use miette::Diagnostic as _;
@@ -131,7 +133,7 @@ fn parses_dialect_additions_only_when_selected() {
             "Node(StageReference)",
             "Token(CustomToken, \"@stage\")",
             "Token(Whitespace, \" \")",
-            "Node(QualifyClause)",
+            "Node(WindowFilterClause)",
             "Token(Keyword, \"QUALIFY\")",
             "Token(Whitespace, \" \")",
             "Token(Identifier, \"x\")",
@@ -815,7 +817,7 @@ fn a_stray_token_before_the_closing_parenthesis_is_unexpected_and_still_points_a
         .unwrap_err()
         .first()
         .clone();
-    assert_eq!(error.expected(), Some(&Expectation::Token(")")));
+    assert_eq!(error.expected(), Some(&Expectation::Token(")".into())));
     assert_eq!(error.found(), Some(&FoundToken::Identifier("junk".into())));
     let open = source.find('(').unwrap();
     assert_eq!(
@@ -951,17 +953,18 @@ fn a_dialect_built_at_runtime_changes_what_parses() {
         .unwrap();
     parse(source, &lenient).expect("SET is a name in this dialect");
 
-    // A word the standard knows nothing about becomes a keyword, and its clause parses, because
-    // the grammar asks the dialect rather than a hardcoded list.
+    // Reserving a word makes it a keyword but does not give it a clause: the dialect has to
+    // declare the clause (see the clause engine tests below).
     let source = "SELECT x FROM t QUALIFY x";
     assert!(parse(source, &Dialect::standard()).is_err());
-    let with_qualify = Dialect::builder("with-qualify")
+    let reserved_only = Dialect::builder("reserved-only")
         .reserve(["QUALIFY"])
         .build()
         .unwrap();
-    parse(source, &with_qualify).expect("QUALIFY clause under a runtime dialect");
+    assert!(parse(source, &reserved_only).is_err());
     // ...and it is reserved there, so it is no longer a name.
-    assert!(parse("SELECT qualify FROM t", &with_qualify).is_err());
+    assert!(parse("SELECT qualify FROM t", &reserved_only).is_err());
+    parse(source, &Dialect::snowflake_poc()).expect("the POC declares a QUALIFY clause");
 
     // A prefix declared on the dialect glues to the following word.
     let staged = Dialect::builder("staged")
@@ -979,10 +982,220 @@ fn dialect_words_are_owned_so_a_dialect_loaded_at_runtime_can_be_named_in_errors
     let expectation = Expectation::Word(word.into_boxed_str());
     assert_eq!(expectation.to_string(), "keyword `QUALIFY`");
     assert_eq!(expectation.clone(), expectation);
-    assert_ne!(expectation, Expectation::Keyword(super::keywords::Keyword::As));
+    assert_ne!(
+        expectation,
+        Expectation::Keyword(super::keywords::Keyword::As)
+    );
 }
 
 #[test]
 fn private_kind_numbers_start_where_the_core_kinds_end() {
-    assert_eq!(chronicle_dialect::PRIVATE_KIND_BASE, chronicle_syntax::SyntaxKind::CORE_END);
+    assert_eq!(
+        chronicle_dialect::PRIVATE_KIND_BASE,
+        chronicle_syntax::SyntaxKind::CORE_END
+    );
+}
+
+// Clause engine (W9a-B step 3): clauses come from the dialect's spec, not from the grammar.
+
+fn clause(name: &str, anchor: Anchor, node: NodeRef, rule: Rule) -> ClauseSpec {
+    ClauseSpec {
+        name: name.into(),
+        anchor,
+        node,
+        rule,
+    }
+}
+
+fn after(name: &str) -> Anchor {
+    Anchor::After(name.into())
+}
+
+fn private(name: &str) -> NodeRef {
+    NodeRef::Private(name.into())
+}
+
+fn kinds_in(root: &SyntaxNode) -> Vec<SyntaxKind> {
+    root.descendants().map(|node| node.kind()).collect()
+}
+
+fn first_error(source: &str, dialect: &Dialect) -> super::ParseError {
+    parse(source, dialect).unwrap_err().first().clone()
+}
+
+#[test]
+fn a_declared_role_clause_produces_the_core_kind_and_a_private_clause_a_dialect_kind() {
+    let dialect = Dialect::builder("x")
+        .reserve(["QUALIFY"])
+        .non_reserved(["SAMPLE"])
+        .select_clause(clause(
+            "qualify",
+            after("having"),
+            NodeRef::Role(Role::WindowFilter),
+            spec::seq([spec::word("QUALIFY"), spec::expr()]),
+        ))
+        .select_clause(clause(
+            "sample",
+            after("qualify"),
+            private("SampleClause"),
+            spec::seq([spec::word("SAMPLE"), spec::literal()]),
+        ))
+        .build()
+        .unwrap();
+    let output = parse("SELECT a FROM t QUALIFY a SAMPLE 10", &dialect).unwrap();
+    let kinds = kinds_in(&output);
+    assert!(kinds.contains(&SyntaxKind::WindowFilterClause));
+    let sample = SyntaxKind::from_raw(dialect.private_kind("SampleClause").unwrap());
+    assert_eq!(kinds.iter().filter(|kind| **kind == sample).count(), 1);
+    assert_eq!(format!("{sample:?}"), "Ext(1024)");
+    // Lossless, as everything else.
+    assert_eq!(
+        output.text().to_string(),
+        "SELECT a FROM t QUALIFY a SAMPLE 10"
+    );
+}
+
+#[test]
+fn a_clause_that_appears_twice_is_a_duplicate_with_the_first_as_related_span() {
+    let error = first_error(
+        "SELECT x FROM t QUALIFY x QUALIFY y",
+        &Dialect::snowflake_poc(),
+    );
+    assert_eq!(
+        error.kind(),
+        &ParseErrorKind::DuplicateClause {
+            clause: "qualify".into()
+        }
+    );
+    assert_eq!(error.span(), TextRange::new(26.into(), 33.into()));
+    assert_eq!(
+        error.related_spans().collect::<Vec<_>>(),
+        [TextRange::new(16.into(), 23.into())]
+    );
+    assert_eq!(error.related_kind(), Some(super::RelatedKind::FirstClause));
+    assert_eq!(error.code().as_str(), "chronicle::parse::duplicate_clause");
+    assert_eq!(
+        error.to_string(),
+        "the `qualify` clause appears more than once"
+    );
+}
+
+#[test]
+fn a_clause_after_one_that_must_follow_it_is_out_of_order() {
+    let dialect = Dialect::builder("x")
+        .reserve(["HINT"])
+        .select_clause(clause(
+            "hint",
+            Anchor::Before("from".into()),
+            private("HintClause"),
+            spec::seq([spec::word("HINT"), spec::name()]),
+        ))
+        .build()
+        .unwrap();
+    let error = first_error("SELECT x FROM t HINT h", &dialect);
+    assert_eq!(
+        error.kind(),
+        &ParseErrorKind::ClauseOutOfOrder {
+            clause: "hint".into(),
+            must_precede: "from".into()
+        }
+    );
+    // The related span is the FROM that should have come after.
+    assert_eq!(
+        error.related_spans().collect::<Vec<_>>(),
+        [TextRange::new(9.into(), 13.into())]
+    );
+    assert_eq!(error.related_kind(), Some(super::RelatedKind::LaterClause));
+}
+
+#[test]
+fn the_longest_matching_form_is_chosen_by_two_tokens_of_lookahead() {
+    let dialect = Dialect::builder("x")
+        .reserve(["SAMPLE"])
+        .non_reserved(["BY"])
+        .select_clause(clause(
+            "sample",
+            after("from"),
+            private("Sample"),
+            spec::seq([spec::word("SAMPLE"), spec::literal()]),
+        ))
+        .select_clause(clause(
+            "sample_by",
+            after("sample"),
+            private("SampleBy"),
+            spec::seq([spec::word("SAMPLE"), spec::word("BY"), spec::name()]),
+        ))
+        .build()
+        .unwrap();
+    let by = SyntaxKind::from_raw(dialect.private_kind("SampleBy").unwrap());
+    let plain = SyntaxKind::from_raw(dialect.private_kind("Sample").unwrap());
+    let kinds = kinds_in(&parse("SELECT x FROM t SAMPLE BY k", &dialect).unwrap());
+    assert!(kinds.contains(&by) && !kinds.contains(&plain));
+    let kinds = kinds_in(&parse("SELECT x FROM t SAMPLE 5", &dialect).unwrap());
+    assert!(kinds.contains(&plain) && !kinds.contains(&by));
+}
+
+#[test]
+fn rules_are_interpreted_with_optional_alternative_and_list_parts() {
+    let dialect = Dialect::builder("x")
+        .reserve(["FETCH"])
+        .non_reserved(["FIRST", "NEXT", "ROWS"])
+        .select_clause(clause(
+            "fetch",
+            after("from"),
+            private("FetchClause"),
+            spec::seq([
+                spec::word("FETCH"),
+                spec::one_of([spec::word("FIRST"), spec::word("NEXT")]),
+                spec::list(spec::literal(), ","),
+                spec::opt(spec::word("ROWS")),
+            ]),
+        ))
+        .build()
+        .unwrap();
+    for source in [
+        "SELECT x FROM t FETCH FIRST 1",
+        "SELECT x FROM t FETCH next 1, 2, 3 ROWS",
+    ] {
+        let output = parse(source, &dialect).unwrap_or_else(|e| panic!("{source}: {e:?}"));
+        assert_eq!(output.text().to_string(), source);
+    }
+    // Typed errors name what the dialect expected.
+    let error = first_error("SELECT x FROM t FETCH LAST 1", &dialect);
+    assert_eq!(
+        error.expected(),
+        Some(&Expectation::Named("one of `FIRST`, `NEXT`".into()))
+    );
+    assert_eq!(error.span(), TextRange::new(22.into(), 26.into()));
+    let error = first_error("SELECT x FROM t FETCH FIRST", &dialect);
+    assert_eq!(
+        error.expected(),
+        Some(&Expectation::Named("a literal".into()))
+    );
+    let error = first_error("SELECT x FROM t FETCH FIRST 1,", &dialect);
+    assert!(matches!(error.kind(), ParseErrorKind::UnexpectedEof { .. }));
+}
+
+#[test]
+fn a_clause_word_missing_from_a_sequence_is_expected_by_name() {
+    let dialect = Dialect::builder("x")
+        .reserve(["SAMPLE"])
+        .non_reserved(["ROWS"])
+        .select_clause(clause(
+            "sample",
+            after("from"),
+            private("Sample"),
+            spec::seq([spec::word("SAMPLE"), spec::word("ROWS")]),
+        ))
+        .build()
+        .unwrap();
+    let error = first_error("SELECT x FROM t SAMPLE", &dialect);
+    assert_eq!(error.expected(), Some(&Expectation::Word("ROWS".into())));
+    assert!(error.to_string().contains("keyword `ROWS`"));
+}
+
+#[test]
+fn a_dialect_without_clauses_still_rejects_trailing_words() {
+    let error = first_error("SELECT x FROM t QUALIFY x", &Dialect::standard());
+    assert_eq!(error.expected(), Some(&Expectation::EndOfInput));
 }

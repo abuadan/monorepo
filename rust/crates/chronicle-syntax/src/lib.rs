@@ -60,7 +60,7 @@ core_kinds! {
     FromClause = 12,
     TableReference = 13,
     StageReference = 14,
-    QualifyClause = 15,
+    WindowFilterClause = 15,
     Identifier = 16,
     QuotedIdentifier = 17,
     Number = 18,
@@ -140,7 +140,10 @@ mod tests {
         assert_eq!(SyntaxKind::Root.raw(), 0);
         assert_eq!(SyntaxKind::Error.raw(), 32);
         assert_eq!(format!("{:?}", SyntaxKind::Root), "Root");
-        assert_eq!(format!("{:?}", SyntaxKind::QualifyClause), "QualifyClause");
+        assert_eq!(
+            format!("{:?}", SyntaxKind::WindowFilterClause),
+            "WindowFilterClause"
+        );
         // Numbers are contiguous from 0 and every core kind has a distinct name.
         let names: std::collections::BTreeSet<_> = SyntaxKind::CORE
             .iter()

@@ -40,6 +40,10 @@ impl<'src> Input<'src> {
         }
     }
 
+    pub fn dialect(&self) -> &Dialect {
+        &self.dialect
+    }
+
     /// The `n`th significant token.
     pub fn nth(&self, n: usize) -> Option<Token<'src>> {
         self.significant.get(n).map(|&index| self.all[index])

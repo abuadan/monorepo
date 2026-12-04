@@ -128,6 +128,12 @@ pub enum Rule {
 }
 
 impl Rule {
+    /// Every distinct way this rule can begin, as up to [`LOOKAHEAD`] terminals each. A way that
+    /// begins with a non-terminal (a core primitive or an extension) is the empty key.
+    pub fn dispatch_keys(&self) -> std::collections::BTreeSet<Vec<Terminal>> {
+        dispatch_keys_of(self)
+    }
+
     /// The rules directly inside this one, in order.
     pub fn children(&self) -> &[Rule] {
         match self {
@@ -243,6 +249,9 @@ pub struct ClauseSlot {
     pub name: String,
     /// `None` for a core clause the parser's own code handles.
     pub spec: Option<ClauseSpec>,
+    /// The ways the clause can begin (see [`Rule::dispatch_keys`]), computed once when the dialect
+    /// is built. Empty for a core clause.
+    pub dispatch: Vec<Vec<Terminal>>,
 }
 
 /// The clauses of a standard SELECT after the select list, in order, with the words each begins
@@ -258,20 +267,21 @@ pub(crate) const CORE_SELECT_CLAUSES: &[(&str, &[&str])] = &[
     ("limit", &["LIMIT"]),
 ];
 
-/// One terminal that a rule begins with, used to tell two forms apart by lookahead.
+/// One terminal that a rule begins with, used to tell two forms apart by lookahead. Words are
+/// upper-cased.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Terminal {
+pub enum Terminal {
     Word(String),
     Symbol(String),
     Token(String),
 }
 
 /// The most terminals the engine looks at to choose between forms.
-pub(crate) const LOOKAHEAD: usize = 2;
+pub const LOOKAHEAD: usize = 2;
 
 /// Every distinct way a rule can begin, as up to [`LOOKAHEAD`] terminals each. A way that begins
 /// with a non-terminal comes back empty, which the caller rejects.
-pub(crate) fn dispatch_keys(rule: &Rule) -> BTreeSet<Vec<Terminal>> {
+pub(crate) fn dispatch_keys_of(rule: &Rule) -> BTreeSet<Vec<Terminal>> {
     // A prefix is the terminals so far and whether it already ended at a non-terminal.
     type Prefix = (Vec<Terminal>, bool);
     fn go(rule: &Rule, prefixes: Vec<Prefix>) -> Vec<Prefix> {
@@ -321,7 +331,7 @@ mod tests {
     use super::*;
 
     fn keys(rule: &Rule) -> Vec<Vec<String>> {
-        dispatch_keys(rule)
+        dispatch_keys_of(rule)
             .into_iter()
             .map(|key| {
                 key.into_iter()

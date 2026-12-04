@@ -91,9 +91,9 @@ impl<'a> Parser<'a> {
             Delimiter::Parenthesis => (SyntaxKind::LParen, SyntaxKind::RParen),
         };
         let Some(open) = self.peek().map(|token| token.span) else {
-            return Err(self.error(Expectation::Token(delimiter.open())));
+            return Err(self.error(Expectation::Token(delimiter.open().into())));
         };
-        self.expect_kind(open_kind, Expectation::Token(delimiter.open()))?;
+        self.expect_kind(open_kind, Expectation::Token(delimiter.open().into()))?;
         inner(self)?;
         if self.at_kind(close_kind) {
             self.bump();
@@ -102,7 +102,7 @@ impl<'a> Parser<'a> {
         Err(match self.peek() {
             None => ParseError::unclosed_delimiter(delimiter, open, self.last_consumed()),
             Some(_) => self
-                .error(Expectation::Token(delimiter.close()))
+                .error(Expectation::Token(delimiter.close().into()))
                 .with_open_delimiter(open, delimiter),
         })
     }
@@ -115,6 +115,15 @@ impl<'a> Parser<'a> {
     pub(crate) fn at_kind(&self, kind: SyntaxKind) -> bool {
         self.peek()
             .is_some_and(|token| self.input.syntax_kind(token) == kind)
+    }
+
+    /// The significant token `n` places after the next one (0 is the next), without consuming it.
+    pub(crate) fn nth(&self, n: usize) -> Option<Token<'a>> {
+        self.input.nth(self.pos + n)
+    }
+
+    pub(crate) fn dialect(&self) -> &chronicle_dialect::Dialect {
+        self.input.dialect()
     }
 
     /// The next significant token, without consuming it.

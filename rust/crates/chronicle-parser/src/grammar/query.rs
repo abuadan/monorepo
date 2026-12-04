@@ -83,7 +83,10 @@ pub(super) fn parse_query_statement(p: &mut Parser<'_>) -> Result<(), ParseError
     parse_query(p, true)
 }
 
-fn parse_query(p: &mut Parser<'_>, statement_terminator: bool) -> Result<(), ParseError> {
+pub(super) fn parse_query(
+    p: &mut Parser<'_>,
+    statement_terminator: bool,
+) -> Result<(), ParseError> {
     p.start(SyntaxKind::QueryStatement);
     if p.at_keyword("WITH") {
         parse_with_clause(p)?;

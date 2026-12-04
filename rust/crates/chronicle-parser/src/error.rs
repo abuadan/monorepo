@@ -37,6 +37,16 @@ pub enum ParseErrorKind {
     ReservedWordAsName {
         word: Box<str>,
     },
+    /// A clause that may appear once appeared again. The first one is the related span.
+    DuplicateClause {
+        clause: Box<str>,
+    },
+    /// A clause appeared after one that must come after it. That later clause is the related
+    /// span.
+    ClauseOutOfOrder {
+        clause: Box<str>,
+        must_precede: Box<str>,
+    },
     SourceTooLarge {
         len: usize,
     },
@@ -57,7 +67,9 @@ pub enum Expectation {
     /// A word that only some dialect knows (for example `QUALIFY`), spelled as that dialect spells it.
     Word(Box<str>),
     /// A specific punctuation token, spelled as it appears in SQL.
-    Token(&'static str),
+    Token(Box<str>),
+    /// Something a dialect describes in its own words, such as "a `@` name".
+    Named(Box<str>),
     EndOfInput,
 }
 
@@ -121,6 +133,10 @@ impl fmt::Display for Delimiter {
 pub enum RelatedKind {
     /// The opening delimiter that the error is about.
     OpeningDelimiter(Delimiter),
+    /// The earlier occurrence of a clause that was repeated.
+    FirstClause,
+    /// The later clause that this one should have come before.
+    LaterClause,
 }
 
 impl fmt::Display for Expectation {
@@ -137,6 +153,7 @@ impl fmt::Display for Expectation {
             Self::Keyword(keyword) => write!(f, "keyword `{keyword}`"),
             Self::Word(word) => write!(f, "keyword `{word}`"),
             Self::Token(token) => write!(f, "`{token}`"),
+            Self::Named(description) => f.write_str(description),
             Self::EndOfInput => f.write_str("end of input"),
         }
     }
@@ -302,6 +319,40 @@ impl ParseError {
         self
     }
 
+    /// `token` begins a second `clause` where one is allowed; `first` is where it began before.
+    pub(crate) fn duplicate_clause(token: Token<'_>, clause: &str, first: TextRange) -> Self {
+        Self {
+            kind: ParseErrorKind::DuplicateClause {
+                clause: clause.into(),
+            },
+            span: token.span,
+            help: Some(Help::Static("remove one of the two clauses")),
+            related: Some((first, RelatedKind::FirstClause)),
+            draw: None,
+        }
+    }
+
+    /// `token` begins `clause`, which must come before `must_precede`, already seen at `later`.
+    pub(crate) fn clause_out_of_order(
+        token: Token<'_>,
+        clause: &str,
+        must_precede: &str,
+        later: TextRange,
+    ) -> Self {
+        Self {
+            kind: ParseErrorKind::ClauseOutOfOrder {
+                clause: clause.into(),
+                must_precede: must_precede.into(),
+            },
+            span: token.span,
+            help: Some(Help::Static(
+                "move the clause to where the grammar expects it",
+            )),
+            related: Some((later, RelatedKind::LaterClause)),
+            draw: None,
+        }
+    }
+
     /// Attach the opening delimiter that this error is about as a second span.
     pub(crate) fn with_open_delimiter(mut self, open: TextRange, delimiter: Delimiter) -> Self {
         self.related = Some((open, RelatedKind::OpeningDelimiter(delimiter)));
@@ -386,6 +437,8 @@ impl ParseError {
             ParseErrorKind::UnexpectedEof { .. } => "chronicle::parse::unexpected_eof",
             ParseErrorKind::UnclosedDelimiter { .. } => "chronicle::parse::unclosed_delimiter",
             ParseErrorKind::ReservedWordAsName { .. } => "chronicle::parse::reserved_word_as_name",
+            ParseErrorKind::DuplicateClause { .. } => "chronicle::parse::duplicate_clause",
+            ParseErrorKind::ClauseOutOfOrder { .. } => "chronicle::parse::clause_out_of_order",
             ParseErrorKind::SourceTooLarge { .. } => "chronicle::source::too_large",
         })
     }
@@ -409,6 +462,12 @@ impl ParseError {
                 format!("missing `{}`", delimiter.close())
             }
             ParseErrorKind::ReservedWordAsName { .. } => "reserved word".to_owned(),
+            ParseErrorKind::DuplicateClause { .. } => {
+                "this clause appears more than once".to_owned()
+            }
+            ParseErrorKind::ClauseOutOfOrder { must_precede, .. } => {
+                format!("this clause must come before `{must_precede}`")
+            }
             ParseErrorKind::SourceTooLarge { .. } => "source is too large to index".to_owned(),
         }
     }
@@ -456,6 +515,13 @@ impl fmt::Display for ParseError {
                     "`{word}` is a reserved word and cannot be used as a name"
                 )
             }
+            ParseErrorKind::DuplicateClause { clause } => {
+                write!(f, "the `{clause}` clause appears more than once")
+            }
+            ParseErrorKind::ClauseOutOfOrder {
+                clause,
+                must_precede,
+            } => write!(f, "the `{clause}` clause must come before `{must_precede}`"),
             ParseErrorKind::SourceTooLarge { len } => {
                 write!(
                     f,
@@ -506,11 +572,15 @@ impl Diagnostic for ParseError {
                 source_span(self.span),
             )),
         }
-        if let Some((span, RelatedKind::OpeningDelimiter(delimiter))) = self.related {
-            labels.push(LabeledSpan::new_with_span(
-                Some(format!("this `{}` is not closed", delimiter.open())),
-                source_span(span),
-            ));
+        if let Some((span, kind)) = self.related {
+            let text = match kind {
+                RelatedKind::OpeningDelimiter(delimiter) => {
+                    format!("this `{}` is not closed", delimiter.open())
+                }
+                RelatedKind::FirstClause => "first used here".to_owned(),
+                RelatedKind::LaterClause => "this comes first".to_owned(),
+            };
+            labels.push(LabeledSpan::new_with_span(Some(text), source_span(span)));
         }
         Some(Box::new(labels.into_iter()))
     }

@@ -2,10 +2,10 @@
 //! private node kinds) from a base plus a dialect's additions, validating as it goes.
 
 use crate::dialect::DialectError;
-use crate::operators::{Level, LevelPlacement, OpKind, Operator, OperatorTable, MAX_LEVELS};
+use crate::operators::{Level, LevelPlacement, MAX_LEVELS, OpKind, Operator, OperatorTable};
 use crate::spec::{
-    dispatch_keys, Anchor, ClauseSlot, ClauseSpec, NodeRef, Place, Rule, SourceSpec, Terminal,
-    TokenForm, CORE_SELECT_CLAUSES, LOOKAHEAD,
+    Anchor, CORE_SELECT_CLAUSES, ClauseSlot, ClauseSpec, LOOKAHEAD, NodeRef, Place, Rule,
+    SourceSpec, Terminal, TokenForm,
 };
 use std::collections::BTreeSet;
 
@@ -42,6 +42,7 @@ pub(crate) fn standard() -> SyntaxConfig {
             .map(|(name, _)| ClauseSlot {
                 name: (*name).to_owned(),
                 spec: None,
+                dispatch: Vec::new(),
             })
             .collect(),
         sources: Vec::new(),
@@ -203,6 +204,7 @@ pub(crate) fn compile(
             position + offset,
             ClauseSlot {
                 name: clause.name.clone(),
+                dispatch: clause.rule.dispatch_keys().into_iter().collect(),
                 spec: Some(clause),
             },
         );
@@ -304,7 +306,7 @@ fn validate_construct(
     }
     validate_rule(name, rule, token_forms, declared)?;
     // The engine chooses a form by its first terminal, so every way a rule begins needs one.
-    if dispatch_keys(rule).iter().any(Vec::is_empty) {
+    if rule.dispatch_keys().iter().any(Vec::is_empty) {
         return Err(DialectError::RuleMustStartWithTerminal {
             construct: name.to_owned(),
         });
@@ -373,7 +375,7 @@ fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
     // Sources are a different place from clauses, so they only conflict with each other.
     let mut source_seen: Vec<(String, BTreeSet<Vec<Terminal>>)> = Vec::new();
     for (name, rule) in constructs {
-        let keys = dispatch_keys(rule);
+        let keys = rule.dispatch_keys();
         let is_source = config.sources.iter().any(|source| &source.name == name);
         let list = if is_source {
             &mut source_seen

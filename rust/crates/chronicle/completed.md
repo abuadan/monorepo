@@ -174,7 +174,7 @@ Branch `chronicle-roadmap`, one commit per item. Design: W18 and W3 in [plan-imp
 - **Behaviour is unchanged for the two built-in dialects.** The reserved-as-name baseline is still the small structural list, not the 376-word SQL list (open decision).
 - **Not yet:** the grammar extension API (`Seam`, `Extension`, `ParserApi`), which is next and will be reviewed before it is implemented; the SQLite example waits until the Snowflake POC has proved that API.
 
-**Next:** W9a-B step 3, the clause slot engine (QUALIFY through the spec, hard-coded code deleted); then step 4; then W6.
+**Next:** W9a-B step 4 (table sources, token forms, private kinds, `Parse` carries its dialect); then W6.
 
 ## Research references
 
@@ -189,3 +189,5 @@ Branch `chronicle-roadmap`, one commit per item. Design: W18 and W3 in [plan-imp
 
 
 - W9a-B step 2 addendum: `Rule::try_walk` is the one rule traversal; validation uses it.
+
+- W9a-B step 3: clause engine in the parser; `QUALIFY` now comes from the dialect spec (role `WindowFilter`), reserving a word no longer implies a clause, `DuplicateClause` and `ClauseOutOfOrder` errors.

@@ -2517,3 +2517,15 @@ Done in `chronicle-dialect` (data and validation only; the parser does not use a
 ### W9a-B step 2 addendum: one rule traversal (4 December 2026)
 
 `Rule::children` and `Rule::try_walk` (parents before children, stops at the first error) are the single traversal over a rule; `validate_rule` now uses it instead of its own recursion. `dispatch_keys` stays a hand fold because order matters (a sequence extends prefixes element by element). The step 3 engine interprets a rule by matching on it, which is not a walk. A visitor for scanner or lookahead was considered and rejected: the scanner is a stream function configured by data, and `Input::nth` makes lookahead free.
+
+### W9a-B step 3 status (4 December 2026)
+
+Done: the clause engine (`chronicle-parser/src/grammar/clauses.rs`). `select.rs` no longer mentions `QUALIFY`; after the core SELECT the engine reads `Dialect::select_clauses()`.
+
+- Choice by up to two tokens of lookahead; the longest form that matches in full wins, and if none does a form whose first word matches is still chosen so the error says what it wanted next.
+- `ParseErrorKind::DuplicateClause` and `ClauseOutOfOrder`, each with a related span (`RelatedKind::FirstClause`, `LaterClause`), codes `chronicle::parse::duplicate_clause` and `chronicle::parse::clause_out_of_order`, and labels.
+- Rules are interpreted: `Word`, `Symbol`, `Token`, `Seq`, `Opt`, `OneOf`, `List`, and the primitives `Expr` (still name or literal until W6), `Name`, `QualifiedName`, `Literal`, `Query`, `TableReference`. `Extension` and `DataType` return an error naming what is missing (step 6 and W7).
+- `Expectation::Token` is now owned and `Expectation::Named` carries a dialect's own description. `SyntaxKind::QualifyClause` is renamed `WindowFilterClause` (a role). `ClauseSlot` carries its precomputed dispatch keys.
+- **Behaviour change, deliberate:** reserving `QUALIFY` no longer gives a dialect a QUALIFY clause. It has to declare one. This was the implicit coupling noted at the start of W9a-B, and the old runtime-dialect test asserted it; the test now asserts the new rule.
+- Not done in this step: recovery stop-sets from the spec (W8), which clause words feed into; `@stage` is still hard-coded in `from.rs` (step 4).
+- Tooling note: the repo is formatted with rustfmt `--edition 2024`. `cargo fmt` in the scratch workspace uses another edition and reorders imports across unrelated files, so format changed files with `rustfmt --edition 2024` instead.
