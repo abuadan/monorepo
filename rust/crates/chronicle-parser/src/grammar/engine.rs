@@ -229,8 +229,6 @@ fn node_kind(dialect: &Dialect, node: &NodeRef) -> SyntaxKind {
         NodeRef::Private(name) => dialect
             .private_kind(name)
             .map_or(SyntaxKind::Error, SyntaxKind::from_raw),
-        // A role or node reference this engine does not know; both are non-exhaustive.
-        _ => SyntaxKind::Error,
     }
 }
 
@@ -350,7 +348,6 @@ fn starts(parser: &Parser<'_>, dialect: &Dialect, rule: &Rule) -> bool {
                     || parser.at_keyword(Keyword::With)
             }
             Primitive::TableReference => parser.is_name(token) || token.kind() == TokenKind::LParen,
-            _ => false,
         }),
         Rule::Extension(_) => false,
         Rule::Seq(rules) => {
@@ -369,8 +366,6 @@ fn starts(parser: &Parser<'_>, dialect: &Dialect, rule: &Rule) -> bool {
         }
         Rule::OneOf(rules) => rules.iter().any(|rule| starts(parser, dialect, rule)),
         Rule::List { item, .. } => starts(parser, dialect, item),
-        // A rule form this engine does not know.
-        _ => false,
     }
 }
 
@@ -451,10 +446,6 @@ fn parse_rule(parser: &mut Parser<'_>, dialect: &Dialect, rule: &Rule) -> Result
             }
             Ok(())
         }
-        // A rule form this engine does not know; `Rule` is non-exhaustive.
-        _ => Err(parser.error(Expectation::Named(
-            "a construct this parser does not support".into(),
-        ))),
     }
 }
 
@@ -478,9 +469,6 @@ pub(super) fn parse_primitive(
         Primitive::Query => query::parse_query(parser),
         Primitive::TableReference => from::parse_table_reference(parser),
         Primitive::DataType => name::parse_data_type(parser),
-        _ => Err(parser.error(Expectation::Named(
-            format!("`{}`, which is not available yet", primitive.name()).into(),
-        ))),
     }
 }
 

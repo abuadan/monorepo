@@ -8,96 +8,84 @@
 
 use std::collections::BTreeSet;
 
+/// Declares a fieldless enum whose variants each have a dialect-file name, and derives from one
+/// list the enum, `name`, `ALL` and `from_name`, so they cannot disagree and a new variant is
+/// listed once.
+macro_rules! catalog {
+    (
+        $(#[$meta:meta])*
+        $vis:vis enum $ty:ident {
+            $($(#[$vmeta:meta])* $variant:ident => $name:literal,)*
+        }
+    ) => {
+        $(#[$meta])*
+        $vis enum $ty {
+            $($(#[$vmeta])* $variant,)*
+        }
+
+        impl $ty {
+            /// The name as written in a dialect file.
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $name,)*
+                }
+            }
+
+            /// Every variant, in declaration order.
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)*];
+
+            /// The variant with this name.
+            pub fn from_name(name: &str) -> Option<Self> {
+                Self::ALL.iter().copied().find(|item| item.name() == name)
+            }
+        }
+    };
+}
+
+catalog! {
 /// A kind of construct that the core understands. A dialect supplies the words; the core owns the
 /// node kind, so one lint or rewrite covers the construct in every dialect.
 ///
 /// The catalog is deliberately small. Adding a role is a decision about meaning, not a convenience.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub enum Role {
     /// A filter evaluated after window functions: `QUALIFY` in Snowflake, BigQuery and Databricks.
     /// Valid as a select clause.
-    WindowFilter,
+    WindowFilter => "window_filter",
     /// A table-like source in `FROM` other than a name or subquery. Valid as a table source.
-    TableSource,
+    TableSource => "table_source",
     /// `WHERE`: filters rows. Valid as a select clause.
-    Where,
+    Where => "where",
     /// `GROUP BY`: groups rows. Valid as a select clause.
-    GroupBy,
+    GroupBy => "group_by",
     /// `HAVING`: filters groups. Valid as a select clause.
-    Having,
+    Having => "having",
     /// `ORDER BY`: sorts the result. Valid as a select clause.
-    OrderBy,
+    OrderBy => "order_by",
     /// `LIMIT`: bounds the result. Valid as a select clause.
-    Limit,
+    Limit => "limit",
     /// One sort key with its direction, inside an order-by rule. Valid inside a rule.
-    SortItem,
+    SortItem => "sort_item",
     /// `CAST(x AS type)`. Valid as an expression form.
-    Cast,
+    Cast => "cast",
     /// `CASE ... END`. Valid as an expression form.
-    Case,
+    Case => "case",
     /// `EXTRACT(field FROM x)`. Valid as an expression form.
-    Extract,
+    Extract => "extract",
     /// One `WHEN ... THEN ...` branch of a `CASE`. Valid inside a rule.
-    WhenBranch,
+    WhenBranch => "when_branch",
     /// A join in `FROM`. Valid as a join form.
-    Join,
+    Join => "join",
     /// The `ON` condition of a join. Valid inside a rule.
-    JoinOn,
+    JoinOn => "join_on",
     /// The `USING (...)` column list of a join. Valid inside a rule.
-    JoinUsing,
+    JoinUsing => "join_using",
     /// `CREATE TABLE/VIEW ... AS query`. Valid as a statement.
-    Create,
+    Create => "create",
+}
 }
 
 impl Role {
-    /// The role's name as written in a dialect file.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::WindowFilter => "window_filter",
-            Self::TableSource => "table_source",
-            Self::Where => "where",
-            Self::GroupBy => "group_by",
-            Self::Having => "having",
-            Self::OrderBy => "order_by",
-            Self::Limit => "limit",
-            Self::SortItem => "sort_item",
-            Self::Cast => "cast",
-            Self::Case => "case",
-            Self::Extract => "extract",
-            Self::WhenBranch => "when_branch",
-            Self::Join => "join",
-            Self::JoinOn => "join_on",
-            Self::JoinUsing => "join_using",
-            Self::Create => "create",
-        }
-    }
-
-    /// Every role.
-    pub const ALL: &'static [Self] = &[
-        Self::WindowFilter,
-        Self::TableSource,
-        Self::Where,
-        Self::GroupBy,
-        Self::Having,
-        Self::OrderBy,
-        Self::Limit,
-        Self::SortItem,
-        Self::Cast,
-        Self::Case,
-        Self::Extract,
-        Self::WhenBranch,
-        Self::Join,
-        Self::JoinOn,
-        Self::JoinUsing,
-        Self::Create,
-    ];
-
-    /// The role with this name.
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|role| role.name() == name)
-    }
-
     pub(crate) fn fits(self, place: Place) -> bool {
         match self {
             Self::WindowFilter
@@ -134,7 +122,6 @@ pub(crate) enum Place {
 
 /// The node kind a construct produces.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum NodeRef {
     /// A kind the core owns, chosen by role.
     Role(Role),
@@ -143,58 +130,26 @@ pub enum NodeRef {
     Private(String),
 }
 
+catalog! {
 /// A part of the core grammar that a rule can hand over to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub enum Primitive {
-    Expr,
-    Name,
-    QualifiedName,
-    Literal,
-    Query,
-    TableReference,
-    DataType,
+    Expr => "expr",
+    Name => "name",
+    QualifiedName => "qualified_name",
+    Literal => "literal",
+    Query => "query",
+    TableReference => "table_reference",
+    DataType => "data_type",
     /// A name that defines something (a new table, a column): a `Name` node, not a `NameRef`.
-    DefinedName,
+    DefinedName => "defined_name",
     /// A dotted name that defines something: a `Path` of `Name`s.
-    DefinedPath,
+    DefinedPath => "defined_path",
 }
-
-impl Primitive {
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Expr => "expr",
-            Self::Name => "name",
-            Self::QualifiedName => "qualified_name",
-            Self::Literal => "literal",
-            Self::Query => "query",
-            Self::TableReference => "table_reference",
-            Self::DataType => "data_type",
-            Self::DefinedName => "defined_name",
-            Self::DefinedPath => "defined_path",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<Self> {
-        [
-            Self::Expr,
-            Self::Name,
-            Self::QualifiedName,
-            Self::Literal,
-            Self::Query,
-            Self::TableReference,
-            Self::DataType,
-            Self::DefinedName,
-            Self::DefinedPath,
-        ]
-        .into_iter()
-        .find(|primitive| primitive.name() == name)
-    }
 }
 
 /// What a construct looks like. A plain tree; the parser's engine interprets it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum Rule {
     Seq(Vec<Rule>),
     Opt(Box<Rule>),
@@ -319,7 +274,6 @@ pub fn data_type() -> Rule {
 
 /// Where a select clause goes, relative to a clause that already exists.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum Anchor {
     After(String),
     Before(String),
