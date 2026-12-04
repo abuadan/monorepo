@@ -15,7 +15,7 @@
 //! Not yet interpreted: `Extension` rules (named Rust extensions, W9a-B step 6) and the `DataType`
 //! primitive (W7); both report an error naming what is missing rather than being skipped.
 
-use super::{from, query};
+use super::{expr, from, query};
 use crate::parser::Parser;
 use crate::{Expectation, NamePosition, ParseError};
 use chronicle_dialect::Dialect;
@@ -193,7 +193,7 @@ fn starts(parser: &Parser<'_>, dialect: &Dialect, rule: &Rule) -> bool {
         Rule::Word(_) | Rule::Symbol(_) | Rule::Token(_) => terminal_of(rule)
             .is_some_and(|terminal| matches_terminal(parser, dialect, 0, &terminal)),
         Rule::Core(primitive) => parser.peek().is_some_and(|token| match primitive {
-            Primitive::Expr => parser.is_name_or_literal(token),
+            Primitive::Expr => expr::at_expr_start(parser),
             Primitive::Name | Primitive::QualifiedName => parser.is_name(token),
             Primitive::Literal => {
                 token.error().is_none()
@@ -305,14 +305,7 @@ fn parse_rule(parser: &mut Parser<'_>, dialect: &Dialect, rule: &Rule) -> Result
 
 fn parse_primitive(parser: &mut Parser<'_>, primitive: Primitive) -> Result<(), ParseError> {
     match primitive {
-        // Until W6 an expression is a name or a literal.
-        Primitive::Expr => match parser.peek() {
-            Some(token) if parser.is_name_or_literal(token) => {
-                parser.bump_name_or_literal();
-                Ok(())
-            }
-            _ => Err(parser.error(Expectation::Expression)),
-        },
+        Primitive::Expr => expr::parse_expr(parser),
         Primitive::Name => parser.expect_name(NamePosition::Column),
         Primitive::QualifiedName => {
             parser.expect_name(NamePosition::Column)?;

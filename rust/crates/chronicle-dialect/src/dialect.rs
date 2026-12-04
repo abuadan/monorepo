@@ -806,7 +806,7 @@ mod tests {
                 "additive",
                 "multiplicative",
                 "unary",
-                "postfix"
+                "cast"
             ]
         );
     }

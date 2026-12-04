@@ -134,7 +134,8 @@ pub(crate) fn standard_levels() -> Vec<Level> {
             Assoc::Right,
             [Operator::prefix(&["+"]), Operator::prefix(&["-"])],
         ),
-        Level::new("postfix", Assoc::Left, [Operator::postfix(&["::"])]),
+        // `x::type`: the right operand is a type; until W7 adds data types it is parsed as a name.
+        Level::new("cast", Assoc::Left, [Operator::infix(&["::"])]),
     ]
 }
 
@@ -146,6 +147,16 @@ impl OperatorTable {
     /// The levels, loosest first.
     pub fn levels(&self) -> &[Level] {
         &self.levels
+    }
+
+    /// The most tokens any operator form in this table has (at least 1).
+    pub fn max_form_len(&self) -> usize {
+        self.levels
+            .iter()
+            .flat_map(|level| &level.operators)
+            .map(|operator| operator.form.len())
+            .max()
+            .unwrap_or(1)
     }
 
     pub(crate) fn levels_mut(&mut self) -> &mut Vec<Level> {
@@ -222,6 +233,9 @@ fn binding(index: usize, assoc: Assoc, kind: OpKind) -> Binding {
 /// The most levels a table can have.
 pub(crate) const MAX_LEVELS: usize = 120;
 
+/// The most tokens one operator form can have.
+pub const MAX_FORM_LEN: usize = 8;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,8 +273,16 @@ mod tests {
         let table = OperatorTable::new(standard_levels());
         let neg = table.longest_match(OpKind::Prefix, &["-"]).unwrap().1;
         assert_eq!((neg.left, neg.right > 0), (0, true));
-        let cast = table.longest_match(OpKind::Postfix, &["::"]).unwrap().1;
-        assert_eq!((cast.right, cast.left > 0), (0, true));
+        let mut levels = standard_levels();
+        levels.push(Level::new("factorial", Assoc::Left, [Operator::postfix(&["!"])]));
+        let table = OperatorTable::new(levels);
+        let bang = table.longest_match(OpKind::Postfix, &["!"]).unwrap().1;
+        assert_eq!((bang.right, bang.left > 0), (0, true));
+        let table = OperatorTable::new(standard_levels());
+        // `::` is the tightest standard infix operator.
+        let cast = table.longest_match(OpKind::Infix, &["::"]).unwrap().1;
+        let times = table.longest_match(OpKind::Infix, &["*"]).unwrap().1;
+        assert!(cast.left > times.right);
         // NOT binds looser than comparison: `NOT a = b` groups as `NOT (a = b)`.
         let not = table.longest_match(OpKind::Prefix, &["not"]).unwrap().1;
         let eq = table.longest_match(OpKind::Infix, &["="]).unwrap().1;

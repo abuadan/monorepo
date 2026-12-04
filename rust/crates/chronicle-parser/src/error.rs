@@ -47,6 +47,11 @@ pub enum ParseErrorKind {
         clause: Box<str>,
         must_precede: Box<str>,
     },
+    /// A non-associative operator was chained (`a < b < c`). The earlier operator is the related
+    /// span.
+    NonAssociativeOperator {
+        operator: Box<str>,
+    },
     SourceTooLarge {
         len: usize,
     },
@@ -137,6 +142,8 @@ pub enum RelatedKind {
     FirstClause,
     /// The later clause that this one should have come before.
     LaterClause,
+    /// The earlier operator that a chained one cannot follow.
+    PreviousOperator,
 }
 
 impl fmt::Display for Expectation {
@@ -355,6 +362,22 @@ impl ParseError {
         }
     }
 
+    /// `operator`, at `span`, chains after another operator of the same non-associative level,
+    /// which began at `previous`.
+    pub(crate) fn non_associative(operator: &str, span: TextRange, previous: TextRange) -> Self {
+        Self {
+            kind: ParseErrorKind::NonAssociativeOperator {
+                operator: operator.into(),
+            },
+            span,
+            help: Some(Help::Static(
+                "add parentheses to say which comparison goes first",
+            )),
+            related: Some((previous, RelatedKind::PreviousOperator)),
+            draw: None,
+        }
+    }
+
     /// Attach the opening delimiter that this error is about as a second span.
     pub(crate) fn with_open_delimiter(mut self, open: TextRange, delimiter: Delimiter) -> Self {
         self.related = Some((open, RelatedKind::OpeningDelimiter(delimiter)));
@@ -441,6 +464,9 @@ impl ParseError {
             ParseErrorKind::ReservedWordAsName { .. } => "chronicle::parse::reserved_word_as_name",
             ParseErrorKind::DuplicateClause { .. } => "chronicle::parse::duplicate_clause",
             ParseErrorKind::ClauseOutOfOrder { .. } => "chronicle::parse::clause_out_of_order",
+            ParseErrorKind::NonAssociativeOperator { .. } => {
+                "chronicle::parse::non_associative_operator"
+            }
             ParseErrorKind::SourceTooLarge { .. } => "chronicle::source::too_large",
         })
     }
@@ -466,6 +492,9 @@ impl ParseError {
             ParseErrorKind::ReservedWordAsName { .. } => "reserved word".to_owned(),
             ParseErrorKind::DuplicateClause { .. } => {
                 "this clause appears more than once".to_owned()
+            }
+            ParseErrorKind::NonAssociativeOperator { .. } => {
+                "this operator cannot be chained".to_owned()
             }
             ParseErrorKind::ClauseOutOfOrder { must_precede, .. } => {
                 format!("this clause must come before `{must_precede}`")
@@ -519,6 +548,12 @@ impl fmt::Display for ParseError {
             }
             ParseErrorKind::DuplicateClause { clause } => {
                 write!(f, "the `{clause}` clause appears more than once")
+            }
+            ParseErrorKind::NonAssociativeOperator { operator } => {
+                write!(
+                    f,
+                    "`{operator}` cannot be chained with another operator of its kind"
+                )
             }
             ParseErrorKind::ClauseOutOfOrder {
                 clause,
@@ -581,6 +616,7 @@ impl Diagnostic for ParseError {
                 }
                 RelatedKind::FirstClause => "first used here".to_owned(),
                 RelatedKind::LaterClause => "this comes first".to_owned(),
+                RelatedKind::PreviousOperator => "chained after this".to_owned(),
             };
             labels.push(LabeledSpan::new_with_span(Some(text), source_span(span)));
         }

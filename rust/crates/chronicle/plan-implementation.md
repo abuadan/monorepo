@@ -2545,3 +2545,15 @@ Done. The Snowflake POC no longer has any privileged access: `QUALIFY` (role) an
 ### `parse()` returns `Parse` (4 December 2026)
 
 `parse(source, dialect)` is now `Result<Parse, ParseErrors>` and `Parse::into_result` likewise: success still means no errors, but the tree stays paired with the dialect that names its private kinds. Callers take `.syntax()` for the Rowan tree. `Parse` is `#[must_use]`, so discarding a successful parse is a warning; use `let _ =` or `is_ok()`.
+
+### W6 / W9a-B step 5 status (4 December 2026)
+
+Done: the Pratt expression parser (`grammar/expr.rs`), driven entirely by `Dialect::operators()`.
+
+- Select items and dialect clause rules (`Primitive::Expr`) now take full expressions. No operator, word or precedence number is in the parser; a dialect that adds a level, an operator, a multi-word form (`IS DISTINCT FROM`), a postfix operator or a private node kind changes how expressions parse with no parser change (tested).
+- Standard precedence, loosest first: or, and, not, comparison (non-associative), additive, multiplicative, unary, cast. `NOT a = b` is `NOT (a = b)`. Chaining a non-associative operator (`a < b < c`) is `ParseErrorKind::NonAssociativeOperator` with the earlier operator as a related span.
+- New core kinds `BinaryExpression`, `PrefixExpression`, `PostfixExpression`, `ParenthesizedExpression`. Names and literals stay single tokens. A parenthesised query inside an expression is the existing `ParenthesizedQuery`.
+- **Deviation from the W6 design as written:** no `Marker`, `forward_parent` or `Tombstone`. The parser takes a `checkpoint()` before an operand and `start_at(checkpoint, kind)` wraps everything emitted since in a node (it inserts a `Start` there and pushes the `Finish`). Only the operand's own events shift, no other checkpoint is held across the insertion, and the sink needed no change. A test run with the `Finish` removed fails four tests; the bug was hidden at first because the driver closes unbalanced nodes at the end, so the nesting tests (`1 - 2 - 3`) are what pin it.
+- **Deviation from `plan-precedence.md`:** `::` is the tightest infix operator (a `cast` level) rather than a postfix operator, because its right side is a type. Until W7 adds data types that side is parsed as a name. Postfix operators remain supported for dialects.
+- Not done, deliberately: function calls and qualified names (W7); `IS NULL` and `[NOT] IN/LIKE/BETWEEN` (the multi-word predicates, which are table entries plus the second operand of `BETWEEN`, W7); symbolic operators outside the scanner's inventory (`->`, `|>`), which the scanner would split into separate tokens, so they wait for W10.
+- `parse` versus `parse_with_recovery`: after `parse` began returning `Parse`, the two differ only in errors. `parse_with_recovery` always returns the (partial) tree with every error; `parse` is `parse_with_recovery(..).into_result()`, which returns the same `Parse` when there are no errors and otherwise only the errors. It is a convenience for `?` and can be removed without losing anything.

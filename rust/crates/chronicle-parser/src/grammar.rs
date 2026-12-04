@@ -17,6 +17,7 @@
 //! | `grammar.rs` | `Root`, `Error` |
 //! | `query.rs` | `QueryStatement`, `WithClause`, `CommonTableExpression`, `QueryExpression`, `QueryPrimary`, `ParenthesizedQuery` |
 //! | `select.rs` | `SelectStatement`, `SelectCore`, `SelectList`, `SelectItem` |
+//! | `expr.rs` | `BinaryExpression`, `PrefixExpression`, `PostfixExpression`, `ParenthesizedExpression` |
 //! | `engine.rs` | the node of each clause a dialect declares (`WindowFilterClause` and `TableSource` for the two roles, or a dialect's private kind) |
 //! | `from.rs` | `FromClause`, `TableReference` |
 //!
@@ -24,6 +25,7 @@
 //! passes roughly 300 lines or mixes two families.
 
 mod engine;
+mod expr;
 mod from;
 mod query;
 mod select;
@@ -54,6 +56,15 @@ pub(crate) const NODE_KIND_OWNERS: &[(&str, &[SyntaxKind])] = &[
             SyntaxKind::SelectCore,
             SyntaxKind::SelectList,
             SyntaxKind::SelectItem,
+        ],
+    ),
+    (
+        "expr.rs",
+        &[
+            SyntaxKind::BinaryExpression,
+            SyntaxKind::PrefixExpression,
+            SyntaxKind::PostfixExpression,
+            SyntaxKind::ParenthesizedExpression,
         ],
     ),
     // Emitted for the clauses a dialect declares: the kind comes from the dialect's spec.

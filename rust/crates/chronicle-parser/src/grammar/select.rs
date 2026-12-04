@@ -4,12 +4,11 @@
 //! select_statement = select_core dialect_clauses
 //! select_core      = "SELECT" select_list [from_clause]
 //! select_list      = select_item ("," select_item)*
-//! select_item      = "*" | name | number | string
+//! select_item      = "*" | expr
 //! ```
 //!
 //! `from_clause` is owned by `from.rs` and `dialect_clauses` by `engine.rs`, which interprets the
-//! clauses a dialect declares (for example `QUALIFY`). Expressions replace the `select_item`
-//! operand with W6.
+//! clauses a dialect declares (for example `QUALIFY`). `expr` is owned by `expr.rs`.
 
 use crate::keywords::Keyword;
 use crate::parser::Parser;
@@ -45,16 +44,15 @@ fn parse_list(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     parser.start(SyntaxKind::SelectList);
     loop {
         parser.start(SyntaxKind::SelectItem);
-        match parser.peek() {
-            Some(token) if token.kind() == TokenKind::Star || parser.is_name_or_literal(token) => {
-                parser.bump_name_or_literal();
-            }
-            _ => {
-                return Err(parser.error_with_help(
-                    Expectation::SelectItem,
-                    "In SQL, the SELECT list supplies values to return, commonly column references or expressions; a nested SELECT may also appear as an item.",
-                ));
-            }
+        if parser.peek().is_some_and(|token| token.kind() == TokenKind::Star) {
+            parser.bump();
+        } else if super::expr::at_expr_start(parser) {
+            super::expr::parse_expr(parser)?;
+        } else {
+            return Err(parser.error_with_help(
+                Expectation::SelectItem,
+                "In SQL, the SELECT list supplies values to return, commonly column references or expressions; a nested SELECT may also appear as an item.",
+            ));
         }
         parser.finish();
         if !parser.at_kind(SyntaxKind::Comma) {

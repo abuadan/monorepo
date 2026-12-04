@@ -14,6 +14,7 @@ fn text_range(start: usize, end: usize) -> TextRange {
     )
 }
 use super::ParseErrorKind;
+use chronicle_dialect::operators::{Assoc, Level, LevelPlacement, Operator};
 use chronicle_dialect::spec::{self, Anchor, ClauseSpec, NodeRef, Role, Rule, SourceSpec};
 use chronicle_lexer::TokenKind;
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
@@ -949,7 +950,17 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
         })
         .build()
         .unwrap();
+    // A dialect with a word postfix operator, so every expression node kind is exercised.
+    let postfix = Dialect::builder("postfix")
+        .non_reserved(["ISNULL"])
+        .operator_level(
+            Level::new("post", Assoc::Left, [Operator::postfix(&["ISNULL"])]),
+            LevelPlacement::TighterThan("cast".into()),
+        )
+        .build()
+        .unwrap();
     let fixtures = [
+        ("SELECT -a + (b * c) isnull", &postfix),
         ("SELECT x FROM @stage", &role_source),
         (
             "WITH c AS (SELECT x) SELECT * FROM (SELECT x) UNION ALL SELECT y FROM t",
@@ -1343,4 +1354,212 @@ fn a_successful_parse_keeps_its_dialect_so_private_kinds_can_be_named() {
         .map(|node| parsed.kind_name(node.kind()))
         .collect();
     assert!(names.contains(&"StageRef".to_owned()));
+}
+
+// Expressions (W6): the Pratt parser reads precedence from the dialect's operator table.
+
+/// An expression as a parenthesised prefix-notation string, showing exactly how it grouped.
+/// A `(...)` in the source prints as `[...]`.
+fn sexpr(element: SyntaxElement) -> String {
+    let SyntaxElement::Node(node) = element else {
+        return element.to_string();
+    };
+    let parts: Vec<SyntaxElement> = node
+        .children_with_tokens()
+        .filter(|part| {
+            !matches!(
+                part.kind(),
+                SyntaxKind::Whitespace | SyntaxKind::LineComment | SyntaxKind::BlockComment
+            )
+        })
+        .collect();
+    let words = |parts: &[SyntaxElement]| {
+        parts
+            .iter()
+            .map(|part| part.to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let last = parts.len().saturating_sub(1);
+    match node.kind() {
+        SyntaxKind::PrefixExpression => {
+            format!("({} {})", words(&parts[..last]), sexpr(parts[last].clone()))
+        }
+        SyntaxKind::PostfixExpression => {
+            format!("({} {})", words(&parts[1..]), sexpr(parts[0].clone()))
+        }
+        SyntaxKind::ParenthesizedExpression => format!("[{}]", sexpr(parts[1].clone())),
+        // Binary, and a dialect's private expression kinds, which have the same shape.
+        kind if kind == SyntaxKind::BinaryExpression || !kind.is_core() => format!(
+            "({} {} {})",
+            words(&parts[1..last]),
+            sexpr(parts[0].clone()),
+            sexpr(parts[last].clone())
+        ),
+        _ => node.text().to_string(),
+    }
+}
+
+/// How the first select item of `SELECT <expression>` grouped.
+fn grouping(expression: &str, dialect: &Dialect) -> String {
+    let source = format!("SELECT {expression}");
+    let parsed = parse(&source, dialect).unwrap_or_else(|e| panic!("{source}: {e:?}"));
+    assert_eq!(parsed.syntax().text().to_string(), source);
+    let item = parsed
+        .syntax()
+        .descendants()
+        .find(|node| node.kind() == SyntaxKind::SelectItem)
+        .unwrap();
+    sexpr(item.first_child_or_token().unwrap())
+}
+
+#[test]
+fn standard_precedence_and_associativity_come_from_the_operator_table() {
+    let standard = Dialect::standard();
+    let cases = [
+        (
+            "a OR b AND c = 1 + 2 * 3",
+            "(OR a (AND b (= c (+ 1 (* 2 3)))))",
+        ),
+        ("1 - 2 - 3", "(- (- 1 2) 3)"),
+        ("1 + 2 * 3 - 4", "(- (+ 1 (* 2 3)) 4)"),
+        ("a OR b OR c", "(OR (OR a b) c)"),
+        ("NOT a = b", "(NOT (= a b))"),
+        ("NOT a AND b", "(AND (NOT a) b)"),
+        ("NOT NOT a", "(NOT (NOT a))"),
+        ("-a * b", "(* (- a) b)"),
+        ("a + -b", "(+ a (- b))"),
+        ("a || b || c", "(|| (|| a b) c)"),
+        ("a::int + 1", "(+ (:: a int) 1)"),
+        ("(a + b) * c", "(* [(+ a b)] c)"),
+        ("a < b AND c <> d", "(AND (< a b) (<> c d))"),
+        ("x", "x"),
+        ("'s' + 1", "(+ 's' 1)"),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(grouping(source, &standard), expected, "{source}");
+    }
+}
+
+#[test]
+fn a_parenthesised_query_in_an_expression_is_a_query_node() {
+    let parsed = parse("SELECT (SELECT 1) + 2", &Dialect::standard()).unwrap();
+    let kinds = kinds_in(&parsed);
+    assert!(kinds.contains(&SyntaxKind::ParenthesizedQuery));
+    assert!(kinds.contains(&SyntaxKind::BinaryExpression));
+    assert!(!kinds.contains(&SyntaxKind::ParenthesizedExpression));
+}
+
+#[test]
+fn a_dialect_adds_levels_operators_and_private_nodes_without_touching_the_parser() {
+    let dialect = Dialect::builder("extra")
+        .non_reserved(["ISNULL"])
+        .operator_level(
+            Level::new(
+                "power",
+                Assoc::Right,
+                [Operator::infix(&["^"]).node("PowExpr")],
+            ),
+            LevelPlacement::TighterThan("multiplicative".into()),
+        )
+        .operator("comparison", Operator::infix(&["IS", "DISTINCT", "FROM"]))
+        .operator_level(
+            Level::new("post", Assoc::Left, [Operator::postfix(&["ISNULL"])]),
+            LevelPlacement::TighterThan("unary".into()),
+        )
+        .build()
+        .unwrap();
+    // A right-associative level tighter than `*`.
+    assert_eq!(grouping("a ^ b ^ c * d", &dialect), "(* (^ a (^ b c)) d)");
+    // A multi-word operator on an existing level; the following FROM is not part of it.
+    assert_eq!(
+        grouping("a IS DISTINCT FROM b AND c", &dialect),
+        "(AND (IS DISTINCT FROM a b) c)"
+    );
+    let parsed = parse("SELECT a IS DISTINCT FROM b FROM t", &dialect).unwrap();
+    assert!(kinds_in(&parsed).contains(&SyntaxKind::FromClause));
+    // A postfix operator.
+    assert_eq!(grouping("-a isnull", &dialect), "(- (isnull a))");
+    // The private node is named by the dialect and the standard dialect has no such operator.
+    let parsed = parse("SELECT a ^ b", &dialect).unwrap();
+    let pow = SyntaxKind::from_raw(dialect.private_kind("PowExpr").unwrap());
+    assert!(kinds_in(&parsed).contains(&pow));
+    assert!(parse("SELECT a ^ b", &Dialect::standard()).is_err());
+}
+
+#[test]
+fn chaining_a_non_associative_operator_is_an_error_naming_both() {
+    let error = first_error("SELECT a < b < c", &Dialect::standard());
+    assert_eq!(
+        error.kind(),
+        &ParseErrorKind::NonAssociativeOperator {
+            operator: "<".into()
+        }
+    );
+    assert_eq!(error.span(), TextRange::new(13.into(), 14.into()));
+    assert_eq!(
+        error.related_spans().collect::<Vec<_>>(),
+        [TextRange::new(9.into(), 10.into())]
+    );
+    assert_eq!(
+        error.related_kind(),
+        Some(super::RelatedKind::PreviousOperator)
+    );
+    assert_eq!(
+        error.code().as_str(),
+        "chronicle::parse::non_associative_operator"
+    );
+    // Mixed comparison operators are the same level.
+    assert!(parse("SELECT a < b = c", &Dialect::standard()).is_err());
+    // Parentheses, or an operator of another level between them, are fine.
+    assert!(parse("SELECT (a < b) < c", &Dialect::standard()).is_ok());
+    assert!(parse("SELECT a < b + 1 < c", &Dialect::standard()).is_err());
+}
+
+#[test]
+fn incomplete_expressions_report_what_is_missing_where() {
+    let standard = Dialect::standard();
+    let error = first_error("SELECT a +", &standard);
+    assert!(matches!(error.kind(), ParseErrorKind::UnexpectedEof { .. }));
+    assert_eq!(error.expected(), Some(&Expectation::Expression));
+    let error = first_error("SELECT a + FROM t", &standard);
+    assert_eq!(error.expected(), Some(&Expectation::Expression));
+    assert_eq!(error.found(), Some(&FoundToken::Keyword("FROM".into())));
+    let error = first_error("SELECT (a + b", &standard);
+    assert!(matches!(
+        error.kind(),
+        ParseErrorKind::UnclosedDelimiter { .. }
+    ));
+    let error = first_error("SELECT NOT", &standard);
+    assert_eq!(error.expected(), Some(&Expectation::Expression));
+    // A select list item that cannot begin an expression is still a select item error.
+    let error = first_error("SELECT , a", &standard);
+    assert_eq!(error.expected(), Some(&Expectation::SelectItem));
+}
+
+#[test]
+fn a_failed_expression_still_yields_a_lossless_tree() {
+    let source = "SELECT a + (b * ";
+    let output = super::parse_with_recovery(source, &Dialect::standard());
+    assert!(!output.errors().is_empty());
+    assert_eq!(output.syntax().text().to_string(), source);
+}
+
+#[test]
+fn dialect_clauses_take_full_expressions() {
+    let parsed = parse(
+        "SELECT a FROM t QUALIFY a > 1 AND b < 2",
+        &Dialect::snowflake_poc(),
+    )
+    .unwrap();
+    let clause = parsed
+        .syntax()
+        .descendants()
+        .find(|node| node.kind() == SyntaxKind::WindowFilterClause)
+        .unwrap();
+    let expression = clause
+        .children()
+        .find(|node| node.kind() == SyntaxKind::BinaryExpression)
+        .unwrap();
+    assert_eq!(sexpr(expression.into()), "(AND (> a 1) (< b 2))");
 }

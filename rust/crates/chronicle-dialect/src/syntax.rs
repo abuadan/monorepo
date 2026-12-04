@@ -279,6 +279,9 @@ fn validate_operator(
             return Err(bad());
         }
     }
+    if operator.form.len() > crate::operators::MAX_FORM_LEN {
+        return Err(bad());
+    }
     // A prefix or postfix operator is one token; multi-word forms are infix only.
     if operator.kind != OpKind::Infix && operator.form.len() != 1 {
         return Err(bad());

@@ -205,6 +205,28 @@ impl<'a> Parser<'a> {
         self.events.push(Event::Start(kind));
     }
 
+    /// A position in the event stream, to start a node at later with [`start_at`](Self::start_at).
+    pub(crate) fn checkpoint(&self) -> usize {
+        self.events.len()
+    }
+
+    /// Start a node of `kind` at an earlier `checkpoint` and finish it here, so it wraps everything
+    /// emitted since.
+    ///
+    /// This is how an operator's left operand, already parsed, ends up inside the operator's node.
+    /// The insertion shifts only the events since the checkpoint, which are that operand's own, and
+    /// no other checkpoint is held across it.
+    pub(crate) fn start_at(&mut self, checkpoint: usize, kind: SyntaxKind) {
+        self.events.insert(checkpoint, Event::Start(kind));
+        self.events.push(Event::Finish);
+    }
+
+    /// Whether the significant token `n` places ahead is the keyword `spelling`.
+    pub(crate) fn nth_is_keyword(&self, n: usize, spelling: &str) -> bool {
+        self.nth(n)
+            .is_some_and(|token| self.input.is_keyword(token, spelling))
+    }
+
     pub(crate) fn finish(&mut self) {
         self.events.push(Event::Finish);
     }

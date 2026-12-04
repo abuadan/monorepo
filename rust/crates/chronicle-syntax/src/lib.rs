@@ -77,6 +77,10 @@ core_kinds! {
     LineComment = 29,
     BlockComment = 30,
     Error = 31,
+    BinaryExpression = 32,
+    PrefixExpression = 33,
+    PostfixExpression = 34,
+    ParenthesizedExpression = 35,
 }
 
 impl SyntaxKind {
@@ -138,6 +142,7 @@ mod tests {
     fn core_kinds_keep_their_numbers_names_and_order() {
         assert_eq!(SyntaxKind::Root.raw(), 0);
         assert_eq!(SyntaxKind::Error.raw(), 31);
+        assert_eq!(SyntaxKind::ParenthesizedExpression.raw(), 35);
         assert_eq!(format!("{:?}", SyntaxKind::Root), "Root");
         assert_eq!(
             format!("{:?}", SyntaxKind::WindowFilterClause),
@@ -154,7 +159,7 @@ mod tests {
             })
             .collect();
         assert_eq!(names.len(), SyntaxKind::CORE.len());
-        assert_eq!(SyntaxKind::CORE.len(), 32);
+        assert_eq!(SyntaxKind::CORE.len(), 36);
     }
 
     #[test]
@@ -171,7 +176,7 @@ mod tests {
     fn non_core_kinds_are_marked_and_debug_as_ext() {
         let ext = SyntaxKind::from_raw(SyntaxKind::CORE_END);
         assert!(!ext.is_core());
-        assert!(SyntaxKind::from_raw(33).is_core()); // unassigned but still in the core range
+        assert!(SyntaxKind::from_raw(40).is_core()); // unassigned but still in the core range
         assert_eq!(format!("{ext:?}"), "Ext(1024)");
         assert_ne!(ext, SyntaxKind::Root);
     }
