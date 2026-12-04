@@ -153,8 +153,8 @@ impl Dialect {
     }
 
     /// The lexical choices this dialect makes (what `[` means, ...).
-    pub fn lexical(&self) -> chronicle_lexer::LexicalConfig {
-        self.0.syntax.lexical
+    pub fn lexical(&self) -> &chronicle_lexer::LexicalConfig {
+        &self.0.syntax.lexical
     }
 
     pub fn set_operators(&self) -> &SetOperators {
@@ -341,6 +341,14 @@ pub enum DialectError {
     InvalidPrefix {
         prefix: String,
     },
+    /// A string prefix must be ASCII letters and digits.
+    InvalidStringPrefix {
+        prefix: String,
+    },
+    /// An extra operator must be one or more ASCII operator characters.
+    InvalidOperatorSpelling {
+        spelling: String,
+    },
     /// A name (of a level, clause, source, token form, node or extension) is not well formed.
     InvalidName {
         what: &'static str,
@@ -420,6 +428,14 @@ impl fmt::Display for DialectError {
             Self::InvalidPrefix { prefix } => write!(
                 f,
                 "`{prefix}` is not a valid word prefix (one ASCII punctuation character)"
+            ),
+            Self::InvalidStringPrefix { prefix } => write!(
+                f,
+                "`{prefix}` is not a valid string prefix (ASCII letters and digits only)"
+            ),
+            Self::InvalidOperatorSpelling { spelling } => write!(
+                f,
+                "`{spelling}` is not a valid operator spelling (one or more of + - * / < > = ~ ! @ # % ^ & | ?)"
             ),
             Self::InvalidName { what, name } => write!(
                 f,
@@ -571,6 +587,50 @@ impl DialectBuilder {
     /// subscripts and types (`int[]`) as in PostgreSQL, Snowflake and BigQuery.
     pub fn brackets(mut self, mode: chronicle_lexer::BracketMode) -> Self {
         self.input.brackets = Some(mode);
+        self
+    }
+
+    /// Whether `\'` and `\n` escape inside a string (MySQL, BigQuery, Hive).
+    pub fn backslash_escapes(mut self, on: bool) -> Self {
+        self.input.backslash_escapes = Some(on);
+        self
+    }
+
+    /// Whether block comments nest (PostgreSQL).
+    pub fn nested_block_comments(mut self, on: bool) -> Self {
+        self.input.nested_block_comments = Some(on);
+        self
+    }
+
+    /// Letters that, directly before a `'`, belong to the string: `E'..'`, `X'..'`. ASCII letters
+    /// and digits only.
+    pub fn string_prefixes<I, S>(mut self, prefixes: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        self.input
+            .string_prefixes
+            .extend(prefixes.into_iter().map(|p| p.as_ref().to_owned()));
+        self
+    }
+
+    /// Which parameter placeholders (`$1`, `:name`, `?`) the dialect has.
+    pub fn parameters(mut self, styles: chronicle_lexer::ParameterStyles) -> Self {
+        self.input.parameters = Some(styles);
+        self
+    }
+
+    /// Operators beyond the standard spellings (`->`, `|>`). This makes them lex as one token; add
+    /// the operator itself with `operator` so the parser knows its precedence.
+    pub fn extra_operators<I, S>(mut self, spellings: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        self.input
+            .extra_operators
+            .extend(spellings.into_iter().map(|s| s.as_ref().to_owned()));
         self
     }
 

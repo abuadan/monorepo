@@ -381,7 +381,11 @@ impl<'a> Parser<'a> {
 
 /// Whether `token` is a clean number or string literal.
 pub(crate) fn is_literal(token: Token<'_>) -> bool {
-    token.error().is_none() && matches!(token.kind(), TokenKind::Number | TokenKind::String)
+    token.error().is_none()
+        && matches!(
+            token.kind(),
+            TokenKind::Number | TokenKind::String | TokenKind::Parameter
+        )
 }
 
 /// Whether `kind` is a literal or a quoted name, whose text is data and never a keyword, an
@@ -389,7 +393,7 @@ pub(crate) fn is_literal(token: Token<'_>) -> bool {
 pub(crate) fn is_quoted_or_literal(kind: TokenKind) -> bool {
     matches!(
         kind,
-        TokenKind::String | TokenKind::Number | TokenKind::QuotedIdentifier
+        TokenKind::String | TokenKind::Number | TokenKind::Parameter | TokenKind::QuotedIdentifier
     )
 }
 

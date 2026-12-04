@@ -145,6 +145,7 @@ pub enum RawKind {
     RBracket,
     Semicolon,
     Operator,
+    Parameter,
     Punctuation,
     Unknown,
     Whitespace,
@@ -168,6 +169,7 @@ pub enum TokenKind {
     RBracket,
     Semicolon,
     Operator,
+    Parameter,
     Whitespace,
     LineComment,
     BlockComment,
@@ -239,11 +241,32 @@ pub enum BracketMode {
     Subscript,
 }
 
+/// Which parameter placeholders the dialect has. Each style is off by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct ParameterStyles {
+    /// `$1`, `$2` (PostgreSQL).
+    pub dollar_number: bool,
+    /// `:name` (Oracle, SQLite).
+    pub colon_name: bool,
+    /// `?` (SQLite, MySQL, JDBC).
+    pub question_mark: bool,
+}
+
 /// The lexical choices a dialect makes: which forms exist, not what they mean. The default is the
 /// scanner's behaviour before dialects could choose.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct LexicalConfig {
     pub brackets: BracketMode,
+    /// `\'` and `\n` inside a `'...'` string (MySQL, BigQuery, Hive); otherwise only `''` escapes.
+    pub backslash_escapes: bool,
+    /// `/* a /* b */ c */` is one comment (PostgreSQL).
+    pub nested_block_comments: bool,
+    /// Letters that, written directly before a `'`, belong to the string: `E'..'`, `X'..'`.
+    /// ASCII letters and digits only, compared without regard to case.
+    pub string_prefixes: Vec<String>,
+    pub parameters: ParameterStyles,
+    /// Operators beyond the standard ones, such as `->` or `|>`. The longest match wins.
+    pub extra_operators: Vec<String>,
 }
 
 pub struct Scanner<'src> {
@@ -295,7 +318,7 @@ impl<'src> Lexer<'src> {
         let end = start + raw.len;
         let text = &self.source[start..end];
         let classification = if raw.kind == RawKind::Candidate {
-            classify_candidate(text)
+            classify_candidate(text, self.scanner.config.backslash_escapes)
         } else {
             match raw.error {
                 Some(error) => TokenClassification::TokenWithError {
@@ -333,15 +356,16 @@ impl<'src> Iterator for Lexer<'src> {
 
 impl std::iter::FusedIterator for Lexer<'_> {}
 
-fn classify_candidate(text: &str) -> TokenClassification {
+fn classify_candidate(text: &str, backslash: bool) -> TokenClassification {
+    // A prefixed string (`E'x'`): the scanner only joins a prefix to a quote when the dialect has it.
+    if let Some(quote) = text.find('\'')
+        && quote > 0
+        && text[..quote].bytes().all(|b| b.is_ascii_alphanumeric())
+    {
+        return string_class(&text[quote..], backslash);
+    }
     if text.starts_with('\'') {
-        return match is_closed_quoted(text, '\'') {
-            true => TokenClassification::Token(TokenKind::String),
-            false => TokenClassification::TokenWithError {
-                kind: TokenKind::Word,
-                error: LexErrorKind::UnterminatedString,
-            },
-        };
+        return string_class(text, backslash);
     }
     if text.starts_with('"') || text.starts_with('`') || text.starts_with('[') {
         return match is_closed_quoted(text, '"')
@@ -392,6 +416,7 @@ fn classify_raw_kind(kind: RawKind) -> TokenKind {
         RawKind::RBracket => TokenKind::RBracket,
         RawKind::Semicolon => TokenKind::Semicolon,
         RawKind::Operator => TokenKind::Operator,
+        RawKind::Parameter => TokenKind::Parameter,
         RawKind::Punctuation => TokenKind::Punctuation,
         RawKind::Unknown => TokenKind::Unknown,
         RawKind::Whitespace => TokenKind::Whitespace,
@@ -772,5 +797,161 @@ mod tests {
         assert_eq!(scanner.by_ref().count(), 3);
         assert!(scanner.next().is_none());
         assert!(scanner.next().is_none());
+    }
+}
+
+fn string_class(text: &str, backslash: bool) -> TokenClassification {
+    if is_closed_string(text, backslash) {
+        TokenClassification::Token(TokenKind::String)
+    } else {
+        TokenClassification::TokenWithError {
+            kind: TokenKind::Word,
+            error: LexErrorKind::UnterminatedString,
+        }
+    }
+}
+
+/// Whether `text`, which starts with `'`, is one complete string: closed by an unescaped `'`
+/// with nothing after it. `''` always escapes; `\x` does when the dialect has backslash escapes.
+fn is_closed_string(text: &str, backslash: bool) -> bool {
+    let mut chars = text.chars().skip(1).peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' if backslash => {
+                chars.next();
+            }
+            '\'' => {
+                if chars.peek() == Some(&'\'') {
+                    chars.next();
+                } else {
+                    return chars.next().is_none();
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod lexical_config_tests {
+    use super::*;
+
+    fn lex(source: &str, config: LexicalConfig) -> Vec<(TokenKind, String, Option<LexErrorKind>)> {
+        let text = SourceText::try_from(source).unwrap();
+        Lexer::with_config(text, config)
+            .filter(|token| token.kind() != TokenKind::Whitespace)
+            .map(|token| (token.kind(), token.text.to_owned(), token.error()))
+            .collect()
+    }
+
+    fn kinds(source: &str, config: LexicalConfig) -> Vec<TokenKind> {
+        lex(source, config).into_iter().map(|t| t.0).collect()
+    }
+
+    #[test]
+    fn backslash_escapes_keep_a_string_open_only_when_the_dialect_has_them() {
+        let source = r"'it\'s'";
+        let plain = lex(source, LexicalConfig::default());
+        assert_ne!(plain.len(), 1, "without escapes the string ends at `\\'`");
+        let escaped = lex(
+            source,
+            LexicalConfig {
+                backslash_escapes: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(escaped, [(TokenKind::String, source.to_owned(), None)]);
+        // `''` escapes either way.
+        assert_eq!(kinds("'a''b'", LexicalConfig::default()), [TokenKind::String]);
+    }
+
+    #[test]
+    fn nested_block_comments_balance() {
+        let source = "/* a /* b */ c */ x";
+        let flat = kinds(source, LexicalConfig::default());
+        assert!(flat.len() > 2, "{flat:?}");
+        let nested = lex(
+            source,
+            LexicalConfig {
+                nested_block_comments: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(nested.len(), 2);
+        assert_eq!(nested[0].0, TokenKind::BlockComment);
+        let open = lex(
+            "/* /* */",
+            LexicalConfig {
+                nested_block_comments: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(open[0].2, Some(LexErrorKind::UnterminatedBlockComment));
+    }
+
+    #[test]
+    fn declared_prefixes_join_the_string_after_them() {
+        let config = LexicalConfig {
+            string_prefixes: vec!["E".into(), "x".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            lex("E'a' X'ff' N'z'", config.clone())
+                .iter()
+                .map(|t| (t.0, t.1.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (TokenKind::String, "E'a'"),
+                (TokenKind::String, "X'ff'"),
+                (TokenKind::Word, "N"),
+                (TokenKind::String, "'z'"),
+            ]
+        );
+        let unclosed = lex("E'abc", config);
+        assert_eq!(unclosed[0].2, Some(LexErrorKind::UnterminatedString));
+    }
+
+    #[test]
+    fn parameters_are_tokens_only_in_the_styles_a_dialect_enables() {
+        let all = LexicalConfig {
+            parameters: ParameterStyles {
+                dollar_number: true,
+                colon_name: true,
+                question_mark: true,
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            lex("$1 :name ? ?2 a::b", all)
+                .iter()
+                .map(|t| (t.0, t.1.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (TokenKind::Parameter, "$1"),
+                (TokenKind::Parameter, ":name"),
+                (TokenKind::Parameter, "?"),
+                (TokenKind::Parameter, "?2"),
+                (TokenKind::Word, "a"),
+                (TokenKind::Operator, "::"),
+                (TokenKind::Word, "b"),
+            ]
+        );
+        assert!(!kinds("$1 :name", LexicalConfig::default()).contains(&TokenKind::Parameter));
+    }
+
+    #[test]
+    fn extra_operators_match_longest_first() {
+        let config = LexicalConfig {
+            extra_operators: vec!["->".into(), "->>".into(), "|>".into()],
+            ..Default::default()
+        };
+        let tokens = lex("a ->> b -> c |> d - e", config);
+        let operators: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.0 == TokenKind::Operator)
+            .map(|t| t.1.as_str())
+            .collect();
+        assert_eq!(operators, ["->>", "->", "|>", "-"]);
     }
 }

@@ -9,19 +9,38 @@ pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Opt
     let (kind, error) = match byte {
         b if b.is_ascii_whitespace() => scan_whitespace(cursor),
         b'-' if cursor.starts_with("--") => scan_line_comment(cursor),
-        b'/' if cursor.starts_with("/*") => scan_block_comment(cursor),
-        b'[' if config.brackets == BracketMode::Subscript => scan_punctuation(cursor),
-        b'\'' | b'"' | b'`' | b'[' => scan_quoted_candidate(cursor),
+        b'/' if cursor.starts_with("/*") => scan_block_comment(cursor, config),
+        b'[' if config.brackets == BracketMode::Subscript => scan_punctuation(cursor, config),
+        b'\'' | b'"' | b'`' | b'[' => scan_quoted_candidate(cursor, config),
+        b'?' if config.parameters.question_mark => scan_parameter(cursor, |b| b.is_ascii_digit()),
+        b'$' if config.parameters.dollar_number && next_is(cursor, |b| b.is_ascii_digit()) => {
+            scan_parameter(cursor, |b| b.is_ascii_digit())
+        }
+        b':' if config.parameters.colon_name
+            && !cursor.starts_with("::")
+            && next_is(cursor, is_word_byte) =>
+        {
+            scan_parameter(cursor, is_word_byte)
+        }
         b'0'..=b'9' => scan_number_candidate(cursor),
         b'$' if has_dollar_quote_delimiter(cursor) => scan_dollar_quoted_candidate(cursor),
-        _ if is_word_candidate_start(cursor) => scan_word_candidate(cursor),
-        _ => scan_punctuation(cursor),
+        _ if is_word_candidate_start(cursor) => scan_word_candidate(cursor, config),
+        _ => scan_punctuation(cursor, config),
     };
     Some(RawToken {
         kind,
         len: cursor.offset() - start,
         error,
     })
+}
+
+fn is_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// Whether the byte after the next one satisfies `predicate`.
+fn next_is(cursor: &Cursor<'_>, predicate: impl Fn(u8) -> bool) -> bool {
+    cursor.peek_nth(1).is_some_and(predicate)
 }
 
 fn scan_whitespace(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
@@ -35,31 +54,53 @@ fn scan_line_comment(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>)
     (RawKind::LineComment, None)
 }
 
-fn scan_block_comment(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
+fn scan_block_comment(
+    cursor: &mut Cursor<'_>,
+    config: &LexicalConfig,
+) -> (RawKind, Option<LexErrorKind>) {
     cursor.advance_by(2);
-    while cursor.peek().is_some() && !cursor.starts_with("*/") {
-        let width = cursor.current_char_len();
-        cursor.advance_by(width);
+    let mut depth = 1usize;
+    while depth > 0 && cursor.peek().is_some() {
+        if config.nested_block_comments && cursor.starts_with("/*") {
+            depth += 1;
+            cursor.advance_by(2);
+        } else if cursor.starts_with("*/") {
+            depth -= 1;
+            cursor.advance_by(2);
+        } else {
+            let width = cursor.current_char_len();
+            cursor.advance_by(width);
+        }
     }
-    if cursor.peek().is_some() {
-        cursor.advance_by(2);
-        (RawKind::BlockComment, None)
-    } else {
-        (
-            RawKind::BlockComment,
-            Some(LexErrorKind::UnterminatedBlockComment),
-        )
-    }
+    let error = (depth > 0).then_some(LexErrorKind::UnterminatedBlockComment);
+    (RawKind::BlockComment, error)
+}
+
+/// A placeholder: the next byte is its sigil, then bytes `tail` accepts (`$1`, `:name`, `?`, `?2`).
+fn scan_parameter(
+    cursor: &mut Cursor<'_>,
+    tail: impl Fn(u8) -> bool,
+) -> (RawKind, Option<LexErrorKind>) {
+    cursor.advance_by(1);
+    cursor.eat_while(tail);
+    (RawKind::Parameter, None)
 }
 
 #[allow(
     clippy::expect_used,
     reason = "invariant: `next_token` dispatches here only after peeking an opening quote"
 )]
-fn scan_quoted_candidate(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
+fn scan_quoted_candidate(
+    cursor: &mut Cursor<'_>,
+    config: &LexicalConfig,
+) -> (RawKind, Option<LexErrorKind>) {
     let opening = cursor
         .peek()
         .expect("scanner dispatch requires a character");
+    if opening == b'\'' {
+        scan_string_body(cursor, config.backslash_escapes);
+        return (RawKind::Candidate, None);
+    }
     let closing = if opening == b'[' { b']' } else { opening };
     cursor.advance_by(1);
     while let Some(byte) = cursor.peek() {
@@ -75,6 +116,29 @@ fn scan_quoted_candidate(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKi
         }
     }
     (RawKind::Candidate, None)
+}
+
+/// Consume a `'...'` string whose opening quote is next. `''` is an escaped quote; so is `\x`
+/// when `backslash` is set. An unterminated string runs to the end of the input.
+fn scan_string_body(cursor: &mut Cursor<'_>, backslash: bool) {
+    cursor.advance_by(1);
+    while let Some(byte) = cursor.peek() {
+        if backslash && byte == b'\\' {
+            cursor.advance_by(1);
+            if cursor.peek().is_some() {
+                cursor.advance_by(cursor.current_char_len());
+            }
+        } else if byte == b'\'' {
+            cursor.advance_by(1);
+            if cursor.peek() == Some(b'\'') {
+                cursor.advance_by(1);
+            } else {
+                break;
+            }
+        } else {
+            cursor.advance_by(cursor.current_char_len());
+        }
+    }
 }
 
 fn scan_number_candidate(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
@@ -105,13 +169,27 @@ fn scan_number_candidate(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKi
     (RawKind::Candidate, None)
 }
 
-fn scan_word_candidate(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
+fn scan_word_candidate(
+    cursor: &mut Cursor<'_>,
+    config: &LexicalConfig,
+) -> (RawKind, Option<LexErrorKind>) {
+    let before = cursor.remaining();
     while let Some(ch) = cursor.remaining().chars().next() {
         if ch.is_alphanumeric() || ch == '_' || ch == '$' {
             cursor.advance_by(ch.len_utf8());
         } else {
             break;
         }
+    }
+    // `E'..'`: a prefix the dialect declares, directly against a quote, joins the string.
+    let word = &before[..before.len() - cursor.remaining().len()];
+    if cursor.peek() == Some(b'\'')
+        && config
+            .string_prefixes
+            .iter()
+            .any(|prefix| prefix.eq_ignore_ascii_case(word))
+    {
+        scan_string_body(cursor, config.backslash_escapes);
     }
     (RawKind::Candidate, None)
 }
@@ -159,15 +237,18 @@ fn scan_dollar_quoted_candidate(cursor: &mut Cursor<'_>) -> (RawKind, Option<Lex
     clippy::expect_used,
     reason = "invariant: `next_token` peeked a byte before dispatching, so one character remains"
 )]
-fn scan_punctuation(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
+fn scan_punctuation(
+    cursor: &mut Cursor<'_>,
+    config: &LexicalConfig,
+) -> (RawKind, Option<LexErrorKind>) {
     const PUNCTUATION: &[(&str, RawKind)] = &[
         (",", RawKind::Comma),
         (".", RawKind::Dot),
         ("*", RawKind::Star),
         ("(", RawKind::LParen),
+        (")", RawKind::RParen),
         ("[", RawKind::LBracket),
         ("]", RawKind::RBracket),
-        (")", RawKind::RParen),
         (";", RawKind::Semicolon),
     ];
     if let Some((spelling, kind)) = PUNCTUATION
@@ -181,11 +262,14 @@ fn scan_punctuation(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) 
     const OPERATORS: &[&str] = &[
         "<=", ">=", "<>", "!=", "||", "::", "+", "-", "/", "%", "^", "=", "<", ">",
     ];
-    if let Some(operator) = OPERATORS
+    // The standard operators and the dialect's own; the longest spelling at this point wins.
+    let longest = OPERATORS
         .iter()
+        .copied()
+        .chain(config.extra_operators.iter().map(String::as_str))
         .filter(|operator| cursor.starts_with(operator))
-        .max_by_key(|operator| operator.len())
-    {
+        .max_by_key(|operator| operator.len());
+    if let Some(operator) = longest {
         cursor.advance_by(operator.len());
         return (RawKind::Operator, None);
     }

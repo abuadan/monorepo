@@ -42,6 +42,11 @@ pub(crate) struct SyntaxInput {
     pub(crate) operator_adds: Vec<(String, Operator)>,
     pub(crate) set_operator_adds: Vec<(String, SetPlacement)>,
     pub(crate) brackets: Option<chronicle_lexer::BracketMode>,
+    pub(crate) backslash_escapes: Option<bool>,
+    pub(crate) nested_block_comments: Option<bool>,
+    pub(crate) string_prefixes: Vec<String>,
+    pub(crate) parameters: Option<chronicle_lexer::ParameterStyles>,
+    pub(crate) extra_operators: Vec<String>,
     pub(crate) types: Vec<TypeSpec>,
     pub(crate) clauses: Vec<ClauseSpec>,
     pub(crate) sources: Vec<SourceSpec>,
@@ -149,6 +154,40 @@ pub(crate) fn compile(
     let mut config = base.clone();
     if let Some(brackets) = input.brackets {
         config.lexical.brackets = brackets;
+    }
+    if let Some(on) = input.backslash_escapes {
+        config.lexical.backslash_escapes = on;
+    }
+    if let Some(on) = input.nested_block_comments {
+        config.lexical.nested_block_comments = on;
+    }
+    if let Some(parameters) = input.parameters {
+        config.lexical.parameters = parameters;
+    }
+    for prefix in input.string_prefixes {
+        if prefix.is_empty() || !prefix.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return Err(DialectError::InvalidStringPrefix { prefix });
+        }
+        if !config
+            .lexical
+            .string_prefixes
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(&prefix))
+        {
+            config.lexical.string_prefixes.push(prefix);
+        }
+    }
+    for spelling in input.extra_operators {
+        let valid = !spelling.is_empty()
+            && spelling
+                .bytes()
+                .all(|b| b"+-*/<>=~!@#%^&|?".contains(&b));
+        if !valid {
+            return Err(DialectError::InvalidOperatorSpelling { spelling });
+        }
+        if !config.lexical.extra_operators.contains(&spelling) {
+            config.lexical.extra_operators.push(spelling);
+        }
     }
     let mut private_nodes = base
         .private_kinds

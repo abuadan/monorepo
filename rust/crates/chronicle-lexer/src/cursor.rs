@@ -21,6 +21,11 @@ impl<'src> Cursor<'src> {
         self.source[self.offset..].starts_with(text)
     }
 
+    /// The byte `n` places after the next one, without consuming anything.
+    pub(super) fn peek_nth(&self, n: usize) -> Option<u8> {
+        self.source.as_bytes().get(self.offset + n).copied()
+    }
+
     pub(super) fn remaining(&self) -> &'src str {
         &self.source[self.offset..]
     }

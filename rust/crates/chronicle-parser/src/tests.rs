@@ -3184,3 +3184,47 @@ fn brackets_are_subscripts_when_the_dialect_says_so() {
     let std = super::parse_with_recovery("SELECT [a] FROM t", &Dialect::standard());
     assert!(std.errors().is_empty());
 }
+
+fn lexical_dialect() -> Dialect {
+    Dialect::builder("lexical")
+        .extends(Dialect::standard())
+        .backslash_escapes(true)
+        .nested_block_comments(true)
+        .string_prefixes(["E", "X"])
+        .parameters(chronicle_dialect::ParameterStyles {
+            dollar_number: true,
+            colon_name: true,
+            question_mark: true,
+        })
+        .extra_operators(["->", "->>"])
+        .operator("additive", Operator::infix(&["->"]))
+        .operator("additive", Operator::infix(&["->>"]))
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn dialect_lexical_options_reach_the_parser() {
+    let d = lexical_dialect();
+    for source in [
+        r"SELECT E'it\'s', X'ff', 'plain' FROM t",
+        "SELECT /* a /* nested */ b */ 1",
+        "SELECT a FROM t WHERE b = $1 AND c = :name AND d = ?",
+        "SELECT j -> 'k' ->> 'v' FROM t",
+    ] {
+        let parsed = super::parse_with_recovery(source, &d);
+        assert!(parsed.errors().is_empty(), "{source}: {:?}", parsed.errors());
+        assert_eq!(parsed.syntax().text().to_string(), source);
+    }
+    // The same text under STANDARD is not accepted: the options belong to the dialect.
+    assert!(!super::parse_with_recovery("SELECT a FROM t WHERE b = $1 AND c = :name", &Dialect::standard()).errors().is_empty());
+    assert!(!super::parse_with_recovery("SELECT j -> 'k'", &Dialect::standard()).errors().is_empty());
+}
+
+#[test]
+fn bad_lexical_declarations_are_rejected_when_the_dialect_is_built() {
+    let bad_prefix = Dialect::builder("x").string_prefixes(["U&"]).build();
+    assert!(matches!(bad_prefix, Err(chronicle_dialect::DialectError::InvalidStringPrefix { .. })));
+    let bad_operator = Dialect::builder("x").extra_operators(["a>"]).build();
+    assert!(matches!(bad_operator, Err(chronicle_dialect::DialectError::InvalidOperatorSpelling { .. })));
+}

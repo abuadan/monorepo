@@ -17,7 +17,7 @@ pub mod spec;
 mod syntax;
 pub mod type_catalog;
 
-pub use chronicle_lexer::{BracketMode, LexicalConfig};
+pub use chronicle_lexer::{BracketMode, LexicalConfig, ParameterStyles};
 pub use dialect::{Dialect, DialectBuilder, DialectError, UnknownDialect};
 pub use keywords::{Keyword, KeywordClass};
 pub use syntax::PRIVATE_KIND_BASE;

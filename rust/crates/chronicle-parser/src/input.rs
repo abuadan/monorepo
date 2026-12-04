@@ -105,6 +105,7 @@ impl<'src> Input<'src> {
             TokenKind::RParen => SyntaxKind::RParen,
             TokenKind::LBracket => SyntaxKind::LBracket,
             TokenKind::RBracket => SyntaxKind::RBracket,
+            TokenKind::Parameter => SyntaxKind::Parameter,
             TokenKind::Semicolon => SyntaxKind::Semicolon,
             TokenKind::Operator => SyntaxKind::Operator,
             TokenKind::Whitespace => SyntaxKind::Whitespace,
@@ -136,7 +137,7 @@ fn is_trivia(token: Token<'_>) -> bool {
 /// prefix such as `@` glues to an immediately following clean word into one `Custom` token.
 fn retokenize<'src>(source: SourceText<'src>, dialect: &Dialect) -> Vec<Token<'src>> {
     let text = source.as_str();
-    let mut lexer = Lexer::with_config(source, dialect.lexical()).peekable();
+    let mut lexer = Lexer::with_config(source, dialect.lexical().clone()).peekable();
     let mut tokens = Vec::new();
     while let Some(token) = lexer.next() {
         if token.kind() != TokenKind::Punctuation {
