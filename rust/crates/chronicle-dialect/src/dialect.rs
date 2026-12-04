@@ -900,6 +900,50 @@ mod tests {
     }
 
     #[test]
+    fn nodes_inside_a_rule_register_private_kinds_and_check_roles() {
+        let grouped = |node: NodeRef| {
+            ClauseSpec::new(
+                "sample",
+                Anchor::After("having".into()),
+                NodeRef::Private("SampleClause".into()),
+                spec::seq([spec::word("SAMPLE"), spec::node(node, spec::expr())]),
+            )
+        };
+        let ok = Dialect::builder("x")
+            .reserve(["SAMPLE"])
+            .select_clause(grouped(NodeRef::Private("SampleSize".into())))
+            .build()
+            .unwrap();
+        assert!(ok.private_kind("SampleSize").is_some());
+        // A clause role cannot be used for a node inside a rule, and a role meant for inside a
+        // rule cannot be a clause.
+        let bad = Dialect::builder("x")
+            .reserve(["SAMPLE"])
+            .select_clause(grouped(NodeRef::Role(Role::Where)))
+            .build();
+        assert!(
+            matches!(bad, Err(DialectError::RoleMisused { .. })),
+            "{bad:?}"
+        );
+        let bad = Dialect::builder("x")
+            .reserve(["SAMPLE"])
+            .select_clause(ClauseSpec::new(
+                "sample",
+                Anchor::After("having".into()),
+                NodeRef::Role(Role::SortItem),
+                spec::seq([spec::word("SAMPLE"), spec::expr()]),
+            ))
+            .build();
+        assert!(
+            matches!(bad, Err(DialectError::RoleMisused { .. })),
+            "{bad:?}"
+        );
+        for role in Role::ALL {
+            assert_eq!(Role::from_name(role.name()), Some(*role));
+        }
+    }
+
+    #[test]
     fn a_clause_and_a_source_may_share_a_name_and_a_first_word() {
         // They are chosen in different places, so they never compete.
         let dialect = Dialect::builder("x")

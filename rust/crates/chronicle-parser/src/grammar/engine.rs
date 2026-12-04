@@ -111,6 +111,12 @@ fn node_kind(dialect: &Dialect, node: &NodeRef) -> SyntaxKind {
     match node {
         NodeRef::Role(Role::WindowFilter) => SyntaxKind::WindowFilterClause,
         NodeRef::Role(Role::TableSource) => SyntaxKind::TableSource,
+        NodeRef::Role(Role::Where) => SyntaxKind::WhereClause,
+        NodeRef::Role(Role::GroupBy) => SyntaxKind::GroupByClause,
+        NodeRef::Role(Role::Having) => SyntaxKind::HavingClause,
+        NodeRef::Role(Role::OrderBy) => SyntaxKind::OrderByClause,
+        NodeRef::Role(Role::Limit) => SyntaxKind::LimitClause,
+        NodeRef::Role(Role::SortItem) => SyntaxKind::SortItem,
         NodeRef::Private(name) => dialect
             .private_kind(name)
             .map_or(SyntaxKind::Error, SyntaxKind::from_raw),
@@ -247,7 +253,7 @@ fn starts(parser: &Parser<'_>, dialect: &Dialect, rule: &Rule) -> bool {
             }
             false
         }
-        Rule::Opt(inner) => starts(parser, dialect, inner),
+        Rule::Opt(inner) | Rule::Node(_, inner) => starts(parser, dialect, inner),
         Rule::OneOf(rules) => rules.iter().any(|rule| starts(parser, dialect, rule)),
         Rule::List { item, .. } => starts(parser, dialect, item),
         // A rule form this engine does not know.
@@ -261,7 +267,9 @@ fn parse_rule(parser: &mut Parser<'_>, dialect: &Dialect, rule: &Rule) -> Result
     match rule {
         Rule::Word(word) => {
             if at_word(parser, 0, word) {
-                parser.bump();
+                // A word in a rule is a keyword of the construct, whether or not the dialect
+                // reserves it.
+                parser.bump_as(SyntaxKind::Keyword);
                 Ok(())
             } else {
                 Err(parser.error(Expectation::Word(word.to_ascii_uppercase().into())))
@@ -295,6 +303,12 @@ fn parse_rule(parser: &mut Parser<'_>, dialect: &Dialect, rule: &Rule) -> Result
         Rule::Seq(rules) => rules
             .iter()
             .try_for_each(|rule| parse_rule(parser, dialect, rule)),
+        Rule::Node(node, inner) => {
+            parser.start(node_kind(dialect, node));
+            parse_rule(parser, dialect, inner)?;
+            parser.finish();
+            Ok(())
+        }
         Rule::Opt(inner) => {
             if starts(parser, dialect, inner) {
                 parse_rule(parser, dialect, inner)?;

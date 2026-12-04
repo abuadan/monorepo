@@ -91,6 +91,12 @@ core_kinds! {
     CallExpr = 43,
     ArgList = 44,
     DataType = 45,
+    WhereClause = 46,
+    GroupByClause = 47,
+    HavingClause = 48,
+    OrderByClause = 49,
+    LimitClause = 50,
+    SortItem = 51,
 }
 
 impl SyntaxKind {
@@ -169,7 +175,7 @@ mod tests {
             })
             .collect();
         assert_eq!(names.len(), SyntaxKind::CORE.len());
-        assert_eq!(SyntaxKind::CORE.len(), 46);
+        assert_eq!(SyntaxKind::CORE.len(), 52);
     }
 
     #[test]

@@ -7,7 +7,7 @@ use crate::operators::{
 };
 use crate::spec::{
     Anchor, CORE_SELECT_CLAUSES, ClauseSlot, ClauseSpec, LOOKAHEAD, NodeRef, Place, Rule,
-    SourceSlot, SourceSpec, Terminal, TokenForm,
+    SourceSlot, SourceSpec, Terminal, TokenForm, core_clause,
 };
 use std::collections::BTreeSet;
 
@@ -41,16 +41,33 @@ pub(crate) fn standard() -> SyntaxConfig {
         operators: OperatorTable::new(crate::operators::standard_levels()),
         clauses: CORE_SELECT_CLAUSES
             .iter()
-            .map(|(name, words)| ClauseSlot {
-                name: (*name).to_owned(),
-                spec: None,
-                dispatch: vec![
-                    words
-                        .iter()
-                        .take(LOOKAHEAD)
-                        .map(|word| Terminal::Word((*word).to_owned()))
-                        .collect(),
-                ],
+            .enumerate()
+            .map(|(index, (name, words))| {
+                let spec = core_clause(name).map(|(role, rule)| {
+                    let anchor = match index
+                        .checked_sub(1)
+                        .and_then(|i| CORE_SELECT_CLAUSES.get(i))
+                    {
+                        Some((previous, _)) => Anchor::After((*previous).to_owned()),
+                        None => Anchor::Before("from".to_owned()),
+                    };
+                    ClauseSpec::new(name, anchor, NodeRef::Role(role), rule)
+                });
+                let dispatch = match &spec {
+                    Some(spec) => spec.rule.dispatch_keys().into_iter().collect(),
+                    None => vec![
+                        words
+                            .iter()
+                            .take(LOOKAHEAD)
+                            .map(|word| Terminal::Word((*word).to_owned()))
+                            .collect(),
+                    ],
+                };
+                ClauseSlot {
+                    name: (*name).to_owned(),
+                    spec,
+                    dispatch,
+                }
             })
             .collect(),
         sources: Vec::new(),
@@ -341,7 +358,7 @@ fn validate_construct(
         NodeRef::Role(_) => {}
         NodeRef::Private(node_name) => register_node(private_nodes, node_name)?,
     }
-    validate_rule(name, rule, token_forms, declared)?;
+    validate_rule(name, rule, token_forms, declared, private_nodes)?;
     // The engine chooses a form by its first terminal, so every way a rule begins needs one.
     if rule.dispatch_keys().iter().any(Vec::is_empty) {
         return Err(DialectError::RuleMustStartWithTerminal {
@@ -356,8 +373,18 @@ fn validate_rule(
     rule: &Rule,
     token_forms: &[TokenForm],
     declared: &dyn Fn(&str) -> bool,
+    private_nodes: &mut Vec<String>,
 ) -> Result<(), DialectError> {
     rule.try_walk(&mut |node| match node {
+        // A node inside a rule: a role must be one meant for inside a rule, a private name is
+        // allocated a kind.
+        Rule::Node(NodeRef::Role(role), _) if !role.fits(Place::InsideRule) => {
+            Err(DialectError::RoleMisused {
+                role: role.name(),
+                construct: construct.to_owned(),
+            })
+        }
+        Rule::Node(NodeRef::Private(name), _) => register_node(private_nodes, name),
         Rule::List { sep, .. } if !is_symbol_text(sep) => Err(DialectError::InvalidSymbol {
             symbol: sep.clone(),
         }),
@@ -424,7 +451,14 @@ fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
             ((*name).to_owned(), BTreeSet::from([key]))
         })
         .collect();
-    for clause in config.clauses.iter().filter_map(|slot| slot.spec.as_ref()) {
+    // The core clauses are already registered above.
+    let is_core = |name: &str| CORE_SELECT_CLAUSES.iter().any(|(core, _)| *core == name);
+    for clause in config
+        .clauses
+        .iter()
+        .filter_map(|slot| slot.spec.as_ref())
+        .filter(|clause| !is_core(&clause.name))
+    {
         register(&mut clauses, &clause.name, clause.rule.dispatch_keys())?;
     }
     let mut sources: Forms = Vec::new();

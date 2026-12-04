@@ -1,6 +1,6 @@
 # Chronicle Plan: Keywords & Precedence
 
-> Updated 4 December 2026. Phase 1 (keywords) is implemented as **W4**. Phase 2.3 (expressions) is implemented (W6 / W9a-B step 5, and W7 slice 2): the precedence table below now lives in the dialect's **operator table** (`chronicle-dialect/src/operators.rs`), not in the parser, so a dialect adds a level or an operator without touching `grammar/expr.rs`. Phase 2.2: clause order is enforced by the dialect's ordered clause slots (done for dialect clauses and `FROM`; the core `WHERE`/`GROUP BY`/`HAVING`/`ORDER BY`/`LIMIT` clauses are the next W7 slice); set-operator precedence is still open (see 2.2). This file remains the reference for *why* the levels are ordered as they are.
+> Updated 4 December 2026. Phase 1 (keywords) is implemented as **W4**. Phase 2.3 (expressions) is implemented (W6 / W9a-B step 5, and W7 slice 2): the precedence table below now lives in the dialect's **operator table** (`chronicle-dialect/src/operators.rs`), not in the parser, so a dialect adds a level or an operator without touching `grammar/expr.rs`. Phase 2.2: clause order is enforced by the dialect's ordered clause slots (done for dialect clauses and `FROM`; the core `WHERE`/`GROUP BY`/`HAVING`/`ORDER BY`/`LIMIT` clauses are now declared by the standard dialect too; `WINDOW` is not parsed yet); set-operator precedence is still open (see 2.2). This file remains the reference for *why* the levels are ordered as they are.
 
 ## Guiding Principles
 
@@ -35,7 +35,7 @@
 
 ### 2.2 Query & Clause Precedence (`grammar/query.rs`, `grammar/select.rs`, `grammar/engine.rs`)
 - **Set operators (open).** `parse_query_expression` is still a flat left-to-right loop, so `a UNION b INTERSECT c` groups as `(a UNION b) INTERSECT c`. Standard SQL makes `INTERSECT` bind tighter than `UNION` and `EXCEPT`. Fix when set operators move into a table like expression operators (or as a two-level loop); add a test for `a UNION b INTERSECT c`.
-- **Clause order (done for dialect clauses and FROM; core clauses next).** The ordered clause slots in the dialect spec (`from`, `where`, `group_by`, `having`, `window`, `order_by`, `limit`, with dialect clauses such as `QUALIFY` placed relative to them) reject a repeated clause (`DuplicateClause`) and an out-of-order one (`ClauseOutOfOrder`). All seven core slots carry dispatch keys; their grammar arrives in the next W7 slice.
+- **Clause order (done, including the core clauses).** The ordered clause slots in the dialect spec (`from`, `where`, `group_by`, `having`, `window`, `order_by`, `limit`, with dialect clauses such as `QUALIFY` placed relative to them) reject a repeated clause (`DuplicateClause`) and an out-of-order one (`ClauseOutOfOrder`). All seven core slots carry dispatch keys; all but `from` (core code) and `window` (not parsed yet) carry a rule.
 
 ### 2.3 Expression Precedence (`grammar/expr.rs`, table in `chronicle-dialect/src/operators.rs`)
 

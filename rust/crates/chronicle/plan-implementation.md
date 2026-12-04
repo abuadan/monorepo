@@ -2602,3 +2602,17 @@ Left out of slices 1 and 2, with the reason, so the next slices are chosen on pu
 | Set-operator precedence (`INTERSECT` tighter than `UNION`) | Flat loop kept from the first version | Table-driven or two-level loop; add a test |
 
 **Order from here:** (1) core clauses from the spec: `WHERE`, `GROUP BY`, `HAVING`, `WINDOW`, `ORDER BY`, `LIMIT`, and `DISTINCT` on SELECT; (2) rule-described expression forms; (3) joins and comma-separated tables; (4) CTE column list and `MATERIALIZED`; (5) set-operator precedence; then W8.
+
+
+### W7 slice 3 status (4 December 2026): core clauses from the spec
+
+Done:
+
+- **The standard dialect now declares its clauses.** `where`, `group_by`, `having`, `order_by` and `limit` carry a `Rule` and a core `Role` (`Where`, `GroupBy`, `Having`, `OrderBy`, `Limit`) and are interpreted by the same engine as `QUALIFY`; `core_clause` in `chronicle-dialect/src/spec.rs` holds the grammar, so a dialect can see and mirror it. `from` stays core code (it is parsed before the engine runs) and `window` has no rule yet. New core kinds `WhereClause`, `GroupByClause`, `HavingClause`, `OrderByClause`, `LimitClause`, `SortItem` (46 to 51).
+- **`Rule::Node(NodeRef, rule)`** (combinator `spec::node`) wraps part of a rule in a node. Order-by items are `SortItem { expr [ASC | DESC] [NULLS FIRST | LAST] }`. A role used inside a rule must fit `Place::InsideRule`; a private name is allocated a kind; both checked when the dialect is built.
+- **Rule words are keyword tokens in the tree** (`bump_as(Keyword)`) whether or not the dialect reserves them, so `NULLS` is a `Keyword`, not an `Identifier`.
+- **`SELECT [DISTINCT | ALL]`** in the select core.
+- `LIMIT expr [OFFSET expr]`. `check_dispatch` no longer compares the core clauses with themselves. Out-of-order and repeated core clauses are `ClauseOutOfOrder` / `DuplicateClause`.
+- 163 tests pass, no warnings.
+
+Not done: `WINDOW` (with window functions), standalone `OFFSET`, `FETCH FIRST`, `GROUP BY ALL/ROLLUP/CUBE/GROUPING SETS`, `DISTINCT ON`, `ORDER BY` of set operations (a clause after `UNION` currently belongs to the last select). Next: rule-described expression forms, then joins.

@@ -714,7 +714,7 @@ fn literal_contents_never_appear_in_errors() {
     );
     assert!(!format!("{error:?}").contains("secret"));
 
-    let error = parse("SELECT x FROM t WHERE 12345", &Dialect::standard())
+    let error = parse("SELECT x FROM t WHERE 12345 +", &Dialect::standard())
         .unwrap_err()
         .first()
         .clone();
@@ -990,6 +990,10 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
         ("SELECT -a + (b * c) isnull", &postfix),
         ("SELECT x FROM @stage", &role_source),
         ("SELECT t.*, a AS b, c d FROM s.t u", &Dialect::standard()),
+        (
+            "SELECT DISTINCT a FROM t WHERE a > 1 GROUP BY a HAVING count(*) > 1 ORDER BY a DESC NULLS LAST, b LIMIT 5 OFFSET 2",
+            &Dialect::standard(),
+        ),
         (
             "SELECT f(a, 1) BETWEEN 1 AND 2, x::numeric(10, 2), count(*), now()",
             &Dialect::standard(),
@@ -1946,4 +1950,140 @@ fn a_dialect_can_declare_a_three_operand_operator_and_a_typed_right_operand() {
         bad,
         Err(chronicle_dialect::DialectError::UndeclaredWord { .. })
     ));
+}
+
+// Core clauses from the spec (W7 slice 3).
+
+/// The clause nodes directly under the select statement, in order, with their text.
+fn clauses_of(source: &str) -> Vec<(SyntaxKind, String)> {
+    let root = parse(source, &Dialect::standard()).expect(source).syntax();
+    let select = root
+        .descendants()
+        .find(|node| node.kind() == SyntaxKind::SelectStatement)
+        .unwrap();
+    select
+        .children()
+        .map(|node| (node.kind(), node.text().to_string()))
+        .collect()
+}
+
+#[test]
+fn the_core_clauses_come_from_the_dialect_spec_and_parse_in_order() {
+    let clauses = clauses_of(
+        "SELECT a FROM t WHERE a > 1 GROUP BY a, b HAVING count(*) > 1 ORDER BY a DESC LIMIT 5 OFFSET 2",
+    );
+    let kinds: Vec<_> = clauses.iter().map(|(kind, _)| *kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            SyntaxKind::SelectCore,
+            SyntaxKind::WhereClause,
+            SyntaxKind::GroupByClause,
+            SyntaxKind::HavingClause,
+            SyntaxKind::OrderByClause,
+            SyntaxKind::LimitClause,
+        ]
+    );
+    assert_eq!(clauses[1].1, "WHERE a > 1");
+    assert_eq!(clauses[2].1, "GROUP BY a, b");
+    assert_eq!(clauses[5].1, "LIMIT 5 OFFSET 2");
+}
+
+#[test]
+fn order_by_items_are_sort_item_nodes_with_direction_and_null_order() {
+    let root = parse(
+        "SELECT a FROM t ORDER BY a DESC NULLS LAST, b + 1, c ASC",
+        &Dialect::standard(),
+    )
+    .unwrap()
+    .syntax();
+    let items: Vec<_> = root
+        .descendants()
+        .filter(|node| node.kind() == SyntaxKind::SortItem)
+        .map(|node| node.text().to_string())
+        .collect();
+    assert_eq!(items, ["a DESC NULLS LAST", "b + 1", "c ASC"]);
+    // Rule words are keyword tokens in the tree even where the dialect does not reserve them.
+    let nulls = root
+        .descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+        .find(|token| token.text() == "NULLS")
+        .unwrap();
+    assert_eq!(nulls.kind(), SyntaxKind::Keyword);
+}
+
+#[test]
+fn select_distinct_and_all_are_keyword_tokens_in_the_select_core() {
+    for source in ["SELECT DISTINCT a", "SELECT ALL a"] {
+        let root = parse(source, &Dialect::standard()).expect(source).syntax();
+        let core = root
+            .descendants()
+            .find(|node| node.kind() == SyntaxKind::SelectCore)
+            .unwrap();
+        assert!(
+            core.children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .any(|t| t.kind() == SyntaxKind::Keyword && t.text() != "SELECT"),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn core_clauses_out_of_order_or_repeated_are_typed_errors() {
+    let standard = Dialect::standard();
+    let error = first_error("SELECT a FROM t ORDER BY a WHERE a > 1", &standard);
+    assert_eq!(
+        error.kind(),
+        &ParseErrorKind::ClauseOutOfOrder {
+            clause: "where".into(),
+            must_precede: "order_by".into()
+        }
+    );
+    let error = first_error("SELECT a FROM t WHERE a WHERE b", &standard);
+    assert_eq!(error.code().as_str(), "chronicle::parse::duplicate_clause");
+    let error = first_error("SELECT a FROM t GROUP a", &standard);
+    assert_eq!(error.expected(), Some(&Expectation::Word("BY".into())));
+    let error = first_error("SELECT a FROM t LIMIT", &standard);
+    assert_eq!(error.expected(), Some(&Expectation::Expression));
+}
+
+#[test]
+fn a_dialect_clause_sits_among_the_core_clauses_and_where_still_parses_in_a_subquery() {
+    let poc = Dialect::snowflake_poc();
+    let clauses = parse(
+        "SELECT a FROM t WHERE a > 1 HAVING a QUALIFY a ORDER BY a",
+        &poc,
+    )
+    .unwrap()
+    .syntax();
+    let kinds: Vec<_> = clauses
+        .descendants()
+        .filter(|n| {
+            matches!(
+                n.kind(),
+                SyntaxKind::WhereClause
+                    | SyntaxKind::HavingClause
+                    | SyntaxKind::WindowFilterClause
+                    | SyntaxKind::OrderByClause
+            )
+        })
+        .map(|n| n.kind())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            SyntaxKind::WhereClause,
+            SyntaxKind::HavingClause,
+            SyntaxKind::WindowFilterClause,
+            SyntaxKind::OrderByClause
+        ]
+    );
+    assert!(
+        parse(
+            "SELECT a FROM (SELECT b FROM u WHERE b > 1 LIMIT 3) AS s WHERE a IN (SELECT c FROM v WHERE c IS NOT NULL)",
+            &Dialect::standard()
+        )
+        .is_ok()
+    );
 }

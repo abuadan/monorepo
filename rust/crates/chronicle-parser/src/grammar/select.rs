@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! select_statement = select_core dialect_clauses
-//! select_core      = "SELECT" select_list [from_clause]
+//! select_core      = "SELECT" [ "DISTINCT" | "ALL" ] select_list [from_clause]
 //! select_list      = select_item ("," select_item)*
 //! select_item      = "*" | path "." "*" | expr [ alias ]
 //! ```
@@ -29,6 +29,9 @@ pub(super) fn parse_select_statement(parser: &mut Parser<'_>) -> Result<(), Pars
 fn parse_core(parser: &mut Parser<'_>) -> Result<Option<TextRange>, ParseError> {
     parser.start(SyntaxKind::SelectCore);
     parser.expect_keyword(Keyword::Select)?;
+    if parser.at_keyword(Keyword::Distinct) || parser.at_keyword(Keyword::All) {
+        parser.bump();
+    }
     parse_list(parser)?;
     let from = if parser.at_keyword(Keyword::From) {
         parser.peek().map(|token| token.span)

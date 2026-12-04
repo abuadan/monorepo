@@ -18,7 +18,7 @@
 //! | `query.rs` | `QueryStatement`, `WithClause`, `CommonTableExpression`, `QueryExpression`, `QueryPrimary`, `ParenthesizedQuery` |
 //! | `select.rs` | `SelectStatement`, `SelectCore`, `SelectList`, `SelectItem`, `QualifiedStar` |
 //! | `expr.rs` | `BinaryExpression`, `PrefixExpression`, `PostfixExpression`, `ParenthesizedExpression`, `ColumnRef`, `TernaryExpression`, `CallExpr`, `ArgList` |
-//! | `engine.rs` | the node of each clause a dialect declares (`WindowFilterClause` and `TableSource` for the two roles, or a dialect's private kind) |
+//! | `engine.rs` | the node of each clause the dialect spec declares, core ones included (`WhereClause`, `GroupByClause`, `HavingClause`, `OrderByClause`, `LimitClause`, `SortItem`, `WindowFilterClause`, `TableSource`, or a dialect's private kind) |
 //! | `from.rs` | `FromClause`, `TableReference` |
 //! | `name.rs` | `Path`, `NameRef`, `Name`, `Alias`, `DataType` |
 //!
@@ -87,7 +87,16 @@ pub(crate) const NODE_KIND_OWNERS: &[(&str, &[SyntaxKind])] = &[
     // Emitted for the clauses a dialect declares: the kind comes from the dialect's spec.
     (
         "engine.rs",
-        &[SyntaxKind::WindowFilterClause, SyntaxKind::TableSource],
+        &[
+            SyntaxKind::WindowFilterClause,
+            SyntaxKind::TableSource,
+            SyntaxKind::WhereClause,
+            SyntaxKind::GroupByClause,
+            SyntaxKind::HavingClause,
+            SyntaxKind::OrderByClause,
+            SyntaxKind::LimitClause,
+            SyntaxKind::SortItem,
+        ],
     ),
     (
         "from.rs",

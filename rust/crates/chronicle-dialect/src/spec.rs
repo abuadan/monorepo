@@ -20,6 +20,18 @@ pub enum Role {
     WindowFilter,
     /// A table-like source in `FROM` other than a name or subquery. Valid as a table source.
     TableSource,
+    /// `WHERE`: filters rows. Valid as a select clause.
+    Where,
+    /// `GROUP BY`: groups rows. Valid as a select clause.
+    GroupBy,
+    /// `HAVING`: filters groups. Valid as a select clause.
+    Having,
+    /// `ORDER BY`: sorts the result. Valid as a select clause.
+    OrderBy,
+    /// `LIMIT`: bounds the result. Valid as a select clause.
+    Limit,
+    /// One sort key with its direction, inside an order-by rule. Valid inside a rule.
+    SortItem,
 }
 
 impl Role {
@@ -28,21 +40,43 @@ impl Role {
         match self {
             Self::WindowFilter => "window_filter",
             Self::TableSource => "table_source",
+            Self::Where => "where",
+            Self::GroupBy => "group_by",
+            Self::Having => "having",
+            Self::OrderBy => "order_by",
+            Self::Limit => "limit",
+            Self::SortItem => "sort_item",
         }
     }
 
+    /// Every role.
+    pub const ALL: &'static [Self] = &[
+        Self::WindowFilter,
+        Self::TableSource,
+        Self::Where,
+        Self::GroupBy,
+        Self::Having,
+        Self::OrderBy,
+        Self::Limit,
+        Self::SortItem,
+    ];
+
     /// The role with this name.
     pub fn from_name(name: &str) -> Option<Self> {
-        [Self::WindowFilter, Self::TableSource]
-            .into_iter()
-            .find(|role| role.name() == name)
+        Self::ALL.iter().copied().find(|role| role.name() == name)
     }
 
     pub(crate) fn fits(self, place: Place) -> bool {
-        matches!(
-            (self, place),
-            (Self::WindowFilter, Place::SelectClause) | (Self::TableSource, Place::TableSource)
-        )
+        match self {
+            Self::WindowFilter
+            | Self::Where
+            | Self::GroupBy
+            | Self::Having
+            | Self::OrderBy
+            | Self::Limit => place == Place::SelectClause,
+            Self::TableSource => place == Place::TableSource,
+            Self::SortItem => place == Place::InsideRule,
+        }
     }
 }
 
@@ -51,6 +85,8 @@ impl Role {
 pub(crate) enum Place {
     SelectClause,
     TableSource,
+    /// A node nested in a construct's rule.
+    InsideRule,
 }
 
 /// The node kind a construct produces.
@@ -127,6 +163,8 @@ pub enum Rule {
     Core(Primitive),
     /// A Rust extension the host provides, by name.
     Extension(String),
+    /// Wrap what `rule` parses in a node of this kind, so the tree groups it.
+    Node(NodeRef, Box<Rule>),
 }
 
 impl Rule {
@@ -140,7 +178,7 @@ impl Rule {
     pub fn children(&self) -> &[Rule] {
         match self {
             Self::Seq(rules) | Self::OneOf(rules) => rules,
-            Self::Opt(inner) => std::slice::from_ref(inner),
+            Self::Opt(inner) | Self::Node(_, inner) => std::slice::from_ref(inner),
             Self::List { item, .. } => std::slice::from_ref(item),
             Self::Word(_)
             | Self::Symbol(_)
@@ -185,6 +223,9 @@ pub fn symbol(symbol: &str) -> Rule {
 }
 pub fn token(name: &str) -> Rule {
     Rule::Token(name.to_owned())
+}
+pub fn node(node: NodeRef, rule: Rule) -> Rule {
+    Rule::Node(node, Box::new(rule))
 }
 pub fn extension(name: &str) -> Rule {
     Rule::Extension(name.to_owned())
@@ -304,7 +345,7 @@ impl TokenForm {
 #[non_exhaustive]
 pub struct ClauseSlot {
     pub name: String,
-    /// `None` for a core clause the parser's own code handles.
+    /// `None` for a clause the parser's own code handles (`FROM`) or does not parse yet (`WINDOW`).
     pub spec: Option<ClauseSpec>,
     /// The ways the clause can begin (see [`Rule::dispatch_keys`]), computed once when the dialect
     /// is built. A core clause begins with its standard words.
@@ -323,6 +364,43 @@ pub(crate) const CORE_SELECT_CLAUSES: &[(&str, &[&str])] = &[
     ("order_by", &["ORDER", "BY"]),
     ("limit", &["LIMIT"]),
 ];
+
+/// The grammar of a core select clause that the engine interprets, with the role of its node. The
+/// `from` clause and `window` have none: the core grammar handles `FROM` itself, and `WINDOW`
+/// arrives with window functions.
+pub(crate) fn core_clause(name: &str) -> Option<(Role, Rule)> {
+    Some(match name {
+        "where" => (Role::Where, seq([word("WHERE"), expr()])),
+        "group_by" => (
+            Role::GroupBy,
+            seq([word("GROUP"), word("BY"), list(expr(), ",")]),
+        ),
+        "having" => (Role::Having, seq([word("HAVING"), expr()])),
+        "order_by" => (
+            Role::OrderBy,
+            seq([
+                word("ORDER"),
+                word("BY"),
+                list(
+                    node(
+                        NodeRef::Role(Role::SortItem),
+                        seq([
+                            expr(),
+                            opt(one_of([word("ASC"), word("DESC")])),
+                            opt(seq([word("NULLS"), one_of([word("FIRST"), word("LAST")])])),
+                        ]),
+                    ),
+                    ",",
+                ),
+            ]),
+        ),
+        "limit" => (
+            Role::Limit,
+            seq([word("LIMIT"), expr(), opt(seq([word("OFFSET"), expr()]))]),
+        ),
+        _ => return None,
+    })
+}
 
 /// One terminal that a rule begins with, used to tell two forms apart by lookahead. Words are
 /// upper-cased.
@@ -374,7 +452,7 @@ pub(crate) fn dispatch_keys_of(rule: &Rule) -> BTreeSet<Vec<Terminal>> {
                 .iter()
                 .flat_map(|rule| go(rule, prefixes.clone()))
                 .collect(),
-            Rule::List { item, .. } => go(item, prefixes),
+            Rule::List { item, .. } | Rule::Node(_, item) => go(item, prefixes),
         }
     }
     go(rule, vec![(Vec::new(), false)])
