@@ -22,7 +22,7 @@ pub(super) fn parse_with_recovery<'src, I: TokenSource<'src>>(
 impl<'src, I: TokenSource<'src>> Parser<'src, I> {
     fn parse_recovering(mut self) -> (Vec<Event<'src>>, Vec<ParseError>) {
         self.start(SyntaxKind::Root);
-        if let Err(err) = self.parse_query_statement() {
+        if let Err(err) = query::parse_query_statement(&mut self) {
             self.errors.push(err);
             self.consume_remaining_as_error();
         } else {

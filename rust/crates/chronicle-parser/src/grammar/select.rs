@@ -1,7 +1,7 @@
 //! SELECT statement and clause productions.
 
-use super::Parser;
 use crate::ParseError;
+use crate::parser::Parser;
 use chronicle_lexer::TokenKind;
 use chronicle_syntax::SyntaxKind;
 
@@ -74,7 +74,9 @@ fn parse_from<'src, I: crate::TokenSource<'src>>(
             parser.bump();
             parser.finish();
         }
-        Some(token) if token.kind() == TokenKind::LParen => parser.parse_parenthesized_query()?,
+        Some(token) if token.kind() == TokenKind::LParen => {
+            super::query::parse_parenthesized_query(parser)?
+        }
         _ => return Err(parser.error("a table reference")),
     }
     parser.finish();
