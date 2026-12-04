@@ -1105,6 +1105,135 @@ impl Default for Dialect { fn default() -> Self { Dialect::STANDARD } }
 
 ---
 
+## W9a. The dialect/parser interface and authoring a dialect
+
+**Problem (found by test, 4 December 2026):** the dialect reaches the grammar only as "is this word a keyword?". Three consequences:
+
+1. `SELECT qualify FROM t` is **rejected under `STANDARD`**, although `QUALIFY` is not a keyword there. `is_clause_reserved` in `parser.rs` is a hardcoded, dialect-independent list that includes `QUALIFY` (and `RECURSIVE`, `SET`, `VALUES`, ...). A dialect cannot make those words usable as names, and `STANDARD` is stricter than the standard it claims to follow.
+2. A grammar difference is implicit. `select.rs` parses `QUALIFY` because `at_keyword("QUALIFY")` happens to be true when the dialect added the word. Adding a keyword silently changes grammar; adding grammar without the keyword is impossible; and "this dialect supports `QUALIFY`" is not written down anywhere.
+3. A custom dialect is a `const` with `&'static` slices. A project cannot define one from a file, and a downstream author must edit this crate.
+
+**Principle:** a dialect is **data plus named features**. Data covers what is cheap to vary (words, punctuation, operators, quoting, name folding). A feature is a named, tested piece of grammar that the crate implements and a dialect switches on. Writing a dialect must never require touching the parser.
+
+### Three layers, one boundary
+
+| Layer | What varies | Who writes it | Form |
+|---|---|---|---|
+| Lexical (W10) | quote styles, escapes, string prefixes, extra operators, parameter forms, `@`-style tokens | dialect author | data |
+| Words (W4) | extra reserved words, extra non-reserved words, standard words this dialect allows as names, contextual words | dialect author | data |
+| Grammar | `QUALIFY`, `LATERAL`, `ILIKE`, array subscripts, ... | crate maintainers (Rust), selected by the author | `Feature` flags |
+
+The parser sees a dialect through exactly two questions, both asked via `Input` and `Parser`, never by reading the lists:
+
+```rust
+input.keyword_class(token) -> KeywordClass          // Reserved | NonReserved | Contextual(..) | NotAKeyword  (W4)
+parser.has(Feature::Qualify) -> bool                // grammar switch
+```
+
+`is_clause_reserved` is deleted: reserved-ness comes from `KeywordClass`, so it is per dialect and STANDARD no longer rejects `qualify`.
+
+### Authoring API (the "easy to insert" part)
+
+```rust
+// Start from a base, change only the differences. Everything else is inherited.
+let dialect = Dialect::builder("acme")
+    .extends(Dialect::STANDARD)
+    .reserve(["QUALIFY"])                  // new reserved word
+    .non_reserved(["SAMPLE"])              // keyword, but still usable as a name
+    .unreserve(["USER", "VALUE"])          // standard-reserved words this dialect allows as names
+    .operators(["::", "->", "->>"])
+    .string_prefixes(["E", "N"])
+    .parameter_prefix("@")                 // @stage, @name  (replaces additional_punctuation)
+    .fold_unquoted(Fold::Lower)
+    .enable([Feature::Qualify])
+    .build()?;                             // Result<Dialect, DialectError>
+```
+
+`build()` validates and returns a `DialectError` that names the problem, so a typo fails at construction, not at parse time:
+
+- `Feature::Qualify` enabled but `QUALIFY` not reserved or contextual (the feature needs the word): error `feature Qualify needs keyword QUALIFY`.
+- a word in `reserve` and `unreserve` at once; a spelling that is not a valid keyword spelling; an unknown base or feature name.
+
+The same shape from a file, so a project can add a dialect without writing Rust (this is what the CLI's `--dialect` and a project config use):
+
+```toml
+# chronicle.toml
+[dialect.acme]
+extends      = "standard"
+reserve      = ["QUALIFY"]
+non_reserved = ["SAMPLE"]
+unreserve    = ["USER", "VALUE"]
+operators    = ["::", "->"]
+parameter_prefix = "@"
+fold_unquoted = "lower"
+features     = ["qualify"]
+```
+
+Both forms build the same `DialectConfig`. Built-ins (`STANDARD`, `SNOWFLAKE_POC`, later `postgres`, `bigquery`) are written with the builder, so the built-ins are the worked examples of the API.
+
+### Representation
+
+```rust
+#[derive(Clone)]
+pub struct Dialect(Arc<DialectConfig>);        // cheap Clone, Send + Sync; no Copy, no Box::leak
+pub struct DialectConfig {
+    name: Box<str>,
+    lexical: LexicalConfig,                    // W10
+    words: WordTable,                          // HashMap<Box<str> (uppercase), KeywordClass>, built once in build()
+    names: NamePolicy,                         // W9
+    features: FeatureSet,                      // bitset over `Feature`
+}
+impl Dialect {
+    pub const fn standard() -> Self { /* once_cell / LazyLock */ }
+    pub fn has(&self, f: Feature) -> bool;
+    pub fn keyword_class(&self, word: &str) -> KeywordClass;   // one hash lookup, replaces the linear scan and the 376-entry match
+}
+#[non_exhaustive]
+pub enum Feature { Qualify, Lateral, ILike, ArraySubscript, /* one per tested grammar addition */ }
+```
+
+Why not keep `Copy`: runtime configs (file, tests) would need `Box::leak`, which leaks per parse in a long-running LSP. `Arc` costs one clone per `parse` call and removes the `&'static` restriction. `Input` holds `Dialect` by reference for the duration of a parse.
+
+### Grammar hooks, and what is deliberately not done
+
+A feature is checked in exactly one place per grammar addition:
+
+```rust
+// grammar/select.rs
+fn parse_extension_clauses(p: &mut Parser<'_>) -> Result<(), ParseError> {
+    if p.has(Feature::Qualify) && p.at_keyword("QUALIFY") { parse_qualify(p)?; }
+    Ok(())
+}
+```
+
+Not done now: a trait that lets a downstream crate register arbitrary productions (`trait ClauseParser`). It needs a stable `Parser` API, error-recovery contracts and CST kind registration (`SyntaxKind` is a closed enum). Revisit when a third dialect needs grammar the crate does not have; until then a new grammar feature is a small PR here plus a `Feature` variant, and the dialect file just names it.
+
+### Conformance: how a dialect proves itself
+
+One table-driven harness per dialect, so a new dialect is a data file plus a test table:
+
+```rust
+dialect_cases!(acme, Dialect::from_toml(ACME)?, [
+    ("SELECT x FROM t QUALIFY x",  Accepts),
+    ("SELECT qualify FROM t",      Rejects { expected: "a select item" }),   // reserved here
+    ("SELECT user FROM t",         Accepts),                                 // unreserved here
+    ("SELECT @s.x",                Lexes(&[Param, Dot, Word])),
+]);
+```
+
+The same harness asserts the cross-dialect invariants (lossless, errors in bounds), so every dialect gets the W2 guarantees for free.
+
+### Order of work
+
+1. **With W4:** `KeywordClass` and `WordTable`; delete `is_clause_reserved`; failing test first: `SELECT qualify FROM t` accepted under STANDARD, rejected under SNOWFLAKE_POC.
+2. **W9a core:** `Dialect(Arc<..>)`, builder, `build() -> Result`, `Feature` and `has`, `FromStr`/`Display`; migrate `STANDARD` and `SNOWFLAKE_POC` onto the builder; replace the `QUALIFY` keyword check with `Feature::Qualify`.
+3. **With W10:** the lexical part of the builder (`operators`, `string_prefixes`, `parameter_prefix`); delete `additional_punctuation`.
+4. **Later (W15):** the TOML loader and `--dialect` / project-config wiring through one `FromStr` path; `dialect_cases!` harness.
+
+**Done when:** a new dialect that differs from STANDARD by one reserved word, one unreserved word, one operator and one feature is under 15 lines of builder code or a 6-line TOML table, `build()` rejects a feature whose keyword is missing, STANDARD accepts `qualify` as a name, and no `is_clause_reserved`-style list remains in the parser.
+
+---
+
 ## W10. Lexer dialect capabilities
 
 Resolves the open plan.md items "decide whether quote styles and escapes are scanner config" and "remove the punctuation-plus-word assumption".

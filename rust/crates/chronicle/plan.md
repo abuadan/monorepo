@@ -43,7 +43,7 @@ A review of all `chronicle-*` crates against the project goals (Rust-style diagn
 - Events cannot wrap an already-emitted node, which the planned Pratt parser needs. (W6)
 - The grammar cannot express what validation must resolve: no qualified names, aliases, expressions, joins, `WHERE`, or CTE column lists, and no `Name`/`NameRef` distinction between definitions and uses. (W7)
 - The root parses exactly one statement, and recovery consumes the rest of the input after the first error. (W8)
-- `Dialect` is `Copy` with `&'static` slices and cannot be built from project config. Brackets, operators, string prefixes, escapes, parameters and nested comments are not configurable. (W9, W10)
+- `Dialect` is `Copy` with `&'static` slices and cannot be built from project config. Brackets, operators, string prefixes, escapes, parameters and nested comments are not configurable. (W9, W9a, W10) The grammar learns about a dialect only through "is this word a keyword", and `is_clause_reserved` is a dialect-independent list, so `STANDARD` rejects `SELECT qualify FROM t` (found by test). (W9a)
 - `ParseOutput` holds a `SyntaxNode`, which is not `Send`, so files cannot be parsed in parallel. There is no `FileId` and no `LineIndex` for line/column and UTF-16 positions. (W11)
 - No typed AST layer, and `kind_from_raw` is a hand-numbered match. (W12)
 - The CLI uses first-error `parse()` and only prints a CST; there is no `check` command, JSON output or exit-code policy. (W15)
@@ -61,7 +61,7 @@ A review of all `chronicle-*` crates against the project goals (Rust-style diagn
 | M0 Safety | W1, W2, W16, W19 group A | No known panics; losslessness enforced over generated inputs, including malformed input; behaviour-preserving dead code removed |
 | M1 Foundations | W18, W3, W4, W5, W11 | Parser split into machinery and productions, one trivia policy with `bump_trivia` deleted, correct name tokens, typed errors, `Send` parse results, `LineIndex` |
 | M2 Grammar | W6, W7, W8, W19 groups B and C | Expressions, qualified names, joins, multi-statement files, resilient recovery, simplified CST shape |
-| M3 Dialects | W9, W10 | Data-driven dialects; bracket, operator, escape and parameter differences |
+| M3 Dialects | W9, W9a, W10 | Data-driven dialects; bracket, operator, escape and parameter differences |
 | M4 Diagnostics | W13, W15 | Multi-label Rust-style diagnostics; `chronicle check` with JSON output |
 | M5 Validation | W12, W14 | CTE validation, then table and column resolution, then project-level breakage detection |
 | M6 Tooling | W17 | Lint rules, then LSP |
@@ -70,7 +70,7 @@ Start with M0. M2 and M3 can interleave. Do W3 before grammar growth in M2, beca
 
 ## Dialect and keyword boundaries (milestones M1 and M3)
 
-Designs: W4 (names and keyword classes), W9 (dialect as data), W10 (lexer capabilities).
+Designs: W4 (names and keyword classes), W9 (dialect as data), W9a (dialect/parser interface), W10 (lexer capabilities).
 
 1. Replace `Dialect`'s flat keyword/punctuation slices with an explicit configuration or capability interface that separates lexical extensions from keyword classification and grammar extensions.
 2. Remove `LexerSource`'s punctuation-plus-word assumption. Specify how dialects add complete token forms or supply/select a lexer implementation while keeping the shared raw scanner reusable.
