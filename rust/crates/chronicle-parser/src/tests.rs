@@ -991,6 +991,10 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
         ("SELECT x FROM @stage", &role_source),
         ("SELECT t.*, a AS b, c d FROM s.t u", &Dialect::standard()),
         (
+            "SELECT f(a, 1) BETWEEN 1 AND 2, x::numeric(10, 2), count(*), now()",
+            &Dialect::standard(),
+        ),
+        (
             "WITH c AS (SELECT x) SELECT * FROM (SELECT x) UNION ALL SELECT y FROM t",
             &Dialect::standard(),
         ),
@@ -1407,7 +1411,34 @@ fn sexpr(element: SyntaxElement) -> String {
         SyntaxKind::PostfixExpression => {
             format!("({} {})", words(&parts[1..]), sexpr(parts[0].clone()))
         }
-        SyntaxKind::ParenthesizedExpression => format!("[{}]", sexpr(parts[1].clone())),
+        SyntaxKind::ParenthesizedExpression => format!(
+            "[{}]",
+            parts[1..last]
+                .iter()
+                .filter(|part| part.kind() != SyntaxKind::Comma)
+                .map(|part| sexpr(part.clone()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        // Three operands: the keywords but the last are the operator, the rest are operands.
+        SyntaxKind::TernaryExpression => {
+            let keywords: Vec<_> = parts
+                .iter()
+                .filter(|part| part.kind() == SyntaxKind::Keyword)
+                .collect();
+            let operator = keywords[..keywords.len() - 1]
+                .iter()
+                .map(|part| part.to_string())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let operands = parts
+                .iter()
+                .filter(|part| part.kind() != SyntaxKind::Keyword)
+                .map(|part| sexpr(part.clone()))
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("({operator} {operands})")
+        }
         // Binary, and a dialect's private expression kinds, which have the same shape.
         kind if kind == SyntaxKind::BinaryExpression || !kind.is_core() => format!(
             "({} {} {})",
@@ -1481,7 +1512,6 @@ fn a_dialect_adds_levels_operators_and_private_nodes_without_touching_the_parser
             ),
             LevelPlacement::TighterThan("multiplicative".into()),
         )
-        .operator("comparison", Operator::infix(&["IS", "DISTINCT", "FROM"]))
         .operator_level(
             Level::new("post", Assoc::Left, [Operator::postfix(&["ISNULL"])]),
             LevelPlacement::TighterThan("unary".into()),
@@ -1490,7 +1520,7 @@ fn a_dialect_adds_levels_operators_and_private_nodes_without_touching_the_parser
         .unwrap();
     // A right-associative level tighter than `*`.
     assert_eq!(grouping("a ^ b ^ c * d", &dialect), "(* (^ a (^ b c)) d)");
-    // A multi-word operator on an existing level; the following FROM is not part of it.
+    // A multi-word standard operator; the following FROM is not part of it.
     assert_eq!(
         grouping("a IS DISTINCT FROM b AND c", &dialect),
         "(AND (IS DISTINCT FROM a b) c)"
@@ -1741,4 +1771,179 @@ fn a_duplicate_core_clause_is_reported_now_that_core_clauses_have_dispatch() {
         error.first().code().to_string(),
         "chronicle::parse::duplicate_clause"
     );
+}
+
+// Function calls, predicates and data types (W7 slice 2).
+
+#[test]
+fn function_calls_are_call_exprs_with_a_path_and_an_arg_list() {
+    let standard = Dialect::standard();
+    for (source, args) in [
+        ("SELECT f()", 0),
+        ("SELECT f(a)", 1),
+        ("SELECT s.f(a, b, c)", 3),
+        ("SELECT count(*)", 0),
+        ("SELECT count(DISTINCT a)", 1),
+    ] {
+        let root = parse(source, &standard).expect(source).syntax();
+        let call = root
+            .descendants()
+            .find(|node| node.kind() == SyntaxKind::CallExpr)
+            .unwrap_or_else(|| panic!("{source} has a CallExpr"));
+        let list = call
+            .children()
+            .find(|node| node.kind() == SyntaxKind::ArgList)
+            .unwrap();
+        let columns = list
+            .children()
+            .filter(|node| node.kind() == SyntaxKind::ColumnRef)
+            .count();
+        assert_eq!(columns, args, "{source}");
+        assert!(call.children().any(|node| node.kind() == SyntaxKind::Path));
+        assert!(
+            !root
+                .descendants()
+                .any(|node| node.kind() == SyntaxKind::ColumnRef && node.text().to_string() == "f"),
+            "a function name is not a column: {source}"
+        );
+    }
+    // A function call is an operand like any other, and a subquery is an argument.
+    assert!(parse("SELECT f(a) + g(b) * 2 FROM t", &standard).is_ok());
+    assert!(parse("SELECT exists (SELECT 1)", &standard).is_ok());
+}
+
+#[test]
+fn an_unclosed_argument_list_points_back_at_the_opening_parenthesis() {
+    let error = first_error("SELECT f(a, b", &Dialect::standard());
+    assert_eq!(
+        error.code().as_str(),
+        "chronicle::parse::unclosed_delimiter"
+    );
+    let error = first_error("SELECT f(a b)", &Dialect::standard());
+    assert_eq!(error.expected(), Some(&Expectation::Token(")".into())));
+}
+
+#[test]
+fn predicates_group_as_in_common_sql() {
+    let d = Dialect::standard();
+    // IS NULL and IS NOT NULL are postfix; IS binds looser than comparison, so the comparison
+    // is the operand.
+    assert_eq!(grouping("a IS NULL", &d), "(IS NULL a)");
+    assert_eq!(grouping("a IS NOT NULL", &d), "(IS NOT NULL a)");
+    assert_eq!(grouping("a = b IS NULL", &d), "(IS NULL (= a b))");
+    assert_eq!(grouping("NOT a IS NULL", &d), "(NOT (IS NULL a))");
+    assert_eq!(
+        grouping("a IS NOT DISTINCT FROM b", &d),
+        "(IS NOT DISTINCT FROM a b)"
+    );
+    // IN, LIKE and BETWEEN bind tighter than comparison and looser than arithmetic.
+    assert_eq!(grouping("a + 1 IN (2, 3)", &d), "(IN (+ a 1) [2, 3])");
+    assert_eq!(grouping("a NOT LIKE b || c", &d), "(NOT LIKE a (|| b c))");
+    assert_eq!(grouping("a = b LIKE c", &d), "(= a (LIKE b c))");
+    // BETWEEN takes a third operand after AND, which is not the logical AND.
+    assert_eq!(
+        grouping("a BETWEEN 1 + 1 AND 5 AND b", &d),
+        "(AND (BETWEEN a (+ 1 1) 5) b)"
+    );
+    assert_eq!(grouping("a NOT BETWEEN b AND c", &d), "(NOT BETWEEN a b c)");
+}
+
+#[test]
+fn in_accepts_a_list_a_row_or_a_subquery() {
+    let d = Dialect::standard();
+    for source in [
+        "SELECT a IN (1, 2, 3)",
+        "SELECT (a, b) IN ((1, 2), (3, 4))",
+        "SELECT a NOT IN (SELECT b FROM t)",
+    ] {
+        assert!(parse(source, &d).is_ok(), "{source}");
+    }
+}
+
+#[test]
+fn a_between_without_its_and_is_a_typed_error() {
+    let error = first_error("SELECT a BETWEEN 1 OR 2", &Dialect::standard());
+    assert_eq!(error.expected(), Some(&Expectation::Word("AND".into())));
+    let error = first_error("SELECT a BETWEEN 1", &Dialect::standard());
+    assert_eq!(error.expected(), Some(&Expectation::Word("AND".into())));
+}
+
+#[test]
+fn a_between_is_a_ternary_expression_and_a_comparison_is_binary() {
+    let root = parse("SELECT a BETWEEN 1 AND 2", &Dialect::standard())
+        .unwrap()
+        .syntax();
+    let ternary = root
+        .descendants()
+        .find(|node| node.kind() == SyntaxKind::TernaryExpression)
+        .expect("a ternary node");
+    assert_eq!(ternary.text().to_string(), "a BETWEEN 1 AND 2");
+    assert!(
+        !root
+            .descendants()
+            .any(|n| n.kind() == SyntaxKind::BinaryExpression)
+    );
+}
+
+#[test]
+fn a_cast_takes_a_data_type_with_optional_sizes() {
+    let d = Dialect::standard();
+    let types = |source: &str| -> Vec<String> {
+        parse(source, &d)
+            .expect(source)
+            .syntax()
+            .descendants()
+            .filter(|node| node.kind() == SyntaxKind::DataType)
+            .map(|node| node.text().to_string())
+            .collect()
+    };
+    assert_eq!(types("SELECT a::int"), ["int"]);
+    assert_eq!(types("SELECT a::numeric(10, 2)"), ["numeric(10, 2)"]);
+    assert_eq!(types("SELECT a::s.mood"), ["s.mood"]);
+    assert_eq!(types("SELECT a::int::text"), ["int", "text"]);
+    // `::` still binds tighter than arithmetic.
+    assert_eq!(grouping("a + b::int", &d), "(+ a (:: b int))");
+    let error = first_error("SELECT a::numeric(x)", &d);
+    assert_eq!(error.expected(), Some(&Expectation::Named("a size".into())));
+    let error = first_error("SELECT a::", &d);
+    assert_eq!(
+        error.expected(),
+        Some(&Expectation::Name(super::NamePosition::DataType))
+    );
+}
+
+#[test]
+fn a_dialect_can_declare_a_three_operand_operator_and_a_typed_right_operand() {
+    let ok = Dialect::builder("tern")
+        .non_reserved(["WITHIN", "OF"])
+        .operator_level(
+            Level::new(
+                "within",
+                Assoc::NonAssoc,
+                [Operator::infix(&["WITHIN"]).then(&["OF"])],
+            ),
+            LevelPlacement::TighterThan("comparison".into()),
+        )
+        .build()
+        .unwrap();
+    let root = parse("SELECT a WITHIN b OF c", &ok).unwrap().syntax();
+    assert!(
+        root.descendants()
+            .any(|n| n.kind() == SyntaxKind::TernaryExpression)
+    );
+    // An undeclared word in the continuation is rejected when the dialect is built.
+    let bad = Dialect::builder("bad")
+        .operator_level(
+            Level::new(
+                "x",
+                Assoc::Left,
+                [Operator::infix(&["+++"]).then(&["NOPE"])],
+            ),
+            LevelPlacement::TighterThan("comparison".into()),
+        )
+        .build();
+    assert!(matches!(
+        bad,
+        Err(chronicle_dialect::DialectError::UndeclaredWord { .. })
+    ));
 }

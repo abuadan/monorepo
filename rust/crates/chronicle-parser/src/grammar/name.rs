@@ -5,6 +5,7 @@
 //! name_ref = identifier                       a name that refers to something (a column, a table)
 //! name     = identifier                       a name that defines something (an alias, a CTE)
 //! alias    = [ "AS" ] name
+//! data_type = path [ "(" number { "," number } ")" ]
 //! ```
 //!
 //! The two node kinds for a name keep semantic code simple: every `NameRef` is a use to resolve and
@@ -12,9 +13,10 @@
 //! stricter than a name: a word the dialect reserves is the next clause or join, not an alias.
 
 use super::engine;
+use crate::error::Delimiter;
 use crate::keywords::Keyword;
 use crate::parser::Parser;
-use crate::{NamePosition, ParseError};
+use crate::{Expectation, NamePosition, ParseError};
 use chronicle_syntax::SyntaxKind;
 
 /// One or more names joined by dots, each a `NameRef`, inside a `Path`.
@@ -81,6 +83,29 @@ pub(super) fn parse_opt_alias(parser: &mut Parser<'_>) -> Result<(), ParseError>
         parser.bump();
     }
     parse_name(parser, NamePosition::Alias)?;
+    parser.finish();
+    Ok(())
+}
+
+/// A data type: a (possibly qualified) type name and optional size arguments, `numeric(10, 2)`.
+/// Multi-word type names (`double precision`) arrive with the type catalog.
+pub(super) fn parse_data_type(parser: &mut Parser<'_>) -> Result<(), ParseError> {
+    parser.start(SyntaxKind::DataType);
+    parse_path(parser, NamePosition::DataType)?;
+    if parser.at_kind(SyntaxKind::LParen) {
+        parser.delimited(Delimiter::Parenthesis, |parser| {
+            loop {
+                if !parser.peek().is_some_and(crate::parser::is_literal) {
+                    return Err(parser.error(Expectation::Named("a size".into())));
+                }
+                parser.bump();
+                if !parser.at_kind(SyntaxKind::Comma) {
+                    return Ok(());
+                }
+                parser.bump();
+            }
+        })?;
+    }
     parser.finish();
     Ok(())
 }

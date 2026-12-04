@@ -17,10 +17,10 @@
 //! | `grammar.rs` | `Root`, `Error` |
 //! | `query.rs` | `QueryStatement`, `WithClause`, `CommonTableExpression`, `QueryExpression`, `QueryPrimary`, `ParenthesizedQuery` |
 //! | `select.rs` | `SelectStatement`, `SelectCore`, `SelectList`, `SelectItem`, `QualifiedStar` |
-//! | `expr.rs` | `BinaryExpression`, `PrefixExpression`, `PostfixExpression`, `ParenthesizedExpression`, `ColumnRef` |
+//! | `expr.rs` | `BinaryExpression`, `PrefixExpression`, `PostfixExpression`, `ParenthesizedExpression`, `ColumnRef`, `TernaryExpression`, `CallExpr`, `ArgList` |
 //! | `engine.rs` | the node of each clause a dialect declares (`WindowFilterClause` and `TableSource` for the two roles, or a dialect's private kind) |
 //! | `from.rs` | `FromClause`, `TableReference` |
-//! | `name.rs` | `Path`, `NameRef`, `Name`, `Alias` |
+//! | `name.rs` | `Path`, `NameRef`, `Name`, `Alias`, `DataType` |
 //!
 //! Rule of thumb: add a module for a new production family, not for symmetry; split one when it
 //! passes roughly 300 lines or mixes two families.
@@ -69,6 +69,9 @@ pub(crate) const NODE_KIND_OWNERS: &[(&str, &[SyntaxKind])] = &[
             SyntaxKind::PostfixExpression,
             SyntaxKind::ParenthesizedExpression,
             SyntaxKind::ColumnRef,
+            SyntaxKind::TernaryExpression,
+            SyntaxKind::CallExpr,
+            SyntaxKind::ArgList,
         ],
     ),
     (
@@ -78,6 +81,7 @@ pub(crate) const NODE_KIND_OWNERS: &[(&str, &[SyntaxKind])] = &[
             SyntaxKind::NameRef,
             SyntaxKind::Name,
             SyntaxKind::Alias,
+            SyntaxKind::DataType,
         ],
     ),
     // Emitted for the clauses a dialect declares: the kind comes from the dialect's spec.

@@ -87,6 +87,10 @@ core_kinds! {
     ColumnRef = 39,
     Alias = 40,
     QualifiedStar = 41,
+    TernaryExpression = 42,
+    CallExpr = 43,
+    ArgList = 44,
+    DataType = 45,
 }
 
 impl SyntaxKind {
@@ -165,7 +169,7 @@ mod tests {
             })
             .collect();
         assert_eq!(names.len(), SyntaxKind::CORE.len());
-        assert_eq!(SyntaxKind::CORE.len(), 42);
+        assert_eq!(SyntaxKind::CORE.len(), 46);
     }
 
     #[test]

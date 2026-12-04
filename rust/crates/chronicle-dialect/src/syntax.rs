@@ -2,7 +2,9 @@
 //! private node kinds) from a base plus a dialect's additions, validating as it goes.
 
 use crate::dialect::DialectError;
-use crate::operators::{Level, LevelPlacement, MAX_LEVELS, OpKind, Operator, OperatorTable};
+use crate::operators::{
+    Level, LevelPlacement, MAX_FORM_LEN, MAX_LEVELS, OpKind, Operator, OperatorTable,
+};
 use crate::spec::{
     Anchor, CORE_SELECT_CLAUSES, ClauseSlot, ClauseSpec, LOOKAHEAD, NodeRef, Place, Rule,
     SourceSlot, SourceSpec, Terminal, TokenForm,
@@ -291,9 +293,31 @@ fn validate_operator(
     if operator.form.len() > crate::operators::MAX_FORM_LEN {
         return Err(bad());
     }
-    // A prefix or postfix operator is one token; multi-word forms are infix only.
-    if operator.kind != OpKind::Infix && operator.form.len() != 1 {
+    // A prefix operator is one token; infix and postfix operators may be several (`IS NOT NULL`).
+    if operator.kind == OpKind::Prefix && operator.form.len() != 1 {
         return Err(bad());
+    }
+    if let Some(then) = &operator.then {
+        // Only an infix operator has a third operand, and it must be introduced by something.
+        if operator.kind != OpKind::Infix || then.is_empty() || then.len() > MAX_FORM_LEN {
+            return Err(bad());
+        }
+        for token in then {
+            if is_word_token(token) {
+                let upper = token.to_ascii_uppercase();
+                if !declared(&upper) {
+                    return Err(DialectError::UndeclaredWord {
+                        word: upper,
+                        used_by: format!("operator `{}`", operator.form.join(" ")),
+                    });
+                }
+            } else if !is_symbol_text(token) {
+                return Err(bad());
+            }
+        }
+        if operator.right.is_some() {
+            return Err(bad());
+        }
     }
     Ok(())
 }

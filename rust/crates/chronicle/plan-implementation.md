@@ -2571,3 +2571,17 @@ Done, with the tidy-ups before it (`76de45a`, `58e9ce4`) and the nesting limit a
 - 149 tests pass, no warnings.
 
 Not done (next slices): function calls and `ArgList`, `[NOT] IN/LIKE/BETWEEN/IS NULL`, data types for `::`, `WHERE`/`GROUP BY`/`HAVING`/`ORDER BY`/`LIMIT` as clauses from the spec, joins and comma-separated tables, the CTE column list, `DISTINCT`/`ALL` on SELECT.
+
+
+### W7 slice 2 status (4 December 2026): calls, predicates, data types
+
+Done (all driven by the dialect spec, nothing hard-coded in `expr.rs`):
+
+- **Function calls.** A name followed by `(` is `CallExpr { Path, ArgList }`; otherwise `ColumnRef { Path }`, decided with `start_at` after the path is parsed. `ArgList` takes nothing, `*`, `[DISTINCT | ALL] expr {, expr}`, or a subquery (so `EXISTS (SELECT ...)` parses as a call).
+- **Rows.** A parenthesised expression may hold several comma-separated expressions, so `(a, b) IN ((1, 2))` and `IN (1, 2)` parse.
+- **Standard predicates as table entries.** New levels `is` (looser than comparison) and `predicate` (between comparison and additive): `IS NULL`, `IS NOT NULL` (multi-word postfix, now allowed), `IS [NOT] DISTINCT FROM`, `[NOT] IN`, `[NOT] LIKE`, `[NOT] BETWEEN ... AND ...`. Grouping follows common SQL: `a = b IS NULL` is `(a = b) IS NULL`; `a + 1 IN (2)` is `(a + 1) IN (2)`.
+- **Three-operand operators.** `Operator::then(form)` gives an infix operator a third operand after a separator (`BETWEEN x AND y`); its node is the new core kind `TernaryExpression`. A missing separator is `UnexpectedToken` expecting `AND`. Validated when the dialect is built.
+- **Typed right operand.** `Operator::right_operand(Primitive)` says the right side is not an expression; `::` uses `DataType`. New core kind `DataType { Path [ ( number, ... ) ] }`, new `NamePosition::DataType`.
+- New core kinds `TernaryExpression`, `CallExpr`, `ArgList`, `DataType` (42 to 45). 157 tests pass, no warnings.
+
+Not done: `CAST(x AS t)`, `CASE`, `EXTRACT`/`SUBSTRING ... FROM` and other functions with special argument syntax, `IS TRUE/FALSE/UNKNOWN`, `ESCAPE` on `LIKE`, `SIMILAR TO`, `ANY/ALL (...)`, interval and typed-literal forms, window functions (`OVER`), multi-word and array data types (`double precision`, `int[]`). Next slices: `WHERE`/`GROUP BY`/`HAVING`/`ORDER BY`/`LIMIT` from the spec, joins and comma-separated tables, the CTE column list, `DISTINCT` on `SELECT`.

@@ -91,6 +91,7 @@ pub enum NamePosition {
     CteName,
     Function,
     Schema,
+    DataType,
 }
 
 impl fmt::Display for NamePosition {
@@ -102,6 +103,7 @@ impl fmt::Display for NamePosition {
             Self::CteName => "a common table expression name",
             Self::Function => "a function name",
             Self::Schema => "a schema name",
+            Self::DataType => "a data type",
         })
     }
 }

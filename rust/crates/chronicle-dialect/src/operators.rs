@@ -6,7 +6,7 @@
 //! binding powers for a Pratt parser, so the parser reads the same table whether the operator is
 //! standard or added by a dialect.
 
-use crate::spec::NodeRef;
+use crate::spec::{NodeRef, Primitive};
 
 /// How operators on one level group when chained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +35,12 @@ pub struct Operator {
     pub form: Vec<String>,
     /// A private node for the expression this builds; `None` uses the core binary/unary node.
     pub node: Option<NodeRef>,
+    /// For an infix operator with three operands (`a BETWEEN b AND c`): the words and symbols
+    /// that separate the second operand from the third (`AND`). The node is then a ternary
+    /// expression.
+    pub then: Option<Vec<String>>,
+    /// What the right operand is, when it is not an expression (`x::type` takes a data type).
+    pub right: Option<Primitive>,
 }
 
 impl Operator {
@@ -52,7 +58,21 @@ impl Operator {
             kind,
             form: form.iter().map(|token| (*token).to_owned()).collect(),
             node: None,
+            then: None,
+            right: None,
         }
+    }
+
+    /// Give an infix operator a third operand, introduced by `form` (`BETWEEN` ... `AND` ...).
+    pub fn then(mut self, form: &[&str]) -> Self {
+        self.then = Some(form.iter().map(|token| (*token).to_owned()).collect());
+        self
+    }
+
+    /// Say that the right operand is `primitive`, not an expression.
+    pub fn right_operand(mut self, primitive: Primitive) -> Self {
+        self.right = Some(primitive);
+        self
     }
 
     /// Build a private node kind named `name` instead of the core expression node.
@@ -106,18 +126,50 @@ pub struct OperatorTable {
     levels: Vec<Level>,
 }
 
-/// The levels of standard SQL, loosest first. `NOT` binds looser than comparison, as in the
-/// standard (`NOT a = b` is `NOT (a = b)`); the multi-word predicates (`IS NULL`, `IN`, `LIKE`,
-/// `BETWEEN`) arrive with W7.
+/// The levels of standard SQL, loosest first.
+///
+/// The order follows common SQL practice: `NOT` binds looser than comparison (`NOT a = b` is
+/// `NOT (a = b)`); `IS` predicates bind looser than comparison (`a = b IS NULL` is
+/// `(a = b) IS NULL`); `BETWEEN`, `IN` and `LIKE` bind tighter than comparison but looser than
+/// arithmetic (`a + 1 IN (2)` is `(a + 1) IN (2)`).
 pub(crate) fn standard_levels() -> Vec<Level> {
+    let infix = |forms: &[&[&str]]| {
+        forms
+            .iter()
+            .map(|form| Operator::infix(form))
+            .collect::<Vec<_>>()
+    };
     vec![
         Level::new("or", Assoc::Left, [Operator::infix(&["OR"])]),
         Level::new("and", Assoc::Left, [Operator::infix(&["AND"])]),
         Level::new("not", Assoc::Right, [Operator::prefix(&["NOT"])]),
         Level::new(
+            "is",
+            Assoc::Left,
+            infix(&[
+                &["IS", "DISTINCT", "FROM"],
+                &["IS", "NOT", "DISTINCT", "FROM"],
+            ])
+            .into_iter()
+            .chain([
+                Operator::postfix(&["IS", "NULL"]),
+                Operator::postfix(&["IS", "NOT", "NULL"]),
+            ]),
+        ),
+        Level::new(
             "comparison",
             Assoc::NonAssoc,
             ["=", "<>", "!=", "<", "<=", ">", ">="].map(|op| Operator::infix(&[op])),
+        ),
+        Level::new(
+            "predicate",
+            Assoc::NonAssoc,
+            infix(&[&["IN"], &["NOT", "IN"], &["LIKE"], &["NOT", "LIKE"]])
+                .into_iter()
+                .chain([
+                    Operator::infix(&["BETWEEN"]).then(&["AND"]),
+                    Operator::infix(&["NOT", "BETWEEN"]).then(&["AND"]),
+                ]),
         ),
         Level::new(
             "additive",
@@ -134,8 +186,12 @@ pub(crate) fn standard_levels() -> Vec<Level> {
             Assoc::Right,
             [Operator::prefix(&["+"]), Operator::prefix(&["-"])],
         ),
-        // `x::type`: the right operand is a type; until W7 adds data types it is parsed as a name.
-        Level::new("cast", Assoc::Left, [Operator::infix(&["::"])]),
+        // `x::type`: the right operand is a data type, not an expression.
+        Level::new(
+            "cast",
+            Assoc::Left,
+            [Operator::infix(&["::"]).right_operand(Primitive::DataType)],
+        ),
     ]
 }
 
@@ -290,10 +346,11 @@ mod tests {
     #[test]
     fn the_longest_form_wins_and_matching_ignores_case() {
         let mut levels = standard_levels();
-        levels[3]
+        let comparison = levels.iter().position(|l| l.name == "comparison").unwrap();
+        levels[comparison]
             .operators
             .push(Operator::infix(&["IS", "DISTINCT", "FROM"]));
-        levels[3].operators.push(Operator::infix(&["IS"]));
+        levels[comparison].operators.push(Operator::infix(&["IS"]));
         let table = OperatorTable::new(levels);
         let (op, _, used) = table
             .longest_match(OpKind::Infix, &["is", "distinct", "from", "x"])

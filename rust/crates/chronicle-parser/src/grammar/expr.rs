@@ -15,7 +15,7 @@
 //! `ParenthesizedExpression`. Names and literals stay single tokens. Function calls and qualified
 //! names arrive with W7, and symbolic operators beyond the scanner's inventory with W10.
 
-use super::{name, query};
+use super::{engine, name, query};
 use crate::error::Delimiter;
 use crate::keywords::Keyword;
 use crate::parser::{Parser, is_literal, is_quoted_or_literal};
@@ -107,6 +107,7 @@ fn node_kind(dialect: &Dialect, operator: &Operator) -> SyntaxKind {
         }
     }
     match operator.kind {
+        OpKind::Infix if operator.then.is_some() => SyntaxKind::TernaryExpression,
         OpKind::Infix => SyntaxKind::BinaryExpression,
         OpKind::Prefix => SyntaxKind::PrefixExpression,
         OpKind::Postfix => SyntaxKind::PostfixExpression,
@@ -152,9 +153,39 @@ fn expr_bp_at_depth(
             ));
         }
         bump_tokens(parser, found.len);
-        expr_bp(parser, dialect, found.binding.right)?;
+        match found.operator.right {
+            Some(primitive) => engine::parse_primitive(parser, primitive)?,
+            None => expr_bp(parser, dialect, found.binding.right)?,
+        }
+        if let Some(then) = &found.operator.then {
+            expect_form(parser, then)?;
+            expr_bp(parser, dialect, found.binding.right)?;
+        }
         parser.start_at(start, node_kind(dialect, found.operator));
         previous = Some((found.binding, found.span));
+    }
+    Ok(())
+}
+
+/// Consume the words and symbols of `form`, which a three-operand operator needs between its
+/// second and third operands (`AND` in `BETWEEN a AND b`).
+fn expect_form(parser: &mut Parser<'_>, form: &[String]) -> Result<(), ParseError> {
+    for text in form {
+        let matches = parser.peek().is_some_and(|token| {
+            token.error().is_none()
+                && !is_quoted_or_literal(token.kind())
+                && token.text.eq_ignore_ascii_case(text)
+        });
+        if !matches {
+            return Err(
+                parser.error(if text.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                    Expectation::Word(text.to_ascii_uppercase().into())
+                } else {
+                    Expectation::Token(text.as_str().into())
+                }),
+            );
+        }
+        parser.bump();
     }
     Ok(())
 }
@@ -178,9 +209,14 @@ fn prefix_or_atom(
     }
     match parser.peek() {
         Some(token) if parser.is_name(token) => {
-            parser.start(SyntaxKind::ColumnRef);
+            // A name is a column, or the name of a function if arguments follow.
             name::parse_path(parser, NamePosition::Column)?;
-            parser.finish();
+            if parser.at_kind(SyntaxKind::LParen) {
+                parse_arg_list(parser, dialect)?;
+                parser.start_at(start, SyntaxKind::CallExpr);
+            } else {
+                parser.start_at(start, SyntaxKind::ColumnRef);
+            }
             Ok(())
         }
         Some(token) if is_literal(token) => {
@@ -192,12 +228,48 @@ fn prefix_or_atom(
             {
                 query::parse_parenthesized_query(parser)
             } else {
+                // More than one expression is a row, as in `(a, b) IN ((1, 2))`.
                 parser.start(SyntaxKind::ParenthesizedExpression);
-                parser.delimited(Delimiter::Parenthesis, |parser| expr_bp(parser, dialect, 0))?;
+                parser.delimited(Delimiter::Parenthesis, |parser| {
+                    expr_bp(parser, dialect, 0)?;
+                    while parser.at_kind(SyntaxKind::Comma) {
+                        parser.bump();
+                        expr_bp(parser, dialect, 0)?;
+                    }
+                    Ok(())
+                })?;
                 parser.finish();
                 Ok(())
             }
         }
         _ => Err(parser.error(Expectation::Expression)),
     }
+}
+
+/// `( [DISTINCT | ALL] expr {, expr} )`, `( * )`, `( query )` or `()`.
+fn parse_arg_list(parser: &mut Parser<'_>, dialect: &Dialect) -> Result<(), ParseError> {
+    parser.start(SyntaxKind::ArgList);
+    parser.delimited(Delimiter::Parenthesis, |parser| {
+        if parser.at_kind(SyntaxKind::RParen) {
+            return Ok(());
+        }
+        if parser.at_kind(SyntaxKind::Star) {
+            parser.bump();
+            return Ok(());
+        }
+        if parser.at_keyword(Keyword::Select) || parser.at_keyword(Keyword::With) {
+            return query::parse_query(parser, false);
+        }
+        if parser.at_keyword(Keyword::Distinct) || parser.at_keyword(Keyword::All) {
+            parser.bump();
+        }
+        expr_bp(parser, dialect, 0)?;
+        while parser.at_kind(SyntaxKind::Comma) {
+            parser.bump();
+            expr_bp(parser, dialect, 0)?;
+        }
+        Ok(())
+    })?;
+    parser.finish();
+    Ok(())
 }

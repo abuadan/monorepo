@@ -783,7 +783,9 @@ mod tests {
                 "or",
                 "and",
                 "not",
+                "is",
                 "comparison",
+                "predicate",
                 "additive",
                 "multiplicative",
                 "unary",
@@ -832,7 +834,8 @@ mod tests {
     fn a_dialect_adds_precedence_relative_to_existing_levels_and_operators_to_levels() {
         let flux = Dialect::builder("flux")
             .operator_level(pipe_level(), LevelPlacement::TighterThan("additive".into()))
-            .operator("comparison", Operator::infix(&["IS", "DISTINCT", "FROM"]))
+            .operator("comparison", Operator::infix(&["IS", "OF", "TYPE"]))
+            .non_reserved(["OF", "TYPE"])
             .build()
             .unwrap();
         let levels: Vec<_> = flux
@@ -841,14 +844,14 @@ mod tests {
             .iter()
             .map(|l| l.name.as_str())
             .collect();
-        assert_eq!(levels[4..7], ["additive", "pipe", "multiplicative"]);
+        assert_eq!(levels[6..9], ["additive", "pipe", "multiplicative"]);
         let table = flux.operators();
         let pipe = table.longest_match(OpKind::Infix, &["|>"]).unwrap().1;
         let plus = table.longest_match(OpKind::Infix, &["+"]).unwrap().1;
         let times = table.longest_match(OpKind::Infix, &["*"]).unwrap().1;
         assert!(plus.right < pipe.left && pipe.right < times.left);
         let (_, _, used) = table
-            .longest_match(OpKind::Infix, &["is", "distinct", "from", "x"])
+            .longest_match(OpKind::Infix, &["is", "of", "type", "x"])
             .unwrap();
         assert_eq!(used, 3);
         assert_eq!(flux.private_kind("PipeExpr"), Some(PRIVATE_KIND_BASE));
@@ -878,7 +881,10 @@ mod tests {
                 .collect()
         };
         // The later declaration sits nearer the anchor.
-        assert_eq!(order(&base)[4..8], ["additive", "b", "a", "multiplicative"]);
+        assert_eq!(
+            order(&base)[6..10],
+            ["additive", "b", "a", "multiplicative"]
+        );
         let derived = Dialect::builder("derived")
             .extends(base)
             .operator_level(
@@ -888,7 +894,7 @@ mod tests {
             .build()
             .unwrap();
         assert_eq!(
-            order(&derived)[4..9],
+            order(&derived)[6..11],
             ["additive", "b", "a", "c", "multiplicative"]
         );
     }

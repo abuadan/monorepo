@@ -12,8 +12,8 @@
 //! construct's [`Rule`]. It always consumes at least one token for an accepted clause, because every
 //! rule begins with a terminal (checked when the dialect is built).
 //!
-//! Not yet interpreted: `Extension` rules (named Rust extensions, W9a-B step 6) and the `DataType`
-//! primitive (W7); both report an error naming what is missing rather than being skipped.
+//! Not yet interpreted: `Extension` rules (named Rust extensions, W9a-B step 6), which report an
+//! error naming what is missing rather than being skipped.
 
 use super::{expr, from, name, query};
 use crate::keywords::Keyword;
@@ -223,7 +223,9 @@ fn starts(parser: &Parser<'_>, dialect: &Dialect, rule: &Rule) -> bool {
         Rule::Token(name) => at_token_form(parser, dialect, 0, name),
         Rule::Core(primitive) => parser.peek().is_some_and(|token| match primitive {
             Primitive::Expr => expr::at_expr_start(parser),
-            Primitive::Name | Primitive::QualifiedName => parser.is_name(token),
+            Primitive::Name | Primitive::QualifiedName | Primitive::DataType => {
+                parser.is_name(token)
+            }
             Primitive::Literal => is_literal(token),
             Primitive::Query => {
                 token.kind() == TokenKind::LParen
@@ -321,7 +323,10 @@ fn parse_rule(parser: &mut Parser<'_>, dialect: &Dialect, rule: &Rule) -> Result
     }
 }
 
-fn parse_primitive(parser: &mut Parser<'_>, primitive: Primitive) -> Result<(), ParseError> {
+pub(super) fn parse_primitive(
+    parser: &mut Parser<'_>,
+    primitive: Primitive,
+) -> Result<(), ParseError> {
     match primitive {
         Primitive::Expr => expr::parse_expr(parser),
         Primitive::Name => name::parse_name_ref(parser, NamePosition::Column),
@@ -335,7 +340,7 @@ fn parse_primitive(parser: &mut Parser<'_>, primitive: Primitive) -> Result<(), 
         },
         Primitive::Query => query::parse_query(parser, false),
         Primitive::TableReference => from::parse_table_reference(parser),
-        // The data type grammar arrives with W7.
+        Primitive::DataType => name::parse_data_type(parser),
         _ => Err(parser.error(Expectation::Named(
             format!("`{}`, which is not available yet", primitive.name()).into(),
         ))),
