@@ -2269,7 +2269,9 @@ Per team policy, none of these may be added without explicit approval each time.
 | M3 Dialects | W9, W10 | Config-driven dialects; bracket/operator/escape differences handled |
 | M4 Diagnostics | W13, W15 | Rust-style multi-label diagnostics; `chronicle check` with JSON output |
 | M5 Validation | W12, W14 | CTE validation, then table and column resolution, then project-level breakage detection |
-| M6 Tooling | W17, W19 groups D and E | Lint rules, then LSP; smaller public surface and de-duplicated docs |
+| M6 Catalog and lineage | `chronicle-catalog`, `chronicle-lineage` | Catalog types and manifest format; statement-level then column-level lineage graphs over a workspace |
+| M7 Auth and connectors | `chronicle-auth`, one connector crate per source | Credentials and authorisation in one crate; connectors collect DDL, coarse column statistics and lineage into the manifest |
+| M8 Tooling | W17, W19 groups D and E | Lint rules, then LSP; smaller public surface and de-duplicated docs |
 
 M2 and M3 can interleave, since W10 unblocks real-world SQL that M2's tests will want. If only one milestone is possible before the next review, M0 is the one: it removes a panic and a likely losslessness break.
 
@@ -2673,9 +2675,9 @@ For `SELECT x` the tree is now `Root > Query > Select > SelectList > ...`, three
 
 M2 is complete: W6 (expressions), W7 (names, paths, aliases, calls, predicates, data types, core clauses, expression forms, joins, CTE columns), W8 (statements and recovery) and W19 groups B and C. 188 tests pass, no warnings. Known gaps carried forward: `WINDOW`/`OVER`, `INTERVAL`, `ANY/ALL`, `TRIM`/`SUBSTRING`/`POSITION` forms, multi-word and array types, `ORDER BY`/`LIMIT` applied to a whole set operation, DML statements (`INSERT`, `UPDATE`, `DELETE`) and richer DDL, a `)` missing after an expression error, and strict name acceptance. Clippy and Bazel have still not been run. The next milestone is M3 (W9, W10).
 
-## Later roadmap (after a complete, working engine)
+## M6 and M7: catalog, lineage, auth and connectors (after a complete, working engine)
 
-Decided 4 December 2026. None of this starts until M0 to M6 and M2.5 are done and the engine is valid and complete; each item then adds a capability on top of it. Each is its own crate, and each new dependency or use of credentials needs the user's approval first.
+Decided 4 December 2026. Milestone order revised 4 December 2026: M6 is catalog and lineage, M7 is auth and connectors, M8 is lint and LSP. None of M6 and M7 starts until M0 to M5 and M2.5 are done and the engine is valid and complete; each item then adds a capability on top of it. Each is its own crate, and each new dependency or use of credentials needs the user's approval first.
 
 | Crate | Purpose | Needs |
 |---|---|---|

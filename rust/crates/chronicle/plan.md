@@ -65,7 +65,9 @@ A review of all `chronicle-*` crates against the project goals (Rust-style diagn
 | M3 Dialects | W9, W9a, W10 | Dialects authored outside Chronicle, for dialect authors and for engine implementers who reuse the parser (builder, TOML, declarative grammar, `Extension` trait, open `SyntaxKind`, conformance harness, SQLite example crate); bracket, operator, escape and parameter differences |
 | M4 Diagnostics | W13, W15 | Multi-label Rust-style diagnostics; `chronicle check` with JSON output |
 | M5 Validation | W12, W14 | CTE validation, then table and column resolution, then project-level breakage detection |
-| M6 Tooling | W17 | Lint rules, then LSP |
+| M6 Catalog and lineage | `chronicle-catalog`, `chronicle-lineage` | Catalog types and manifest format; statement-level then column-level lineage graphs over a workspace |
+| M7 Auth and connectors | `chronicle-auth`, one connector crate per source | Credentials and authorisation in one crate; connectors collect DDL, coarse column statistics and lineage into the manifest |
+| M8 Tooling | W17 | Lint rules, then LSP |
 
 Start with M0. M2 and M3 can interleave. Do W3 before grammar growth in M2, because it touches nearly every grammar function.
 
@@ -162,9 +164,9 @@ Designs: W16 (build and doc housekeeping), W17 (lint framework and LSP mapping).
 - Keep changes within `rust/crates/chronicle*` and necessary workspace metadata unless the task explicitly broadens scope.
 - After code changes, run focused Chronicle checks and report exact scope. Passing prototype checks do not imply broad SQL support.
 
-## Later roadmap (after a complete, working engine)
+## M6 and M7: catalog, lineage, auth and connectors (after a complete, working engine)
 
-Decided 4 December 2026. None of this starts until M0 to M6 and M2.5 are done and the engine is valid and complete; each item then adds a capability on top of it. Each is its own crate, and each new dependency or use of credentials needs the user's approval first.
+Decided 4 December 2026. Milestone order revised 4 December 2026: M6 is catalog and lineage, M7 is auth and connectors, M8 is lint and LSP. None of M6 and M7 starts until M0 to M5 and M2.5 are done and the engine is valid and complete; each item then adds a capability on top of it. Each is its own crate, and each new dependency or use of credentials needs the user's approval first.
 
 | Crate | Purpose | Needs |
 |---|---|---|

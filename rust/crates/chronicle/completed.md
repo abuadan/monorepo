@@ -207,3 +207,4 @@ Branch `chronicle-roadmap`, one commit per item. Design: W18 and W3 in [plan-imp
 - W19 groups B and C: `Query > Select` tree shape, `SetOperation` with `INTERSECT` tighter than `UNION`, one `ParenthesizedQuery`.
 - **M2 Grammar complete.** **Next:** M3 (W9 dialect as data, W10 lexer capabilities), including the W9a-B steps 6 to 8 (named extensions, TOML loader, SQLite dialect).
 - M2.5 step 1 (`c288158`): exhaustive spec enums, `catalog!` for `Role` and `Primitive`, wildcard arms removed from the engine. The M2.5 plan, the later roadmap (`chronicle-catalog`, `chronicle-lineage`, `chronicle-auth`, connectors) and the decision record are written into the plan files. **Next:** M2.5 step 2 (typed names and positions).
+- Milestones renumbered: M6 catalog and lineage, M7 auth and connectors, M8 lint and LSP (was M6 tooling).
