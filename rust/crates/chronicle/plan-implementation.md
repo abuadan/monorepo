@@ -2266,6 +2266,7 @@ Per team policy, none of these may be added without explicit approval each time.
 | M1 Foundations | W18, W3, W4, W5, W11 | Parser split into machinery and productions, stable trivia policy with `bump_trivia` deleted, name tokens, typed errors, `Send` parse results and `LineIndex` |
 | M2 Grammar | W6, W7, W8, W19 groups B and C | Expressions, qualified names, joins, multi-statement files, resilient recovery, simplified CST shape |
 | M2.5 Typed foundations | W12 (moved here), steps in "M2.5 Typed foundations" below | Exhaustive spec enums, typed names and keys, sum-type operators, spec-driven query words, typed AST in `chronicle-ast`, a data-type model (`chronicle-types`) declared by the dialect and parsed including multi-word, array and struct types |
+| M2.6 Grammar completion | `OVER`/`WINDOW`, `ANY`/`ALL`, `TRIM`/`SUBSTRING`/`POSITION`, `ORDER BY`/`LIMIT` on set operations, DML, richer DDL, missing-`)` recovery, strict name acceptance | The M2 known gaps closed as spec data after M2.5; `INTERVAL`, typed literals and dialect operators stay in M3 (they need W10) |
 | M3 Dialects | W9, W10 | Config-driven dialects; bracket/operator/escape differences handled |
 | M4 Diagnostics | W13, W15 | Rust-style multi-label diagnostics; `chronicle check` with JSON output |
 | M5 Validation | W12, W14 | CTE validation, then table and column resolution, then project-level breakage detection |
@@ -2702,3 +2703,18 @@ Why: a review of M2 found invariants kept in strings, flags and hand lists, a CS
 8. **Data types**, in this order, each with its own tests: (a) the logical type first, as a standalone ADT in a new `chronicle-types` crate with no parser dependency (`Int { bits }`, `Decimal { precision, scale }`, `String`, `Array(Box<_>)`, `Struct(fields)`, …; a new variant is a compile error at every match); (b) the dialect declares its types as spec data: spellings (including multi-word such as `DOUBLE PRECISION`), parameters (`NUMERIC(10, 2)`), array and struct forms (`ARRAY<T>`, `STRUCT<a INT64>`), each mapped to a logical type; (c) the parser reads those declarations into the existing `DataType` node; (d) the typed AST's `DataType` converts to the logical type. The syntax node records what was written and the logical type records what it means, so they stay separate layers; designing the logical type first keeps the parser and the later catalog and connectors on one model. The earlier wording that this avoids "designing it twice" was a weak argument; the real constraint is only size.
 9. **Verify the unverified:** the builder is the only way to get a `Dialect`; measure `Dialect::rule` lookup and `start_at`; clippy if a matching toolchain exists, otherwise reported as unrun.
 10. **Decision record** in `plan-precedence.md`.
+
+## M2.6 Grammar completion (decided 4 December 2026)
+
+Runs after M2.5, because M2.5 changes how constructs are declared and most of these become spec data instead of engine code. Closes the "known gaps carried forward" from M2 so the engine is complete before M3 and M6 (the catalog and lineage build on DML and column-level DDL). One commit per item:
+
+1. **Windows:** `OVER (...)`, the `WINDOW` clause, partition, order and frames; makes `QUALIFY` meaningful.
+2. **`ANY` / `ALL` / `SOME`** as operator-table entries.
+3. **`TRIM`, `SUBSTRING`, `POSITION`, `OVERLAY`** as rule-described expression forms.
+4. **`ORDER BY` and `LIMIT` on a whole set operation:** a clause slot on `SetOperation`, not only `Select`.
+5. **DML:** `INSERT`, `UPDATE`, `DELETE`, `MERGE` as dialect-declared statements.
+6. **Richer DDL:** `CREATE TABLE (columns, constraints)`, `ALTER`, `DROP`.
+7. **Recovery:** report the missing `)` as well as the missing expression in `SELECT (1 + FROM t`.
+8. **Strict name acceptance:** decide the policy for the 27-word name-reserved list versus the 376-word list, then enforce it.
+
+Moved to M3 because they need W10 lexer capabilities: `INTERVAL` and typed literals, dialect operators such as `->` and `|>`, `STRUCT` literals.
