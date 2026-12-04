@@ -1,48 +1,57 @@
-//! SELECT statement and clause productions.
+//! SELECT productions.
 //!
 //! ```text
-//! select_statement = select_core dialect_clauses
-//! select_core      = "SELECT" [ "DISTINCT" | "ALL" ] select_list [from_clause]
-//! select_list      = select_item ("," select_item)*
-//! select_item      = "*" | path "." "*" | expr [ alias ]
+//! select      = "SELECT" [ "DISTINCT" | "ALL" ] select_list [from_clause] dialect_clauses
+//! select_list = select_item ("," select_item)*
+//! select_item = "*" | path "." "*" | expr [ alias ]
 //! ```
 //!
-//! `from_clause` is owned by `from.rs` and `dialect_clauses` by `engine.rs`, which interprets the
-//! clauses a dialect declares (for example `QUALIFY`). `expr` is owned by `expr.rs`.
+//! One `Select` node holds the select list and every clause. `from_clause` is owned by `from.rs`
+//! and the clauses after it by `engine.rs`, which interprets what the dialect's spec declares (the
+//! standard `WHERE`, `GROUP BY`, ... and a dialect's own, such as `QUALIFY`). `expr` is owned by
+//! `expr.rs`.
+//!
+//! Each select item and each clause is parsed under a recovery guard, so a mistake in one is
+//! reported and skipped and the rest of the `SELECT` still parses.
 
-use super::name;
+use super::{engine, expr, from, name, query};
 use crate::keywords::Keyword;
-use crate::parser::Parser;
+use crate::parser::{Parser, Recover};
 use crate::{Expectation, NamePosition, ParseError};
-use chronicle_lexer::{TextRange, TokenKind};
+use chronicle_lexer::TokenKind;
 use chronicle_syntax::SyntaxKind;
 
-pub(super) fn parse_select_statement(parser: &mut Parser<'_>) -> Result<(), ParseError> {
-    parser.start(SyntaxKind::SelectStatement);
-    let from = parse_core(parser)?;
-    super::engine::parse_select_clauses(parser, from)?;
-    parser.finish();
-    Ok(())
-}
-
-/// Parses `SELECT list [FROM ...]` and returns where the `FROM` clause began, if there was one.
-fn parse_core(parser: &mut Parser<'_>) -> Result<Option<TextRange>, ParseError> {
-    parser.start(SyntaxKind::SelectCore);
+pub(super) fn parse_select(parser: &mut Parser<'_>) -> Result<(), ParseError> {
+    parser.start(SyntaxKind::Select);
     parser.expect_keyword(Keyword::Select)?;
     if parser.at_keyword(Keyword::Distinct) || parser.at_keyword(Keyword::All) {
         parser.bump();
     }
-    parse_list(parser)?;
+    parse_list(parser);
     let from = if parser.at_keyword(Keyword::From) {
         parser.peek().map(|token| token.span)
     } else {
         None
     };
     if from.is_some() {
-        super::from::parse_from(parser)?;
+        parser.guard(Recover::Clause, at_clause_boundary, from::parse_from);
     }
+    engine::parse_select_clauses(parser, from);
     parser.finish();
-    Ok(from)
+    Ok(())
+}
+
+/// Whether the next token ends what is being parsed in a `SELECT`: the end of the statement, a set
+/// operator, or the start of a clause (a standard one or the dialect's).
+pub(super) fn at_clause_boundary(parser: &Parser<'_>) -> bool {
+    parser.at_kind(SyntaxKind::Semicolon)
+        || query::at_set_operator(parser)
+        || engine::at_select_clause(parser)
+}
+
+/// Whether the next token ends a select item: a separator, or anything that ends the list.
+fn at_item_boundary(parser: &Parser<'_>) -> bool {
+    parser.at_kind(SyntaxKind::Comma) || at_clause_boundary(parser)
 }
 
 /// Whether the next tokens are `name {. name} . *`, as in `t.*` or `schema.t.*`.
@@ -68,35 +77,39 @@ fn at_qualified_star(parser: &Parser<'_>) -> bool {
     }
 }
 
-fn parse_list(parser: &mut Parser<'_>) -> Result<(), ParseError> {
+fn parse_list(parser: &mut Parser<'_>) {
     parser.start(SyntaxKind::SelectList);
     loop {
-        parser.start(SyntaxKind::SelectItem);
-        if parser
-            .peek()
-            .is_some_and(|token| token.kind() == TokenKind::Star)
-        {
-            parser.bump();
-        } else if at_qualified_star(parser) {
-            parser.start(SyntaxKind::QualifiedStar);
-            name::parse_path(parser, NamePosition::Table)?;
-            parser.bump(); // the dot
-            parser.bump(); // the star
-            parser.finish();
-        } else if super::expr::at_expr_start(parser) {
-            super::expr::parse_expr(parser)?;
-            name::parse_opt_alias(parser)?;
-        } else {
-            return Err(parser.error_with_help(
-                Expectation::SelectItem,
-                "In SQL, the SELECT list supplies values to return, commonly column references or expressions; a nested SELECT may also appear as an item.",
-            ));
-        }
-        parser.finish();
+        parser.guard(Recover::Item, at_item_boundary, parse_item);
         if !parser.at_kind(SyntaxKind::Comma) {
             break;
         }
         parser.bump();
+    }
+    parser.finish();
+}
+
+fn parse_item(parser: &mut Parser<'_>) -> Result<(), ParseError> {
+    parser.start(SyntaxKind::SelectItem);
+    if parser
+        .peek()
+        .is_some_and(|token| token.kind() == TokenKind::Star)
+    {
+        parser.bump();
+    } else if at_qualified_star(parser) {
+        parser.start(SyntaxKind::QualifiedStar);
+        name::parse_path(parser, NamePosition::Table)?;
+        parser.bump(); // the dot
+        parser.bump(); // the star
+        parser.finish();
+    } else if expr::at_expr_start(parser) {
+        expr::parse_expr(parser)?;
+        name::parse_opt_alias(parser)?;
+    } else {
+        return Err(parser.error_with_help(
+            Expectation::SelectItem,
+            "In SQL, the SELECT list supplies values to return, commonly column references or expressions; a nested SELECT may also appear as an item.",
+        ));
     }
     parser.finish();
     Ok(())

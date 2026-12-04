@@ -15,9 +15,9 @@
 //! Not yet interpreted: `Extension` rules (named Rust extensions, W9a-B step 6), which report an
 //! error naming what is missing rather than being skipped.
 
-use super::{expr, from, name, query};
+use super::{expr, from, name, query, select};
 use crate::keywords::Keyword;
-use crate::parser::{Parser, is_literal, is_quoted_or_literal};
+use crate::parser::{Parser, Recover, is_literal, is_quoted_or_literal};
 use crate::{Expectation, NamePosition, ParseError};
 use chronicle_dialect::Dialect;
 use chronicle_dialect::spec::{NodeRef, Primitive, Role, Rule, Terminal};
@@ -26,10 +26,10 @@ use chronicle_syntax::SyntaxKind;
 
 /// Parse the dialect's clauses that follow the core SELECT. `from` is where a `FROM` clause began,
 /// if the core parsed one, so a dialect clause declared before it is reported as out of order.
-pub(super) fn parse_select_clauses(
-    parser: &mut Parser<'_>,
-    from: Option<TextRange>,
-) -> Result<(), ParseError> {
+///
+/// Each clause is parsed under a recovery guard: a clause that is repeated, out of order or
+/// malformed is reported and skipped up to the next clause, and the rest still parses.
+pub(super) fn parse_select_clauses(parser: &mut Parser<'_>, from: Option<TextRange>) {
     let dialect = parser.dialect();
     let slots = dialect.select_clauses();
     // Slots seen so far in this SELECT, with where each began.
@@ -39,7 +39,7 @@ pub(super) fn parse_select_clauses(
             seen.push((index, span));
         }
     }
-    while let Some(token) = parser.peek() {
+    while parser.peek().is_some() {
         let Some(index) = choose(
             parser,
             dialect,
@@ -49,24 +49,38 @@ pub(super) fn parse_select_clauses(
             break;
         };
         let slot = &slots[index];
-        if let Some(&(_, first)) = seen.iter().find(|(seen_index, _)| *seen_index == index) {
-            return Err(ParseError::duplicate_clause(token, &slot.name, first));
+        // A clause nothing parses yet (`WINDOW`) still has its order and repetition checked, then
+        // ends the SELECT; the statement reports what is left.
+        let mut unparsed = false;
+        parser.guard(Recover::Clause, select::at_clause_boundary, |parser| {
+            let Some(token) = parser.peek() else {
+                return Ok(());
+            };
+            if let Some(&(_, first)) = seen.iter().find(|(seen_index, _)| *seen_index == index) {
+                return Err(ParseError::duplicate_clause(token, &slot.name, first));
+            }
+            if let Some(&(later, span)) = seen.iter().find(|(seen_index, _)| *seen_index > index) {
+                return Err(ParseError::clause_out_of_order(
+                    token,
+                    &slot.name,
+                    &slots[later].name,
+                    span,
+                ));
+            }
+            seen.push((index, token.span));
+            let Some(spec) = &slot.spec else {
+                unparsed = true;
+                return Ok(());
+            };
+            parser.start(node_kind(dialect, &spec.node));
+            parse_rule(parser, dialect, &spec.rule)?;
+            parser.finish();
+            Ok(())
+        });
+        if unparsed {
+            break;
         }
-        if let Some(&(later, span)) = seen.iter().find(|(seen_index, _)| *seen_index > index) {
-            return Err(ParseError::clause_out_of_order(
-                token,
-                &slot.name,
-                &slots[later].name,
-                span,
-            ));
-        }
-        seen.push((index, token.span));
-        let Some(spec) = &slot.spec else { break };
-        parser.start(node_kind(dialect, &spec.node));
-        parse_rule(parser, dialect, &spec.rule)?;
-        parser.finish();
     }
-    Ok(())
 }
 
 /// Whether the next tokens begin a clause of a SELECT (a core one or a dialect's), which tells a
@@ -113,6 +127,28 @@ pub(super) fn parse_join(parser: &mut Parser<'_>) -> Result<bool, ParseError> {
     let join = &dialect.join_forms()[index].spec;
     parser.start(node_kind(dialect, &join.node));
     parse_rule(parser, dialect, &join.rule)?;
+    parser.finish();
+    Ok(true)
+}
+
+/// Parse the statement form that begins at the next tokens, if there is one. A statement word on
+/// its own (`CREATE x`) is still chosen, so the error says what the statement needed next.
+pub(super) fn parse_statement_form(parser: &mut Parser<'_>) -> Result<bool, ParseError> {
+    let dialect = parser.dialect();
+    let Some(index) = choose(
+        parser,
+        dialect,
+        dialect
+            .statement_forms()
+            .iter()
+            .map(|form| form.dispatch.as_slice()),
+        Partial::Choose,
+    ) else {
+        return Ok(false);
+    };
+    let form = &dialect.statement_forms()[index].spec;
+    parser.start(node_kind(dialect, &form.node));
+    parse_rule(parser, dialect, &form.rule)?;
     parser.finish();
     Ok(true)
 }
@@ -189,6 +225,7 @@ fn node_kind(dialect: &Dialect, node: &NodeRef) -> SyntaxKind {
         NodeRef::Role(Role::Join) => SyntaxKind::JoinClause,
         NodeRef::Role(Role::JoinOn) => SyntaxKind::JoinOn,
         NodeRef::Role(Role::JoinUsing) => SyntaxKind::JoinUsing,
+        NodeRef::Role(Role::Create) => SyntaxKind::CreateStatement,
         NodeRef::Private(name) => dialect
             .private_kind(name)
             .map_or(SyntaxKind::Error, SyntaxKind::from_raw),
@@ -301,9 +338,11 @@ fn starts(parser: &Parser<'_>, dialect: &Dialect, rule: &Rule) -> bool {
         Rule::Token(name) => at_token_form(parser, dialect, 0, name),
         Rule::Core(primitive) => parser.peek().is_some_and(|token| match primitive {
             Primitive::Expr => expr::at_expr_start(parser),
-            Primitive::Name | Primitive::QualifiedName | Primitive::DataType => {
-                parser.is_name(token)
-            }
+            Primitive::Name
+            | Primitive::QualifiedName
+            | Primitive::DefinedName
+            | Primitive::DefinedPath
+            | Primitive::DataType => parser.is_name(token),
             Primitive::Literal => is_literal(token),
             Primitive::Query => {
                 token.kind() == TokenKind::LParen
@@ -426,7 +465,9 @@ pub(super) fn parse_primitive(
     match primitive {
         Primitive::Expr => expr::parse_expr(parser),
         Primitive::Name => name::parse_name_ref(parser, NamePosition::Column),
-        Primitive::QualifiedName => name::parse_path(parser, NamePosition::Column),
+        Primitive::QualifiedName => name::parse_path(parser, NamePosition::Table),
+        Primitive::DefinedName => name::parse_name(parser, NamePosition::Column),
+        Primitive::DefinedPath => name::parse_defined_path(parser, NamePosition::Table),
         Primitive::Literal => match parser.peek() {
             Some(token) if is_literal(token) => {
                 parser.bump();
@@ -434,7 +475,7 @@ pub(super) fn parse_primitive(
             }
             _ => Err(parser.error(Expectation::Named("a literal".into()))),
         },
-        Primitive::Query => query::parse_query(parser, false),
+        Primitive::Query => query::parse_query(parser),
         Primitive::TableReference => from::parse_table_reference(parser),
         Primitive::DataType => name::parse_data_type(parser),
         _ => Err(parser.error(Expectation::Named(

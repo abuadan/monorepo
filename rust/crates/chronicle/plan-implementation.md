@@ -2630,3 +2630,42 @@ Done:
 - Duplicate form names and forms that are ambiguous with each other are rejected at build time. 169 tests pass, no warnings.
 
 Not done (still deferred): `INTERVAL '1' DAY` (the word is a legal column name, so the form needs a literal-aware dispatch terminal), `ANY/ALL (...)` (a quantifier on a comparison operator, not an atom), `OVER (...)`/`WINDOW`, `TRIM(BOTH ... FROM ...)`, `SUBSTRING(... FROM ... FOR ...)`, `POSITION(a IN b)` (all are expressible as forms now; they need the words declared and tests), multi-word and array types. Next: joins and comma-separated tables, then the CTE column list, set-operator precedence, then W8.
+
+
+### W7 slices 5 and 6 status (4 December 2026): joins, comma-separated tables, CTE columns
+
+- **Joins are spec data.** `join_form(FormSpec)` (accessor `join_forms`) declares a join by the words it begins with. The standard form (`core_joins`) is `[NATURAL] [INNER | LEFT | RIGHT | FULL [OUTER] | CROSS] JOIN table_reference [ON expr | USING (names)]`, as `JoinClause { ..., JoinOn | JoinUsing }`. `FROM a, b` and joins are siblings in `FromClause`, in the order written. A dialect adds `ASOF JOIN` without touching the parser; a join's first word is never taken as a table alias (`at_join`), but a word that follows the table inside the form (`MATCH_CONDITION`) must be reserved by the dialect or it reads as an alias.
+- **CTE column lists** (`CteColumnList` of `Name`s) and `[NOT] MATERIALIZED` (keyword tokens).
+
+### W8 status (4 December 2026): statements and recovery
+
+**W8a.**
+- The root is a list of statements (`grammar/statement.rs`). Semicolons are children of the root, empty statements are allowed, and an empty file is valid (it was an error before; a SQL file with no statements is not a mistake).
+- A statement is a form the dialect declares or a query. `statement_form(FormSpec)` (accessor `statement_forms`) declares one; the standard dialect declares `CREATE [OR REPLACE] [TEMP[ORARY]] TABLE | VIEW name [(columns)] AS query` as `CreateStatement`. New rule primitives `DefinedName` and `DefinedPath` produce `Name` nodes (definitions) rather than `NameRef`. `Expectation::Statement` replaces `QueryStatement`, and `StatementEnd` (`;` or end of input) replaces `EndOfInput`.
+- Deleted: the `statement_terminator` flag (W19 A10) and the pre-check in `parse_query_statement` (B14).
+
+**W8b.**
+- `Parser::guard(Recover, stop, inner)` runs a construct, and on error records it, closes the nodes the error left open, and skips to a stop into one `Error` node. `Recover::Item` (select items; does not force progress), `Recover::Clause` (clauses; forces progress, tracks parentheses) and `Recover::Statement` (to the next `;`). An unmatched `)` ends a skip only when some enclosing production opened a parenthesis (`Parser::parens`). Stop sets come from the dialect: `at_clause_boundary` uses the clause slots, so a dialect's clauses are boundaries automatically.
+- Termination argument is in the doc comments of `guard` and `parse_statements`; a test parses every pair and triple of 22 hostile token pieces (over 20,000 inputs) and checks it ends and stays lossless.
+- All four plan inputs behave as specified, with one deviation: `SELECT (1 + FROM t` reports the missing expression but not also the missing `)`, because recovery stops at the first reliable anchor (`FROM`) instead of reconstructing the open parenthesis.
+- Deleted: `consume_remaining_as_error` (B12), the depth-recount loop (B11, replaced earlier by `open_nodes`).
+
+### W19 groups B and C status (4 December 2026)
+
+| Item | Status |
+|---|---|
+| B1 to B3, B6, B7, B8, B10 | Done earlier in M0/M1 (scanner and lexer facts, `Input`, typed errors, `is_clause_reserved` gone, `Custom` tokens through `token_form`). |
+| B4, B5, B16 | Done in W3 (`Input` cursor, trivia in the sink, tokens classified once per use through the dialect). |
+| B9 | Done: `bump_name_or_literal` and the single-token operand were removed with the expression parser. |
+| B11, B12, B14, B15, A10 | Done in W8 and W7 slice 2 (see above). |
+| B13 | Done (`Dialect: FromStr`). |
+| C1 | Done: `QueryPrimary` is gone; an operand is a `Select` or a `ParenthesizedQuery`. |
+| C2 | Done: `SelectStatement` and `SelectCore` are one `Select` node. |
+| C3 | Done: set operations are binary `SetOperation { left, operator, right }` nodes; `INTERSECT` binds tighter than `UNION` and `EXCEPT`; a lone `SELECT` has no wrapper. `QueryExpression` is gone. |
+| C4 | Done: one `ParenthesizedQuery` for CTE bodies and subqueries. `QueryStatement` is now `Query` (it is also the nested form). |
+
+For `SELECT x` the tree is now `Root > Query > Select > SelectList > ...`, three levels before the first token instead of five. Core kind numbers were renumbered contiguously (59 kinds).
+
+### M2 Grammar status (4 December 2026)
+
+M2 is complete: W6 (expressions), W7 (names, paths, aliases, calls, predicates, data types, core clauses, expression forms, joins, CTE columns), W8 (statements and recovery) and W19 groups B and C. 188 tests pass, no warnings. Known gaps carried forward: `WINDOW`/`OVER`, `INTERVAL`, `ANY/ALL`, `TRIM`/`SUBSTRING`/`POSITION` forms, multi-word and array types, `ORDER BY`/`LIMIT` applied to a whole set operation, DML statements (`INSERT`, `UPDATE`, `DELETE`) and richer DDL, a `)` missing after an expression error, and strict name acceptance. Clippy and Bazel have still not been run. The next milestone is M3 (W9, W10).

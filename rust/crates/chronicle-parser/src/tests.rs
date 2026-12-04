@@ -64,11 +64,8 @@ fn parses_standard_select_and_preserves_source() {
         syntax_snapshot(&root),
         [
             "Node(Root)",
-            "Node(QueryStatement)",
-            "Node(QueryExpression)",
-            "Node(QueryPrimary)",
-            "Node(SelectStatement)",
-            "Node(SelectCore)",
+            "Node(Query)",
+            "Node(Select)",
             "Token(Keyword, \"SELECT\")",
             "Token(Whitespace, \" \")",
             "Node(SelectList)",
@@ -105,11 +102,8 @@ fn parses_standard_select_and_preserves_source() {
         event_kinds,
         [
             "Node(Root)",
-            "Node(QueryStatement)",
-            "Node(QueryExpression)",
-            "Node(QueryPrimary)",
-            "Node(SelectStatement)",
-            "Node(SelectCore)",
+            "Node(Query)",
+            "Node(Select)",
             "Token(Keyword, \"SELECT\")",
             "Node(SelectList)",
             "Node(SelectItem)",
@@ -141,11 +135,8 @@ fn parses_dialect_additions_only_when_selected() {
         syntax_snapshot_in(&root, &Dialect::snowflake_poc()),
         [
             "Node(Root)",
-            "Node(QueryStatement)",
-            "Node(QueryExpression)",
-            "Node(QueryPrimary)",
-            "Node(SelectStatement)",
-            "Node(SelectCore)",
+            "Node(Query)",
+            "Node(Select)",
             "Token(Keyword, \"SELECT\")",
             "Token(Whitespace, \" \")",
             "Node(SelectList)",
@@ -261,7 +252,7 @@ fn rejects_dialect_grammar_under_standard_mode() {
         .clone();
     let offset = source.find("QUALIFY").unwrap();
     assert_eq!(error.span(), text_range(offset, offset + 7));
-    assert_eq!(error.expected(), Some(&Expectation::EndOfInput));
+    assert_eq!(error.expected(), Some(&Expectation::StatementEnd));
 }
 
 #[test]
@@ -279,35 +270,26 @@ fn parses_ctes_and_nested_queries_into_distinct_cst_nodes() {
         node_kinds,
         [
             "Node(Root)",
-            "Node(QueryStatement)",
+            "Node(Query)",
             "Node(WithClause)",
             "Node(CommonTableExpression)",
             "Node(Name)",
             "Node(ParenthesizedQuery)",
-            "Node(QueryStatement)",
-            "Node(QueryExpression)",
-            "Node(QueryPrimary)",
-            "Node(SelectStatement)",
-            "Node(SelectCore)",
+            "Node(Query)",
+            "Node(Select)",
             "Node(SelectList)",
             "Node(SelectItem)",
             "Node(ColumnRef)",
             "Node(Path)",
             "Node(NameRef)",
-            "Node(QueryExpression)",
-            "Node(QueryPrimary)",
-            "Node(SelectStatement)",
-            "Node(SelectCore)",
+            "Node(Select)",
             "Node(SelectList)",
             "Node(SelectItem)",
             "Node(FromClause)",
             "Node(TableReference)",
             "Node(ParenthesizedQuery)",
-            "Node(QueryStatement)",
-            "Node(QueryExpression)",
-            "Node(QueryPrimary)",
-            "Node(SelectStatement)",
-            "Node(SelectCore)",
+            "Node(Query)",
+            "Node(Select)",
             "Node(SelectList)",
             "Node(SelectItem)",
             "Node(ColumnRef)",
@@ -328,11 +310,9 @@ fn parses_set_operations_as_a_query_expression() {
         syntax_snapshot(&root),
         [
             "Node(Root)",
-            "Node(QueryStatement)",
-            "Node(QueryExpression)",
-            "Node(QueryPrimary)",
-            "Node(SelectStatement)",
-            "Node(SelectCore)",
+            "Node(Query)",
+            "Node(SetOperation)",
+            "Node(Select)",
             "Token(Keyword, \"SELECT\")",
             "Token(Whitespace, \" \")",
             "Node(SelectList)",
@@ -346,9 +326,7 @@ fn parses_set_operations_as_a_query_expression() {
             "Token(Whitespace, \" \")",
             "Token(Keyword, \"ALL\")",
             "Token(Whitespace, \" \")",
-            "Node(QueryPrimary)",
-            "Node(SelectStatement)",
-            "Node(SelectCore)",
+            "Node(Select)",
             "Token(Keyword, \"SELECT\")",
             "Token(Whitespace, \" \")",
             "Node(SelectList)",
@@ -382,7 +360,6 @@ fn parses_every_query_production_and_rejects_incomplete_forms() {
         "WITH c AS SELECT x",
         "WITH c AS (SELECT x; ) SELECT y",
         "WITH c AS (SELECT x), SELECT y",
-        "SELECT x;;",
         "SELECT x UNION",
         "SELECT x INTERSECT ALL",
         "SELECT x UNION ALL DISTINCT SELECT y",
@@ -398,18 +375,14 @@ fn parses_every_query_production_and_rejects_incomplete_forms() {
 
 #[test]
 fn query_entry_point_rejects_non_query_statement_families() {
-    for source in [
-        "CREATE TABLE t (x INT)",
-        "ALTER TABLE t ADD x INT",
-        "UPDATE t SET x = 1",
-    ] {
+    for source in ["ALTER TABLE t ADD x INT", "UPDATE t SET x = 1"] {
         let error = parse(source, &Dialect::standard())
             .unwrap_err()
             .first()
             .clone();
         assert_eq!(
             error.expected(),
-            Some(&Expectation::QueryStatement),
+            Some(&Expectation::Statement),
             "{source:?}"
         );
         assert_eq!(error.span().start(), TextSize::from(0), "{source:?}");
@@ -674,7 +647,7 @@ fn a_missing_keyword_names_the_keyword() {
         .unwrap_err()
         .first()
         .clone();
-    assert_eq!(error.expected(), Some(&Expectation::EndOfInput));
+    assert_eq!(error.expected(), Some(&Expectation::StatementEnd));
     let error = parse("WITH c SELECT x", &Dialect::standard())
         .unwrap_err()
         .first()
@@ -828,7 +801,7 @@ fn parse_returns_every_error_as_one_error_value() {
     assert_eq!(spans, by_value);
 
     // A single error has no "and N more" suffix, and an empty list is not an error value.
-    let one = parse("SELECT FROM", &Dialect::standard()).unwrap_err();
+    let one = parse("SELECT 1 +", &Dialect::standard()).unwrap_err();
     assert!(!one.to_string().contains("more"));
     assert!(ParseErrors::try_from(Vec::new()).is_err());
     fn assert_error<E: std::error::Error + Send + Sync + 'static>() {}
@@ -913,11 +886,14 @@ fn missing_syntax_is_drawn_under_the_last_token_but_its_span_stays_zero_width() 
     assert!(source.is_char_boundary(label.offset()));
     assert!(source.is_char_boundary(label.offset() + label.len()));
 
-    // Empty input has no token to draw under: the label stays zero-width at 0.
-    let error = parse("", &Dialect::standard()).unwrap_err().first().clone();
-    assert_eq!(error.span(), text_range(0, 0));
-    assert_eq!(error.labels().unwrap().count(), 1);
-    assert_eq!(error.labels().unwrap().next().unwrap().len(), 0);
+    // Empty input is a file with no statements, which is valid.
+    assert!(parse("", &Dialect::standard()).is_ok());
+    // A statement that ends the input too soon is drawn under the last token before the gap.
+    let error = parse("SELECT 1 +", &Dialect::standard())
+        .unwrap_err()
+        .first()
+        .clone();
+    assert_eq!(error.span(), text_range(10, 10));
 }
 
 const _: fn() = || {
@@ -995,6 +971,10 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
         ("SELECT -a + (b * c) isnull", &postfix),
         ("SELECT x FROM @stage", &role_source),
         ("SELECT t.*, a AS b, c d FROM s.t u", &Dialect::standard()),
+        (
+            "CREATE OR REPLACE VIEW s.v (a, b) AS SELECT 1, 2 UNION SELECT 3, 4; ;; SELECT 5",
+            &Dialect::standard(),
+        ),
         (
             "WITH c (a, b) AS NOT MATERIALIZED (SELECT 1, 2) SELECT a FROM c",
             &Dialect::standard(),
@@ -1307,7 +1287,7 @@ fn a_clause_word_missing_from_a_sequence_is_expected_by_name() {
 #[test]
 fn a_dialect_without_clauses_still_rejects_trailing_words() {
     let error = first_error("SELECT x FROM t QUALIFY x", &Dialect::standard());
-    assert_eq!(error.expected(), Some(&Expectation::EndOfInput));
+    assert_eq!(error.expected(), Some(&Expectation::StatementEnd));
 }
 
 // Table sources and token forms (W9a-B step 4).
@@ -1976,7 +1956,7 @@ fn clauses_of(source: &str) -> Vec<(SyntaxKind, String)> {
     let root = parse(source, &Dialect::standard()).expect(source).syntax();
     let select = root
         .descendants()
-        .find(|node| node.kind() == SyntaxKind::SelectStatement)
+        .find(|node| node.kind() == SyntaxKind::Select)
         .unwrap();
     select
         .children()
@@ -1993,7 +1973,8 @@ fn the_core_clauses_come_from_the_dialect_spec_and_parse_in_order() {
     assert_eq!(
         kinds,
         [
-            SyntaxKind::SelectCore,
+            SyntaxKind::SelectList,
+            SyntaxKind::FromClause,
             SyntaxKind::WhereClause,
             SyntaxKind::GroupByClause,
             SyntaxKind::HavingClause,
@@ -2001,9 +1982,9 @@ fn the_core_clauses_come_from_the_dialect_spec_and_parse_in_order() {
             SyntaxKind::LimitClause,
         ]
     );
-    assert_eq!(clauses[1].1, "WHERE a > 1");
-    assert_eq!(clauses[2].1, "GROUP BY a, b");
-    assert_eq!(clauses[5].1, "LIMIT 5 OFFSET 2");
+    assert_eq!(clauses[2].1, "WHERE a > 1");
+    assert_eq!(clauses[3].1, "GROUP BY a, b");
+    assert_eq!(clauses[6].1, "LIMIT 5 OFFSET 2");
 }
 
 #[test]
@@ -2035,7 +2016,7 @@ fn select_distinct_and_all_are_keyword_tokens_in_the_select_core() {
         let root = parse(source, &Dialect::standard()).expect(source).syntax();
         let core = root
             .descendants()
-            .find(|node| node.kind() == SyntaxKind::SelectCore)
+            .find(|node| node.kind() == SyntaxKind::Select)
             .unwrap();
         assert!(
             core.children_with_tokens()
@@ -2465,4 +2446,312 @@ fn a_cte_column_list_reports_what_is_missing() {
         first_error("WITH c AS NOT (SELECT 1) SELECT 1", &d).expected(),
         Some(&Expectation::Token("(".into()))
     );
+}
+
+// Statements, CST shape and recovery (W8, W19 groups B and C).
+
+fn recovered(source: &str) -> super::Parse {
+    let parsed = super::parse_with_recovery(source, &Dialect::standard());
+    assert_eq!(parsed.syntax().text().to_string(), source, "stays lossless");
+    parsed
+}
+
+fn nodes(parsed: &super::Parse, kind: SyntaxKind) -> Vec<String> {
+    parsed
+        .syntax()
+        .descendants()
+        .filter(|node| node.kind() == kind)
+        .map(|node| node.text().to_string())
+        .collect()
+}
+
+#[test]
+fn a_file_is_a_list_of_statements_and_semicolons_belong_to_the_root() {
+    let source = "SELECT 1; SELECT 2;; ; WITH c AS (SELECT 3) SELECT * FROM c";
+    let parsed = parse(source, &Dialect::standard()).unwrap();
+    let root = parsed.syntax();
+    let statements: Vec<_> = root
+        .children()
+        .map(|node| (node.kind(), node.text().to_string()))
+        .collect();
+    assert_eq!(
+        statements,
+        [
+            (SyntaxKind::Query, "SELECT 1".to_owned()),
+            (SyntaxKind::Query, "SELECT 2".to_owned()),
+            (
+                SyntaxKind::Query,
+                "WITH c AS (SELECT 3) SELECT * FROM c".to_owned()
+            ),
+        ]
+    );
+    let semicolons = root
+        .children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| t.kind() == SyntaxKind::Semicolon)
+        .count();
+    assert_eq!(semicolons, 4);
+    // An empty file, and a file of only separators, have no statements and no errors.
+    for source in ["", "  -- nothing\n", ";;"] {
+        assert!(parse(source, &Dialect::standard()).is_ok(), "{source:?}");
+    }
+}
+
+#[test]
+fn the_tree_has_no_wrapper_nodes_around_a_lone_select() {
+    let root = parse("SELECT x FROM t WHERE x", &Dialect::standard())
+        .unwrap()
+        .syntax();
+    let query = root.first_child().unwrap();
+    assert_eq!(query.kind(), SyntaxKind::Query);
+    let body = query.first_child().unwrap();
+    assert_eq!(body.kind(), SyntaxKind::Select);
+    let inside: Vec<_> = body.children().map(|n| n.kind()).collect();
+    assert_eq!(
+        inside,
+        [
+            SyntaxKind::SelectList,
+            SyntaxKind::FromClause,
+            SyntaxKind::WhereClause
+        ]
+    );
+}
+
+#[test]
+fn intersect_binds_tighter_than_union_and_except_and_each_level_is_left_associative() {
+    let shape = |source: &str| -> String {
+        fn go(node: &SyntaxNode) -> String {
+            match node.kind() {
+                SyntaxKind::SetOperation => {
+                    let operator = node
+                        .children_with_tokens()
+                        .filter_map(|e| e.into_token())
+                        .find(|t| t.kind() == SyntaxKind::SetOperator)
+                        .unwrap();
+                    let operands: Vec<_> = node.children().map(|c| go(&c)).collect();
+                    format!("({} {})", operator.text(), operands.join(" "))
+                }
+                SyntaxKind::Select => node.text().to_string().replace("SELECT ", ""),
+                _ => node.children().map(|c| go(&c)).collect::<Vec<_>>().join(""),
+            }
+        }
+        let root = parse(source, &Dialect::standard()).unwrap().syntax();
+        go(&root.first_child().unwrap())
+    };
+    assert_eq!(
+        shape("SELECT a UNION SELECT b INTERSECT SELECT c"),
+        "(UNION a (INTERSECT b c))"
+    );
+    assert_eq!(
+        shape("SELECT a INTERSECT SELECT b UNION SELECT c"),
+        "(UNION (INTERSECT a b) c)"
+    );
+    assert_eq!(
+        shape("SELECT a UNION SELECT b EXCEPT SELECT c"),
+        "(EXCEPT (UNION a b) c)"
+    );
+    assert_eq!(
+        shape("SELECT a UNION ALL SELECT b UNION SELECT c"),
+        "(UNION (UNION a b) c)"
+    );
+    assert_eq!(
+        shape("SELECT a INTERSECT SELECT b INTERSECT SELECT c"),
+        "(INTERSECT (INTERSECT a b) c)"
+    );
+    // Parentheses override precedence; the parenthesised query is the same node for a subquery.
+    assert_eq!(
+        shape("(SELECT a UNION SELECT b) INTERSECT SELECT c"),
+        "(INTERSECT (UNION a b) c)"
+    );
+}
+
+#[test]
+fn create_statements_come_from_the_dialect_spec_with_defining_names() {
+    let d = Dialect::standard();
+    let parsed = parse("CREATE OR REPLACE TEMP VIEW s.v (a, b) AS SELECT 1, 2", &d).unwrap();
+    assert_eq!(nodes(&parsed, SyntaxKind::CreateStatement).len(), 1);
+    // The new relation and its columns are definitions, the query inside is a normal query.
+    let defined: Vec<_> = nodes(&parsed, SyntaxKind::Name);
+    assert_eq!(defined, ["s", "v", "a", "b"]);
+    assert_eq!(nodes(&parsed, SyntaxKind::Query), ["SELECT 1, 2"]);
+    assert!(parse("CREATE TABLE t AS WITH c AS (SELECT 1) SELECT * FROM c", &d).is_ok());
+    assert_eq!(
+        first_error("CREATE INDEX i", &d).expected(),
+        Some(&Expectation::Named("one of `TABLE`, `VIEW`".into()))
+    );
+    assert_eq!(
+        first_error("CREATE TABLE t SELECT 1", &d).expected(),
+        Some(&Expectation::Word("AS".into()))
+    );
+    assert_eq!(
+        first_error("DROP TABLE t", &d).expected(),
+        Some(&Expectation::Statement)
+    );
+}
+
+#[test]
+fn a_dialect_declares_its_own_statement() {
+    let dialect = Dialect::builder("pragma")
+        .reserve(["PRAGMA"])
+        .statement_form(FormSpec::new(
+            "pragma",
+            NodeRef::Private("PragmaStatement".into()),
+            spec::seq([
+                spec::word("PRAGMA"),
+                spec::name(),
+                spec::opt(spec::seq([spec::symbol("="), spec::literal()])),
+            ]),
+        ))
+        .build()
+        .unwrap();
+    let parsed = parse(
+        "PRAGMA foreign_keys = 1; SELECT 1; PRAGMA user_version",
+        &dialect,
+    )
+    .unwrap();
+    let pragma = SyntaxKind::from_raw(dialect.private_kind("PragmaStatement").unwrap());
+    assert_eq!(
+        parsed
+            .syntax()
+            .children()
+            .filter(|n| n.kind() == pragma)
+            .count(),
+        2
+    );
+    assert!(parse("PRAGMA x", &Dialect::standard()).is_err());
+}
+
+#[test]
+fn one_error_does_not_hide_the_statements_around_it() {
+    // "SELECT 1; SELECT FROM t; SELECT 2;" -> one error, three queries, the first and last intact.
+    let parsed = recovered("SELECT 1; SELECT FROM t; SELECT 2;");
+    assert_eq!(parsed.errors().len(), 1, "{:?}", parsed.errors());
+    assert_eq!(
+        parsed.errors()[0].expected(),
+        Some(&Expectation::SelectItem)
+    );
+    let queries = nodes(&parsed, SyntaxKind::Query);
+    assert_eq!(queries.len(), 3);
+    assert_eq!(queries[0], "SELECT 1");
+    assert_eq!(queries[2], "SELECT 2");
+    // The failed select still has its FROM clause.
+    assert_eq!(nodes(&parsed, SyntaxKind::FromClause), ["FROM t"]);
+}
+
+#[test]
+fn an_empty_select_item_is_reported_once_and_the_list_goes_on() {
+    // "SELECT a,, b FROM t;" -> 1 error at the second comma, FromClause intact.
+    let parsed = recovered("SELECT a,, b FROM t;");
+    assert_eq!(parsed.errors().len(), 1, "{:?}", parsed.errors());
+    assert_eq!(parsed.errors()[0].span(), text_range(9, 10));
+    assert_eq!(nodes(&parsed, SyntaxKind::FromClause), ["FROM t"]);
+    let items = nodes(&parsed, SyntaxKind::SelectItem);
+    assert!(
+        items.contains(&"a".to_owned()) && items.contains(&"b".to_owned()),
+        "{items:?}"
+    );
+}
+
+#[test]
+fn a_broken_expression_still_lets_the_from_clause_parse() {
+    // "SELECT (1 + FROM t" -> the missing expression is reported and FROM still parses.
+    let parsed = recovered("SELECT (1 + FROM t");
+    assert!(!parsed.errors().is_empty());
+    assert_eq!(
+        parsed.errors()[0].expected(),
+        Some(&Expectation::Expression)
+    );
+    assert_eq!(nodes(&parsed, SyntaxKind::FromClause), ["FROM t"]);
+}
+
+#[test]
+fn a_clause_that_ends_the_input_is_one_error_and_the_tree_is_intact() {
+    // "SELECT x FROM t WHERE" -> 1 error (an expression was expected), tree intact.
+    let parsed = recovered("SELECT x FROM t WHERE");
+    assert_eq!(parsed.errors().len(), 1, "{:?}", parsed.errors());
+    assert_eq!(
+        parsed.errors()[0].expected(),
+        Some(&Expectation::Expression)
+    );
+    assert_eq!(nodes(&parsed, SyntaxKind::FromClause), ["FROM t"]);
+}
+
+#[test]
+fn a_bad_clause_is_skipped_and_the_next_clause_still_parses() {
+    let parsed = recovered("SELECT a FROM t WHERE ) ORDER BY a LIMIT 3");
+    assert_eq!(parsed.errors().len(), 1, "{:?}", parsed.errors());
+    assert_eq!(nodes(&parsed, SyntaxKind::OrderByClause), ["ORDER BY a"]);
+    assert_eq!(nodes(&parsed, SyntaxKind::LimitClause), ["LIMIT 3"]);
+    // A repeated clause is reported and skipped as a whole.
+    let parsed = recovered("SELECT a FROM t WHERE x WHERE y ORDER BY a");
+    assert_eq!(parsed.errors().len(), 1, "{:?}", parsed.errors());
+    assert_eq!(
+        parsed.errors()[0].code().as_str(),
+        "chronicle::parse::duplicate_clause"
+    );
+    assert_eq!(nodes(&parsed, SyntaxKind::OrderByClause), ["ORDER BY a"]);
+}
+
+#[test]
+fn an_error_inside_a_subquery_stays_inside_it() {
+    let parsed = recovered("SELECT a FROM (SELECT FROM u) AS s WHERE a > 1; SELECT 2");
+    assert_eq!(parsed.errors().len(), 1, "{:?}", parsed.errors());
+    assert_eq!(nodes(&parsed, SyntaxKind::WhereClause), ["WHERE a > 1"]);
+    assert_eq!(nodes(&parsed, SyntaxKind::Alias), ["AS s"]);
+    assert_eq!(
+        parsed
+            .syntax()
+            .children()
+            .filter(|n| n.kind() == SyntaxKind::Query)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn junk_after_a_statement_and_unknown_statements_are_skipped_to_the_next_semicolon() {
+    let parsed = recovered("SELECT 1 junk junk2; SELECT 2");
+    // `junk` is an alias; `junk2` is not part of the statement.
+    assert_eq!(parsed.errors().len(), 1, "{:?}", parsed.errors());
+    assert_eq!(
+        parsed.errors()[0].expected(),
+        Some(&Expectation::StatementEnd)
+    );
+    assert_eq!(
+        parsed
+            .syntax()
+            .children()
+            .filter(|n| n.kind() == SyntaxKind::Query)
+            .count(),
+        2
+    );
+    let parsed = recovered("FROB the table; SELECT 2");
+    assert_eq!(parsed.errors().len(), 1);
+    assert_eq!(parsed.errors()[0].expected(), Some(&Expectation::Statement));
+    assert_eq!(nodes(&parsed, SyntaxKind::Query), ["SELECT 2"]);
+    let error_nodes = nodes(&parsed, SyntaxKind::Error);
+    assert_eq!(error_nodes, ["FROB the table"]);
+}
+
+#[test]
+fn recovery_always_terminates_and_stays_lossless_on_hostile_input() {
+    let pieces = [
+        "SELECT", "FROM", "WHERE", "(", ")", ",", ";", "a", "1", "'s", "JOIN", "ON", "UNION",
+        "WITH", "AS", "::", "CASE", "END", "\"", "@", "-", "*",
+    ];
+    // Every pair and triple of pieces, with and without separating spaces.
+    let mut count = 0;
+    for a in pieces {
+        for b in pieces {
+            for c in pieces {
+                for sep in [" ", ""] {
+                    let source = format!("{a}{sep}{b}{sep}{c}");
+                    let parsed = super::parse_with_recovery(&source, &Dialect::standard());
+                    assert_eq!(parsed.syntax().text().to_string(), source);
+                    count += 1;
+                }
+            }
+        }
+    }
+    assert!(count > 20_000);
 }

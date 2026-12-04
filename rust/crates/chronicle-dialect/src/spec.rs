@@ -46,6 +46,8 @@ pub enum Role {
     JoinOn,
     /// The `USING (...)` column list of a join. Valid inside a rule.
     JoinUsing,
+    /// `CREATE TABLE/VIEW ... AS query`. Valid as a statement.
+    Create,
 }
 
 impl Role {
@@ -67,6 +69,7 @@ impl Role {
             Self::Join => "join",
             Self::JoinOn => "join_on",
             Self::JoinUsing => "join_using",
+            Self::Create => "create",
         }
     }
 
@@ -87,6 +90,7 @@ impl Role {
         Self::Join,
         Self::JoinOn,
         Self::JoinUsing,
+        Self::Create,
     ];
 
     /// The role with this name.
@@ -107,6 +111,7 @@ impl Role {
                 place == Place::InsideRule
             }
             Self::Join => place == Place::Join,
+            Self::Create => place == Place::Statement,
             Self::Cast | Self::Case | Self::Extract => place == Place::Expression,
         }
     }
@@ -123,6 +128,8 @@ pub(crate) enum Place {
     Expression,
     /// A join form.
     Join,
+    /// A statement form.
+    Statement,
 }
 
 /// The node kind a construct produces.
@@ -147,6 +154,10 @@ pub enum Primitive {
     Query,
     TableReference,
     DataType,
+    /// A name that defines something (a new table, a column): a `Name` node, not a `NameRef`.
+    DefinedName,
+    /// A dotted name that defines something: a `Path` of `Name`s.
+    DefinedPath,
 }
 
 impl Primitive {
@@ -159,6 +170,8 @@ impl Primitive {
             Self::Query => "query",
             Self::TableReference => "table_reference",
             Self::DataType => "data_type",
+            Self::DefinedName => "defined_name",
+            Self::DefinedPath => "defined_path",
         }
     }
 
@@ -171,6 +184,8 @@ impl Primitive {
             Self::Query,
             Self::TableReference,
             Self::DataType,
+            Self::DefinedName,
+            Self::DefinedPath,
         ]
         .into_iter()
         .find(|primitive| primitive.name() == name)
@@ -292,6 +307,12 @@ pub fn query() -> Rule {
 pub fn table_reference() -> Rule {
     Rule::Core(Primitive::TableReference)
 }
+pub fn defined_name() -> Rule {
+    Rule::Core(Primitive::DefinedName)
+}
+pub fn defined_path() -> Rule {
+    Rule::Core(Primitive::DefinedPath)
+}
 pub fn data_type() -> Rule {
     Rule::Core(Primitive::DataType)
 }
@@ -401,6 +422,25 @@ pub(crate) fn core_forms() -> Vec<FormSpec> {
             ]),
         ),
     ]
+}
+
+/// The statements of standard SQL besides a query: `CREATE [OR REPLACE] [TEMPORARY] TABLE | VIEW
+/// name [(columns)] AS query`. A query statement is core grammar.
+pub(crate) fn core_statements() -> Vec<FormSpec> {
+    vec![FormSpec::new(
+        "create",
+        NodeRef::Role(Role::Create),
+        seq([
+            word("CREATE"),
+            opt(seq([word("OR"), word("REPLACE")])),
+            opt(one_of([word("TEMPORARY"), word("TEMP")])),
+            one_of([word("TABLE"), word("VIEW")]),
+            defined_path(),
+            opt(seq([symbol("("), list(defined_name(), ","), symbol(")")])),
+            word("AS"),
+            query(),
+        ]),
+    )]
 }
 
 /// The joins of standard SQL: `[NATURAL] [INNER | LEFT | RIGHT | FULL [OUTER] | CROSS] JOIN table

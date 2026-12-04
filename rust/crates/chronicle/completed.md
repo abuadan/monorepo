@@ -202,3 +202,7 @@ Branch `chronicle-roadmap`, one commit per item. Design: W18 and W3 in [plan-imp
 - Plan files refreshed: `plan-precedence.md` now documents the operator table, the level order and why it differs from the first plan; `plan-implementation.md` lists the W7 deferred items with reasons and the order from here.
 - W7 slice 3: core clauses (`WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`) declared by the standard dialect and interpreted by the clause engine; `Rule::Node`; `SortItem`; `SELECT DISTINCT/ALL`. **Next:** rule-described expression forms, then joins.
 - W7 slice 4: expression forms as spec data (`CAST`, `CASE`, `EXTRACT`), `Rule::Many`, optional third operand (`LIKE ... ESCAPE`), `IS TRUE/FALSE/UNKNOWN`, `SIMILAR TO`. **Next:** joins, CTE column list, set-operator precedence.
+- W7 slices 5 and 6: joins and comma-separated tables declared by the dialect spec; CTE column lists and `[NOT] MATERIALIZED`.
+- W8: the root is a list of statements; dialect-declared statements (`CREATE ... AS`); `Parser::guard` recovery at select-item, clause and statement boundaries; `consume_remaining_as_error` deleted.
+- W19 groups B and C: `Query > Select` tree shape, `SetOperation` with `INTERSECT` tighter than `UNION`, one `ParenthesizedQuery`.
+- **M2 Grammar complete.** **Next:** M3 (W9 dialect as data, W10 lexer capabilities), including the W9a-B steps 6 to 8 (named extensions, TOML loader, SQLite dialect).

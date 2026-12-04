@@ -287,7 +287,7 @@ fn parse_arg_list(parser: &mut Parser<'_>, dialect: &Dialect) -> Result<(), Pars
             return Ok(());
         }
         if parser.at_keyword(Keyword::Select) || parser.at_keyword(Keyword::With) {
-            return query::parse_query(parser, false);
+            return query::parse_query(parser);
         }
         if parser.at_keyword(Keyword::Distinct) || parser.at_keyword(Keyword::All) {
             parser.bump();

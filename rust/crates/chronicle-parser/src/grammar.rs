@@ -1,10 +1,9 @@
-//! Recursive-descent grammar for Chronicle's currently supported query statements.
+//! Recursive-descent grammar. The root is a list of statements ([`statement`]); a statement is a
+//! form the dialect declares (the standard one is `CREATE ... AS query`) or a query.
 //!
-//! This is not yet a dispatcher for all SQL statements. `CREATE`, `ALTER`,
-//! `UPDATE`, and other statement families are not parsed here.
-//!
-//! Entry flow: query statement -> query -> optional WITH -> query expression
-//! -> query primary -> SELECT core or parenthesized query.
+//! Entry flow: root -> statements -> query -> optional WITH -> set expression -> SELECT or
+//! parenthesized query. Failures are recovered at statement, clause and select-item boundaries (see
+//! `Parser::guard`), so one error does not end the parse.
 //!
 //! ## Who owns which node kind
 //!
@@ -14,9 +13,10 @@
 //!
 //! | Module | Node kinds |
 //! |---|---|
-//! | `grammar.rs` | `Root`, `Error` |
-//! | `query.rs` | `QueryStatement`, `WithClause`, `CommonTableExpression`, `CteColumnList`, `QueryExpression`, `QueryPrimary`, `ParenthesizedQuery` |
-//! | `select.rs` | `SelectStatement`, `SelectCore`, `SelectList`, `SelectItem`, `QualifiedStar` |
+//! | `grammar.rs` | `Root` (and `Error`, from `Parser::guard`) |
+//! | `statement.rs` | the statement list; a statement is a `Query` or a dialect form such as `CreateStatement` |
+//! | `query.rs` | `Query`, `WithClause`, `CommonTableExpression`, `CteColumnList`, `SetOperation`, `ParenthesizedQuery` |
+//! | `select.rs` | `Select`, `SelectList`, `SelectItem`, `QualifiedStar` |
 //! | `expr.rs` | `BinaryExpression`, `PrefixExpression`, `PostfixExpression`, `ParenthesizedExpression`, `ColumnRef`, `TernaryExpression`, `CallExpr`, `ArgList` |
 //! | `engine.rs` | the node of each clause the dialect spec declares, core ones included (`WhereClause`, `GroupByClause`, `HavingClause`, `OrderByClause`, `LimitClause`, `SortItem`, `CastExpr`, `CaseExpr`, `WhenBranch`, `ExtractExpr`, `WindowFilterClause`, `TableSource`, or a dialect's private kind) |
 //! | `from.rs` | `FromClause`, `TableReference` |
@@ -31,9 +31,10 @@ mod from;
 mod name;
 mod query;
 mod select;
+mod statement;
 
-use crate::parser::{Parser, lexical_error};
-use crate::{Event, Expectation, Input, ParseError};
+use crate::parser::Parser;
+use crate::{Event, Input, ParseError};
 use chronicle_syntax::SyntaxKind;
 
 /// Which module emits each node kind. Checked against the grammar by a test.
@@ -43,20 +44,18 @@ pub(crate) const NODE_KIND_OWNERS: &[(&str, &[SyntaxKind])] = &[
     (
         "query.rs",
         &[
-            SyntaxKind::QueryStatement,
+            SyntaxKind::Query,
             SyntaxKind::WithClause,
             SyntaxKind::CommonTableExpression,
             SyntaxKind::CteColumnList,
-            SyntaxKind::QueryExpression,
-            SyntaxKind::QueryPrimary,
+            SyntaxKind::SetOperation,
             SyntaxKind::ParenthesizedQuery,
         ],
     ),
     (
         "select.rs",
         &[
-            SyntaxKind::SelectStatement,
-            SyntaxKind::SelectCore,
+            SyntaxKind::Select,
             SyntaxKind::SelectList,
             SyntaxKind::SelectItem,
             SyntaxKind::QualifiedStar,
@@ -104,6 +103,7 @@ pub(crate) const NODE_KIND_OWNERS: &[(&str, &[SyntaxKind])] = &[
             SyntaxKind::JoinClause,
             SyntaxKind::JoinOn,
             SyntaxKind::JoinUsing,
+            SyntaxKind::CreateStatement,
         ],
     ),
     (
@@ -115,42 +115,10 @@ pub(crate) const NODE_KIND_OWNERS: &[(&str, &[SyntaxKind])] = &[
 pub(super) fn parse_with_recovery(input: &Input<'_>) -> (Vec<Event>, Vec<ParseError>) {
     let mut p = Parser::new(input);
     p.start(SyntaxKind::Root);
-    match query::parse_query_statement(&mut p) {
-        Err(err) => {
-            p.report(err);
-            consume_remaining_as_error(&mut p);
-        }
-        Ok(()) if p.peek().is_some() => {
-            let err = p.error(Expectation::EndOfInput);
-            p.report(err);
-            consume_remaining_as_error(&mut p);
-        }
-        Ok(()) => {}
-    }
+    statement::parse_statements(&mut p);
     // Close the nodes an early `Err` return left open, then the Root.
     while p.open_nodes() > 0 {
         p.finish();
     }
     p.into_parts()
-}
-
-/// Put every remaining token into one `Error` node, reporting each lexical error exactly once.
-///
-/// Tokens with lexical errors are consumed like any other, so their bytes stay in the tree and
-/// the loop always makes progress. No node is started when nothing remains.
-fn consume_remaining_as_error(p: &mut Parser<'_>) {
-    if p.peek().is_none() {
-        return;
-    }
-    p.start(SyntaxKind::Error);
-    while let Some(token) = p.peek() {
-        // The token the grammar failed on was already reported by `Parser::error`.
-        if let Some(err) = lexical_error(token)
-            && p.last_error().map(|last| last.span()) != Some(err.span())
-        {
-            p.report(err);
-        }
-        p.bump();
-    }
-    p.finish();
 }

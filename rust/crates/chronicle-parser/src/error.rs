@@ -65,8 +65,8 @@ pub enum ParseErrorKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Expectation {
-    /// A statement; only query statements are parsed today (plan W8 generalises this).
-    QueryStatement,
+    /// A statement: a query, or a form the dialect declares.
+    Statement,
     SelectItem,
     TableReference,
     Expression,
@@ -78,7 +78,8 @@ pub enum Expectation {
     Token(Box<str>),
     /// Something a dialect describes in its own words, such as "a `@` name".
     Named(Box<str>),
-    EndOfInput,
+    /// A `;` or the end of input, after a complete statement.
+    StatementEnd,
 }
 
 /// The role a name plays, so messages and lints can say more than "a name".
@@ -154,9 +155,7 @@ pub enum RelatedKind {
 impl fmt::Display for Expectation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::QueryStatement => {
-                f.write_str("a query statement (SELECT, WITH, or parenthesized query)")
-            }
+            Self::Statement => f.write_str("a statement (such as SELECT, WITH or CREATE)"),
             Self::SelectItem => f.write_str("a select item"),
             Self::TableReference => f.write_str("a table reference"),
             Self::Expression => f.write_str("an expression"),
@@ -165,7 +164,7 @@ impl fmt::Display for Expectation {
             Self::Word(word) => write!(f, "keyword `{word}`"),
             Self::Token(token) => write!(f, "`{token}`"),
             Self::Named(description) => f.write_str(description),
-            Self::EndOfInput => f.write_str("end of input"),
+            Self::StatementEnd => f.write_str("`;` or end of input"),
         }
     }
 }

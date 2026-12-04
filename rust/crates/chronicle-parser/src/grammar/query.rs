@@ -2,101 +2,80 @@
 //!
 //! ## What SQL calls a query
 //!
-//! A SQL query describes a table of result rows. In the SQL standard grammar,
-//! a *query expression* may begin with a `WITH` clause and is followed by a
-//! *query expression body*. That body can combine query terms with set
-//! operators such as `UNION`, `INTERSECT`, and `EXCEPT`. A query term/primary
-//! supplies the operands: commonly a `SELECT` query specification, or a
-//! parenthesized query expression. The `SELECT` specification then has its own
-//! rules for the select list and table expression. The exact productions have
-//! grown across standard editions; this overview follows the public SQL:1999
-//! grammar's structure, not every detail of the current standard
-//! ([grammar reference](https://jakewheat.github.io/sql-overview/sql-1999-grammar.html)).
+//! A SQL query describes a table of result rows. In the SQL standard grammar, a *query expression*
+//! may begin with a `WITH` clause and is followed by a *query expression body*. That body can
+//! combine query terms with set operators such as `UNION`, `INTERSECT`, and `EXCEPT`. A query
+//! term/primary supplies the operands: commonly a `SELECT` query specification, or a parenthesized
+//! query expression ([grammar reference](https://jakewheat.github.io/sql-overview/sql-1999-grammar.html)).
 //!
-//! A query is only one kind of SQL statement. Commands such as `CREATE`,
-//! `ALTER`, and `UPDATE` are statements too, but they are not query expressions
-//! and cannot be used as operands of `UNION`, `INTERSECT`, or `EXCEPT`. The
-//! parser entry point currently accepts query statements only; it does not yet
-//! dispatch among all SQL statement families. In a later grammar, a general
-//! statement dispatcher should select query, data-change, or schema-change
-//! productions, while this module remains responsible for row-producing query
-//! structure.
+//! A query is only one kind of SQL statement. `CREATE ... AS` and other commands are statements too
+//! but are not query expressions and cannot be operands of `UNION`. The statement list and the
+//! choice between a query and the statements a dialect declares live in [`super::statement`]; this
+//! module owns row-producing query structure.
 //!
-//! ## Chronicle's current query-statement grammar
-//!
-//! This module implements a deliberately small slice of that structure:
+//! ## Chronicle's query grammar
 //!
 //! ```text
-//! query_statement    = query [";"]
-//! query              = [with_clause] query_expression
+//! query              = [with_clause] set_expression
 //! with_clause        = "WITH" ["RECURSIVE"] cte ("," cte)*
 //! cte                = name [ "(" name {"," name} ")" ] "AS" [ [ "NOT" ] "MATERIALIZED" ] "(" query ")"
-//! query_expression   = query_primary (set_operator ["ALL" | "DISTINCT"] query_primary)*
-//! query_primary      = select_statement | parenthesized_query
+//! set_expression     = operand (set_operator ["ALL" | "DISTINCT"] set_expression)*   by precedence
+//! operand            = select | parenthesized_query
 //! parenthesized_query = "(" query ")"
-//! set_operator       = "UNION" | "INTERSECT" | "EXCEPT"
+//! set_operator       = "UNION" | "EXCEPT"        (looser, left-associative)
+//!                    | "INTERSECT"               (tighter, left-associative)
 //! ```
 //!
-//! `parse_query_statement` is the root entry for the supported statement
-//! family. It accepts only `WITH`, `SELECT`, or a parenthesized query, then
-//! calls `parse_query` with permission to consume the statement's optional
-//! trailing semicolon. `CREATE`, `ALTER`, and `UPDATE` therefore fail at this
-//! entry point today. Nested queries call `parse_query` without that
-//! permission, so a semicolon cannot appear inside a CTE or parenthesized
-//! query. `parse_with_clause` and `parse_cte` handle named query inputs.
-//! `parse_query_expression` handles set-operation sequences;
-//! `parse_query_primary` chooses between a SELECT production in
-//! [`super::select`] and `parse_parenthesized_query`, which recursively reuses
-//! `parse_query`.
+//! The tree is as shallow as the grammar allows: `Query` holds an optional `WithClause` and then the
+//! body, which is a `Select`, a `ParenthesizedQuery`, or a `SetOperation { left, operator, right }`.
+//! A lone `SELECT` has no wrapper. A parenthesized query is the same node whether it is a subquery or
+//! a CTE body; the parent gives it meaning.
 //!
 //! ## Why the recursive-descent shape
 //!
-//! Each function corresponds to a meaningful grammar rule or choice between
-//! rules, rather than to an individual keyword. The functions share the
-//! parser's cursor (which can look a few tokens ahead) and emit Rowan-building events as they consume
-//! tokens. This makes the path from a grammar rule to its CST nodes explicit,
-//! and lets nested queries use the same parser state without copying or
-//! re-tokenizing input. It also keeps query structure separate from SELECT
-//! clauses and from the parser's low-level cursor/event helpers.
-//!
-//! The tradeoff is that this structure is only clear while each function maps
-//! to a real grammar boundary. Adding wrappers for every keyword would obscure
-//! the grammar. Also, the current `query_expression` loop is intentionally
-//! simpler than the standard's query-term hierarchy: it does not yet encode
-//! set-operator precedence or grouping, and the current CTE and SELECT rules
-//! omit many standard forms. This parser therefore must not claim full SQL
-//! standard conformance. Expression precedence lives in [`super::expr`], driven by the dialect's
-//! operator table rather than a function per operator.
+//! Each function corresponds to a meaningful grammar rule or choice between rules, rather than to an
+//! individual keyword, and emits Rowan-building events as it consumes tokens. Expression precedence
+//! lives in [`super::expr`], driven by the dialect's operator table. Set operators have two fixed
+//! levels, written here as a small table, because the SQL standard fixes them.
 
 use super::{name, select};
 use crate::error::Delimiter;
 use crate::keywords::Keyword;
 use crate::parser::Parser;
-use crate::{Expectation, NamePosition, ParseError};
+use crate::{NamePosition, ParseError};
 use chronicle_syntax::SyntaxKind;
 
-pub(super) fn parse_query_statement(p: &mut Parser<'_>) -> Result<(), ParseError> {
-    if !p.at_keyword(Keyword::With)
-        && !p.at_keyword(Keyword::Select)
-        && !p.at_kind(SyntaxKind::LParen)
-    {
-        return Err(p.error(Expectation::QueryStatement));
-    }
-    parse_query(p, true)
+/// A set operator with its binding power on each side, loosest first. `INTERSECT` binds tighter
+/// than `UNION` and `EXCEPT`, as in the standard.
+const SET_OPERATORS: [(Keyword, u8, u8); 3] = [
+    (Keyword::Union, 1, 2),
+    (Keyword::Except, 1, 2),
+    (Keyword::Intersect, 3, 4),
+];
+
+fn set_operator_at(p: &Parser<'_>) -> Option<(u8, u8)> {
+    SET_OPERATORS
+        .iter()
+        .find(|(keyword, ..)| p.at_keyword(*keyword))
+        .map(|&(_, left, right)| (left, right))
 }
 
-pub(super) fn parse_query(
-    p: &mut Parser<'_>,
-    statement_terminator: bool,
-) -> Result<(), ParseError> {
-    p.start(SyntaxKind::QueryStatement);
+/// Whether the next token is a set operator.
+pub(super) fn at_set_operator(p: &Parser<'_>) -> bool {
+    set_operator_at(p).is_some()
+}
+
+/// Whether the next tokens can begin a query.
+pub(super) fn at_query_start(p: &Parser<'_>) -> bool {
+    p.at_keyword(Keyword::With) || p.at_keyword(Keyword::Select) || p.at_kind(SyntaxKind::LParen)
+}
+
+pub(super) fn parse_query(p: &mut Parser<'_>) -> Result<(), ParseError> {
+    p.start(SyntaxKind::Query);
     if p.at_keyword(Keyword::With) {
         parse_with_clause(p)?;
     }
-    parse_query_expression(p)?;
-    if statement_terminator && p.at_kind(SyntaxKind::Semicolon) {
-        p.bump();
-    }
+    parse_set_expression(p, 0)?;
     p.finish();
     Ok(())
 }
@@ -137,9 +116,6 @@ fn parse_cte(p: &mut Parser<'_>) -> Result<(), ParseError> {
     Ok(())
 }
 
-/// The keywords that combine two query primaries.
-const SET_OPERATORS: [Keyword; 3] = [Keyword::Union, Keyword::Intersect, Keyword::Except];
-
 /// `( name {, name} )`: the names of a CTE's columns, each a definition.
 fn parse_cte_columns(p: &mut Parser<'_>) -> Result<(), ParseError> {
     p.start(SyntaxKind::CteColumnList);
@@ -155,34 +131,37 @@ fn parse_cte_columns(p: &mut Parser<'_>) -> Result<(), ParseError> {
     Ok(())
 }
 
-fn parse_query_expression(p: &mut Parser<'_>) -> Result<(), ParseError> {
-    p.start(SyntaxKind::QueryExpression);
-    parse_query_primary(p)?;
-    while SET_OPERATORS.iter().any(|&operator| p.at_keyword(operator)) {
-        p.bump_as(SyntaxKind::SetOperator);
-        if p.at_keyword(Keyword::All) || p.at_keyword(Keyword::Distinct) {
-            p.bump();
+/// Operands joined by set operators, grouped by precedence and left to right within a level.
+fn parse_set_expression(p: &mut Parser<'_>, min_bp: u8) -> Result<(), ParseError> {
+    p.nested(|p| {
+        let start = p.checkpoint();
+        parse_set_operand(p)?;
+        while let Some((left, right)) = set_operator_at(p) {
+            if left < min_bp {
+                break;
+            }
+            p.bump_as(SyntaxKind::SetOperator);
+            if p.at_keyword(Keyword::All) || p.at_keyword(Keyword::Distinct) {
+                p.bump();
+            }
+            parse_set_expression(p, right)?;
+            p.start_at(start, SyntaxKind::SetOperation);
         }
-        parse_query_primary(p)?;
-    }
-    p.finish();
-    Ok(())
+        Ok(())
+    })
 }
 
-fn parse_query_primary(p: &mut Parser<'_>) -> Result<(), ParseError> {
-    p.start(SyntaxKind::QueryPrimary);
+fn parse_set_operand(p: &mut Parser<'_>) -> Result<(), ParseError> {
     if p.at_kind(SyntaxKind::LParen) {
-        parse_parenthesized_query(p)?;
+        parse_parenthesized_query(p)
     } else {
-        select::parse_select_statement(p)?;
+        select::parse_select(p)
     }
-    p.finish();
-    Ok(())
 }
 
 pub(super) fn parse_parenthesized_query(p: &mut Parser<'_>) -> Result<(), ParseError> {
     p.start(SyntaxKind::ParenthesizedQuery);
-    p.delimited(Delimiter::Parenthesis, |p| parse_query(p, false))?;
+    p.delimited(Delimiter::Parenthesis, parse_query)?;
     p.finish();
     Ok(())
 }

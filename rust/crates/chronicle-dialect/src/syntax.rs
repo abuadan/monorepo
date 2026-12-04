@@ -8,6 +8,7 @@ use crate::operators::{
 use crate::spec::{
     Anchor, CORE_SELECT_CLAUSES, ClauseSlot, ClauseSpec, FormSlot, FormSpec, LOOKAHEAD, NodeRef,
     Place, Rule, SourceSlot, SourceSpec, Terminal, TokenForm, core_clause, core_forms, core_joins,
+    core_statements,
 };
 use std::collections::BTreeSet;
 
@@ -23,6 +24,7 @@ pub(crate) struct SyntaxConfig {
     pub(crate) sources: Vec<SourceSlot>,
     pub(crate) forms: Vec<FormSlot>,
     pub(crate) joins: Vec<FormSlot>,
+    pub(crate) statements: Vec<FormSlot>,
     pub(crate) token_forms: Vec<TokenForm>,
     /// Private node names; the name at index `i` has kind `PRIVATE_KIND_BASE + i`.
     pub(crate) private_kinds: Vec<Box<str>>,
@@ -38,6 +40,7 @@ pub(crate) struct SyntaxInput {
     pub(crate) sources: Vec<SourceSpec>,
     pub(crate) forms: Vec<FormSpec>,
     pub(crate) joins: Vec<FormSpec>,
+    pub(crate) statements: Vec<FormSpec>,
 }
 
 pub(crate) fn standard() -> SyntaxConfig {
@@ -83,6 +86,13 @@ pub(crate) fn standard() -> SyntaxConfig {
             })
             .collect(),
         joins: core_joins()
+            .into_iter()
+            .map(|spec| FormSlot {
+                dispatch: spec.rule.dispatch_keys().into_iter().collect(),
+                spec,
+            })
+            .collect(),
+        statements: core_statements()
             .into_iter()
             .map(|spec| FormSlot {
                 dispatch: spec.rule.dispatch_keys().into_iter().collect(),
@@ -280,57 +290,34 @@ pub(crate) fn compile(
         });
     }
 
-    // Expression forms.
-    for form in input.forms {
-        if !is_snake_name(&form.name) {
-            return Err(invalid("expression form", &form.name));
-        }
-        if config.forms.iter().any(|f| f.spec.name == form.name) {
-            return Err(DialectError::DuplicateName {
-                what: "expression form",
-                name: form.name,
-            });
-        }
-        validate_construct(
-            &form.name,
-            &form.node,
-            &form.rule,
-            Place::Expression,
-            &config.token_forms,
-            declared,
-            &mut private_nodes,
-        )?;
-        config.forms.push(FormSlot {
-            dispatch: form.rule.dispatch_keys().into_iter().collect(),
-            spec: form,
-        });
-    }
-
-    // Join forms.
-    for join in input.joins {
-        if !is_snake_name(&join.name) {
-            return Err(invalid("join form", &join.name));
-        }
-        if config.joins.iter().any(|j| j.spec.name == join.name) {
-            return Err(DialectError::DuplicateName {
-                what: "join form",
-                name: join.name,
-            });
-        }
-        validate_construct(
-            &join.name,
-            &join.node,
-            &join.rule,
-            Place::Join,
-            &config.token_forms,
-            declared,
-            &mut private_nodes,
-        )?;
-        config.joins.push(FormSlot {
-            dispatch: join.rule.dispatch_keys().into_iter().collect(),
-            spec: join,
-        });
-    }
+    // Forms chosen by their first words: expressions, joins and statements.
+    add_forms(
+        "expression form",
+        Place::Expression,
+        input.forms,
+        &mut config.forms,
+        &config.token_forms,
+        declared,
+        &mut private_nodes,
+    )?;
+    add_forms(
+        "join form",
+        Place::Join,
+        input.joins,
+        &mut config.joins,
+        &config.token_forms,
+        declared,
+        &mut private_nodes,
+    )?;
+    add_forms(
+        "statement form",
+        Place::Statement,
+        input.statements,
+        &mut config.statements,
+        &config.token_forms,
+        declared,
+        &mut private_nodes,
+    )?;
 
     check_dispatch(&config)?;
     config.private_kinds = private_nodes
@@ -338,6 +325,43 @@ pub(crate) fn compile(
         .map(String::into_boxed_str)
         .collect();
     Ok(config)
+}
+
+/// Validate `specs` and add them to `slots`, with their dispatch keys computed.
+fn add_forms(
+    what: &'static str,
+    place: Place,
+    specs: Vec<FormSpec>,
+    slots: &mut Vec<FormSlot>,
+    token_forms: &[TokenForm],
+    declared: &dyn Fn(&str) -> bool,
+    private_nodes: &mut Vec<String>,
+) -> Result<(), DialectError> {
+    for spec in specs {
+        if !is_snake_name(&spec.name) {
+            return Err(invalid(what, &spec.name));
+        }
+        if slots.iter().any(|slot| slot.spec.name == spec.name) {
+            return Err(DialectError::DuplicateName {
+                what,
+                name: spec.name,
+            });
+        }
+        validate_construct(
+            &spec.name,
+            &spec.node,
+            &spec.rule,
+            place,
+            token_forms,
+            declared,
+            private_nodes,
+        )?;
+        slots.push(FormSlot {
+            dispatch: spec.rule.dispatch_keys().into_iter().collect(),
+            spec,
+        });
+    }
+    Ok(())
 }
 
 fn register_node(nodes: &mut Vec<String>, name: &str) -> Result<(), DialectError> {
@@ -537,21 +561,16 @@ fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
     {
         register(&mut clauses, &clause.name, clause.rule.dispatch_keys())?;
     }
-    let mut forms: Forms = Vec::new();
-    for form in &config.forms {
-        register(
-            &mut forms,
-            &form.spec.name,
-            form.dispatch.iter().cloned().collect(),
-        )?;
-    }
-    let mut joins: Forms = Vec::new();
-    for join in &config.joins {
-        register(
-            &mut joins,
-            &join.spec.name,
-            join.dispatch.iter().cloned().collect(),
-        )?;
+    // Each set of forms is chosen in its own place, so it only conflicts within itself.
+    for slots in [&config.forms, &config.joins, &config.statements] {
+        let mut forms: Forms = Vec::new();
+        for slot in slots {
+            register(
+                &mut forms,
+                &slot.spec.name,
+                slot.dispatch.iter().cloned().collect(),
+            )?;
+        }
     }
     let mut sources: Forms = Vec::new();
     for source in &config.sources {

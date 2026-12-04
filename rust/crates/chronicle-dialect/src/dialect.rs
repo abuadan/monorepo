@@ -152,6 +152,11 @@ impl Dialect {
         &self.0.syntax.clauses
     }
 
+    /// The forms of statement other than a query, by first words.
+    pub fn statement_forms(&self) -> &[FormSlot] {
+        &self.0.syntax.statements
+    }
+
     /// The forms of join in `FROM`, by first words.
     pub fn join_forms(&self) -> &[FormSlot] {
         &self.0.syntax.joins
@@ -534,6 +539,12 @@ impl DialectBuilder {
     /// Add a select clause, placed relative to an existing one.
     pub fn select_clause(mut self, clause: ClauseSpec) -> Self {
         self.input.clauses.push(clause);
+        self
+    }
+
+    /// Add a form of statement, chosen by the words it begins with.
+    pub fn statement_form(mut self, form: FormSpec) -> Self {
+        self.input.statements.push(form);
         self
     }
 

@@ -37,6 +37,24 @@ pub(super) fn parse_path(
     Ok(())
 }
 
+/// Like [`parse_path`], but each segment defines something: a `Path` of `Name`s, as in the table a
+/// `CREATE TABLE` makes.
+pub(super) fn parse_defined_path(
+    parser: &mut Parser<'_>,
+    position: NamePosition,
+) -> Result<(), ParseError> {
+    parser.start(SyntaxKind::Path);
+    parse_name(parser, position)?;
+    while parser.at_kind(SyntaxKind::Dot)
+        && parser.nth(1).is_some_and(|token| parser.is_name(token))
+    {
+        parser.bump();
+        parse_name(parser, position)?;
+    }
+    parser.finish();
+    Ok(())
+}
+
 /// A name that refers to something.
 pub(super) fn parse_name_ref(
     parser: &mut Parser<'_>,

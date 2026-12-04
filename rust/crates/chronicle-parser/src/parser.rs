@@ -18,6 +18,22 @@ pub(crate) struct Parser<'a> {
     open: usize,
     /// How many [`nested`](Self::nested) constructs are being parsed.
     depth: usize,
+    /// How many parenthesised constructs ([`delimited`](Self::delimited)) enclose the cursor, so
+    /// recovery knows whether a `)` closes something or is just junk.
+    parens: usize,
+}
+
+/// Where a failed construct resumes, which decides how recovery skips.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Recover {
+    /// An item of a list: stop at the separator or whatever ends the list, and do not skip a token
+    /// that is already a stop (the caller consumes the separator itself).
+    Item,
+    /// A clause: stop at the next clause, and always skip at least the token that failed.
+    Clause,
+    /// A statement: stop only at a `;`, without tracking parentheses, and always skip at least the
+    /// token that failed.
+    Statement,
 }
 
 /// The deepest nesting the parser follows: parentheses, subqueries and chained prefix or
@@ -34,6 +50,7 @@ impl<'a> Parser<'a> {
             errors: Vec::new(),
             open: 0,
             depth: 0,
+            parens: 0,
         }
     }
 
@@ -59,11 +76,6 @@ impl<'a> Parser<'a> {
     /// Record an error without stopping.
     pub(crate) fn report(&mut self, error: ParseError) {
         self.errors.push(error);
-    }
-
-    /// The error most recently recorded.
-    pub(crate) fn last_error(&self) -> Option<&ParseError> {
-        self.errors.last()
     }
 
     /// How many nodes are started and not yet finished.
@@ -131,7 +143,10 @@ impl<'a> Parser<'a> {
             return Err(self.error(Expectation::Token(delimiter.open().into())));
         };
         self.expect_kind(open_kind, Expectation::Token(delimiter.open().into()))?;
-        self.nested(inner)?;
+        self.parens += 1;
+        let result = self.nested(inner);
+        self.parens -= 1;
+        result?;
         if self.at_kind(close_kind) {
             self.bump();
             return Ok(());
@@ -272,6 +287,70 @@ impl<'a> Parser<'a> {
                 && token.kind() == TokenKind::Word
                 && token.text.eq_ignore_ascii_case(spelling)
         })
+    }
+
+    /// Run `inner`; if it fails, record the error, close the nodes it left open, and skip to the
+    /// next place parsing can safely continue (see [`Recover`] and `recover_to`). The parse goes on
+    /// instead of ending at the first error, so one mistake does not hide the rest of the file.
+    ///
+    /// `stop` says where a skip ends. Termination: `inner` either consumes a token or fails;
+    /// `recover_to` consumes at least one token when `inner` consumed none and `mode` forces
+    /// progress, so a caller that loops over `guard` always advances.
+    pub(crate) fn guard(
+        &mut self,
+        mode: Recover,
+        stop: impl Fn(&Self) -> bool,
+        inner: impl FnOnce(&mut Self) -> Result<(), ParseError>,
+    ) {
+        let depth = self.open;
+        let before = self.pos;
+        if let Err(error) = inner(self) {
+            self.report(error);
+            while self.open > depth {
+                self.finish();
+            }
+            self.recover_to(mode, stop, self.pos == before);
+        }
+    }
+
+    /// Skip tokens into one `Error` node up to a token `stop` accepts. A nested `(` ... `)` is
+    /// skipped whole when `mode` tracks parentheses, and an unmatched `)` always ends the skip,
+    /// since it closes something the caller is inside. `no_progress` forces the first token to be
+    /// skipped even if it is a stop token, for modes that must advance.
+    fn recover_to(&mut self, mode: Recover, stop: impl Fn(&Self) -> bool, no_progress: bool) {
+        let track_parens = mode != Recover::Statement;
+        let force_first = no_progress && mode != Recover::Item;
+        let mut parens = 0usize;
+        let mut skipped = false;
+        while let Some(token) = self.peek() {
+            let forced = force_first && !skipped;
+            let closes_enclosing =
+                track_parens && self.parens > 0 && token.kind() == TokenKind::RParen;
+            if !forced && parens == 0 && (stop(self) || closes_enclosing) {
+                break;
+            }
+            if !skipped {
+                self.start(SyntaxKind::Error);
+                skipped = true;
+            }
+            // A skipped token with a lexical error is still reported, once.
+            if let Some(error) = lexical_error(token)
+                && self.errors.last().map(ParseError::span) != Some(error.span())
+            {
+                self.report(error);
+            }
+            if track_parens {
+                match token.kind() {
+                    TokenKind::LParen => parens += 1,
+                    TokenKind::RParen => parens = parens.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            self.bump();
+        }
+        if skipped {
+            self.finish();
+        }
     }
 
     pub(crate) fn finish(&mut self) {
