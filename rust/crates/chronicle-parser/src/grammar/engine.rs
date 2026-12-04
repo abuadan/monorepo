@@ -85,6 +85,38 @@ pub(super) fn at_select_clause(parser: &Parser<'_>) -> bool {
     .is_some()
 }
 
+fn join_at(parser: &Parser<'_>, partial: Partial) -> Option<usize> {
+    let dialect = parser.dialect();
+    choose(
+        parser,
+        dialect,
+        dialect
+            .join_forms()
+            .iter()
+            .map(|join| join.dispatch.as_slice()),
+        partial,
+    )
+}
+
+/// Whether the next tokens begin a join, which tells a bare alias apart from the join after it.
+pub(super) fn at_join(parser: &Parser<'_>) -> bool {
+    join_at(parser, Partial::Reject).is_some()
+}
+
+/// Parse the join that begins at the next tokens. Returns whether there was one.
+pub(super) fn parse_join(parser: &mut Parser<'_>) -> Result<bool, ParseError> {
+    // A join word on its own (`LEFT u`) is still chosen, so the error says what the join needed.
+    let Some(index) = join_at(parser, Partial::Choose) else {
+        return Ok(false);
+    };
+    let dialect = parser.dialect();
+    let join = &dialect.join_forms()[index].spec;
+    parser.start(node_kind(dialect, &join.node));
+    parse_rule(parser, dialect, &join.rule)?;
+    parser.finish();
+    Ok(true)
+}
+
 /// The index of the expression form that begins at the next tokens, if any. Only a form that
 /// matches in full is chosen, so `cast` on its own is still a column name.
 fn expression_form_at(parser: &Parser<'_>) -> Option<usize> {
@@ -154,6 +186,9 @@ fn node_kind(dialect: &Dialect, node: &NodeRef) -> SyntaxKind {
         NodeRef::Role(Role::Case) => SyntaxKind::CaseExpr,
         NodeRef::Role(Role::Extract) => SyntaxKind::ExtractExpr,
         NodeRef::Role(Role::WhenBranch) => SyntaxKind::WhenBranch,
+        NodeRef::Role(Role::Join) => SyntaxKind::JoinClause,
+        NodeRef::Role(Role::JoinOn) => SyntaxKind::JoinOn,
+        NodeRef::Role(Role::JoinUsing) => SyntaxKind::JoinUsing,
         NodeRef::Private(name) => dialect
             .private_kind(name)
             .map_or(SyntaxKind::Error, SyntaxKind::from_raw),

@@ -30,7 +30,7 @@
 //! query_statement    = query [";"]
 //! query              = [with_clause] query_expression
 //! with_clause        = "WITH" ["RECURSIVE"] cte ("," cte)*
-//! cte                = name "AS" "(" query ")"
+//! cte                = name [ "(" name {"," name} ")" ] "AS" [ [ "NOT" ] "MATERIALIZED" ] "(" query ")"
 //! query_expression   = query_primary (set_operator ["ALL" | "DISTINCT"] query_primary)*
 //! query_primary      = select_statement | parenthesized_query
 //! parenthesized_query = "(" query ")"
@@ -121,7 +121,17 @@ fn parse_with_clause(p: &mut Parser<'_>) -> Result<(), ParseError> {
 fn parse_cte(p: &mut Parser<'_>) -> Result<(), ParseError> {
     p.start(SyntaxKind::CommonTableExpression);
     name::parse_name(p, NamePosition::CteName)?;
+    if p.at_kind(SyntaxKind::LParen) {
+        parse_cte_columns(p)?;
+    }
     p.expect_keyword(Keyword::As)?;
+    // `[NOT] MATERIALIZED` is a hint, a keyword here whether or not the dialect reserves it.
+    if p.nth_is_word(0, "NOT") && p.nth_is_word(1, "MATERIALIZED") {
+        p.bump_as(SyntaxKind::Keyword);
+        p.bump_as(SyntaxKind::Keyword);
+    } else if p.nth_is_word(0, "MATERIALIZED") {
+        p.bump_as(SyntaxKind::Keyword);
+    }
     parse_parenthesized_query(p)?;
     p.finish();
     Ok(())
@@ -129,6 +139,21 @@ fn parse_cte(p: &mut Parser<'_>) -> Result<(), ParseError> {
 
 /// The keywords that combine two query primaries.
 const SET_OPERATORS: [Keyword; 3] = [Keyword::Union, Keyword::Intersect, Keyword::Except];
+
+/// `( name {, name} )`: the names of a CTE's columns, each a definition.
+fn parse_cte_columns(p: &mut Parser<'_>) -> Result<(), ParseError> {
+    p.start(SyntaxKind::CteColumnList);
+    p.delimited(Delimiter::Parenthesis, |p| {
+        name::parse_name(p, NamePosition::Column)?;
+        while p.at_kind(SyntaxKind::Comma) {
+            p.bump();
+            name::parse_name(p, NamePosition::Column)?;
+        }
+        Ok(())
+    })?;
+    p.finish();
+    Ok(())
+}
 
 fn parse_query_expression(p: &mut Parser<'_>) -> Result<(), ParseError> {
     p.start(SyntaxKind::QueryExpression);

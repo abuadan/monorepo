@@ -7,7 +7,7 @@ use crate::operators::{
 };
 use crate::spec::{
     Anchor, CORE_SELECT_CLAUSES, ClauseSlot, ClauseSpec, FormSlot, FormSpec, LOOKAHEAD, NodeRef,
-    Place, Rule, SourceSlot, SourceSpec, Terminal, TokenForm, core_clause, core_forms,
+    Place, Rule, SourceSlot, SourceSpec, Terminal, TokenForm, core_clause, core_forms, core_joins,
 };
 use std::collections::BTreeSet;
 
@@ -22,6 +22,7 @@ pub(crate) struct SyntaxConfig {
     pub(crate) clauses: Vec<ClauseSlot>,
     pub(crate) sources: Vec<SourceSlot>,
     pub(crate) forms: Vec<FormSlot>,
+    pub(crate) joins: Vec<FormSlot>,
     pub(crate) token_forms: Vec<TokenForm>,
     /// Private node names; the name at index `i` has kind `PRIVATE_KIND_BASE + i`.
     pub(crate) private_kinds: Vec<Box<str>>,
@@ -36,6 +37,7 @@ pub(crate) struct SyntaxInput {
     pub(crate) clauses: Vec<ClauseSpec>,
     pub(crate) sources: Vec<SourceSpec>,
     pub(crate) forms: Vec<FormSpec>,
+    pub(crate) joins: Vec<FormSpec>,
 }
 
 pub(crate) fn standard() -> SyntaxConfig {
@@ -74,6 +76,13 @@ pub(crate) fn standard() -> SyntaxConfig {
             .collect(),
         sources: Vec::new(),
         forms: core_forms()
+            .into_iter()
+            .map(|spec| FormSlot {
+                dispatch: spec.rule.dispatch_keys().into_iter().collect(),
+                spec,
+            })
+            .collect(),
+        joins: core_joins()
             .into_iter()
             .map(|spec| FormSlot {
                 dispatch: spec.rule.dispatch_keys().into_iter().collect(),
@@ -297,6 +306,32 @@ pub(crate) fn compile(
         });
     }
 
+    // Join forms.
+    for join in input.joins {
+        if !is_snake_name(&join.name) {
+            return Err(invalid("join form", &join.name));
+        }
+        if config.joins.iter().any(|j| j.spec.name == join.name) {
+            return Err(DialectError::DuplicateName {
+                what: "join form",
+                name: join.name,
+            });
+        }
+        validate_construct(
+            &join.name,
+            &join.node,
+            &join.rule,
+            Place::Join,
+            &config.token_forms,
+            declared,
+            &mut private_nodes,
+        )?;
+        config.joins.push(FormSlot {
+            dispatch: join.rule.dispatch_keys().into_iter().collect(),
+            spec: join,
+        });
+    }
+
     check_dispatch(&config)?;
     config.private_kinds = private_nodes
         .into_iter()
@@ -508,6 +543,14 @@ fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
             &mut forms,
             &form.spec.name,
             form.dispatch.iter().cloned().collect(),
+        )?;
+    }
+    let mut joins: Forms = Vec::new();
+    for join in &config.joins {
+        register(
+            &mut joins,
+            &join.spec.name,
+            join.dispatch.iter().cloned().collect(),
         )?;
     }
     let mut sources: Forms = Vec::new();

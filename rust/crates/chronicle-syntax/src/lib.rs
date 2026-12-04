@@ -101,6 +101,10 @@ core_kinds! {
     CaseExpr = 53,
     WhenBranch = 54,
     ExtractExpr = 55,
+    JoinClause = 56,
+    JoinOn = 57,
+    JoinUsing = 58,
+    CteColumnList = 59,
 }
 
 impl SyntaxKind {
@@ -179,7 +183,7 @@ mod tests {
             })
             .collect();
         assert_eq!(names.len(), SyntaxKind::CORE.len());
-        assert_eq!(SyntaxKind::CORE.len(), 56);
+        assert_eq!(SyntaxKind::CORE.len(), 60);
     }
 
     #[test]

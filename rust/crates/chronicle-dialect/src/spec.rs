@@ -40,6 +40,12 @@ pub enum Role {
     Extract,
     /// One `WHEN ... THEN ...` branch of a `CASE`. Valid inside a rule.
     WhenBranch,
+    /// A join in `FROM`. Valid as a join form.
+    Join,
+    /// The `ON` condition of a join. Valid inside a rule.
+    JoinOn,
+    /// The `USING (...)` column list of a join. Valid inside a rule.
+    JoinUsing,
 }
 
 impl Role {
@@ -58,6 +64,9 @@ impl Role {
             Self::Case => "case",
             Self::Extract => "extract",
             Self::WhenBranch => "when_branch",
+            Self::Join => "join",
+            Self::JoinOn => "join_on",
+            Self::JoinUsing => "join_using",
         }
     }
 
@@ -75,6 +84,9 @@ impl Role {
         Self::Case,
         Self::Extract,
         Self::WhenBranch,
+        Self::Join,
+        Self::JoinOn,
+        Self::JoinUsing,
     ];
 
     /// The role with this name.
@@ -91,7 +103,10 @@ impl Role {
             | Self::OrderBy
             | Self::Limit => place == Place::SelectClause,
             Self::TableSource => place == Place::TableSource,
-            Self::SortItem | Self::WhenBranch => place == Place::InsideRule,
+            Self::SortItem | Self::WhenBranch | Self::JoinOn | Self::JoinUsing => {
+                place == Place::InsideRule
+            }
+            Self::Join => place == Place::Join,
             Self::Cast | Self::Case | Self::Extract => place == Place::Expression,
         }
     }
@@ -106,6 +121,8 @@ pub(crate) enum Place {
     InsideRule,
     /// An expression form.
     Expression,
+    /// A join form.
+    Join,
 }
 
 /// The node kind a construct produces.
@@ -384,6 +401,37 @@ pub(crate) fn core_forms() -> Vec<FormSpec> {
             ]),
         ),
     ]
+}
+
+/// The joins of standard SQL: `[NATURAL] [INNER | LEFT | RIGHT | FULL [OUTER] | CROSS] JOIN table
+/// [ON expr | USING (columns)]`.
+pub(crate) fn core_joins() -> Vec<FormSpec> {
+    let kind = one_of([
+        word("INNER"),
+        seq([
+            one_of([word("LEFT"), word("RIGHT"), word("FULL")]),
+            opt(word("OUTER")),
+        ]),
+        word("CROSS"),
+    ]);
+    let condition = one_of([
+        node(NodeRef::Role(Role::JoinOn), seq([word("ON"), expr()])),
+        node(
+            NodeRef::Role(Role::JoinUsing),
+            seq([word("USING"), symbol("("), list(name(), ","), symbol(")")]),
+        ),
+    ]);
+    vec![FormSpec::new(
+        "join",
+        NodeRef::Role(Role::Join),
+        seq([
+            opt(word("NATURAL")),
+            opt(kind),
+            word("JOIN"),
+            table_reference(),
+            opt(condition),
+        ]),
+    )]
 }
 
 /// An extra form of a table in `FROM`, such as `@stage`.

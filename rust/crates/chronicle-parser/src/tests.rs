@@ -675,7 +675,7 @@ fn a_missing_keyword_names_the_keyword() {
         .first()
         .clone();
     assert_eq!(error.expected(), Some(&Expectation::EndOfInput));
-    let error = parse("WITH c (SELECT 1) SELECT x", &Dialect::standard())
+    let error = parse("WITH c SELECT x", &Dialect::standard())
         .unwrap_err()
         .first()
         .clone();
@@ -683,7 +683,10 @@ fn a_missing_keyword_names_the_keyword() {
         error.expected(),
         Some(&Expectation::Keyword(super::keywords::Keyword::As))
     );
-    assert_eq!(error.to_string(), "expected keyword `AS`, found `(`");
+    assert_eq!(
+        error.to_string(),
+        "expected keyword `AS`, found keyword `SELECT`"
+    );
 }
 
 #[test]
@@ -992,6 +995,14 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
         ("SELECT -a + (b * c) isnull", &postfix),
         ("SELECT x FROM @stage", &role_source),
         ("SELECT t.*, a AS b, c d FROM s.t u", &Dialect::standard()),
+        (
+            "WITH c (a, b) AS NOT MATERIALIZED (SELECT 1, 2) SELECT a FROM c",
+            &Dialect::standard(),
+        ),
+        (
+            "SELECT a FROM t x LEFT OUTER JOIN u ON x.a = u.a JOIN v USING (b, c), w",
+            &Dialect::standard(),
+        ),
         (
             "SELECT CAST(a AS int), CASE WHEN a THEN 1 ELSE 2 END, EXTRACT(year FROM d)",
             &Dialect::standard(),
@@ -2258,5 +2269,200 @@ fn like_takes_an_optional_escape_and_is_predicates_cover_true_false_unknown() {
     assert_eq!(
         node_kinds("SELECT a LIKE b ESCAPE c"),
         [SyntaxKind::TernaryExpression]
+    );
+}
+
+// Joins and comma-separated tables (W7 slice 5).
+
+fn from_items(source: &str, dialect: &Dialect) -> Vec<(SyntaxKind, String)> {
+    let root = parse(source, dialect)
+        .unwrap_or_else(|e| panic!("{source}: {e:?}"))
+        .syntax();
+    let from = root
+        .descendants()
+        .find(|node| node.kind() == SyntaxKind::FromClause)
+        .unwrap();
+    from.children()
+        .map(|node| (node.kind(), node.text().to_string()))
+        .collect()
+}
+
+#[test]
+fn joins_and_comma_separated_tables_are_siblings_in_the_from_clause() {
+    let items = from_items(
+        "SELECT a FROM t x, u LEFT OUTER JOIN v y ON x.a = y.a NATURAL JOIN w CROSS JOIN z",
+        &Dialect::standard(),
+    );
+    let kinds: Vec<_> = items.iter().map(|(kind, _)| *kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            SyntaxKind::TableReference,
+            SyntaxKind::TableReference,
+            SyntaxKind::JoinClause,
+            SyntaxKind::JoinClause,
+            SyntaxKind::JoinClause,
+        ]
+    );
+    assert_eq!(items[2].1, "LEFT OUTER JOIN v y ON x.a = y.a");
+    assert_eq!(items[3].1, "NATURAL JOIN w");
+}
+
+#[test]
+fn every_standard_join_kind_parses_with_its_condition() {
+    let d = Dialect::standard();
+    for kind in [
+        "JOIN",
+        "INNER JOIN",
+        "LEFT JOIN",
+        "LEFT OUTER JOIN",
+        "RIGHT JOIN",
+        "RIGHT OUTER JOIN",
+        "FULL JOIN",
+        "FULL OUTER JOIN",
+        "NATURAL JOIN",
+        "NATURAL LEFT JOIN",
+        "CROSS JOIN",
+    ] {
+        let source = format!("SELECT a FROM t {kind} u");
+        assert!(parse(&source, &d).is_ok(), "{source}");
+    }
+    let on = kinds_of(
+        "SELECT a FROM t JOIN u ON t.a = u.a AND t.b > 1",
+        &d,
+        &[SyntaxKind::JoinOn],
+    );
+    assert_eq!(on[0].1, "ON t.a = u.a AND t.b > 1");
+    let using = kinds_of(
+        "SELECT a FROM t JOIN u USING (a, b)",
+        &d,
+        &[SyntaxKind::JoinUsing],
+    );
+    assert_eq!(using[0].1, "USING (a, b)");
+    // A subquery and an alias on the joined table.
+    assert!(
+        parse(
+            "SELECT a FROM t JOIN (SELECT b FROM u) AS s ON t.a = s.b",
+            &d
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn a_join_word_is_not_taken_as_an_alias_and_a_missing_piece_is_a_typed_error() {
+    let d = Dialect::standard();
+    let aliases = kinds_of("SELECT a FROM t LEFT JOIN u ON a", &d, &[SyntaxKind::Alias]);
+    assert!(aliases.is_empty(), "{aliases:?}");
+    assert_eq!(
+        first_error("SELECT a FROM t JOIN", &d).expected(),
+        Some(&Expectation::TableReference)
+    );
+    assert_eq!(
+        first_error("SELECT a FROM t JOIN u ON", &d).expected(),
+        Some(&Expectation::Expression)
+    );
+    assert_eq!(
+        first_error("SELECT a FROM t JOIN u USING a", &d).expected(),
+        Some(&Expectation::Token("(".into()))
+    );
+    assert_eq!(
+        first_error("SELECT a FROM t LEFT u", &d).expected(),
+        Some(&Expectation::Word("JOIN".into()))
+    );
+}
+
+#[test]
+fn a_dialect_adds_a_join_form_and_its_word_is_not_an_alias() {
+    let dialect = Dialect::builder("asof")
+        .non_reserved(["ASOF"])
+        .reserve(["MATCH_CONDITION"])
+        .join_form(FormSpec::new(
+            "asof_join",
+            NodeRef::Private("AsofJoin".into()),
+            spec::seq([
+                spec::word("ASOF"),
+                spec::word("JOIN"),
+                spec::table_reference(),
+                spec::word("MATCH_CONDITION"),
+                spec::symbol("("),
+                spec::expr(),
+                spec::symbol(")"),
+            ]),
+        ))
+        .build()
+        .unwrap();
+    let source = "SELECT a FROM t ASOF JOIN u MATCH_CONDITION (t.ts >= u.ts)";
+    let parsed = parse(source, &dialect).unwrap();
+    let asof = SyntaxKind::from_raw(dialect.private_kind("AsofJoin").unwrap());
+    assert!(kinds_in(&parsed).contains(&asof));
+    assert!(
+        !kinds_in(&parsed).contains(&SyntaxKind::Alias),
+        "ASOF is not an alias for t"
+    );
+    // The standard dialect reads the same text differently: `ASOF` is an alias.
+    assert!(parse(source, &Dialect::standard()).is_err());
+}
+
+// CTE column lists and materialization hints (W7 slice 6).
+
+#[test]
+fn a_cte_may_name_its_columns_and_carry_a_materialization_hint() {
+    let d = Dialect::standard();
+    let found = kinds_of(
+        "WITH c (a, b) AS MATERIALIZED (SELECT 1, 2), e AS NOT MATERIALIZED (SELECT 3) SELECT 1",
+        &d,
+        &[SyntaxKind::CteColumnList, SyntaxKind::CommonTableExpression],
+    );
+    let kinds: Vec<_> = found.iter().map(|(k, _)| *k).collect();
+    assert_eq!(
+        kinds,
+        [
+            SyntaxKind::CommonTableExpression,
+            SyntaxKind::CteColumnList,
+            SyntaxKind::CommonTableExpression
+        ]
+    );
+    assert_eq!(found[1].1, "(a, b)");
+    // Every column and the CTE itself are definitions.
+    let names = kinds_of(
+        "WITH c (a, b) AS (SELECT 1, 2) SELECT 1",
+        &d,
+        &[SyntaxKind::Name],
+    );
+    assert_eq!(
+        names.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>(),
+        ["c", "a", "b"]
+    );
+    // The hint words are keyword tokens in the tree.
+    let root = parse("WITH c AS NOT MATERIALIZED (SELECT 1) SELECT 1", &d)
+        .unwrap()
+        .syntax();
+    let keyword_texts: Vec<_> = root
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| t.kind() == SyntaxKind::Keyword)
+        .map(|t| t.text().to_owned())
+        .collect();
+    assert!(
+        keyword_texts.contains(&"MATERIALIZED".to_owned()),
+        "{keyword_texts:?}"
+    );
+}
+
+#[test]
+fn a_cte_column_list_reports_what_is_missing() {
+    let d = Dialect::standard();
+    assert_eq!(
+        first_error("WITH c (a, ) AS (SELECT 1) SELECT 1", &d).expected(),
+        Some(&Expectation::Name(super::NamePosition::Column))
+    );
+    assert_eq!(
+        first_error("WITH c (a AS (SELECT 1) SELECT 1", &d).expected(),
+        Some(&Expectation::Token(")".into()))
+    );
+    assert_eq!(
+        first_error("WITH c AS NOT (SELECT 1) SELECT 1", &d).expected(),
+        Some(&Expectation::Token("(".into()))
     );
 }

@@ -264,6 +264,16 @@ impl<'a> Parser<'a> {
             .is_some_and(|token| self.input.is_keyword(token, keyword.as_str()))
     }
 
+    /// Whether the significant token `n` places ahead is the word `spelling`, whatever its keyword
+    /// class. For words a grammar uses in one place but a dialect need not reserve.
+    pub(crate) fn nth_is_word(&self, n: usize, spelling: &str) -> bool {
+        self.nth(n).is_some_and(|token| {
+            token.error().is_none()
+                && token.kind() == TokenKind::Word
+                && token.text.eq_ignore_ascii_case(spelling)
+        })
+    }
+
     pub(crate) fn finish(&mut self) {
         self.events.push(Event::Finish);
         self.open = self.open.saturating_sub(1);

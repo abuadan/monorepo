@@ -72,9 +72,11 @@ fn parse_name_node(
 pub(super) fn parse_opt_alias(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     let has_as = parser.at_keyword(Keyword::As);
     if !has_as
-        && !parser
-            .peek()
-            .is_some_and(|token| parser.is_bare_alias(token) && !engine::at_select_clause(parser))
+        && !parser.peek().is_some_and(|token| {
+            parser.is_bare_alias(token)
+                && !engine::at_select_clause(parser)
+                && !engine::at_join(parser)
+        })
     {
         return Ok(());
     }

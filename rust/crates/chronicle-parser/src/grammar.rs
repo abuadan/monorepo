@@ -15,7 +15,7 @@
 //! | Module | Node kinds |
 //! |---|---|
 //! | `grammar.rs` | `Root`, `Error` |
-//! | `query.rs` | `QueryStatement`, `WithClause`, `CommonTableExpression`, `QueryExpression`, `QueryPrimary`, `ParenthesizedQuery` |
+//! | `query.rs` | `QueryStatement`, `WithClause`, `CommonTableExpression`, `CteColumnList`, `QueryExpression`, `QueryPrimary`, `ParenthesizedQuery` |
 //! | `select.rs` | `SelectStatement`, `SelectCore`, `SelectList`, `SelectItem`, `QualifiedStar` |
 //! | `expr.rs` | `BinaryExpression`, `PrefixExpression`, `PostfixExpression`, `ParenthesizedExpression`, `ColumnRef`, `TernaryExpression`, `CallExpr`, `ArgList` |
 //! | `engine.rs` | the node of each clause the dialect spec declares, core ones included (`WhereClause`, `GroupByClause`, `HavingClause`, `OrderByClause`, `LimitClause`, `SortItem`, `CastExpr`, `CaseExpr`, `WhenBranch`, `ExtractExpr`, `WindowFilterClause`, `TableSource`, or a dialect's private kind) |
@@ -46,6 +46,7 @@ pub(crate) const NODE_KIND_OWNERS: &[(&str, &[SyntaxKind])] = &[
             SyntaxKind::QueryStatement,
             SyntaxKind::WithClause,
             SyntaxKind::CommonTableExpression,
+            SyntaxKind::CteColumnList,
             SyntaxKind::QueryExpression,
             SyntaxKind::QueryPrimary,
             SyntaxKind::ParenthesizedQuery,
@@ -100,6 +101,9 @@ pub(crate) const NODE_KIND_OWNERS: &[(&str, &[SyntaxKind])] = &[
             SyntaxKind::CaseExpr,
             SyntaxKind::WhenBranch,
             SyntaxKind::ExtractExpr,
+            SyntaxKind::JoinClause,
+            SyntaxKind::JoinOn,
+            SyntaxKind::JoinUsing,
         ],
     ),
     (
