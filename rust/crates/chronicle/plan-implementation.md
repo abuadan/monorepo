@@ -765,6 +765,8 @@ fn unclosed_paren_points_at_both_places() {
 
 ## W6. Event markers and the Pratt expression parser
 
+> **Revised 4 December 2026 (see W9a-B):** the operator table is not a hard-coded `match`. Operators and precedence levels come from the dialect spec (standard SQL defines its levels there too), and `build()` turns them into binding powers. Any `infix_binding_power` function shown below is an illustration of what the spec compiles to.
+
 **Problem:** `start`/`finish` is push-only, so a parser cannot wrap an already-emitted left operand in a `BinaryExpr`. Expression parsing is the next planned grammar and needs this.
 
 **Markers (rust-analyzer style):**
@@ -2309,128 +2311,178 @@ Decision: the SQLite example dialect (`examples/dialect-sqlite`) waits until the
 | Open `SyntaxKind` | Done. |
 | `chronicle-dialect` crate, keyword data moved in | Done (move only). |
 | `Dialect` as data: `Arc`, `Dialect::builder` with `extends`, `reserve`, `non_reserved`, `unreserve`, `parameter_prefix`, `build() -> Result<_, DialectError>`; `keyword_class`, `is_reserved_as_name`; `FromStr`, `Display`, `Default`, `UnknownDialect`; STANDARD and the Snowflake POC built with the public builder | Done. The parser reads dialects only through this crate (`Input` holds a `Dialect`), and the CLI parses `--dialect` through `FromStr` (the `ValueEnum` wrapper is deleted). `Dialect::STANDARD`/`SNOWFLAKE_POC` constants became `Dialect::standard()`/`snowflake_poc()`, and parse functions take `&Dialect`. |
-| Grammar extension API: `Seam`, `Extension`, `ParserApi`, declarative clauses; `QUALIFY` and `@stage` reimplemented through it in the Snowflake POC | **Next, after the API is reviewed.** `QUALIFY` is still hard-coded in `grammar/select.rs` and keyed on the keyword being reserved. |
+| Dialect spec and extension design: roles and private kinds, ordered clause slots, operator table in the spec, named Rust extensions; `QUALIFY` (shared role) and `@stage` (private kind) reimplemented through it | **Design revised and agreed in principle (see W9a-B); not implemented.** `QUALIFY` is still hard-coded in `grammar/select.rs`. |
 | TOML loader, `dialect_cases!` harness, `KindRegistry`, `chronicle-dialect-testing`, SQLite example | Later. |
 
 Known limits of the current builder: a `parameter_prefix` only takes effect for characters the scanner leaves as generic punctuation (W10 removes that caveat); the name-reservation baseline is still the small `NAME_RESERVED` list, not the 376-word list (open decision, W4); `build()` cannot yet check that a grammar feature has its keyword, because features do not exist yet.
 
-## W9a-B. Grammar extension API: proposal for review (4 December 2026)
+## W9a-B. Dialects as a spec: how a dialect adds syntax (revised 4 December 2026)
 
-**Status: not implemented. This section is the thing to review before any code.** It specifies the
-extension surface that the in-repo Snowflake POC must use with no privileged access, so the POC proves
-the API is enough for an author outside this repository.
+**Status: design agreed in principle (4 December 2026); not implemented.** This replaces the earlier proposal, which is why it is rewritten rather than amended.
 
-### What the POC hard-codes today (what the API must be able to say)
+### Why the first proposal was wrong
 
-1. `grammar/select.rs`: after the core SELECT, `if at_keyword("QUALIFY") { start(QualifyClause); bump; operand; finish }`. It is reached by *any* dialect that reserves the word, because the grammar asks only "is it a keyword?". The coupling between "this dialect reserves QUALIFY" and "this dialect has a QUALIFY clause" is implicit.
-2. `grammar/from.rs`: a glued `@word` token is a `StageReference` table factor.
-3. `SyntaxKind::QualifyClause`, `StageReference` and `CustomToken` are **core** kinds, so today the POC does not prove that a dialect can add a node kind.
+1. It put behaviour traits (`Extension`, `ParserApi`) in the dialect crate, so dialect and parser shared responsibility.
+2. A single "after the core SELECT" bucket cannot say where a clause goes: real clauses are ordered (`HAVING`, then `QUALIFY`, then `ORDER BY`) and dialects differ.
+3. It used `&'static str` and a closed `Copy` `Expectation`, which rules out a dialect loaded from a file.
+4. Every dialect construct got an opaque private node kind, so semantic analysis and cross-dialect lints could not see inside `QUALIFY`.
+5. It had no answer for new operators and precedence, which a brand-new SQL flavour needs.
 
-### How the POC would read against the API
+### Principles
 
-```rust
-Dialect::builder("snowflake-poc")
-    .extends(Dialect::standard())
-    .reserve(["QUALIFY"])
-    .parameter_prefix("@")
-    // QUALIFY <expr>, allowed once after the core SELECT
-    .clause(Seam::SelectClause, "QualifyClause", seq([kw("QUALIFY"), expr()]))
-    // `@stage` as a table in FROM
-    .table_factor("StageReference", prefixed("@"))
-    .build()?
-```
+- **A dialect is a spec (data). The parser is an engine that interprets specs.** Standard SQL is itself a spec in the same model wherever practical; only primitives (names, atoms, queries) are hand-written Rust.
+- **The dialect crate holds data and validation only**: no parsing code, no behaviour traits, no Rowan. Every part of the model is expressible in TOML or JSON, so every string is owned.
+- **Roles versus private kinds.** If the core understands what a construct *means*, the core owns the node kind and the dialect supplies only its words (a role). Genuinely novel syntax gets a dialect-allocated private kind that semantic analysis treats as a leaf.
+- **Each layer owns its mechanism.** The dialect declares; the engine executes; recovery, events and trees stay in the parser.
 
-Nothing else in the repository mentions QUALIFY or stages: the SELECT grammar offers a seam, and the dialect fills it.
+### Ownership
 
-### Types, in `chronicle-dialect` (data only; no parser dependency)
+| Layer | Owns | Does not own |
+|---|---|---|
+| `chronicle-lexer` | bytes to tokens; `LexicalConfig` data (W10); the generic `Custom` token | words, grammar, node kinds |
+| `chronicle-dialect` | the spec and its validation; builder; TOML loader (later); kind registry; the vocabulary of roles and primitives; compiled lookup tables | parsing, events, trees, behaviour traits |
+| `chronicle-parser` | the engine that interprets a spec (Pratt operators, clause slots, statements); primitives; recovery; the extension traits (below) | any dialect-specific word |
+| host program | registers named Rust extensions when it builds a parse session | |
+| semantic layer (W14) | meaning of roles and core kinds | private kinds (opaque leaves) |
 
-```rust
-#[non_exhaustive]
-pub enum Seam {
-    SelectClause,   // after the core SELECT body: QUALIFY, LIMIT BY, WINDOW
-    TableFactor,    // an alternative form of a table in FROM: @stage, UNNEST(..)
-    // added additively later: Statement, SelectItemModifier, TableOption, InsertVerb, Expression, DataType
-}
-
-pub enum Rule {                                   // the declarative grammar, a plain data tree
-    Seq(Vec<Rule>), Opt(Box<Rule>), OneOf(Vec<Rule>),
-    List { item: Box<Rule>, separator: &'static str },
-    Keyword(Box<str>),            // a word the dialect reserved or made non-reserved
-    Symbol(&'static str),         // punctuation: "(", ")", ",", "="
-    PrefixedWord(Box<str>),       // a glued token such as @stage (needs the matching parameter_prefix)
-    Core(Nonterminal),            // hand over to the core grammar
-}
-#[non_exhaustive]
-pub enum Nonterminal { Expr, Name, QualifiedName, Literal, Query, TableReference }
-// helpers: seq([..]) opt(..) one_of([..]) list(item, ",") kw("X") sym("(") prefixed("@") expr() name() ...
-```
-
-`Core(Expr)` is the placeholder "name or literal" today and becomes the Pratt expression parser with W6; no dialect changes when that happens.
-
-`DialectBuilder` gains `.clause(seam, node_name, rule)`, `.table_factor(node_name, rule)` and `.extension(Arc<dyn Extension>)`.
-
-### Node kinds are dialect-allocated
+### The spec data model (illustrative; names may change, shape is the point)
 
 ```rust
-// at build(): node names get numbers CORE_END + n in declaration order
-dialect.node_kind("QualifyClause") -> Option<SyntaxKind>        // Some(SyntaxKind(1024))
-dialect.kind_name(SyntaxKind(1024)) -> Option<&str>             // Some("QualifyClause")
-```
-
-A tree is only meaningful with the dialect that produced it (`Parse` will carry it). Core `SyntaxKind::QualifyClause`, `StageReference` and `CustomToken` are **deleted** (R14), and `NODE_KIND_OWNERS` lists dialect kinds as "owned by the dialect".
-
-### The declarative engine (in `chronicle-parser`)
-
-One interpreter evaluates `Rule` against the `Parser`, at the seam. Guarantees an author does not have to provide:
-
-- **Dispatch by first token.** `build()` checks that every form begins with a `Keyword` or `PrefixedWord` the dialect declared, so deciding "is the next thing mine?" is one-token lookahead. Two forms at one seam that start with the same word are `DialectError::Conflict`.
-- **Always consumes at least one token**, so a form can never loop.
-- **Balanced events and exact errors.** The engine opens the node, and a failure inside a form is an ordinary typed `ParseError` ("expected `FROM`", span from the token).
-- **Cardinality is enforced by the engine, not the author** (decision 4): by default each clause form may appear at most once at its seam.
-
-### The procedural escape hatch (tier 3), same crate
-
-```rust
-pub trait Extension: Send + Sync {
-    fn seams(&self) -> &'static [Seam];                              // the parser calls only where it can matter
-    fn at(&self, seam: Seam, p: &dyn ParserView) -> bool;           // lookahead only, no consumption
-    fn parse(&self, seam: Seam, p: &mut dyn ParserApi) -> Result<(), ParseError>;   // MUST consume at least one token if `at`
+pub struct DialectSpec {
+    name: String, extends: Option<Box<DialectSpec>>,
+    words: WordSpec,                    // reserve / non_reserved / unreserve (exists today)
+    lexical: LexicalSpec,               // W10; plus token_forms below
+    token_forms: Vec<TokenForm>,        // { name, prefix: "@" }  a glued prefix + word becomes a named token
+    operators: OperatorSpec,            // precedence levels and operator forms
+    select_clauses: Vec<ClauseSpec>,    // ordered slots
+    table_sources: Vec<SourceSpec>,     // extra forms of a table in FROM
+    statements: Vec<StatementSpec>,     // extra statements
 }
-pub trait ParserView {
-    fn nth_text(&self, n: usize) -> Option<&str>;                    // significant tokens only
-    fn at_keyword(&self, word: &str) -> bool;
-    fn dialect(&self) -> &Dialect;
-}
-pub trait ParserApi: ParserView {
-    fn start(&mut self, node: SyntaxKind);  fn finish(&mut self);
-    fn bump(&mut self);  fn bump_as(&mut self, kind: SyntaxKind);
-    fn expect_keyword(&mut self, word: &str) -> Result<(), ParseError>;
-    fn error(&self, expected: Expectation) -> ParseError;            // span derived from the next token: authors cannot mis-point an error
-    fn expr(&mut self) -> Result<(), ParseError>;  fn name(&mut self) -> Result<(), ParseError>;
-    fn query(&mut self) -> Result<(), ParseError>;  fn table_reference(&mut self) -> Result<(), ParseError>;
+pub enum NodeRef { Role(Role), Private(String) }
+pub enum Rule {                          // owned strings throughout
+    Seq(Vec<Rule>), Opt(Box<Rule>), OneOf(Vec<Rule>), List { item: Box<Rule>, sep: String },
+    Word(String), Symbol(String), Token(String /* token form name */),
+    Core(Primitive),                     // Expr | Name | QualifiedName | Literal | Query | TableReference | DataType ...
+    Extension(String),                   // a Rust extension, by name (see below)
 }
 ```
 
-`ParserApi` is `dyn`-compatible so `chronicle-dialect` never depends on `chronicle-parser`. The engine checks after every `parse` that the position advanced and `start`/`finish` balance; a violation becomes an internal-error diagnostic and the token goes into an `Error` node, so a buggy extension cannot hang the parser. A panic in an extension is not caught by default. The core grammar uses the same `Parser` methods that `ParserApi` exposes.
+**Roles** are a small curated catalog, each with core semantics, so adding one is a deliberate change: `WindowFilter` (a filter evaluated after window functions: Snowflake, BigQuery and Databricks `QUALIFY`), `TableSource` (a table-like source in `FROM`), and the operator roles (`Infix`, `Prefix`, `Postfix`, which produce the core binary and unary expression nodes). Core kind names describe the function, not any vendor's word: today's `QualifyClause` becomes `WindowFilterClause`.
+
+**Operators and precedence** are ordered levels, loosest to tightest, with associativity, and a dialect edits them *relative to existing levels*:
+
+```rust
+OperatorSpec {
+    levels: [ Level { name: "or", assoc: Left, ops: [Infix(["OR"])] }, ... "comparison", "additive", "multiplicative", ... ],
+    // a dialect inserts or extends:
+    insert_level: [ Level { name: "pipe", binds_tighter_than: "additive", assoc: Left, ops: [Infix(["|>"], Private("PipeExpr"))] } ],
+    add_ops:      [ Add { level: "comparison", op: Infix(["IS","NOT","DISTINCT","FROM"]), role: Infix } ],
+}
+```
+
+`build()` turns levels into binding powers; the parser never sees a hand-written number. This is the data the W6 Pratt loop consumes (see W6).
+
+**Clauses are ordered slots.** The base spec lists the core SELECT clauses in order; a dialect places its clause relative to a named one:
+
+```rust
+ClauseSpec { after: "having", role: Role::WindowFilter, rule: seq([word("QUALIFY"), expr()]) }
+SourceSpec { private: "StageReference", rule: token("stage") }                        // `@stage` in FROM
+StatementSpec { private: "PragmaStatement", rule: seq([word("PRAGMA"), qualified_name(), opt(seq([symbol("="), literal()]))]) }
+```
+
+### Kinds, lexing and parsing
+
+- **Lexing is unchanged.** The scanner and lexer know nothing of node kinds. A `TokenForm` is declared as data; `Input` glues prefix and word into a token and names it with a private token kind, replacing the generic `CustomToken`.
+- **Parsing.** `Event::Start(SyntaxKind)` and the sink are already opaque to kinds, so the engine emits whatever the spec says: a core kind for a role, a registry number for a private kind.
+- **Registry.** Private names get numbers from `CORE_END` in declaration order when the dialect is built; `dialect.node_kind(name)` and `dialect.kind_name(kind)` convert. The same spec always yields the same numbers.
+- **Consequences to accept.** `Parse` carries its `Dialect`; typed AST casts for private kinds take the dialect; plain `Debug` prints `Ext(n)` for private kinds; serialisation is by name. Roles are the same kind in every dialect, so one lint covers QUALIFY everywhere.
+
+### Engine guarantees
+
+Provided by the engine, so a spec author cannot get them wrong:
+
+- **Ordered slots, at most once each.** A repeated clause is `ParseErrorKind::DuplicateClause` with a related span at the first; a clause before its predecessor is `ClauseOutOfOrder { clause, must_follow }`. Both point at exact tokens.
+- **Dispatch by a short fixed lookahead (at most two tokens).** `GROUP BY` and `GROUP BY ALL`, or `FOR UPDATE` and `FOR SHARE`, are distinguished by the second word instead of being rejected as conflicts.
+- **Always consumes at least one token, balanced events, typed errors** ("expected `ROWID`").
+- **Recovery sets are derived from the spec**: every clause's leading words are synchronisation points, so syntax and recovery cannot disagree.
+
+`build()` rejects, with a message that names the problem: a word a rule uses that the dialect did not declare, two forms not distinguishable within two tokens, an unknown level, a precedence cycle, an unknown primitive, a role used where it does not fit, and a duplicate node name.
+
+### Rust extensions (tier 3), by name
+
+The dialect crate has no behaviour. A rule can say `Extension("insert_or_replace")`, which only *names* a hook. The traits live in `chronicle-parser`:
+
+```rust
+pub trait Extension: Send + Sync { fn parse(&self, p: &mut dyn ParserApi) -> Result<(), ParseError>; }   // `at` is derived from the rule's declared leading word
+pub trait ParserApi { /* start/finish, bump, bump_as, expect_word, error(expected), expr, name, query, table_reference */ }
+// the host registers implementations when it builds a session:
+let frontend = Frontend::new(dialect).with_extension("insert_or_replace", Arc::new(InsertOrReplace))?;   // Err if the spec names one that is missing
+```
+
+A Rust dialect crate ships `spec()` and `extensions()`. A TOML dialect can reference an extension that the host provides. The engine checks after each call that the position advanced and events balance, so a buggy extension cannot hang the parser; an extension panic is not caught by default.
+
+### A brand-new flavour in TOML (illustrative, not a frozen format)
+
+```toml
+[dialect.flux]
+extends = "standard"
+reserve = ["QUALIFY"]
+non_reserved = ["SAMPLE"]
+token_forms = [{ name = "stage", prefix = "@" }]
+
+[[operator_level]]
+name = "pipe"
+binds_tighter_than = "additive"
+assoc = "left"
+operators = [{ form = ["|>"], kind = "infix", node = "PipeExpr" }]
+
+[[operator]]
+level = "comparison"
+form = ["IS", "NOT", "DISTINCT", "FROM"]
+kind = "infix"
+
+[[select_clause]]
+after = "having"
+role = "window_filter"
+rule = 'QUALIFY expr'
+
+[[table_source]]
+node = "StageReference"
+rule = '@stage'
+
+[[statement]]
+node = "PragmaStatement"
+rule = 'PRAGMA qualified_name [ "=" literal ]'
+```
+
+Rule strings use a small notation. A loader parses it into the same `Rule` data, and the Rust builder uses combinators; both produce identical specs. Loading needs `serde` and `toml`, **which need approval** (see the dependencies table) before any code uses them.
 
 ### Changes to existing code
 
-- `grammar/select.rs`: `parse_extension_clauses` becomes `p.extension_clauses(Seam::SelectClause)`; the QUALIFY code is deleted.
-- `grammar/from.rs`: the stage-reference arm becomes `p.table_factor_extension()`; the arm is deleted.
-- `Expectation::Keyword(Keyword)` cannot name a dialect word. See decision 2.
-- `SyntaxKind::{QualifyClause, StageReference, CustomToken}` deleted; `TokenKind::Custom` stays a lexical fact.
+- `Expectation` becomes owned with `Word(Box<str>)`: 34 uses in 9 files; `expected()` returns `Option<&Expectation>`; about 13 test assertions change.
+- `grammar/select.rs`: the hard-coded QUALIFY code and `parse_extension_clauses` are replaced by the slot engine; `grammar/from.rs`: the stage arm is replaced by the table-source rules.
+- `SyntaxKind::QualifyClause` is renamed `WindowFilterClause` (a role). `SyntaxKind::StageReference` and `CustomToken` are removed in favour of private kinds. `NODE_KIND_OWNERS` lists roles under the owning grammar module and private kinds under "dialect".
+- `Dialect` becomes a handle to a compiled spec (words table, binding powers, slot lists, kind registry). `Parse` carries it.
+- `ParseErrorKind` gains `DuplicateClause` and `ClauseOutOfOrder`.
+- **W6 reads its operator table from the spec**, including the standard levels, which are defined in the standard spec rather than a Rust `match`.
 
-### Tests
+### Order of work
 
-1. Snapshot tests for the POC now see dialect kinds, printed through `dialect.kind_name`; all existing POC behaviour is unchanged.
-2. A runtime dialect with its own clause and table factor parses (the test from W9a step 3, now through the seams instead of the hard-coded QUALIFY).
-3. `build()` rejects: a form that starts with an undeclared word, two forms with the same first word, an unknown node-name collision.
-4. A deliberately bad `Extension` (consumes nothing, unbalanced `start`) cannot hang or corrupt the tree.
-5. The W2 generators run over the POC dialect (lossless, spans in bounds).
+1. Owned `Expectation` (mechanical; unblocks everything).
+2. The spec model in `chronicle-dialect`: operators (levels, relative placement), ordered clause slots, roles, token forms, validation, compiled tables. No parser use yet.
+3. The clause slot engine; QUALIFY re-expressed as a `WindowFilter` role clause; the hard-coded code deleted.
+4. Table sources and token forms; the private-kind registry; `Parse` carries the dialect; `StageReference` and `CustomToken` removed.
+5. **W6** with the spec-driven operator table; tests with a dialect that adds `->` and `IS DISTINCT FROM` and a new precedence level.
+6. Named Rust extensions and the `Frontend` session; a test-only extension and the bad-extension guards.
+7. The TOML loader and rule notation (after dependency approval), and the `dialect_cases!` conformance harness.
+8. The SQLite example dialect, once the Snowflake POC has proved the API.
 
-### Decisions needed before implementation
+Steps 1 to 4 land before W6 and W7 add more node kinds and clauses.
 
-1. **Dialect node kinds for the POC (recommended: yes).** Make `QualifyClause` and `StageReference` dialect-registered kinds and delete the core ones. This proves the registry. The cost is that kind names are only known through the dialect (`Ext(1024)` in plain `Debug`), so the typed AST (W12) and lints resolve names via the dialect.
-2. **`Expectation` for dialect words (recommended: owned).** Make `Expectation` non-`Copy` with `Word(Box<str>)` so a dialect keyword can appear in "expected `QUALIFY`". The alternative keeps `Copy` by requiring `&'static str` for every word a rule names, which suits Rust-defined dialects but forces leaking for TOML-defined ones.
-3. **Tier 3 now or later (recommended: define now, ship no procedural built-in).** Define `Extension` and `ParserApi` and test them with a test-only extension, so the API is reviewed and exercised, but no real dialect depends on it until one needs it (SQLite's `INSERT OR REPLACE`).
-4. **Clause cardinality (recommended: each form at most once, any order).** Alternative: strict declaration order, or repeatable. The first is the least surprising for `QUALIFY`-like clauses and `LIMIT BY`.
+### Open points
+
+- The initial role catalog (above is the minimum): which other constructs justify a role (lateral joins, `ILIKE`, cast forms).
+- Whether the standard SELECT clause list moves into the base spec with W7 (recommended).
+- The exact rule notation for TOML.
+- Tie-breaking when two dialect levels are placed relative to the same level.
+- Whether `Parse` equality should compare dialects.
