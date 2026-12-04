@@ -3093,3 +3093,19 @@ fn ddl_statements_parse_columns_constraints_and_alterations() {
 fn a_bare_create_table_needs_columns_or_a_query() {
     assert!(parse("CREATE TABLE t", &Dialect::standard()).is_err());
 }
+
+#[test]
+fn a_failed_parenthesised_expression_also_reports_the_missing_closer() {
+    for source in ["SELECT (1 + FROM t", "SELECT f(1, FROM t"] {
+        let parsed = recovered(source);
+        let expected: Vec<_> = parsed.errors().iter().map(|e| e.expected()).collect();
+        assert!(
+            expected.contains(&Some(&Expectation::Token(")".into()))),
+            "{source}: {expected:?}"
+        );
+        assert!(parsed.errors().len() >= 2, "{source}: {expected:?}");
+    }
+    // A closer that is present is not reported as missing.
+    let parsed = recovered("SELECT (1 + ) FROM t");
+    assert_eq!(parsed.errors().len(), 1);
+}

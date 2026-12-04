@@ -38,8 +38,8 @@ use std::{collections::BTreeMap, error::Error, fmt, str::FromStr, sync::Arc, syn
 /// reserved words to this set and can remove words from it with [`DialectBuilder::unreserve`].
 ///
 /// This is deliberately smaller than the 376-word SQL reserved list: `date`, `user` and `value` are
-/// reserved there but are accepted as names here. Whether to follow the full list is an open
-/// decision (plan-implementation.md W4).
+/// reserved there but are accepted as names here. This is the decided policy: a dialect that wants more
+/// calls `reserve`, and checking the full list is a lint rule (M8). See plan-implementation.md M2.6.
 const NAME_RESERVED: &[&str] = &[
     "ALL",
     "ALTER",

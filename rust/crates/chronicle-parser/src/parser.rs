@@ -146,17 +146,29 @@ impl<'a> Parser<'a> {
         self.parens += 1;
         let result = self.nested(inner);
         self.parens -= 1;
-        result?;
+        if let Err(inner_error) = result {
+            // The contents failed. If recovery will not stop at the closer, also report the closer
+            // that is missing, so one mistake does not hide the other.
+            if self.at_kind(close_kind) {
+                return Err(inner_error);
+            }
+            self.report(inner_error);
+            return Err(self.closer_error(delimiter, open));
+        }
         if self.at_kind(close_kind) {
             self.bump();
             return Ok(());
         }
-        Err(match self.peek() {
+        Err(self.closer_error(delimiter, open))
+    }
+
+    fn closer_error(&self, delimiter: Delimiter, open: TextRange) -> ParseError {
+        match self.peek() {
             None => ParseError::unclosed_delimiter(delimiter, open, self.last_consumed()),
             Some(_) => self
                 .error(Expectation::Token(delimiter.close().into()))
                 .with_open_delimiter(open, delimiter),
-        })
+        }
     }
 
     pub(crate) fn at_keyword(&self, keyword: Keyword) -> bool {
