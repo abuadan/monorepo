@@ -1077,8 +1077,8 @@ fn a_dialect_built_at_runtime_changes_what_parses() {
 }
 
 #[test]
-fn dialect_words_are_owned_so_a_dialect_loaded_at_runtime_can_be_named_in_errors() {
-    // Built from runtime data, not a `&'static str`: the case a TOML-defined dialect needs.
+fn dialect_words_are_owned_so_a_word_computed_at_runtime_can_be_named_in_errors() {
+    // Built from runtime data, not a `&'static str`: a builder may compute its words.
     let word = String::from("qualify").to_uppercase();
     let expectation = Expectation::Word(word.into_boxed_str());
     assert_eq!(expectation.to_string(), "keyword `QUALIFY`");

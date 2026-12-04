@@ -2268,7 +2268,7 @@ Per team policy, none of these may be added without explicit approval each time.
 | M2.5 Typed foundations | W12 (moved here), steps in "M2.5 Typed foundations" below | Exhaustive spec enums, typed names and keys, sum-type operators, spec-driven query words, typed AST in `chronicle-ast`, a data-type model (`chronicle-types`) declared by the dialect and parsed including multi-word, array and struct types |
 | M2.6 Grammar completion | `OVER`/`WINDOW`, `ANY`/`ALL`, `TRIM`/`SUBSTRING`/`POSITION`, `ORDER BY`/`LIMIT` on set operations, DML, richer DDL, missing-`)` recovery, strict name acceptance | The M2 known gaps closed as spec data after M2.5; `INTERVAL`, typed literals and dialect operators stay in M3 (they need W10) |
 | M3 Dialects | W9, W10 | Config-driven dialects; bracket/operator/escape differences handled |
-| M4 Diagnostics | W13, W15 | Rust-style multi-label diagnostics; `chronicle check` with JSON output |
+| M4 Diagnostics | W13, W15 | Rust-style multi-label diagnostics; `chronicle check` with human-readable output (JSON parked) |
 | M5 Validation | W12, W14 | CTE validation, then table and column resolution, then project-level breakage detection |
 | M6 Catalog and lineage | `chronicle-catalog`, `chronicle-lineage` | Catalog types and manifest format; statement-level then column-level lineage graphs over a workspace |
 | M7 Auth and connectors | `chronicle-auth`, one connector crate per source | Credentials and authorisation in one crate; connectors collect DDL, coarse column statistics and lineage into the manifest |
@@ -2722,3 +2722,5 @@ Moved to M3 because they need W10 lexer capabilities: `INTERVAL` and typed liter
 **Status (4 December 2026): complete.** Items 1 to 6 are in `completed.md`. Item 7: `Parser::delimited` now reports the failed contents and then the missing closer when recovery will not stop at one (`SELECT (1 + FROM t` gives two errors). Item 8 decision: the default stays the small `NAME_RESERVED` list, so `date`, `user` and `value` are accepted as names; a dialect that wants strictness calls `reserve`, and a check against the full SQL reserved list is a lint rule in M8. Reason: a parser that rejects `SELECT date FROM t` fails valid input on engines that allow it, and the strict list is advice, not syntax.
 
 **Grammar limits (4 December 2026, before M3):** closed; the `T[]` suffix works in a dialect that picks `BracketMode::Subscript` (M3 slice 1). See `completed.md`.
+
+**Parked (4 December 2026): everything in this file about a TOML dialect format, a `chronicle.toml` config, a rule-notation parser and `--format json` output.** Dialects are defined with `Dialect::builder`. Where a section below describes a TOML or JSON form, read it as a design sketch that is not scheduled; the builder equivalent is the plan.

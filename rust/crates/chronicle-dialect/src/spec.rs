@@ -1,6 +1,6 @@
 //! The vocabulary a dialect uses to describe syntax: roles, rules, clause slots, table sources and
-//! token forms. Everything here is plain data with owned strings, so the same model can be built
-//! from Rust code or loaded from a file later. Nothing here parses.
+//! token forms. Everything here is plain data with owned strings, so a dialect can be built from
+//! names computed at run time and the model has no lifetimes to thread. Nothing here parses.
 //!
 //! A [`Rule`] says what a construct looks like; the parser's engine interprets it. A construct is
 //! tagged with a [`NodeRef`]: a [`Role`] (a kind the core owns and understands, so tools treat it
