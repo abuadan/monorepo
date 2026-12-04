@@ -13,6 +13,13 @@ impl<'src> Cursor<'src> {
         self.offset
     }
 
+    /// The byte just before the next one, if any.
+    pub(super) fn previous_byte(&self) -> Option<u8> {
+        self.offset
+            .checked_sub(1)
+            .and_then(|index| self.source.as_bytes().get(index).copied())
+    }
+
     pub(super) fn peek(&self) -> Option<u8> {
         self.source.as_bytes().get(self.offset).copied()
     }

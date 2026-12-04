@@ -627,10 +627,22 @@ impl DialectBuilder {
         self
     }
 
-    /// Choose what `[` means: a quoted identifier (T-SQL, the default) or punctuation for array
-    /// subscripts and types (`int[]`) as in PostgreSQL, Snowflake and BigQuery.
-    pub fn brackets(mut self, mode: chronicle_lexer::BracketMode) -> Self {
-        self.input.brackets = Some(mode);
+    /// Declare how this dialect quotes identifiers, in order of preference (the first is what a
+    /// suggested fix uses). The scanner reads only these forms. `Bracket` makes `[name]` a quoted
+    /// identifier (SQL Server); whether `[` is also punctuation is [`subscripts`](Self::subscripts).
+    pub fn identifier_quotes(
+        mut self,
+        quotes: impl IntoIterator<Item = chronicle_lexer::IdentifierQuote>,
+    ) -> Self {
+        self.input.identifier_quotes = Some(quotes.into_iter().collect());
+        self
+    }
+
+    /// Whether `[` and `]` are punctuation, for array subscripts and types such as `int[]` (on in
+    /// standard SQL). It is declared separately from [`identifier_quotes`](Self::identifier_quotes),
+    /// so a dialect can have either or both.
+    pub fn subscripts(mut self, on: bool) -> Self {
+        self.input.subscripts = Some(on);
         self
     }
 

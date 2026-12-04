@@ -929,14 +929,13 @@ mod dml_tests {
 #[cfg(test)]
 mod array_suffix_tests {
     use super::*;
-    use chronicle_dialect::{BracketMode, Dialect};
+    use chronicle_dialect::Dialect;
     use chronicle_types::{DataType as Logical, IntWidth};
 
     #[test]
     fn a_bracket_suffix_is_an_array_of_the_type_before_it() {
         let dialect = Dialect::builder("pg")
             .extends(Dialect::standard())
-            .brackets(BracketMode::Subscript)
             .build()
             .unwrap();
         let tree = chronicle_parser::parse("SELECT CAST(a AS bigint[][])", &dialect)

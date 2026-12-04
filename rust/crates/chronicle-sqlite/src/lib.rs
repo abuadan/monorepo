@@ -23,7 +23,7 @@ use chronicle_parser::names::StandardLevel;
 use chronicle_parser::operator_form::{Form, Symbol, Word};
 use chronicle_parser::operators::Operator;
 use chronicle_parser::spec::{self, FormSpec, NodeRef, Primitive};
-use chronicle_parser::{name, node_name, Dialect, Keyword, ParameterStyles};
+use chronicle_parser::{name, node_name, Dialect, IdentifierQuote, Keyword, ParameterStyles};
 use std::sync::LazyLock;
 
 /// The SQLite dialect. Cheap to call: it is built once.
@@ -37,6 +37,13 @@ fn build() -> Dialect {
     let not = Word::from(Keyword::Not);
     let mut builder = Dialect::builder("sqlite")
         .reserve([word("PRAGMA")])
+        // SQLite accepts all three quote forms for compatibility, and has no array subscripts.
+        .identifier_quotes([
+            IdentifierQuote::DoubleQuote,
+            IdentifierQuote::Backtick,
+            IdentifierQuote::Bracket,
+        ])
+        .subscripts(false)
         .non_reserved([word("GLOB"), word("REGEXP"), word("MATCH")])
         .parameters(ParameterStyles {
             colon_name: true,

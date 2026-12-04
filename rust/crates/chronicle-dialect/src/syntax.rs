@@ -45,7 +45,8 @@ pub(crate) struct SyntaxInput {
     pub(crate) level_inserts: Vec<(Level, LevelPlacement)>,
     pub(crate) operator_adds: Vec<(LevelKey, Operator)>,
     pub(crate) set_operator_adds: Vec<(Word, SetPlacement)>,
-    pub(crate) brackets: Option<chronicle_lexer::BracketMode>,
+    pub(crate) identifier_quotes: Option<Vec<chronicle_lexer::IdentifierQuote>>,
+    pub(crate) subscripts: Option<bool>,
     pub(crate) backslash_escapes: Option<bool>,
     pub(crate) nested_block_comments: Option<bool>,
     pub(crate) string_prefixes: Vec<chronicle_lexer::StringPrefix>,
@@ -144,8 +145,17 @@ pub(crate) fn compile(
     declared: &dyn Fn(&str) -> bool,
 ) -> Result<SyntaxConfig, DialectError> {
     let mut config = base.clone();
-    if let Some(brackets) = input.brackets {
-        config.lexical.brackets = brackets;
+    if let Some(quotes) = input.identifier_quotes {
+        let mut unique = Vec::new();
+        for quote in quotes {
+            if !unique.contains(&quote) {
+                unique.push(quote);
+            }
+        }
+        config.lexical.identifier_quotes = unique;
+    }
+    if let Some(on) = input.subscripts {
+        config.lexical.subscripts = on;
     }
     if let Some(on) = input.backslash_escapes {
         config.lexical.backslash_escapes = on;

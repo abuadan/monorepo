@@ -233,15 +233,62 @@ impl Token<'_> {
     }
 }
 
-/// What `[` means to the scanner. Dialects differ: T-SQL quotes identifiers with brackets, while
-/// PostgreSQL, Snowflake and BigQuery use them for array subscripts and types (`int[]`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum BracketMode {
-    /// `[name]` is a quoted identifier.
-    #[default]
-    QuotedIdentifier,
-    /// `[` and `]` are punctuation.
-    Subscript,
+/// A way to quote an identifier. A dialect declares the ones it has, and the scanner reads only
+/// those: `"x"` is a quoted identifier only where `DoubleQuote` is declared, and `[` is an opening
+/// bracket (array subscripts and types such as `int[]`) unless `Bracket` is declared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum IdentifierQuote {
+    /// `"name"`: standard SQL, PostgreSQL, Snowflake, Oracle, SQLite.
+    DoubleQuote,
+    /// `` `name` ``: MySQL, BigQuery, Spark, Hive, SQLite.
+    Backtick,
+    /// `[name]`: SQL Server, SQLite. A dialect with this has no `[` for subscripts.
+    Bracket,
+}
+
+impl IdentifierQuote {
+    pub const fn open(self) -> char {
+        match self {
+            Self::DoubleQuote => '"',
+            Self::Backtick => '`',
+            Self::Bracket => '[',
+        }
+    }
+
+    pub const fn close(self) -> char {
+        match self {
+            Self::DoubleQuote => '"',
+            Self::Backtick => '`',
+            Self::Bracket => ']',
+        }
+    }
+
+    /// `name` quoted this way, with a closing character inside the name doubled.
+    pub fn quote(self, name: &str) -> String {
+        let close = self.close();
+        let escaped = name.replace(close, &format!("{close}{close}"));
+        format!("{}{escaped}{close}", self.open())
+    }
+}
+
+impl Default for LexicalConfig {
+    fn default() -> Self {
+        Self {
+            identifier_quotes: vec![IdentifierQuote::DoubleQuote],
+            subscripts: true,
+            backslash_escapes: false,
+            nested_block_comments: false,
+            string_prefixes: Vec::new(),
+            parameters: ParameterStyles::default(),
+            extra_operators: Vec::new(),
+        }
+    }
+}
+
+impl LexicalConfig {
+    pub fn has_quote(&self, quote: IdentifierQuote) -> bool {
+        self.identifier_quotes.contains(&quote)
+    }
 }
 
 /// Letters written directly before a `'` that make it a prefixed string (`E'..'`, `X'..'`).
@@ -297,9 +344,14 @@ pub struct ParameterStyles {
 
 /// The lexical choices a dialect makes: which forms exist, not what they mean. The default is the
 /// scanner's behaviour before dialects could choose.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LexicalConfig {
-    pub brackets: BracketMode,
+    /// The ways to quote an identifier, in order of preference (the first is what a fix suggests).
+    /// Standard SQL has `"` only.
+    pub identifier_quotes: Vec<IdentifierQuote>,
+    /// `[` and `]` are punctuation, for array subscripts and types such as `int[]`. Independent of
+    /// `identifier_quotes`: a dialect may declare both (see the scanner for how `[` is then read).
+    pub subscripts: bool,
     /// `\'` and `\n` inside a `'...'` string (MySQL, BigQuery, Hive); otherwise only `''` escapes.
     pub backslash_escapes: bool,
     /// `/* a /* b */ c */` is one comment (PostgreSQL).
@@ -559,13 +611,22 @@ fn is_number(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        LexError, LexErrorKind, Lexer, RawKind, Scanner, SourceText, SourceTooLarge, TextRange,
-        TextSize, TokenKind,
+        IdentifierQuote, LexError, LexErrorKind, Lexer, LexicalConfig, RawKind, Scanner,
+        SourceText, SourceTooLarge, TextRange, TextSize, TokenKind,
     };
 
     /// Single construction point for test lexers.
+    /// Every quote form and subscripts together, so the tests cover each form and the rule for `[`.
     fn lex(source: &str) -> Lexer<'_> {
-        Lexer::new(SourceText::try_from(source).unwrap())
+        let config = LexicalConfig {
+            identifier_quotes: vec![
+                IdentifierQuote::DoubleQuote,
+                IdentifierQuote::Backtick,
+                IdentifierQuote::Bracket,
+            ],
+            ..LexicalConfig::default()
+        };
+        Lexer::with_config(SourceText::try_from(source).unwrap(), config)
     }
 
     #[test]

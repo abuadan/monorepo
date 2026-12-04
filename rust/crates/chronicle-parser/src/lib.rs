@@ -19,8 +19,8 @@ mod tests;
 
 pub use chronicle_diagnostics::{Code, Diagnostic};
 pub use chronicle_dialect::{
-    Construct, Dialect, DialectBuilder, DialectError, Keyword, KeywordClass, LexicalConfig,
-    ParameterStyles, UnknownDialect,
+    Construct, Dialect, DialectBuilder, DialectError, IdentifierQuote, Keyword, KeywordClass,
+    LexicalConfig, ParameterStyles, UnknownDialect,
 };
 pub use error::{
     Delimiter, EmptyErrorList, Expectation, FoundToken, Help, NamePosition, ParseError,

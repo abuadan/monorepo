@@ -23,7 +23,7 @@ use chronicle_dialect::spec::{
 };
 use chronicle_dialect::Keyword;
 use chronicle_dialect::{name, node_name};
-use chronicle_lexer::TokenKind;
+use chronicle_lexer::{IdentifierQuote, TokenKind};
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
 
 fn syntax_snapshot(root: &SyntaxNode) -> Vec<String> {
@@ -618,7 +618,16 @@ fn name_positions_hold_identifier_tokens_never_keyword_tokens() {
 #[test]
 fn quoted_reserved_words_are_quoted_identifier_names() {
     let source = "SELECT \"SELECT\", `from` FROM [where]";
-    let root = parse(source, &Dialect::standard()).unwrap().syntax();
+    let dialect = Dialect::builder("quotes")
+        .identifier_quotes([
+            IdentifierQuote::DoubleQuote,
+            IdentifierQuote::Backtick,
+            IdentifierQuote::Bracket,
+        ])
+        .subscripts(false)
+        .build()
+        .unwrap();
+    let root = parse(source, &dialect).unwrap().syntax();
     let quoted: Vec<_> = significant_tokens(&root)
         .into_iter()
         .filter(|(kind, _)| *kind == SyntaxKind::QuotedIdentifier)
@@ -717,13 +726,14 @@ fn a_reserved_word_used_as_a_name_gets_a_quoting_hint() {
     assert_eq!(
         error.kind(),
         &ParseErrorKind::ReservedWordAsName {
-            word: "SELECT".into()
+            word: "SELECT".into(),
+            quote: Some(chronicle_lexer::IdentifierQuote::DoubleQuote),
         }
     );
     assert_eq!(error.span(), text_range(5, 11));
     assert_eq!(
         error.help().map(ToString::to_string).as_deref(),
-        Some("`SELECT` is a reserved word; quote it as \"SELECT\" to use it as a name")
+        Some("`SELECT` is a reserved word; quote it to use it as a name")
     );
     let output = super::parse_with_recovery(
         "WITH \"select\" AS (SELECT 1) SELECT x",
@@ -3198,10 +3208,9 @@ fn the_grammar_limits_of_m2_are_closed() {
 }
 
 #[test]
-fn brackets_are_subscripts_when_the_dialect_says_so() {
+fn brackets_are_subscripts_unless_the_dialect_quotes_with_them() {
     let pg = Dialect::builder("pg")
         .extends(Dialect::standard())
-        .brackets(chronicle_dialect::BracketMode::Subscript)
         .build()
         .unwrap();
     let parsed = super::parse_with_recovery(
@@ -3229,9 +3238,32 @@ fn brackets_are_subscripts_when_the_dialect_says_so() {
         .errors()
         .iter()
         .any(|e| e.expected() == Some(&Expectation::Symbol(Symbol::RBracket))));
-    // The standard dialect keeps `[name]` as a quoted identifier.
-    let std = super::parse_with_recovery("SELECT [a] FROM t", &Dialect::standard());
-    assert!(std.errors().is_empty());
+    // Standard SQL has no bracket quoting, so `[a]` is not an identifier there.
+    assert!(
+        !super::parse_with_recovery("SELECT [a] FROM t", &Dialect::standard())
+            .errors()
+            .is_empty()
+    );
+    // T-SQL quotes with brackets and has no subscripts.
+    let tsql = Dialect::builder("tsql")
+        .identifier_quotes([IdentifierQuote::DoubleQuote, IdentifierQuote::Bracket])
+        .subscripts(false)
+        .build()
+        .unwrap();
+    assert!(super::parse_with_recovery("SELECT [a] FROM [t]", &tsql)
+        .errors()
+        .is_empty());
+    assert!(!super::parse_with_recovery("SELECT x ] FROM t", &tsql)
+        .errors()
+        .is_empty());
+    // The two are independent declarations, so a dialect may have both: `[` after a type is a
+    // subscript and `[` elsewhere quotes.
+    let both = Dialect::builder("both")
+        .identifier_quotes([IdentifierQuote::DoubleQuote, IdentifierQuote::Bracket])
+        .build()
+        .unwrap();
+    let parsed = super::parse_with_recovery("SELECT [a], x::int[] FROM t", &both);
+    assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
 }
 
 fn lexical_dialect() -> Dialect {
@@ -3293,10 +3325,7 @@ fn bad_lexical_declarations_are_rejected_when_the_dialect_is_built() {
 }
 
 fn subscript_dialect() -> Dialect {
-    Dialect::builder("subscript")
-        .brackets(chronicle_lexer::BracketMode::Subscript)
-        .build()
-        .unwrap()
+    Dialect::standard()
 }
 
 #[test]

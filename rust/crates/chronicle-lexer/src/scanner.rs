@@ -1,7 +1,7 @@
 //! Raw token dispatch and token-family scanners.
 
 use super::cursor::Cursor;
-use crate::{BracketMode, LexErrorKind, LexicalConfig, RawKind, RawToken, Symbol};
+use crate::{IdentifierQuote, LexErrorKind, LexicalConfig, RawKind, RawToken, Symbol};
 
 pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Option<RawToken> {
     let start = cursor.offset();
@@ -10,8 +10,14 @@ pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Opt
         b if b.is_ascii_whitespace() => scan_whitespace(cursor),
         b'-' if cursor.starts_with("--") => scan_line_comment(cursor),
         b'/' if cursor.starts_with("/*") => scan_block_comment(cursor, config),
-        b'[' if config.brackets == BracketMode::Subscript => scan_punctuation(cursor, config),
-        b'\'' | b'"' | b'`' | b'[' => scan_quoted_candidate(cursor, config),
+        b'\'' => scan_quoted_candidate(cursor, config),
+        b'"' if config.has_quote(IdentifierQuote::DoubleQuote) => {
+            scan_quoted_candidate(cursor, config)
+        }
+        b'`' if config.has_quote(IdentifierQuote::Backtick) => {
+            scan_quoted_candidate(cursor, config)
+        }
+        b'[' if bracket_quotes_here(cursor, config) => scan_quoted_candidate(cursor, config),
         b'?' if config.parameters.question_mark => scan_parameter(cursor, |b| b.is_ascii_digit()),
         b'$' if config.parameters.dollar_number && next_is(cursor, |b| b.is_ascii_digit()) => {
             scan_parameter(cursor, |b| b.is_ascii_digit())
@@ -32,6 +38,26 @@ pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Opt
         len: cursor.offset() - start,
         error,
     })
+}
+
+/// Whether the `[` at the cursor opens a quoted identifier.
+///
+/// A dialect that declares only `Bracket` quoting always reads `[` that way, and one that declares
+/// only subscripts never does. A dialect that declares both reads `[` as a subscript when it is
+/// written directly after something that can be subscripted (a name, a quoted name, `)` or `]`),
+/// and as a quoted identifier everywhere else. The declarations are independent, so a dialect can
+/// have both if a standard ever needs it.
+fn bracket_quotes_here(cursor: &Cursor<'_>, config: &LexicalConfig) -> bool {
+    if !config.has_quote(IdentifierQuote::Bracket) {
+        return false;
+    }
+    if !config.subscripts {
+        return true;
+    }
+    let subscriptable = cursor.previous_byte().is_some_and(|byte| {
+        is_word_byte(byte) || byte >= 0x80 || matches!(byte, b')' | b']' | b'"' | b'`')
+    });
+    !subscriptable
 }
 
 fn is_word_byte(byte: u8) -> bool {
@@ -246,10 +272,10 @@ fn scan_punctuation(
         ("]", RawKind::RBracket),
         (";", RawKind::Semicolon),
     ];
-    if let Some((spelling, kind)) = PUNCTUATION
-        .iter()
-        .find(|(spelling, _)| cursor.starts_with(spelling))
-    {
+    if let Some((spelling, kind)) = PUNCTUATION.iter().find(|(spelling, _)| {
+        // Brackets are punctuation only where the dialect has subscripts.
+        (config.subscripts || !matches!(*spelling, "[" | "]")) && cursor.starts_with(spelling)
+    }) {
         cursor.advance_by(spelling.len());
         return (*kind, None);
     }

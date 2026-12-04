@@ -1360,7 +1360,8 @@ Resolves the open plan.md items "decide whether quote styles and escapes are sca
 
 ```rust
 pub struct LexicalConfig {
-    pub brackets: BracketMode,                    // QuotedIdentifier (T-SQL) | Subscript (Postgres, Snowflake, BigQuery) | Off
+    pub identifier_quotes: Vec<IdentifierQuote>,  // DoubleQuote | Backtick | Bracket, in order of preference (standard: DoubleQuote)
+    pub subscripts: bool,                         // `[` and `]` are punctuation (standard: true); independent of Bracket quoting
     pub backtick_identifiers: bool,               // MySQL, BigQuery, Hive
     pub double_quote_identifiers: bool,
     pub backslash_escapes_in_strings: bool,
@@ -2721,6 +2722,6 @@ Moved to M3 because they need W10 lexer capabilities: `INTERVAL` and typed liter
 
 **Status (4 December 2026): complete.** Items 1 to 6 are in `completed.md`. Item 7: `Parser::delimited` now reports the failed contents and then the missing closer when recovery will not stop at one (`SELECT (1 + FROM t` gives two errors). Item 8 decision: the default stays the small `NAME_RESERVED` list, so `date`, `user` and `value` are accepted as names; a dialect that wants strictness calls `reserve`, and a check against the full SQL reserved list is a lint rule in M8. Reason: a parser that rejects `SELECT date FROM t` fails valid input on engines that allow it, and the strict list is advice, not syntax.
 
-**Grammar limits (4 December 2026, before M3):** closed; the `T[]` suffix works in a dialect that picks `BracketMode::Subscript` (M3 slice 1). See `completed.md`.
+**Grammar limits (4 December 2026, before M3):** closed; the `T[]` suffix works wherever `subscripts` is on, which is the standard default (M3 slice 1, later reworked into `identifier_quotes` and `subscripts`). See `completed.md`.
 
 **Parked (4 December 2026): everything in this file about a TOML dialect format, a `chronicle.toml` config, a rule-notation parser and `--format json` output.** Dialects are defined with `Dialect::builder`. Where a section below describes a TOML or JSON form, read it as a design sketch that is not scheduled; the builder equivalent is the plan.

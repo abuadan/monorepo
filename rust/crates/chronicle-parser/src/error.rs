@@ -16,7 +16,9 @@ use chronicle_diagnostics::Code;
 use chronicle_dialect::names::ClauseKey;
 use chronicle_dialect::operator_form::{Form, Symbol, Word};
 pub use chronicle_dialect::spec::{NamePosition, Terminal};
-use chronicle_lexer::{LexError, LexErrorKind, SourceTooLarge, TextRange, TextSize, Token};
+use chronicle_lexer::{
+    IdentifierQuote, LexError, LexErrorKind, SourceTooLarge, TextRange, TextSize, Token,
+};
 use chronicle_syntax::SyntaxKind;
 use std::{error::Error, fmt};
 
@@ -41,6 +43,8 @@ pub enum ParseErrorKind {
     /// A reserved word where a name was needed. `word` is the keyword spelling in upper case.
     ReservedWordAsName {
         word: Box<str>,
+        /// How the dialect quotes identifiers (its first declared form), if it has any.
+        quote: Option<IdentifierQuote>,
     },
     /// A clause that may appear once appeared again. The first one is the related span.
     DuplicateClause {
@@ -258,7 +262,7 @@ impl fmt::Display for Help {
             Self::QuoteReservedWord(word) => {
                 write!(
                     f,
-                    "`{word}` is a reserved word; quote it as \"{word}\" to use it as a name"
+                    "`{word}` is a reserved word; quote it to use it as a name"
                 )
             }
             Self::AddMissing => f.write_str("add the missing syntax here"),
@@ -308,12 +312,20 @@ impl ParseError {
     }
 
     /// `token` is a reserved word used as a name.
-    pub(crate) fn reserved_word_as_name(token: Token<'_>) -> Self {
+    pub(crate) fn reserved_word_as_name(token: Token<'_>, quote: Option<IdentifierQuote>) -> Self {
         let word: Box<str> = token.text.to_ascii_uppercase().into();
         Self {
-            kind: ParseErrorKind::ReservedWordAsName { word: word.clone() },
+            kind: ParseErrorKind::ReservedWordAsName {
+                word: word.clone(),
+                quote,
+            },
             span: token.span,
-            help: Some(Help::QuoteReservedWord(word)),
+            help: Some(match quote {
+                Some(_) => Help::QuoteReservedWord(word),
+                None => Help::Static(
+                    "this dialect has no way to quote an identifier, so choose another name",
+                ),
+            }),
             related: None,
         }
     }
@@ -559,7 +571,7 @@ impl fmt::Display for ParseError {
                 write!(f, "expected {expected}, found end of input")
             }
             ParseErrorKind::UnclosedDelimiter { delimiter } => write!(f, "unclosed {delimiter}"),
-            ParseErrorKind::ReservedWordAsName { word } => {
+            ParseErrorKind::ReservedWordAsName { word, .. } => {
                 write!(
                     f,
                     "`{word}` is a reserved word and cannot be used as a name"

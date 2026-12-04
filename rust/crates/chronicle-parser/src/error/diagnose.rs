@@ -76,15 +76,15 @@ impl ParseError {
                     out.push(suggestion);
                 }
             }
-            ParseErrorKind::ReservedWordAsName { word } => {
+            ParseErrorKind::ReservedWordAsName {
+                word,
+                quote: Some(quote),
+            } => {
                 if let Some(text) = source.get(self.span_range()) {
                     out.push(Suggestion::new(
-                        format!(
-                            "`{word}` is a reserved word; quote it to use it as a name \
-                             (the quote character depends on the dialect)"
-                        ),
+                        format!("quote `{word}` as {}", quote.quote(text)),
                         Applicability::MaybeIncorrect,
-                        [Edit::replace(self.span, format!("\"{text}\""))],
+                        [Edit::replace(self.span, quote.quote(text))],
                     ));
                 }
             }

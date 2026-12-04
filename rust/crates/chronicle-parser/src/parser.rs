@@ -108,7 +108,10 @@ impl<'a> Parser<'a> {
                     && self.input.is_identifier(token)
                     && self.input.is_reserved_as_name(token.text) =>
             {
-                ParseError::reserved_word_as_name(token)
+                ParseError::reserved_word_as_name(
+                    token,
+                    self.dialect().lexical().identifier_quotes.first().copied(),
+                )
             }
             _ => self.error(Expectation::Name(position)),
         }

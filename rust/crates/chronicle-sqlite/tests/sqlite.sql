@@ -48,3 +48,12 @@ SELECT a ->> FROM t
 
 --! error chronicle::lex::unexpected_character
 SELECT a FROM t WHERE b = @x
+
+--! ok
+SELECT "a", `b`, [c d] FROM [my table]
+
+--! error
+SELECT x ] FROM t
+
+--! error chronicle::parse::reserved_word_as_name
+SELECT 1 AS select
