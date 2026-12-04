@@ -145,6 +145,18 @@ node!(
 node!(Alias = Alias);
 node!(DataType = DataType);
 node!(CreateStatement = CreateStatement);
+node!(InsertStatement = InsertStatement);
+node!(UpdateStatement = UpdateStatement);
+node!(DeleteStatement = DeleteStatement);
+node!(MergeStatement = MergeStatement);
+node!(AlterStatement = AlterStatement);
+node!(DropStatement = DropStatement);
+node!(ValuesClause = ValuesClause);
+node!(SetClause = SetClause);
+node!(Assignment = Assignment);
+node!(ReturningClause = ReturningClause);
+node!(ColumnDef = ColumnDef);
+node!(Constraint = Constraint);
 node!(BinaryExpr = BinaryExpression);
 node!(PrefixExpr = PrefixExpression);
 node!(PostfixExpr = PostfixExpression);
@@ -156,10 +168,35 @@ node!(ArgList = ArgList);
 node!(CastExpr = CastExpr);
 node!(CaseExpr = CaseExpr);
 node!(ExtractExpr = ExtractExpr);
+node!(
+    /// `TRIM(...)`, `SUBSTRING(...)`, `POSITION(...)`, `OVERLAY(...)`.
+    SpecialCallExpr = SpecialCallExpr
+);
+node!(
+    /// `ANY (...)`, `ALL (...)`, `SOME (...)`.
+    QuantifiedExpr = QuantifiedExpr
+);
+node!(
+    /// `f(x) OVER window`.
+    WindowCallExpr = WindowCallExpr
+);
+node!(WindowSpec = WindowSpec);
+node!(WindowFrame = WindowFrame);
+node!(WindowClause = WindowClause);
+node!(NamedWindow = NamedWindow);
 
 node_enum!(
     /// A statement of a file.
-    Statement { Query(Query), Create(CreateStatement) }
+    Statement {
+        Query(Query),
+        Create(CreateStatement),
+        Insert(InsertStatement),
+        Update(UpdateStatement),
+        Delete(DeleteStatement),
+        Merge(MergeStatement),
+        Alter(AlterStatement),
+        Drop(DropStatement),
+    }
     other: is_dialect_kind
 );
 
@@ -182,6 +219,9 @@ node_enum!(
         Cast(CastExpr),
         Case(CaseExpr),
         Extract(ExtractExpr),
+        SpecialCall(SpecialCallExpr),
+        Quantified(QuantifiedExpr),
+        WindowCall(WindowCallExpr),
     }
     other: is_dialect_kind
 );
@@ -287,6 +327,9 @@ impl Select {
         child(&self.0)
     }
     pub fn order_by_clause(&self) -> Option<OrderByClause> {
+        child(&self.0)
+    }
+    pub fn window_clause(&self) -> Option<WindowClause> {
         child(&self.0)
     }
     pub fn limit_clause(&self) -> Option<LimitClause> {
@@ -631,5 +674,221 @@ mod data_type_tests {
             logical_of("my_schema.money"),
             Logical::Other("MY_SCHEMA.MONEY".into())
         );
+    }
+}
+
+impl WindowCallExpr {
+    /// The function being windowed.
+    pub fn function(&self) -> Option<Operand> {
+        operands(&self.0).next()
+    }
+    /// The inline window definition, absent when the window is named (`OVER w`).
+    pub fn spec(&self) -> Option<WindowSpec> {
+        child(&self.0)
+    }
+}
+
+impl WindowSpec {
+    pub fn order_by(&self) -> Option<OrderByClause> {
+        child(&self.0)
+    }
+    pub fn frame(&self) -> Option<WindowFrame> {
+        child(&self.0)
+    }
+}
+
+impl WindowClause {
+    pub fn windows(&self) -> impl Iterator<Item = NamedWindow> + use<> {
+        children(&self.0)
+    }
+}
+
+impl NamedWindow {
+    pub fn name(&self) -> Option<Name> {
+        child(&self.0)
+    }
+    pub fn spec(&self) -> Option<WindowSpec> {
+        child(&self.0)
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+    use chronicle_dialect::Dialect;
+
+    #[test]
+    fn windows_are_walked_by_type() {
+        let parse = chronicle_parser::parse(
+            "SELECT sum(a) OVER (PARTITION BY b ORDER BY c ROWS UNBOUNDED PRECEDING) FROM t WINDOW w AS (ORDER BY a)",
+            &Dialect::standard(),
+        )
+        .unwrap();
+        let root = Root::cast(parse.syntax()).unwrap();
+        let Some(Statement::Query(query)) = root.statements().next() else {
+            panic!()
+        };
+        let Some(QueryBody::Select(select)) = query.body() else {
+            panic!()
+        };
+        let item = select.select_list().unwrap().items().next().unwrap();
+        let Some(Operand::Expr(Expr::WindowCall(call))) = item.expr() else {
+            panic!("expected a window call");
+        };
+        assert!(matches!(
+            call.function(),
+            Some(Operand::Expr(Expr::Call(_)))
+        ));
+        let spec = call.spec().unwrap();
+        assert!(spec.order_by().is_some() && spec.frame().is_some());
+        let named = select.window_clause().unwrap().windows().next().unwrap();
+        assert_eq!(named.name().and_then(|n| n.text()), Some("w".to_owned()));
+    }
+}
+
+impl CreateStatement {
+    pub fn columns(&self) -> impl Iterator<Item = ColumnDef> + use<> {
+        children(&self.0)
+    }
+    pub fn constraints(&self) -> impl Iterator<Item = Constraint> + use<> {
+        children(&self.0)
+    }
+}
+
+impl ColumnDef {
+    pub fn name(&self) -> Option<Name> {
+        child(&self.0)
+    }
+    pub fn data_type(&self) -> Option<DataType> {
+        child(&self.0)
+    }
+    pub fn constraints(&self) -> impl Iterator<Item = Constraint> + use<> {
+        children(&self.0)
+    }
+}
+
+impl InsertStatement {
+    /// The table written to.
+    pub fn table(&self) -> Option<Path> {
+        child(&self.0)
+    }
+    pub fn values(&self) -> Option<ValuesClause> {
+        child(&self.0)
+    }
+    /// The query that supplies the rows, for `INSERT ... SELECT`.
+    pub fn query(&self) -> Option<Query> {
+        child(&self.0)
+    }
+    pub fn returning(&self) -> Option<ReturningClause> {
+        child(&self.0)
+    }
+}
+
+impl UpdateStatement {
+    pub fn table(&self) -> Option<Path> {
+        child(&self.0)
+    }
+    pub fn set_clause(&self) -> Option<SetClause> {
+        child(&self.0)
+    }
+    pub fn where_clause(&self) -> Option<WhereClause> {
+        child(&self.0)
+    }
+}
+
+impl DeleteStatement {
+    pub fn table(&self) -> Option<Path> {
+        child(&self.0)
+    }
+    pub fn where_clause(&self) -> Option<WhereClause> {
+        child(&self.0)
+    }
+}
+
+impl MergeStatement {
+    /// The target and the source, in the order written.
+    pub fn tables(&self) -> impl Iterator<Item = TableReference> + use<> {
+        children(&self.0)
+    }
+}
+
+impl SetClause {
+    pub fn assignments(&self) -> impl Iterator<Item = Assignment> + use<> {
+        children(&self.0)
+    }
+}
+
+impl Assignment {
+    /// The column assigned to.
+    pub fn target(&self) -> Option<Path> {
+        child(&self.0)
+    }
+    pub fn value(&self) -> Option<Operand> {
+        operands(&self.0).next()
+    }
+}
+
+impl AlterStatement {
+    pub fn table(&self) -> Option<Path> {
+        child(&self.0)
+    }
+}
+
+impl DropStatement {
+    /// The things dropped.
+    pub fn targets(&self) -> impl Iterator<Item = Path> + use<> {
+        children(&self.0)
+    }
+}
+
+#[cfg(test)]
+mod dml_tests {
+    use super::*;
+    use chronicle_dialect::Dialect;
+    use chronicle_types::{DataType as Logical, IntWidth};
+
+    fn statements(sql: &str) -> Vec<Statement> {
+        let parse = chronicle_parser::parse(sql, &Dialect::standard()).unwrap();
+        Root::cast(parse.syntax()).unwrap().statements().collect()
+    }
+
+    #[test]
+    fn dml_and_ddl_are_typed() {
+        let all = statements(
+            "CREATE TABLE s.t (id BIGINT NOT NULL, n TEXT); INSERT INTO t (a) VALUES (1); \
+             UPDATE t SET a = b + 1 WHERE a = 2; DELETE FROM t; DROP TABLE t",
+        );
+        let Statement::Create(create) = &all[0] else {
+            panic!()
+        };
+        let columns: Vec<_> = create.columns().collect();
+        assert_eq!(columns.len(), 2);
+        assert_eq!(
+            columns[0]
+                .data_type()
+                .unwrap()
+                .logical(&Dialect::standard()),
+            Logical::Int(IntWidth::W64)
+        );
+        assert_eq!(columns[0].constraints().count(), 1);
+        let Statement::Insert(insert) = &all[1] else {
+            panic!()
+        };
+        assert!(insert.table().is_some() && insert.values().is_some());
+        let Statement::Update(update) = &all[2] else {
+            panic!()
+        };
+        let assignment = update.set_clause().unwrap().assignments().next().unwrap();
+        assert!(assignment.target().is_some());
+        assert!(matches!(
+            assignment.value(),
+            Some(Operand::Expr(Expr::Binary(_)))
+        ));
+        assert!(update.where_clause().is_some());
+        assert!(matches!(all[3], Statement::Delete(_)));
+        let Statement::Drop(drop) = &all[4] else {
+            panic!()
+        };
+        assert_eq!(drop.targets().count(), 1);
     }
 }

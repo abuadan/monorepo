@@ -375,7 +375,7 @@ fn parses_every_query_production_and_rejects_incomplete_forms() {
 
 #[test]
 fn query_entry_point_rejects_non_query_statement_families() {
-    for source in ["ALTER TABLE t ADD x INT", "UPDATE t SET x = 1"] {
+    for source in ["TRUNCATE t", "GRANT SELECT ON t TO u"] {
         let error = parse(source, &Dialect::standard())
             .unwrap_err()
             .first()
@@ -737,7 +737,7 @@ fn every_error_kind_has_a_stable_code_display_and_in_bounds_span() {
         "SELECT $t$x",
         "SELECT x £ y",
         "WITH select AS (SELECT 1) SELECT x",
-        "UPDATE t SET x = 1",
+        "TRUNCATE t",
     ]
     .iter()
     .map(|source| ((*source).to_owned(), Dialect::standard()))
@@ -997,6 +997,18 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
         ),
         (
             "WITH c AS (SELECT x) SELECT * FROM (SELECT x) UNION ALL SELECT y FROM t",
+            &Dialect::standard(),
+        ),
+        (
+            "SELECT trim(BOTH 'x' FROM a), a = ANY (SELECT 1), sum(a) OVER (PARTITION BY b ORDER BY c ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM t WINDOW w AS (ORDER BY a)",
+            &Dialect::standard(),
+        ),
+        (
+            "INSERT INTO t (a, b) VALUES (1, 2), (3, 4) RETURNING a; UPDATE t AS x SET a = 1, b = b + 1 FROM u WHERE x.id = u.id RETURNING a; DELETE FROM t USING u WHERE t.id = u.id; MERGE INTO t USING s ON t.id = s.id WHEN MATCHED AND s.x > 1 THEN UPDATE SET a = s.a WHEN NOT MATCHED THEN INSERT (a) VALUES (s.a) WHEN NOT MATCHED BY SOURCE THEN DELETE",
+            &Dialect::standard(),
+        ),
+        (
+            "CREATE TABLE IF NOT EXISTS s.t (id BIGINT NOT NULL PRIMARY KEY, name VARCHAR(20) DEFAULT 'x' UNIQUE, ref INT REFERENCES o (id), CONSTRAINT c CHECK (id > 0), FOREIGN KEY (ref) REFERENCES o (id)); ALTER TABLE t ADD COLUMN c INT, DROP COLUMN IF EXISTS d CASCADE, RENAME COLUMN a TO b, ALTER COLUMN e SET DATA TYPE TEXT; ALTER TABLE t RENAME TO u; DROP TABLE IF EXISTS a, b.c CASCADE",
             &Dialect::standard(),
         ),
         ("SELECT x FROM @stage QUALIFY x", &Dialect::snowflake_poc()),
@@ -2580,10 +2592,13 @@ fn create_statements_come_from_the_dialect_spec_with_defining_names() {
     );
     assert_eq!(
         first_error("CREATE TABLE t SELECT 1", &d).expected(),
-        Some(&Expectation::Word("AS".into()))
+        Some(&Expectation::OneOf(Box::new([
+            Terminal::Symbol("(".into()),
+            Terminal::Word("AS".into())
+        ])))
     );
     assert_eq!(
-        first_error("DROP TABLE t", &d).expected(),
+        first_error("TRUNCATE t", &d).expected(),
         Some(&Expectation::Statement)
     );
 }
@@ -2895,4 +2910,186 @@ fn a_type_no_catalog_names_is_still_a_name_and_a_dialect_can_add_spellings() {
             .build(),
         Err(chronicle_dialect::DialectError::DuplicateName { what: "type", .. })
     ));
+}
+
+// M2.6: window functions, quantified comparisons, special calls, set-operation tails.
+
+fn std_kinds(source: &str) -> Vec<SyntaxKind> {
+    kinds_in(&parse(source, &Dialect::standard()).unwrap())
+}
+
+#[test]
+fn over_takes_a_name_or_a_window_with_partition_order_and_frame() {
+    let kinds = std_kinds(
+        "SELECT sum(a) OVER (PARTITION BY b ORDER BY c ROWS BETWEEN 1 PRECEDING AND CURRENT ROW), \
+         rank() OVER w FROM t WINDOW w AS (PARTITION BY b)",
+    );
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| **k == SyntaxKind::WindowCallExpr)
+            .count(),
+        2
+    );
+    for kind in [
+        SyntaxKind::WindowSpec,
+        SyntaxKind::WindowFrame,
+        SyntaxKind::WindowClause,
+        SyntaxKind::NamedWindow,
+        SyntaxKind::OrderByClause,
+    ] {
+        assert!(kinds.contains(&kind), "{kind:?} missing");
+    }
+}
+
+#[test]
+fn a_window_frame_needs_a_bound() {
+    let error = first_error("SELECT sum(a) OVER (ROWS) FROM t", &Dialect::standard());
+    assert!(error.expected().is_some(), "{error:?}");
+}
+
+#[test]
+fn quantified_comparisons_take_a_subquery_or_an_expression() {
+    for source in [
+        "SELECT 1 WHERE a = ANY (SELECT b FROM t)",
+        "SELECT 1 WHERE a > ALL (b)",
+        "SELECT 1 WHERE a < SOME (SELECT 1)",
+    ] {
+        assert!(
+            std_kinds(source).contains(&SyntaxKind::QuantifiedExpr),
+            "{source}"
+        );
+    }
+    // `UNION ALL` is still a set quantifier, not a quantified expression.
+    assert!(!std_kinds("SELECT 1 UNION ALL SELECT 2").contains(&SyntaxKind::QuantifiedExpr));
+}
+
+#[test]
+fn keyword_argument_calls_are_special_calls_and_plain_names_stay_names() {
+    for source in [
+        "SELECT trim(a)",
+        "SELECT trim(BOTH 'x' FROM a)",
+        "SELECT trim(LEADING FROM a)",
+        "SELECT substring(a FROM 2 FOR 3)",
+        "SELECT substring(a, 2, 3)",
+        "SELECT position('x' IN a)",
+        "SELECT overlay(a PLACING 'x' FROM 2 FOR 1)",
+    ] {
+        assert!(
+            std_kinds(source).contains(&SyntaxKind::SpecialCallExpr),
+            "{source}"
+        );
+    }
+    // Without the parenthesis it is an ordinary column.
+    assert!(!std_kinds("SELECT trim FROM t").contains(&SyntaxKind::SpecialCallExpr));
+}
+
+#[test]
+fn order_by_and_limit_after_a_parenthesised_query_belong_to_the_query() {
+    for source in [
+        "(SELECT 1 UNION SELECT 2) ORDER BY 1 LIMIT 3",
+        "SELECT 1 UNION (SELECT 2) ORDER BY 1",
+    ] {
+        let tree = parse(source, &Dialect::standard()).unwrap().syntax();
+        let query = tree
+            .descendants()
+            .find(|n| n.kind() == SyntaxKind::Query)
+            .unwrap();
+        assert!(
+            query
+                .children()
+                .any(|n| n.kind() == SyntaxKind::OrderByClause),
+            "{source}"
+        );
+    }
+    // After a bare SELECT the select keeps its clauses, as before.
+    let tree = parse("SELECT 1 ORDER BY 1", &Dialect::standard())
+        .unwrap()
+        .syntax();
+    let select = tree
+        .descendants()
+        .find(|n| n.kind() == SyntaxKind::Select)
+        .unwrap();
+    assert!(
+        select
+            .children()
+            .any(|n| n.kind() == SyntaxKind::OrderByClause)
+    );
+}
+
+// M2.6: DML and DDL.
+
+fn statement_kinds(source: &str) -> Vec<SyntaxKind> {
+    let tree = parse(source, &Dialect::standard()).unwrap().syntax();
+    tree.children()
+        .map(|n| n.kind())
+        .filter(|k| *k != SyntaxKind::Semicolon)
+        .collect()
+}
+
+#[test]
+fn dml_statements_parse_into_their_own_nodes() {
+    assert_eq!(
+        statement_kinds(
+            "INSERT INTO t (a) VALUES (1); INSERT INTO t SELECT 1; INSERT INTO t DEFAULT VALUES; \
+             UPDATE t SET a = 1 WHERE b = 2; DELETE FROM t WHERE a = 1; \
+             MERGE INTO t USING s ON t.a = s.a WHEN MATCHED THEN DELETE"
+        ),
+        [
+            SyntaxKind::InsertStatement,
+            SyntaxKind::InsertStatement,
+            SyntaxKind::InsertStatement,
+            SyntaxKind::UpdateStatement,
+            SyntaxKind::DeleteStatement,
+            SyntaxKind::MergeStatement,
+        ]
+    );
+}
+
+#[test]
+fn an_update_without_set_names_what_it_needed() {
+    let error = first_error("UPDATE t WHERE a = 1", &Dialect::standard());
+    assert!(
+        matches!(error.expected(), Some(Expectation::Word(word)) if &**word == "SET")
+            || matches!(error.expected(), Some(Expectation::Keyword(_))),
+        "{:?}",
+        error.expected()
+    );
+}
+
+#[test]
+fn ddl_statements_parse_columns_constraints_and_alterations() {
+    let kinds = statement_kinds(
+        "CREATE TABLE t (id BIGINT NOT NULL, PRIMARY KEY (id)); CREATE VIEW v (a, b) AS SELECT 1, 2; \
+         ALTER TABLE t ADD COLUMN c INT; DROP TABLE IF EXISTS a, b",
+    );
+    assert_eq!(
+        kinds,
+        [
+            SyntaxKind::CreateStatement,
+            SyntaxKind::CreateStatement,
+            SyntaxKind::AlterStatement,
+            SyntaxKind::DropStatement,
+        ]
+    );
+    let tree = parse(
+        "CREATE TABLE t (id BIGINT NOT NULL, PRIMARY KEY (id))",
+        &Dialect::standard(),
+    )
+    .unwrap()
+    .syntax();
+    let columns = tree
+        .descendants()
+        .filter(|n| n.kind() == SyntaxKind::ColumnDef)
+        .count();
+    let constraints = tree
+        .descendants()
+        .filter(|n| n.kind() == SyntaxKind::Constraint)
+        .count();
+    assert_eq!((columns, constraints), (1, 2));
+}
+
+#[test]
+fn a_bare_create_table_needs_columns_or_a_query() {
+    assert!(parse("CREATE TABLE t", &Dialect::standard()).is_err());
 }

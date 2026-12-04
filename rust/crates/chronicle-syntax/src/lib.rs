@@ -104,6 +104,28 @@ core_kinds! {
     JoinUsing = 56,
     CteColumnList = 57,
     CreateStatement = 58,
+    SpecialCallExpr = 59,
+    QuantifiedExpr = 60,
+    WindowCallExpr = 61,
+    WindowSpec = 62,
+    WindowFrame = 63,
+    WindowClause = 64,
+    NamedWindow = 65,
+    InsertStatement = 66,
+    UpdateStatement = 67,
+    DeleteStatement = 68,
+    MergeStatement = 69,
+    ValuesClause = 70,
+    ValuesRow = 71,
+    SetClause = 72,
+    Assignment = 73,
+    ReturningClause = 74,
+    MergeWhen = 75,
+    ColumnDef = 76,
+    Constraint = 77,
+    AlterStatement = 78,
+    AlterAction = 79,
+    DropStatement = 80,
 }
 
 impl SyntaxKind {
@@ -182,7 +204,7 @@ mod tests {
             })
             .collect();
         assert_eq!(names.len(), SyntaxKind::CORE.len());
-        assert_eq!(SyntaxKind::CORE.len(), 59);
+        assert_eq!(SyntaxKind::CORE.len(), 81);
     }
 
     #[test]

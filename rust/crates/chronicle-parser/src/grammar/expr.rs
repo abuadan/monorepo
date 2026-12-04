@@ -102,10 +102,14 @@ fn operator_in<'d>(
 
 /// The kind of node an operator builds.
 fn node_kind(dialect: &Dialect, operator: &Operator) -> SyntaxKind {
-    if let Some(NodeRef::Private(name)) = &operator.node {
-        if let Some(raw) = dialect.private_kind(name) {
-            return SyntaxKind::from_raw(raw);
+    match &operator.node {
+        Some(node @ NodeRef::Role(_)) => return engine::node_kind(dialect, node),
+        Some(NodeRef::Private(name)) => {
+            if let Some(raw) = dialect.private_kind(name) {
+                return SyntaxKind::from_raw(raw);
+            }
         }
+        None => {}
     }
     match &operator.position {
         Position::Infix(Operand::Ternary {
@@ -158,6 +162,9 @@ fn expr_bp_at_depth(
         bump_tokens(parser, found.len);
         let mut third = false;
         match &found.operator.position {
+            Position::Infix(Operand::Rule(rule)) => {
+                engine::parse_rule(parser, dialect, rule)?;
+            }
             Position::Infix(Operand::Primitive(primitive)) => {
                 engine::parse_primitive(parser, *primitive)?;
             }

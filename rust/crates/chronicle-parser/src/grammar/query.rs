@@ -38,7 +38,7 @@
 //! lives in [`super::expr`], driven by the dialect's operator table. Set operators come from the dialect: two
 //! levels by default, written as data, because the SQL standard fixes them.
 
-use super::{name, select};
+use super::{engine, name, select};
 use crate::error::Delimiter;
 use crate::keywords::Keyword;
 use crate::parser::Parser;
@@ -70,6 +70,7 @@ pub(super) fn parse_query(p: &mut Parser<'_>) -> Result<(), ParseError> {
         parse_with_clause(p)?;
     }
     parse_set_expression(p, 0)?;
+    engine::parse_query_tail(p);
     p.finish();
     Ok(())
 }

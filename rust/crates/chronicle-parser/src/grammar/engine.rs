@@ -211,7 +211,7 @@ pub(super) fn parse_table_source(parser: &mut Parser<'_>) -> Result<bool, ParseE
 }
 
 /// The kind of node a construct produces.
-fn node_kind(dialect: &Dialect, node: &NodeRef) -> SyntaxKind {
+pub(super) fn node_kind(dialect: &Dialect, node: &NodeRef) -> SyntaxKind {
     match node {
         NodeRef::Role(Role::WindowFilter) => SyntaxKind::WindowFilterClause,
         NodeRef::Role(Role::TableSource) => SyntaxKind::TableSource,
@@ -229,6 +229,28 @@ fn node_kind(dialect: &Dialect, node: &NodeRef) -> SyntaxKind {
         NodeRef::Role(Role::JoinOn) => SyntaxKind::JoinOn,
         NodeRef::Role(Role::JoinUsing) => SyntaxKind::JoinUsing,
         NodeRef::Role(Role::Create) => SyntaxKind::CreateStatement,
+        NodeRef::Role(Role::SpecialCall) => SyntaxKind::SpecialCallExpr,
+        NodeRef::Role(Role::Quantified) => SyntaxKind::QuantifiedExpr,
+        NodeRef::Role(Role::WindowCall) => SyntaxKind::WindowCallExpr,
+        NodeRef::Role(Role::WindowSpec) => SyntaxKind::WindowSpec,
+        NodeRef::Role(Role::WindowFrame) => SyntaxKind::WindowFrame,
+        NodeRef::Role(Role::Window) => SyntaxKind::WindowClause,
+        NodeRef::Role(Role::NamedWindow) => SyntaxKind::NamedWindow,
+        NodeRef::Role(Role::Insert) => SyntaxKind::InsertStatement,
+        NodeRef::Role(Role::Update) => SyntaxKind::UpdateStatement,
+        NodeRef::Role(Role::Delete) => SyntaxKind::DeleteStatement,
+        NodeRef::Role(Role::Merge) => SyntaxKind::MergeStatement,
+        NodeRef::Role(Role::Values) => SyntaxKind::ValuesClause,
+        NodeRef::Role(Role::ValuesRow) => SyntaxKind::ValuesRow,
+        NodeRef::Role(Role::SetClause) => SyntaxKind::SetClause,
+        NodeRef::Role(Role::Assignment) => SyntaxKind::Assignment,
+        NodeRef::Role(Role::Returning) => SyntaxKind::ReturningClause,
+        NodeRef::Role(Role::MergeWhen) => SyntaxKind::MergeWhen,
+        NodeRef::Role(Role::ColumnDef) => SyntaxKind::ColumnDef,
+        NodeRef::Role(Role::Constraint) => SyntaxKind::Constraint,
+        NodeRef::Role(Role::Alter) => SyntaxKind::AlterStatement,
+        NodeRef::Role(Role::AlterAction) => SyntaxKind::AlterAction,
+        NodeRef::Role(Role::Drop) => SyntaxKind::DropStatement,
         NodeRef::Private(name) => dialect
             .private_kind(name)
             .map_or(SyntaxKind::Error, SyntaxKind::from_raw),
@@ -371,7 +393,11 @@ fn starts(parser: &Parser<'_>, dialect: &Dialect, rule: &Rule) -> bool {
 
 /// Interpret `rule` at the next token. An error is the usual typed one: what was expected, found
 /// at the token's own span.
-fn parse_rule(parser: &mut Parser<'_>, dialect: &Dialect, rule: &Rule) -> Result<(), ParseError> {
+pub(super) fn parse_rule(
+    parser: &mut Parser<'_>,
+    dialect: &Dialect,
+    rule: &Rule,
+) -> Result<(), ParseError> {
     match rule {
         Rule::Word(word) => {
             if at_word(parser, 0, word) {
@@ -478,4 +504,36 @@ fn alternatives(rules: &[Rule]) -> Box<[Terminal]> {
         .collect();
     terminals.dedup();
     terminals.into_boxed_slice()
+}
+
+/// `ORDER BY` and `LIMIT` after a parenthesised query or a set operation that ends in one, such as
+/// `(SELECT 1 UNION SELECT 2) ORDER BY 1`. They belong to the query, not to a `SELECT`. After a bare
+/// `SELECT` the select has already taken them, so nothing is left here.
+pub(super) fn parse_query_tail(parser: &mut Parser<'_>) {
+    let dialect = parser.dialect();
+    let slots = dialect.select_clauses();
+    let mut last: Option<usize> = None;
+    while let Some(index) = choose(
+        parser,
+        dialect,
+        slots.iter().map(|slot| slot.dispatch.as_slice()),
+        Partial::Reject,
+    ) {
+        let slot = &slots[index];
+        let is_tail = matches!(slot.core, Some(CoreClause::OrderBy | CoreClause::Limit));
+        // A repeated or reordered clause is left for the statement to report.
+        if !is_tail || last.is_some_and(|previous| previous >= index) {
+            break;
+        }
+        last = Some(index);
+        parser.guard(Recover::Clause, select::at_clause_boundary, |parser| {
+            let Some(spec) = &slot.spec else {
+                return Ok(());
+            };
+            parser.start(node_kind(dialect, &spec.node));
+            parse_rule(parser, dialect, &spec.rule)?;
+            parser.finish();
+            Ok(())
+        });
+    }
 }

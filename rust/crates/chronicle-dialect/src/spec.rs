@@ -82,6 +82,50 @@ pub enum Role {
     JoinUsing => "join_using",
     /// `CREATE TABLE/VIEW ... AS query`. Valid as a statement.
     Create => "create",
+    /// A keyword-argument call such as `TRIM(BOTH x FROM y)`. Valid as an expression form.
+    SpecialCall => "special_call",
+    /// `ANY (...)`, `ALL (...)`, `SOME (...)`. Valid as an expression form.
+    Quantified => "quantified",
+    /// A function call with a window: `f(x) OVER (...)`. Valid as an operator node.
+    WindowCall => "window_call",
+    /// The parenthesised definition of a window. Valid inside a rule.
+    WindowSpec => "window_spec",
+    /// A window frame, `ROWS BETWEEN ... AND ...`. Valid inside a rule.
+    WindowFrame => "window_frame",
+    /// `WINDOW name AS (...)`: named windows. Valid as a select clause.
+    Window => "window",
+    /// One `name AS (...)` of a `WINDOW` clause. Valid inside a rule.
+    NamedWindow => "named_window",
+    /// `INSERT INTO ...`. Valid as a statement.
+    Insert => "insert",
+    /// `UPDATE ... SET ...`. Valid as a statement.
+    Update => "update",
+    /// `DELETE FROM ...`. Valid as a statement.
+    Delete => "delete",
+    /// `MERGE INTO ... USING ... ON ...`. Valid as a statement.
+    Merge => "merge",
+    /// A `VALUES` list. Valid inside a rule.
+    Values => "values",
+    /// One parenthesised row of a `VALUES` list. Valid inside a rule.
+    ValuesRow => "values_row",
+    /// `SET column = expr, ...`. Valid inside a rule.
+    SetClause => "set_clause",
+    /// One `column = expr`. Valid inside a rule.
+    Assignment => "assignment",
+    /// `RETURNING expr, ...`. Valid inside a rule.
+    Returning => "returning",
+    /// One `WHEN [NOT] MATCHED ... THEN ...` of a `MERGE`. Valid inside a rule.
+    MergeWhen => "merge_when",
+    /// One column of a `CREATE TABLE` or `ALTER TABLE ADD`: name, type, constraints. Valid inside a rule.
+    ColumnDef => "column_def",
+    /// A column or table constraint. Valid inside a rule.
+    Constraint => "constraint",
+    /// `ALTER TABLE ...`. Valid as a statement.
+    Alter => "alter",
+    /// One change of an `ALTER TABLE`. Valid inside a rule.
+    AlterAction => "alter_action",
+    /// `DROP TABLE ...`. Valid as a statement.
+    Drop => "drop",
 }
 }
 
@@ -89,6 +133,7 @@ impl Role {
     pub(crate) fn fits(self, place: Place) -> bool {
         match self {
             Self::WindowFilter
+            | Self::Window
             | Self::Where
             | Self::GroupBy
             | Self::Having
@@ -99,8 +144,29 @@ impl Role {
                 place == Place::InsideRule
             }
             Self::Join => place == Place::Join,
-            Self::Create => place == Place::Statement,
-            Self::Cast | Self::Case | Self::Extract => place == Place::Expression,
+            Self::Create
+            | Self::Insert
+            | Self::Update
+            | Self::Delete
+            | Self::Merge
+            | Self::Alter
+            | Self::Drop => place == Place::Statement,
+            Self::Cast | Self::Case | Self::Extract | Self::SpecialCall | Self::Quantified => {
+                place == Place::Expression
+            }
+            Self::WindowCall => place == Place::Operator,
+            Self::WindowSpec
+            | Self::WindowFrame
+            | Self::NamedWindow
+            | Self::Values
+            | Self::ValuesRow
+            | Self::SetClause
+            | Self::Assignment
+            | Self::Returning
+            | Self::MergeWhen
+            | Self::ColumnDef
+            | Self::Constraint
+            | Self::AlterAction => place == Place::InsideRule,
         }
     }
 }
@@ -112,6 +178,8 @@ pub(crate) enum Place {
     TableSource,
     /// A node nested in a construct's rule.
     InsideRule,
+    /// The node an operator builds.
+    Operator,
     /// An expression form.
     Expression,
     /// A join form.
@@ -440,26 +508,307 @@ pub(crate) fn core_forms() -> Vec<FormSpec> {
                 symbol(")"),
             ]),
         ),
+        FormSpec::new(
+            "trim",
+            role(Role::SpecialCall),
+            seq([
+                word("TRIM"),
+                symbol("("),
+                opt(one_of([word("LEADING"), word("TRAILING"), word("BOTH")])),
+                opt(expr()),
+                opt(seq([word("FROM"), expr()])),
+                symbol(")"),
+            ]),
+        ),
+        FormSpec::new(
+            "substring",
+            role(Role::SpecialCall),
+            seq([
+                word("SUBSTRING"),
+                symbol("("),
+                expr(),
+                one_of([
+                    seq([word("FROM"), expr(), opt(seq([word("FOR"), expr()]))]),
+                    many(seq([symbol(","), expr()])),
+                ]),
+                symbol(")"),
+            ]),
+        ),
+        FormSpec::new(
+            "position",
+            role(Role::SpecialCall),
+            seq([
+                word("POSITION"),
+                symbol("("),
+                expr(),
+                many(seq([symbol(","), expr()])),
+                symbol(")"),
+            ]),
+        ),
+        FormSpec::new(
+            "overlay",
+            role(Role::SpecialCall),
+            seq([
+                word("OVERLAY"),
+                symbol("("),
+                expr(),
+                word("PLACING"),
+                expr(),
+                word("FROM"),
+                expr(),
+                opt(seq([word("FOR"), expr()])),
+                symbol(")"),
+            ]),
+        ),
+        FormSpec::new(
+            "quantified",
+            role(Role::Quantified),
+            seq([
+                one_of([word("ANY"), word("ALL"), word("SOME")]),
+                symbol("("),
+                one_of([query(), expr()]),
+                symbol(")"),
+            ]),
+        ),
     ]
 }
 
-/// The statements of standard SQL besides a query: `CREATE [OR REPLACE] [TEMPORARY] TABLE | VIEW
-/// name [(columns)] AS query`. A query statement is core grammar.
+/// The statements of standard SQL besides a query: `CREATE`, `DROP`, `ALTER TABLE`, `INSERT`,
+/// `UPDATE`, `DELETE` and `MERGE`. A query statement is core grammar.
 pub(crate) fn core_statements() -> Vec<FormSpec> {
-    vec![FormSpec::new(
-        "create",
-        NodeRef::Role(Role::Create),
-        seq([
-            word("CREATE"),
-            opt(seq([word("OR"), word("REPLACE")])),
-            opt(one_of([word("TEMPORARY"), word("TEMP")])),
-            one_of([word("TABLE"), word("VIEW")]),
-            defined_path(),
-            opt(seq([symbol("("), list(defined_name(), ","), symbol(")")])),
-            word("AS"),
-            query(),
-        ]),
-    )]
+    let role = |role| NodeRef::Role(role);
+    let exists = || opt(seq([word("IF"), word("EXISTS")]));
+    let column_names = || seq([symbol("("), list(name(), ","), symbol(")")]);
+    let column_path = || name_of(NameShape::Path, NameRole::Use, NamePosition::Column);
+    let where_clause = || opt(node(role(Role::Where), seq([word("WHERE"), expr()])));
+    let returning = || {
+        opt(node(
+            role(Role::Returning),
+            seq([word("RETURNING"), list(expr(), ",")]),
+        ))
+    };
+    let alias = || opt(seq([word("AS"), defined_name()]));
+    let tables = || list(table_reference(), ",");
+    let assignments = || {
+        node(
+            role(Role::SetClause),
+            seq([
+                word("SET"),
+                list(
+                    node(
+                        role(Role::Assignment),
+                        seq([column_path(), symbol("="), expr()]),
+                    ),
+                    ",",
+                ),
+            ]),
+        )
+    };
+    let values = || {
+        node(
+            role(Role::Values),
+            seq([
+                word("VALUES"),
+                list(
+                    node(
+                        role(Role::ValuesRow),
+                        seq([symbol("("), list(expr(), ","), symbol(")")]),
+                    ),
+                    ",",
+                ),
+            ]),
+        )
+    };
+    let references = || seq([word("REFERENCES"), qualified_name(), opt(column_names())]);
+    let check = || seq([word("CHECK"), symbol("("), expr(), symbol(")")]);
+    let column_constraint = || {
+        node(
+            role(Role::Constraint),
+            one_of([
+                seq([word("NOT"), word("NULL")]),
+                word("NULL"),
+                seq([word("PRIMARY"), word("KEY")]),
+                word("UNIQUE"),
+                seq([word("DEFAULT"), expr()]),
+                references(),
+                check(),
+            ]),
+        )
+    };
+    let table_constraint = || {
+        node(
+            role(Role::Constraint),
+            seq([
+                opt(seq([word("CONSTRAINT"), defined_name()])),
+                one_of([
+                    seq([word("PRIMARY"), word("KEY"), column_names()]),
+                    seq([word("UNIQUE"), column_names()]),
+                    seq([word("FOREIGN"), word("KEY"), column_names(), references()]),
+                    check(),
+                ]),
+            ]),
+        )
+    };
+    let column_def = || {
+        node(
+            role(Role::ColumnDef),
+            seq([defined_name(), opt(data_type()), many(column_constraint())]),
+        )
+    };
+    let table_element = || one_of([table_constraint(), column_def()]);
+    let alter_action = || {
+        node(
+            role(Role::AlterAction),
+            one_of([
+                seq([word("ADD"), opt(word("COLUMN")), table_element()]),
+                seq([
+                    word("DROP"),
+                    opt(word("COLUMN")),
+                    exists(),
+                    name(),
+                    opt(one_of([word("CASCADE"), word("RESTRICT")])),
+                ]),
+                seq([
+                    word("RENAME"),
+                    one_of([
+                        seq([word("TO"), defined_name()]),
+                        seq([opt(word("COLUMN")), name(), word("TO"), defined_name()]),
+                    ]),
+                ]),
+                seq([
+                    word("ALTER"),
+                    opt(word("COLUMN")),
+                    name(),
+                    opt(seq([word("SET"), word("DATA")])),
+                    word("TYPE"),
+                    data_type(),
+                ]),
+            ]),
+        )
+    };
+    let merge_action = || {
+        one_of([
+            seq([word("UPDATE"), assignments()]),
+            word("DELETE"),
+            seq([
+                word("INSERT"),
+                opt(column_names()),
+                one_of([values(), word("ROW")]),
+            ]),
+        ])
+    };
+    let merge_when = || {
+        node(
+            role(Role::MergeWhen),
+            seq([
+                word("WHEN"),
+                opt(word("NOT")),
+                word("MATCHED"),
+                opt(seq([word("BY"), one_of([word("SOURCE"), word("TARGET")])])),
+                opt(seq([word("AND"), expr()])),
+                word("THEN"),
+                merge_action(),
+            ]),
+        )
+    };
+    vec![
+        FormSpec::new(
+            "create",
+            role(Role::Create),
+            seq([
+                word("CREATE"),
+                opt(seq([word("OR"), word("REPLACE")])),
+                opt(one_of([word("TEMPORARY"), word("TEMP")])),
+                one_of([word("TABLE"), word("VIEW")]),
+                opt(seq([word("IF"), word("NOT"), word("EXISTS")])),
+                defined_path(),
+                one_of([
+                    seq([
+                        symbol("("),
+                        list(table_element(), ","),
+                        symbol(")"),
+                        opt(seq([word("AS"), query()])),
+                    ]),
+                    seq([word("AS"), query()]),
+                ]),
+            ]),
+        ),
+        FormSpec::new(
+            "drop",
+            role(Role::Drop),
+            seq([
+                word("DROP"),
+                one_of([word("TABLE"), word("VIEW"), word("SCHEMA"), word("INDEX")]),
+                exists(),
+                list(qualified_name(), ","),
+                opt(one_of([word("CASCADE"), word("RESTRICT")])),
+            ]),
+        ),
+        FormSpec::new(
+            "alter",
+            role(Role::Alter),
+            seq([
+                word("ALTER"),
+                word("TABLE"),
+                exists(),
+                qualified_name(),
+                list(alter_action(), ","),
+            ]),
+        ),
+        FormSpec::new(
+            "insert",
+            role(Role::Insert),
+            seq([
+                word("INSERT"),
+                word("INTO"),
+                qualified_name(),
+                opt(column_names()),
+                one_of([values(), seq([word("DEFAULT"), word("VALUES")]), query()]),
+                returning(),
+            ]),
+        ),
+        FormSpec::new(
+            "update",
+            role(Role::Update),
+            seq([
+                word("UPDATE"),
+                qualified_name(),
+                alias(),
+                assignments(),
+                opt(seq([word("FROM"), tables()])),
+                where_clause(),
+                returning(),
+            ]),
+        ),
+        FormSpec::new(
+            "delete",
+            role(Role::Delete),
+            seq([
+                word("DELETE"),
+                word("FROM"),
+                qualified_name(),
+                alias(),
+                opt(seq([word("USING"), tables()])),
+                where_clause(),
+                returning(),
+            ]),
+        ),
+        FormSpec::new(
+            "merge",
+            role(Role::Merge),
+            seq([
+                word("MERGE"),
+                opt(word("INTO")),
+                table_reference(),
+                word("USING"),
+                table_reference(),
+                word("ON"),
+                expr(),
+                merge_when(),
+                many(merge_when()),
+            ]),
+        ),
+    ]
 }
 
 /// The joins of standard SQL: `[NATURAL] [INNER | LEFT | RIGHT | FULL [OUTER] | CROSS] JOIN table
@@ -596,41 +945,94 @@ impl CoreClause {
     }
 
     /// The grammar of the clause that the engine interprets, with the role of its node. `FROM`
-    /// and `WINDOW` have none: the core grammar handles `FROM` itself, and `WINDOW` arrives with
-    /// window functions.
+    /// has none: the core grammar handles `FROM` itself.
     pub(crate) fn grammar(self) -> Option<(Role, Rule)> {
         Some(match self {
-            Self::From | Self::Window => return None,
+            Self::From => return None,
             Self::Where => (Role::Where, seq([word("WHERE"), expr()])),
             Self::GroupBy => (
                 Role::GroupBy,
                 seq([word("GROUP"), word("BY"), list(expr(), ",")]),
             ),
             Self::Having => (Role::Having, seq([word("HAVING"), expr()])),
-            Self::OrderBy => (
-                Role::OrderBy,
+            Self::Window => (
+                Role::Window,
                 seq([
-                    word("ORDER"),
-                    word("BY"),
+                    word("WINDOW"),
                     list(
                         node(
-                            NodeRef::Role(Role::SortItem),
-                            seq([
-                                expr(),
-                                opt(one_of([word("ASC"), word("DESC")])),
-                                opt(seq([word("NULLS"), one_of([word("FIRST"), word("LAST")])])),
-                            ]),
+                            NodeRef::Role(Role::NamedWindow),
+                            seq([defined_name(), word("AS"), window_body()]),
                         ),
                         ",",
                     ),
                 ]),
             ),
+            Self::OrderBy => (Role::OrderBy, order_by_rule()),
             Self::Limit => (
                 Role::Limit,
                 seq([word("LIMIT"), expr(), opt(seq([word("OFFSET"), expr()]))]),
             ),
         })
     }
+}
+
+/// `ORDER BY key [ASC | DESC] [NULLS FIRST | LAST] {, key ...}`.
+fn order_by_rule() -> Rule {
+    seq([
+        word("ORDER"),
+        word("BY"),
+        list(
+            node(
+                NodeRef::Role(Role::SortItem),
+                seq([
+                    expr(),
+                    opt(one_of([word("ASC"), word("DESC")])),
+                    opt(seq([word("NULLS"), one_of([word("FIRST"), word("LAST")])])),
+                ]),
+            ),
+            ",",
+        ),
+    ])
+}
+
+/// `( [PARTITION BY exprs] [ORDER BY keys] [frame] )`.
+fn window_body() -> Rule {
+    let bound = || {
+        one_of([
+            seq([
+                word("UNBOUNDED"),
+                one_of([word("PRECEDING"), word("FOLLOWING")]),
+            ]),
+            seq([word("CURRENT"), word("ROW")]),
+            seq([expr(), one_of([word("PRECEDING"), word("FOLLOWING")])]),
+        ])
+    };
+    let frame = node(
+        NodeRef::Role(Role::WindowFrame),
+        seq([
+            one_of([word("ROWS"), word("RANGE"), word("GROUPS")]),
+            one_of([
+                seq([word("BETWEEN"), bound(), word("AND"), bound()]),
+                bound(),
+            ]),
+        ]),
+    );
+    node(
+        NodeRef::Role(Role::WindowSpec),
+        seq([
+            symbol("("),
+            opt(seq([word("PARTITION"), word("BY"), list(expr(), ",")])),
+            opt(node(NodeRef::Role(Role::OrderBy), order_by_rule())),
+            opt(frame),
+            symbol(")"),
+        ]),
+    )
+}
+
+/// What `OVER` takes: a window's name, or its definition in parentheses.
+pub(crate) fn window_spec_rule() -> Rule {
+    one_of([window_body(), name()])
 }
 
 /// One terminal that a rule begins with, used to tell two forms apart by lookahead. Words are

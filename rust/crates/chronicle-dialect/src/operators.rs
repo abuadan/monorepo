@@ -6,7 +6,7 @@
 //! binding powers for a Pratt parser, so the parser reads the same table whether the operator is
 //! standard or added by a dialect.
 
-use crate::spec::{NodeRef, Primitive};
+use crate::spec::{NodeRef, Primitive, Role, Rule};
 
 /// How operators on one level group when chained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +34,8 @@ pub enum Operand {
     Expression,
     /// A core construct that is not an expression: `x::type` takes a data type.
     Primitive(Primitive),
+    /// What follows is described by a rule: `f(x) OVER (...)` takes a window.
+    Rule(Box<Rule>),
     /// Two operands after the first, the second introduced by `separator`
     /// (`a BETWEEN b AND c`). The node is a ternary expression, or only when the third operand is
     /// present if `optional` (`a LIKE b [ESCAPE c]`).
@@ -112,6 +114,17 @@ impl Operator {
     /// An infix operator whose right operand is `primitive`, not an expression (`x::type`).
     pub fn typed(form: &[&str], primitive: Primitive) -> Self {
         Self::new(Position::Infix(Operand::Primitive(primitive)), form)
+    }
+
+    /// An infix operator whose right operand is described by `rule` (`OVER` takes a window).
+    pub fn with_rule(form: &[&str], rule: Rule) -> Self {
+        Self::new(Position::Infix(Operand::Rule(Box::new(rule))), form)
+    }
+
+    /// Build a node of a core role instead of the core expression node.
+    pub fn role_node(mut self, role: Role) -> Self {
+        self.node = Some(NodeRef::Role(role));
+        self
     }
 
     /// Build a private node kind named `name` instead of the core expression node.
@@ -247,11 +260,15 @@ pub(crate) fn standard_levels() -> Vec<Level> {
             Assoc::Right,
             [Operator::prefix(&["+"]), Operator::prefix(&["-"])],
         ),
-        // `x::type`: the right operand is a data type, not an expression.
+        // `x::type` takes a data type; `f(x) OVER w` takes a window. Neither is an expression.
         Level::new(
             "cast",
             Assoc::Left,
-            [Operator::typed(&["::"], Primitive::DataType)],
+            [
+                Operator::typed(&["::"], Primitive::DataType),
+                Operator::with_rule(&["OVER"], crate::spec::window_spec_rule())
+                    .role_node(Role::WindowCall),
+            ],
         ),
     ]
 }
