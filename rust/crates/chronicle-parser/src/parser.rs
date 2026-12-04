@@ -4,7 +4,7 @@
 //! sees significant tokens only; trivia is placed by the tree sink (see `sink.rs`).
 
 use crate::error::Delimiter;
-use crate::keywords::Keyword;
+use crate::keywords::{Keyword, KeywordClass};
 use crate::{Event, Expectation, Input, NamePosition, ParseError};
 use chronicle_lexer::{LexError, TextRange, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
@@ -87,21 +87,18 @@ impl<'a> Parser<'a> {
         }
     }
 
-    pub(crate) fn expect_name(&mut self, position: NamePosition) -> Result<(), ParseError> {
+    /// The error for a name that was needed and is not here. A clean reserved word where a name
+    /// was needed gets its own error and a quoting hint.
+    pub(crate) fn name_error(&self, position: NamePosition) -> ParseError {
         match self.peek() {
-            Some(token) if self.is_name(token) => {
-                self.bump_name();
-                Ok(())
-            }
-            // A clean reserved word where a name was needed gets its own error and a quoting hint.
             Some(token)
                 if token.error().is_none()
                     && self.input.is_identifier(token)
                     && self.input.is_reserved_as_name(token.text) =>
             {
-                Err(ParseError::reserved_word_as_name(token))
+                ParseError::reserved_word_as_name(token)
             }
-            _ => Err(self.error(Expectation::Name(position))),
+            _ => self.error(Expectation::Name(position)),
         }
     }
 
@@ -191,14 +188,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Consume a name, number or string token, giving names the kind of a name.
-    pub(crate) fn bump_name_or_literal(&mut self) {
-        match self.peek() {
-            Some(token) if self.is_name(token) => self.bump_name(),
-            _ => self.bump(),
-        }
-    }
-
     pub(crate) fn bump_as(&mut self, kind: SyntaxKind) {
         if self.peek().is_some() {
             self.events.push(Event::Token { kind });
@@ -211,6 +200,14 @@ impl<'a> Parser<'a> {
         token.error().is_none()
             && ((self.input.is_identifier(token) && !self.input.is_reserved_as_name(token.text))
                 || token.kind() == TokenKind::QuotedIdentifier)
+    }
+
+    /// Whether `token` can be an alias written without `AS`. That is stricter than a name: a word
+    /// the dialect reserves (`LEFT`, `WINDOW`, `UNION`) is more likely the next clause than an alias.
+    pub(crate) fn is_bare_alias(&self, token: Token<'a>) -> bool {
+        self.is_name(token)
+            && (token.kind() == TokenKind::QuotedIdentifier
+                || self.input.dialect().keyword_class(token.text) != Some(KeywordClass::Reserved))
     }
 
     pub(crate) fn is_name_or_literal(&self, token: Token<'a>) -> bool {

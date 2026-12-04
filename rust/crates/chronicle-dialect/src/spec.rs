@@ -307,7 +307,7 @@ pub struct ClauseSlot {
     /// `None` for a core clause the parser's own code handles.
     pub spec: Option<ClauseSpec>,
     /// The ways the clause can begin (see [`Rule::dispatch_keys`]), computed once when the dialect
-    /// is built. Empty for a core clause.
+    /// is built. A core clause begins with its standard words.
     pub dispatch: Vec<Vec<Terminal>>,
 }
 

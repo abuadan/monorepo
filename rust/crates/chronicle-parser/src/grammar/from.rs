@@ -2,17 +2,17 @@
 //!
 //! ```text
 //! from_clause     = "FROM" table_reference
-//! table_reference = dialect_source | name | parenthesized_query
+//! table_reference = ( dialect_source | path | parenthesized_query ) [ alias ]
 //! dialect_source  = a form the dialect declares, such as the token "@stage"
 //! ```
 //!
 //! `dialect_source` is interpreted by `engine.rs`. `parenthesized_query` is owned by `query.rs`; a subquery in `FROM` is the one place the SELECT
-//! grammar calls back into the query grammar. Aliases, joins and comma-separated tables arrive
+//! grammar calls back into the query grammar. Joins and comma-separated tables arrive
 //! with W7.
 
 use crate::keywords::Keyword;
 use crate::parser::Parser;
-use crate::{Expectation, ParseError};
+use crate::{Expectation, NamePosition, ParseError};
 use chronicle_lexer::TokenKind;
 use chronicle_syntax::SyntaxKind;
 
@@ -30,13 +30,16 @@ pub(super) fn parse_table_reference(parser: &mut Parser<'_>) -> Result<(), Parse
     // A form the dialect declares wins over a name, but only if it matches in full.
     if !super::engine::parse_table_source(parser)? {
         match parser.peek() {
-            Some(token) if parser.is_name(token) => parser.bump_name(),
+            Some(token) if parser.is_name(token) => {
+                super::name::parse_path(parser, NamePosition::Table)?
+            }
             Some(token) if token.kind() == TokenKind::LParen => {
                 super::query::parse_parenthesized_query(parser)?
             }
             _ => return Err(parser.error(Expectation::TableReference)),
         }
     }
+    super::name::parse_opt_alias(parser)?;
     parser.finish();
     Ok(())
 }

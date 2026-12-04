@@ -68,7 +68,7 @@
 //! standard conformance. Expression precedence lives in [`super::expr`], driven by the dialect's
 //! operator table rather than a function per operator.
 
-use super::select;
+use super::{name, select};
 use crate::error::Delimiter;
 use crate::keywords::Keyword;
 use crate::parser::Parser;
@@ -120,7 +120,7 @@ fn parse_with_clause(p: &mut Parser<'_>) -> Result<(), ParseError> {
 
 fn parse_cte(p: &mut Parser<'_>) -> Result<(), ParseError> {
     p.start(SyntaxKind::CommonTableExpression);
-    p.expect_name(NamePosition::CteName)?;
+    name::parse_name(p, NamePosition::CteName)?;
     p.expect_keyword(Keyword::As)?;
     parse_parenthesized_query(p)?;
     p.finish();

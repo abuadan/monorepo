@@ -39,10 +39,16 @@ pub(crate) fn standard() -> SyntaxConfig {
         operators: OperatorTable::new(crate::operators::standard_levels()),
         clauses: CORE_SELECT_CLAUSES
             .iter()
-            .map(|(name, _)| ClauseSlot {
+            .map(|(name, words)| ClauseSlot {
                 name: (*name).to_owned(),
                 spec: None,
-                dispatch: Vec::new(),
+                dispatch: vec![
+                    words
+                        .iter()
+                        .take(LOOKAHEAD)
+                        .map(|word| Terminal::Word((*word).to_owned()))
+                        .collect(),
+                ],
             })
             .collect(),
         sources: Vec::new(),

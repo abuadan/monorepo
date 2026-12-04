@@ -15,7 +15,7 @@
 //! Not yet interpreted: `Extension` rules (named Rust extensions, W9a-B step 6) and the `DataType`
 //! primitive (W7); both report an error naming what is missing rather than being skipped.
 
-use super::{expr, from, query};
+use super::{expr, from, name, query};
 use crate::keywords::Keyword;
 use crate::parser::{Parser, is_literal, is_quoted_or_literal};
 use crate::{Expectation, NamePosition, ParseError};
@@ -67,6 +67,22 @@ pub(super) fn parse_select_clauses(
         parser.finish();
     }
     Ok(())
+}
+
+/// Whether the next tokens begin a clause of a SELECT (a core one or a dialect's), which tells a
+/// bare alias apart from the clause that follows.
+pub(super) fn at_select_clause(parser: &Parser<'_>) -> bool {
+    let dialect = parser.dialect();
+    choose(
+        parser,
+        dialect,
+        dialect
+            .select_clauses()
+            .iter()
+            .map(|slot| slot.dispatch.as_slice()),
+        Partial::Choose,
+    )
+    .is_some()
 }
 
 /// A table in `FROM` that a dialect declares a form for, if the next tokens begin one. Returns
@@ -308,17 +324,8 @@ fn parse_rule(parser: &mut Parser<'_>, dialect: &Dialect, rule: &Rule) -> Result
 fn parse_primitive(parser: &mut Parser<'_>, primitive: Primitive) -> Result<(), ParseError> {
     match primitive {
         Primitive::Expr => expr::parse_expr(parser),
-        Primitive::Name => parser.expect_name(NamePosition::Column),
-        Primitive::QualifiedName => {
-            parser.expect_name(NamePosition::Column)?;
-            while parser.at_kind(SyntaxKind::Dot)
-                && parser.nth(1).is_some_and(|token| parser.is_name(token))
-            {
-                parser.bump();
-                parser.bump_name();
-            }
-            Ok(())
-        }
+        Primitive::Name => name::parse_name_ref(parser, NamePosition::Column),
+        Primitive::QualifiedName => name::parse_path(parser, NamePosition::Column),
         Primitive::Literal => match parser.peek() {
             Some(token) if is_literal(token) => {
                 parser.bump();

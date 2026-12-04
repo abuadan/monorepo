@@ -2557,3 +2557,17 @@ Done: the Pratt expression parser (`grammar/expr.rs`), driven entirely by `Diale
 - **Deviation from `plan-precedence.md`:** `::` is the tightest infix operator (a `cast` level) rather than a postfix operator, because its right side is a type. Until W7 adds data types that side is parsed as a name. Postfix operators remain supported for dialects.
 - Not done, deliberately: function calls and qualified names (W7); `IS NULL` and `[NOT] IN/LIKE/BETWEEN` (the multi-word predicates, which are table entries plus the second operand of `BETWEEN`, W7); symbolic operators outside the scanner's inventory (`->`, `|>`), which the scanner would split into separate tokens, so they wait for W10.
 - `parse` versus `parse_with_recovery`: after `parse` began returning `Parse`, the two differ only in errors. `parse_with_recovery` always returns the (partial) tree with every error; `parse` is `parse_with_recovery(..).into_result()`, which returns the same `Parse` when there are no errors and otherwise only the errors. It is a convenience for `?` and can be removed without losing anything.
+
+
+### W7 slice 1 status (4 December 2026): names, paths, aliases
+
+Done, with the tidy-ups before it (`76de45a`, `58e9ce4`) and the nesting limit and facade re-exports (`b9ab157`):
+
+- **Nesting limit.** `Parser::nested` counts depth (limit 256, parentheses, subqueries, prefix and right-associative chains) and fails with `ParseErrorKind::NestingTooDeep`, code `chronicle::parse::nesting_too_deep`. Tests parse 100,000 nested constructs without a crash and stay lossless.
+- **Facade.** `chronicle::spec` and `chronicle::operators` re-export the dialect authoring vocabulary; a doc test builds a dialect from `chronicle::` paths only.
+- **New core kinds** `Path`, `NameRef`, `Name`, `ColumnRef`, `Alias`, `QualifiedStar` (36 to 41). `NameRef` is a use, `Name` a definition (alias, CTE name). A column in an expression is `ColumnRef { Path { NameRef (. NameRef)* } }`; a table is `Path` inside `TableReference`; `t.*` is `QualifiedStar`.
+- **Aliases** on select items and tables, with or without `AS`. A bare alias must not be a word the dialect reserves (the 376-word list, not the smaller name-reserved list) and must not begin a select clause, so `FROM t UNION`, `a AND b` and `FROM t QUALIFY x` keep working. `x t` and `FROM t junk` are now valid aliases, so tests that used them as stray tokens use `AS u junk`.
+- **Core clauses have dispatch keys** (they had none), so a repeated `FROM` is a `DuplicateClause` error and the clause engine knows `WHERE`, `GROUP BY`, `HAVING`, `WINDOW`, `ORDER BY` and `LIMIT` begin something.
+- 149 tests pass, no warnings.
+
+Not done (next slices): function calls and `ArgList`, `[NOT] IN/LIKE/BETWEEN/IS NULL`, data types for `::`, `WHERE`/`GROUP BY`/`HAVING`/`ORDER BY`/`LIMIT` as clauses from the spec, joins and comma-separated tables, the CTE column list, `DISTINCT`/`ALL` on SELECT.

@@ -71,6 +71,9 @@ fn parses_standard_select_and_preserves_source() {
             "Token(Whitespace, \" \")",
             "Node(SelectList)",
             "Node(SelectItem)",
+            "Node(ColumnRef)",
+            "Node(Path)",
+            "Node(NameRef)",
             "Token(Identifier, \"x\")",
         ]
     );
@@ -108,6 +111,9 @@ fn parses_standard_select_and_preserves_source() {
             "Token(Keyword, \"SELECT\")",
             "Node(SelectList)",
             "Node(SelectItem)",
+            "Node(ColumnRef)",
+            "Node(Path)",
+            "Node(NameRef)",
             "Token(Identifier, \"x\")",
             "Token(Comma, \",\")",
             "Node(SelectItem)",
@@ -115,6 +121,8 @@ fn parses_standard_select_and_preserves_source() {
             "Node(FromClause)",
             "Token(Keyword, \"FROM\")",
             "Node(TableReference)",
+            "Node(Path)",
+            "Node(NameRef)",
             "Token(Identifier, \"t\")",
         ]
     );
@@ -140,6 +148,9 @@ fn parses_dialect_additions_only_when_selected() {
             "Token(Whitespace, \" \")",
             "Node(SelectList)",
             "Node(SelectItem)",
+            "Node(ColumnRef)",
+            "Node(Path)",
+            "Node(NameRef)",
             "Token(Identifier, \"x\")",
             "Token(Whitespace, \" \")",
             "Node(FromClause)",
@@ -152,6 +163,9 @@ fn parses_dialect_additions_only_when_selected() {
             "Node(WindowFilterClause)",
             "Token(Keyword, \"QUALIFY\")",
             "Token(Whitespace, \" \")",
+            "Node(ColumnRef)",
+            "Node(Path)",
+            "Node(NameRef)",
             "Token(Identifier, \"x\")",
         ]
     );
@@ -238,7 +252,7 @@ fn error_span_and_miette_label_use_utf8_byte_offsets() {
 
 #[test]
 fn rejects_dialect_grammar_under_standard_mode() {
-    let source = "SELECT x FROM t QUALIFY x";
+    let source = "SELECT x FROM t AS u QUALIFY x";
     let error = parse(source, &Dialect::standard())
         .unwrap_err()
         .first()
@@ -266,6 +280,7 @@ fn parses_ctes_and_nested_queries_into_distinct_cst_nodes() {
             "Node(QueryStatement)",
             "Node(WithClause)",
             "Node(CommonTableExpression)",
+            "Node(Name)",
             "Node(ParenthesizedQuery)",
             "Node(QueryStatement)",
             "Node(QueryExpression)",
@@ -274,6 +289,9 @@ fn parses_ctes_and_nested_queries_into_distinct_cst_nodes() {
             "Node(SelectCore)",
             "Node(SelectList)",
             "Node(SelectItem)",
+            "Node(ColumnRef)",
+            "Node(Path)",
+            "Node(NameRef)",
             "Node(QueryExpression)",
             "Node(QueryPrimary)",
             "Node(SelectStatement)",
@@ -290,6 +308,9 @@ fn parses_ctes_and_nested_queries_into_distinct_cst_nodes() {
             "Node(SelectCore)",
             "Node(SelectList)",
             "Node(SelectItem)",
+            "Node(ColumnRef)",
+            "Node(Path)",
+            "Node(NameRef)",
         ]
     );
 }
@@ -314,6 +335,9 @@ fn parses_set_operations_as_a_query_expression() {
             "Token(Whitespace, \" \")",
             "Node(SelectList)",
             "Node(SelectItem)",
+            "Node(ColumnRef)",
+            "Node(Path)",
+            "Node(NameRef)",
             "Token(Identifier, \"a\")",
             "Token(Whitespace, \" \")",
             "Token(SetOperator, \"UNION\")",
@@ -327,6 +351,9 @@ fn parses_set_operations_as_a_query_expression() {
             "Token(Whitespace, \" \")",
             "Node(SelectList)",
             "Node(SelectItem)",
+            "Node(ColumnRef)",
+            "Node(Path)",
+            "Node(NameRef)",
             "Token(Identifier, \"b\")",
         ]
     );
@@ -641,7 +668,7 @@ fn unexpected_select_item_has_a_typed_kind_and_exact_span() {
 
 #[test]
 fn a_missing_keyword_names_the_keyword() {
-    let error = parse("SELECT x t", &Dialect::standard())
+    let error = parse("SELECT x AS y t", &Dialect::standard())
         .unwrap_err()
         .first()
         .clone();
@@ -838,7 +865,7 @@ fn an_unclosed_parenthesis_points_at_both_places() {
 
 #[test]
 fn a_stray_token_before_the_closing_parenthesis_is_unexpected_and_still_points_at_the_open() {
-    let source = "SELECT x FROM (SELECT y junk";
+    let source = "SELECT x FROM (SELECT y AS a junk";
     let error = parse(source, &Dialect::standard())
         .unwrap_err()
         .first()
@@ -962,6 +989,7 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
     let fixtures = [
         ("SELECT -a + (b * c) isnull", &postfix),
         ("SELECT x FROM @stage", &role_source),
+        ("SELECT t.*, a AS b, c d FROM s.t u", &Dialect::standard()),
         (
             "WITH c AS (SELECT x) SELECT * FROM (SELECT x) UNION ALL SELECT y FROM t",
             &Dialect::standard(),
@@ -1608,4 +1636,109 @@ fn the_nesting_error_has_its_own_code_and_help() {
     );
     assert!(error.to_string().contains("256"), "{error}");
     assert!(error.help().is_some());
+}
+
+// Names, paths and aliases (W7 slice 1).
+
+/// The tree as `Kind(text)` for nodes that matter to name resolution, in source order.
+fn names_in(source: &str, dialect: &Dialect) -> Vec<String> {
+    let root = parse(source, dialect).expect("valid").syntax();
+    root.descendants()
+        .filter(|node| {
+            matches!(
+                node.kind(),
+                SyntaxKind::Path
+                    | SyntaxKind::NameRef
+                    | SyntaxKind::Name
+                    | SyntaxKind::Alias
+                    | SyntaxKind::ColumnRef
+                    | SyntaxKind::QualifiedStar
+            )
+        })
+        .map(|node| format!("{:?}({})", node.kind(), node.text()))
+        .collect()
+}
+
+#[test]
+fn a_qualified_column_is_a_column_ref_over_a_path_of_name_refs() {
+    assert_eq!(
+        names_in("SELECT t.a", &Dialect::standard()),
+        ["ColumnRef(t.a)", "Path(t.a)", "NameRef(t)", "NameRef(a)"]
+    );
+    // Up to any depth: schema.table.column.
+    let names = names_in("SELECT s.t.c", &Dialect::standard());
+    assert_eq!(names.iter().filter(|n| n.starts_with("NameRef")).count(), 3);
+}
+
+#[test]
+fn a_table_is_a_path_and_an_alias_is_a_defining_name() {
+    assert_eq!(
+        names_in("SELECT a FROM s.t AS u", &Dialect::standard()),
+        [
+            "ColumnRef(a)",
+            "Path(a)",
+            "NameRef(a)",
+            "Path(s.t)",
+            "NameRef(s)",
+            "NameRef(t)",
+            "Alias(AS u)",
+            "Name(u)"
+        ]
+    );
+}
+
+#[test]
+fn aliases_may_omit_as_but_never_swallow_the_next_clause_or_operator() {
+    let standard = Dialect::standard();
+    assert!(names_in("SELECT a b FROM t u", &standard).contains(&"Alias(b)".to_owned()));
+    // A reserved word is not a bare alias, so the clause or operator after it still parses.
+    assert!(parse("SELECT a FROM t UNION SELECT b FROM u", &standard).is_ok());
+    assert!(parse("SELECT a AND b FROM t", &standard).is_ok());
+    let names = names_in("SELECT a AND b FROM t", &standard);
+    assert!(!names.iter().any(|n| n.starts_with("Alias")), "{names:?}");
+    // A dialect clause word is not an alias either, even where it is not reserved.
+    let poc = Dialect::snowflake_poc();
+    let names = names_in("SELECT a FROM t QUALIFY a", &poc);
+    assert!(!names.iter().any(|n| n.starts_with("Alias")), "{names:?}");
+    // A quoted name is always an alias.
+    assert!(names_in(r#"SELECT a "from""#, &standard).contains(&r#"Alias("from")"#.to_owned()));
+}
+
+#[test]
+fn a_qualified_star_is_its_own_node_and_a_plain_star_is_unchanged() {
+    assert_eq!(
+        names_in("SELECT s.t.*", &Dialect::standard()),
+        [
+            "QualifiedStar(s.t.*)",
+            "Path(s.t)",
+            "NameRef(s)",
+            "NameRef(t)"
+        ]
+    );
+    assert!(names_in("SELECT *", &Dialect::standard()).is_empty());
+}
+
+#[test]
+fn a_missing_name_after_a_dot_or_as_is_a_typed_error_with_no_empty_node() {
+    let output = super::parse_with_recovery("SELECT a AS 1 FROM t", &Dialect::standard());
+    let error = &output.errors()[0];
+    assert_eq!(
+        error.expected(),
+        Some(&Expectation::Name(super::NamePosition::Alias))
+    );
+    let empty = output
+        .syntax()
+        .descendants()
+        .any(|node| matches!(node.kind(), SyntaxKind::Name) && node.text().is_empty());
+    assert!(!empty, "a failed name leaves no empty Name node");
+    assert_eq!(output.syntax().text().to_string(), "SELECT a AS 1 FROM t");
+}
+
+#[test]
+fn a_duplicate_core_clause_is_reported_now_that_core_clauses_have_dispatch() {
+    let error = parse("SELECT a FROM t FROM u", &Dialect::standard()).unwrap_err();
+    assert_eq!(
+        error.first().code().to_string(),
+        "chronicle::parse::duplicate_clause"
+    );
 }

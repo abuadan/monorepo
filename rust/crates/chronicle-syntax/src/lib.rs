@@ -81,6 +81,12 @@ core_kinds! {
     PrefixExpression = 33,
     PostfixExpression = 34,
     ParenthesizedExpression = 35,
+    Path = 36,
+    NameRef = 37,
+    Name = 38,
+    ColumnRef = 39,
+    Alias = 40,
+    QualifiedStar = 41,
 }
 
 impl SyntaxKind {
@@ -159,7 +165,7 @@ mod tests {
             })
             .collect();
         assert_eq!(names.len(), SyntaxKind::CORE.len());
-        assert_eq!(SyntaxKind::CORE.len(), 36);
+        assert_eq!(SyntaxKind::CORE.len(), 42);
     }
 
     #[test]
@@ -176,7 +182,7 @@ mod tests {
     fn non_core_kinds_are_marked_and_debug_as_ext() {
         let ext = SyntaxKind::from_raw(SyntaxKind::CORE_END);
         assert!(!ext.is_core());
-        assert!(SyntaxKind::from_raw(40).is_core()); // unassigned but still in the core range
+        assert!(SyntaxKind::from_raw(100).is_core()); // unassigned but still in the core range
         assert_eq!(format!("{ext:?}"), "Ext(1024)");
         assert_ne!(ext, SyntaxKind::Root);
     }

@@ -196,3 +196,5 @@ Branch `chronicle-roadmap`, one commit per item. Design: W18 and W3 in [plan-imp
 
 - `parse()` returns `Result<Parse, ParseErrors>` so a successful parse keeps its dialect.
 - W6 / W9a-B step 5: Pratt expression parser reading the operator table from the dialect spec; expression node kinds; NonAssociativeOperator error; checkpoint-based wrapping instead of forward parents.
+- Tidy before W7; nesting depth limit (`NestingTooDeep`); dialect authoring API re-exported from the facade.
+- W7 slice 1: `Path`, `NameRef`, `Name`, `ColumnRef`, `Alias`, `QualifiedStar`; aliases on select items and tables; core clauses carry dispatch keys. **Next:** function calls, multi-word predicates, data types, core clauses from the spec, joins.

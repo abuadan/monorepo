@@ -15,11 +15,11 @@
 //! `ParenthesizedExpression`. Names and literals stay single tokens. Function calls and qualified
 //! names arrive with W7, and symbolic operators beyond the scanner's inventory with W10.
 
-use super::query;
+use super::{name, query};
 use crate::error::Delimiter;
 use crate::keywords::Keyword;
-use crate::parser::{Parser, is_quoted_or_literal};
-use crate::{Expectation, ParseError};
+use crate::parser::{Parser, is_literal, is_quoted_or_literal};
+use crate::{Expectation, NamePosition, ParseError};
 use chronicle_dialect::Dialect;
 use chronicle_dialect::operators::{Binding, MAX_FORM_LEN, OpKind, Operator};
 use chronicle_dialect::spec::NodeRef;
@@ -177,8 +177,14 @@ fn prefix_or_atom(
         return Ok(());
     }
     match parser.peek() {
-        Some(token) if parser.is_name_or_literal(token) => {
-            parser.bump_name_or_literal();
+        Some(token) if parser.is_name(token) => {
+            parser.start(SyntaxKind::ColumnRef);
+            name::parse_path(parser, NamePosition::Column)?;
+            parser.finish();
+            Ok(())
+        }
+        Some(token) if is_literal(token) => {
+            parser.bump();
             Ok(())
         }
         Some(token) if token.error().is_none() && token.kind() == TokenKind::LParen => {

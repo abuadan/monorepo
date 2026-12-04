@@ -225,7 +225,7 @@ mod short_tests {
     #[test]
     fn a_source_map_positions_a_parse_error_in_its_file() {
         let mut map = SourceMap::new();
-        let source = "SELECT x\nFROM t junk";
+        let source = "SELECT x\nFROM t AS u junk";
         let file = map.add("b.sql", source).unwrap();
         let errors = parse(source, &Dialect::standard()).unwrap_err();
         let span = Span {
@@ -233,6 +233,6 @@ mod short_tests {
             range: errors.first().span(),
         };
         let (line, col) = map.line_col(span).unwrap().one_based();
-        assert_eq!((line, col), (2, 8));
+        assert_eq!((line, col), (2, 13));
     }
 }
