@@ -2,6 +2,8 @@
 
 This file lists unfinished work only. Verified implementation and settled decisions are recorded in [completed.md](completed.md).
 
+Implementable designs with pseudocode, tests-first and done-when criteria for each item below live in [plan-implementation.md](plan-implementation.md) (work items **W1 to W17**). Keyword and expression precedence tables live in [plan-precedence.md](plan-precedence.md). This file keeps the objective, constraints and milestone order; the implementation file holds the detail.
+
 ## Objective
 
 Continue Chronicle as a lossless, span-preserving SQL CST parser and derive independent semantic/project structures from its CST for planning, execution integration, lineage, validation, formatting, linting, and an LSP. Keep claims aligned with implemented grammar and report unsupported analysis as partial or unresolved.
@@ -14,8 +16,61 @@ Continue Chronicle as a lossless, span-preserving SQL CST parser and derive inde
 - Keep raw token categories distinct from parser/CST categories. Keep the scanner cursor small and organize grammar around productions rather than one function/file per keyword.
 - A keyword inventory is not a conformance claim. Track the SQL edition and keyword class precisely.
 - Do not silently treat missing metadata, unsupported syntax, or ambiguous resolution as successful validation.
+- Clarification (W10): the scanner may take a `LexicalConfig` of lexical capabilities (which quote, escape, comment, operator and parameter forms exist). That is data about token shapes, not parser policy, so it does not break "the raw scanner stays independent of dialect policy". Keyword classes, name folding and grammar extensions stay above the scanner.
+- Error and API design follows rules R1 to R13 in [plan-implementation.md](plan-implementation.md), based on [Designing error types in Rust](https://mmapped.blog/posts/12-rust-error-handling.html): one specific enum per layer, errors describe the SQL problem and not the tool, embed rather than wrap, panics only for our own bugs, input validated once by types (`FromStr`/`TryFrom`), standard traits (`Display`, `Error`, `FromStr`, `From`, `Iterator`, `IntoIterator`, `FromIterator`) where the type has that meaning, and error spans derived by constructors from tokens so every diagnostic points at the exact place.
+- Errors and diagnostics never contain the contents of string or number literals (R10).
+- Diagnostics are one shared model (W13) used by lexer, parser, semantic and lint stages. `miette` is a render-time detail, not a dependency of the parser crate.
+- Semantic results are `Complete`, `Partial` or `Unresolved` (W14). Unknown metadata is never an error; only a definite miss against complete metadata is.
 
-## Next milestone: finish dialect and keyword boundaries
+## Review findings, 4 December 2026
+
+A review of all `chronicle-*` crates against the project goals (Rust-style diagnostics, lossless CST with spans, LSP and lint foundation, project validation of tables, columns and CTE names) found the following. Detail and fixes are in plan-implementation.md.
+
+**Bugs**
+
+- `is_dollar_quoted` slices `text[1..]` and panics on a word starting with a multibyte character such as `élan`. Reproduced on a copy of the function in isolation, not yet through the crate. It also classifies `ab$ab$` as a string. (W1a)
+- An unterminated dollar-quoted string produces no lexer error fact. (W1b)
+- Lexer-error tokens are consumed by `LexerSource` but not emitted as events, so recovery likely loses their bytes from the CST. From reading; no test covers it yet. (W1c)
+- Source larger than `u32::MAX` panics through `expect` in the lexer. (W1d)
+
+**Structural gaps**
+
+- Trivia is placed by 27 `bump_trivia()?` call sites in the grammar with an inconsistent contract (`expect_keyword` bumps trivia, `expect_name` does not), so whitespace lands in whichever node is open and node ranges include trailing trivia. It should be one policy in the sink, and the method should be deleted. (W3, W18)
+- `grammar.rs` mixes the parser machinery with the grammar entry points, `query.rs` writes productions as `impl Parser` methods while `select.rs` uses free functions, every production repeats a `TokenSource` generic that has one implementation, and `lib.rs` (787 lines, over half tests) mixes seven concerns. (W18)
+- Redundant, dead and illogical code is catalogued in a removal ledger: for example `parse_cte` repeats `parse_parenthesized_query`, the lexer re-scans quoted text the scanner already scanned (the source of the W1a and W1b bugs), an `unreachable!` guards a state the lexer's own enum allows, and `QueryPrimary` is a single-child wrapper node. (W19)
+- Name tokens parsed in name position can still get `SyntaxKind::Keyword`, and `is_clause_reserved` duplicates the generated keyword table. (W4)
+- `ParseError` is a struct of strings that flattens `LexErrorKind`, with one constant diagnostic code. (W5)
+- Events cannot wrap an already-emitted node, which the planned Pratt parser needs. (W6)
+- The grammar cannot express what validation must resolve: no qualified names, aliases, expressions, joins, `WHERE`, or CTE column lists, and no `Name`/`NameRef` distinction between definitions and uses. (W7)
+- The root parses exactly one statement, and recovery consumes the rest of the input after the first error. (W8)
+- `Dialect` is `Copy` with `&'static` slices and cannot be built from project config. Brackets, operators, string prefixes, escapes, parameters and nested comments are not configurable. (W9, W10)
+- `ParseOutput` holds a `SyntaxNode`, which is not `Send`, so files cannot be parsed in parallel. There is no `FileId` and no `LineIndex` for line/column and UTF-16 positions. (W11)
+- No typed AST layer, and `kind_from_raw` is a hand-numbered match. (W12)
+- The CLI uses first-error `parse()` and only prints a CST; there is no `check` command, JSON output or exit-code policy. (W15)
+- No semantic crate, catalog boundary or scope model. (W14)
+
+**Housekeeping**
+
+- `chronicle-benchmark/BUILD.bazel` library lists `serde` but not `serde_json`, which `src/lib.rs` uses outside tests. From reading; Bazel is never run here (cargo only), so the fix is reviewed against `Cargo.toml` and reported as untested. (W16)
+- `chronicle-parser/README.md` still says recovery is not implemented. (W16)
+
+## Milestones
+
+| Milestone | Work items | Outcome |
+|---|---|---|
+| M0 Safety | W1, W2, W16, W19 group A | No known panics; losslessness enforced over generated inputs, including malformed input; behaviour-preserving dead code removed |
+| M1 Foundations | W18, W3, W4, W5, W11 | Parser split into machinery and productions, one trivia policy with `bump_trivia` deleted, correct name tokens, typed errors, `Send` parse results, `LineIndex` |
+| M2 Grammar | W6, W7, W8, W19 groups B and C | Expressions, qualified names, joins, multi-statement files, resilient recovery, simplified CST shape |
+| M3 Dialects | W9, W10 | Data-driven dialects; bracket, operator, escape and parameter differences |
+| M4 Diagnostics | W13, W15 | Multi-label Rust-style diagnostics; `chronicle check` with JSON output |
+| M5 Validation | W12, W14 | CTE validation, then table and column resolution, then project-level breakage detection |
+| M6 Tooling | W17 | Lint rules, then LSP |
+
+Start with M0. M2 and M3 can interleave. Do W3 before grammar growth in M2, because it touches nearly every grammar function.
+
+## Dialect and keyword boundaries (milestones M1 and M3)
+
+Designs: W4 (names and keyword classes), W9 (dialect as data), W10 (lexer capabilities).
 
 1. Replace `Dialect`'s flat keyword/punctuation slices with an explicit configuration or capability interface that separates lexical extensions from keyword classification and grammar extensions.
 2. Remove `LexerSource`'s punctuation-plus-word assumption. Specify how dialects add complete token forms or supply/select a lexer implementation while keeping the shared raw scanner reusable.
@@ -38,14 +93,20 @@ Continue Chronicle as a lossless, span-preserving SQL CST parser and derive inde
 
 ## Lexer correctness and spans
 
+Designs: W1 (bugs), W2 (invariant tests), W10 (dialect lexical capabilities).
+
 - Decide whether quote styles and escape rules are raw-scanner configuration or dialect-selected lexer behavior. Current backtick and bracket identifiers are unconditional; backslash escape behavior is not implemented.
 - Define Unicode identifier start/continuation rules against the chosen SQL/dialect references; current `char::is_alphabetic`/`is_alphanumeric` behavior needs review and focused coverage.
-- Audit numeric edge cases beyond the implemented decimal/scientific forms, including leading-dot numbers and malformed exponents, against chosen lexical rules.
+- Leading-dot and trailing-dot numbers (`.5`, `5.`, `.5E3`, `5.E3`) are **decided as supported**, following the `<exact numeric literal>` production in SQL:1999 and SQL:2016. A `.` before a digit is a qualifier, not a number, when it immediately follows an identifier character, closing quote, `)`, `]` or digit. Design and tests: W10 item 8 in plan-implementation.md. Still open: malformed exponents and other numeric edge cases against the chosen lexical authority.
 - Document supported punctuation/operators and dialect extensions. Expand table-driven tests for operators, overlaps, adjacency, and comment/operator boundaries.
 - Rowan `TextSize`/`TextRange` now carry lexer tokens, lexer errors, parser events, parser errors, and parser EOF positions. Byte-index conversions are explicit at source slicing and Miette boundaries. Add overflow-boundary handling/tests for source offsets beyond Rowan's `u32` range; current conversion fails loudly rather than wrapping.
 - Verify lossless reconstruction and progress for valid and malformed input, including every scanner family and adapter error path.
 
 ## Parser and grammar expansion
+
+Designs: W18 (module layout and grammar conventions), W3 (trivia in the sink), W6 (markers and Pratt), W7 (grammar for validation), W8a (statement list). Removals: W19 (ledger of redundant, dead and illogical code; rule R14 says each PR deletes what it supersedes).
+
+Settled layout direction (W18): `parser.rs` holds machinery and `grammar/` holds productions as free functions grouped by production family, with each module's rustdoc listing the EBNF it owns. `grammar.rs` plus the `grammar/` folder is a single Rust module (a root file with child modules), which is the intended pattern; the fix is to stop mixing machinery into the root file.
 
 - Keep the documented query grammar and exact CST fixtures synchronized with implementation. Add focused span and diagnostic tests with each grammar slice.
 - Implement expressions with a documented Pratt or precedence-climbing design: literals, qualified names, calls, parentheses, unary/binary operators, and subqueries; define precedence and associativity.
@@ -56,6 +117,8 @@ Continue Chronicle as a lossless, span-preserving SQL CST parser and derive inde
 - Continue exact ordered Rowan snapshots for small inputs rather than kind-presence assertions.
 
 ## Error recovery and diagnostics
+
+Designs: W1c (keep lexical-error tokens), W5 (typed errors), W8b (synchronisation points), W13 (diagnostics crate).
 
 - Improve current fail-forward recovery. It produces a partial CST and an error list, but currently consumes the remaining input into one `Error` node after the first parser failure.
 - Add synchronization at safe statement, delimiter, list, and clause boundaries. Recovery must advance or exit, preserve every source byte, and avoid synchronizing on a token owned by a nested query.
@@ -73,6 +136,8 @@ Continue Chronicle as a lossless, span-preserving SQL CST parser and derive inde
 
 ## CLI and project analysis
 
+Designs: W11 (`Parse`, `FileId`, `LineIndex`), W12 (typed AST), W14 (semantic analysis, catalog, project layer), W15 (`check` command).
+
 - Evolve recursive file parsing into project analysis while retaining raw-query and single-file parsing.
 - Define project configuration for file discovery, dialect selection, SQL units/models, declared sources, and external metadata.
 - Derive source-spanned table/column references, projections, output schemas, relation dependencies, and lineage structures independently of Rowan node types.
@@ -83,9 +148,11 @@ Continue Chronicle as a lossless, span-preserving SQL CST parser and derive inde
 
 ## Later tooling and build integration
 
+Designs: W16 (build and doc housekeeping), W17 (lint framework and LSP mapping).
+
 - Derive formatting, linting, and LSP features from the lossless CST and source spans.
 - Add multi-file source identity and cross-file diagnostic labels when project analysis needs them.
-- Verify existing Bazel library, binary, and test targets for all Chronicle crates, including the benchmark target, against the repository's actual build setup; add/fix targets or generated-source wiring as needed.
+- Review existing Bazel library, binary, and test targets for all Chronicle crates, including the benchmark target, against the repository's actual build setup by reading them; add/fix targets or generated-source wiring by hand as needed. **Never run Bazel here: all build and test verification uses cargo only**, so Bazel edits are reported as untested.
 - Keep reference engines optional as differential test oracles; Chronicle's parser remains responsible for its own result.
 
 ## Working conventions

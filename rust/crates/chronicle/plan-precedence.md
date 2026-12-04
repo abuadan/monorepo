@@ -1,5 +1,7 @@
 # Chronicle Plan: Keywords & Precedence
 
+> Reviewed 4 December 2026. Phase 1 (keywords) is implemented as work item **W4** in [plan-implementation.md](plan-implementation.md), which adds name-position handling (`NamePosition`, always-`Identifier` name tokens) and replaces `is_clause_reserved`. Phase 2.3 (expressions) is **W6**, which adds the event markers (`precede`) the Pratt loop needs and uses the binding-power table below. Phase 2.2 (set-operator and clause ordering) is folded into **W7** and **W8**. This file remains the source for the precedence tables.
+
 ## Guiding Principles
 
 - **Table-driven & exhaustive `match`**: Prefer `const` lookup tables, `match` expressions, and `Option`/`Result` combinators over `if`/`else` ladders.
