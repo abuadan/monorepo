@@ -7,7 +7,7 @@
 //! standard or added by a dialect.
 
 use crate::Keyword;
-use crate::operator_form::{Form, Symbol};
+use crate::operator_form::{Form, Symbol, Word};
 use crate::spec::{NodeRef, Primitive, Role, Rule};
 
 /// How operators on one level group when chained.
@@ -487,18 +487,27 @@ mod tests {
 /// [`SetPlacement`], never a number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetOperators {
-    levels: Vec<Vec<String>>,
+    levels: Vec<Vec<Word>>,
 }
 
 /// Where a new set operator goes relative to one that exists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SetPlacement {
     /// On the level of the named operator, binding equally (`MINUS` like `EXCEPT`).
-    SameLevelAs(String),
+    SameLevelAs(Word),
     /// On a new level just tighter than the named operator's.
-    TighterThan(String),
+    TighterThan(Word),
     /// On a new level just looser than the named operator's.
-    LooserThan(String),
+    LooserThan(Word),
+}
+
+impl SetPlacement {
+    /// The operator this placement is relative to.
+    pub fn anchor(&self) -> &Word {
+        match self {
+            Self::SameLevelAs(word) | Self::TighterThan(word) | Self::LooserThan(word) => word,
+        }
+    }
 }
 
 impl SetOperators {
@@ -506,49 +515,36 @@ impl SetOperators {
     pub fn standard() -> Self {
         Self {
             levels: vec![
-                vec!["UNION".to_owned(), "EXCEPT".to_owned()],
-                vec!["INTERSECT".to_owned()],
+                vec![Keyword::Union.into(), Keyword::Except.into()],
+                vec![Keyword::Intersect.into()],
             ],
         }
     }
 
     /// Every operator word, loosest level first.
-    pub fn words(&self) -> impl Iterator<Item = &str> {
-        self.levels.iter().flatten().map(String::as_str)
+    pub fn words(&self) -> impl Iterator<Item = &Word> {
+        self.levels.iter().flatten()
     }
 
-    /// The binding powers `(left, right)` of the operator written `word`, in any case.
-    pub fn binding(&self, word: &str) -> Option<(u8, u8)> {
-        self.levels
-            .iter()
-            .position(|level| level.iter().any(|w| w.eq_ignore_ascii_case(word)))
-            .map(|index| {
-                let left = u8::try_from(index * 2 + 1).unwrap_or(u8::MAX - 1);
-                (left, left.saturating_add(1))
-            })
+    /// The binding powers `(left, right)` of the operator `word`.
+    pub fn binding(&self, word: &Word) -> Option<(u8, u8)> {
+        self.level_of(word).map(|index| {
+            let left = u8::try_from(index * 2 + 1).unwrap_or(u8::MAX - 1);
+            (left, left.saturating_add(1))
+        })
+    }
+
+    fn level_of(&self, word: &Word) -> Option<usize> {
+        self.levels.iter().position(|level| level.contains(word))
     }
 
     /// Add an operator. `None` if the placement names an operator that does not exist.
-    pub(crate) fn insert(&mut self, word: &str, placement: &SetPlacement) -> Option<()> {
-        let word = word.to_ascii_uppercase();
-        let find = |levels: &[Vec<String>], other: &str| {
-            levels
-                .iter()
-                .position(|level| level.iter().any(|w| w.eq_ignore_ascii_case(other)))
-        };
+    pub(crate) fn insert(&mut self, word: Word, placement: &SetPlacement) -> Option<()> {
+        let index = self.level_of(placement.anchor())?;
         match placement {
-            SetPlacement::SameLevelAs(other) => {
-                let index = find(&self.levels, other)?;
-                self.levels[index].push(word);
-            }
-            SetPlacement::TighterThan(other) => {
-                let index = find(&self.levels, other)?;
-                self.levels.insert(index + 1, vec![word]);
-            }
-            SetPlacement::LooserThan(other) => {
-                let index = find(&self.levels, other)?;
-                self.levels.insert(index, vec![word]);
-            }
+            SetPlacement::SameLevelAs(_) => self.levels[index].push(word),
+            SetPlacement::TighterThan(_) => self.levels.insert(index + 1, vec![word]),
+            SetPlacement::LooserThan(_) => self.levels.insert(index, vec![word]),
         }
         Some(())
     }

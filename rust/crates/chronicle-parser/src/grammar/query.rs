@@ -50,7 +50,7 @@ fn set_operator_at(p: &Parser<'_>) -> Option<(u8, u8)> {
     let operators = p.dialect().set_operators();
     operators
         .words()
-        .find(|word| p.nth_is_word(0, word))
+        .find(|word| p.nth_is_word(0, word.text()))
         .and_then(|word| operators.binding(word))
 }
 

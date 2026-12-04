@@ -10,7 +10,7 @@
 //! use chronicle::{Dialect, parse};
 //!
 //! let acme = Dialect::builder("acme")
-//!     .reserve(["QUALIFY"])
+//!     .reserve([Word::other("QUALIFY")])
 //!     .token_form("stage", "@")
 //!     .table_source(SourceSpec::new(
 //!         "stage_reference",

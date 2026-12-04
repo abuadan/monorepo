@@ -41,7 +41,7 @@ pub(crate) struct SyntaxInput {
     pub(crate) token_forms: Vec<TokenForm>,
     pub(crate) level_inserts: Vec<(Level, LevelPlacement)>,
     pub(crate) operator_adds: Vec<(String, Operator)>,
-    pub(crate) set_operator_adds: Vec<(String, SetPlacement)>,
+    pub(crate) set_operator_adds: Vec<(Word, SetPlacement)>,
     pub(crate) brackets: Option<chronicle_lexer::BracketMode>,
     pub(crate) backslash_escapes: Option<bool>,
     pub(crate) nested_block_comments: Option<bool>,
@@ -249,28 +249,23 @@ pub(crate) fn compile(
         config.types.push(spec);
     }
     for (word, placement) in input.set_operator_adds {
-        if !is_word_token(&word) || word.contains(' ') {
-            return Err(invalid("set operator", &word));
+        if !is_word_token(word.text()) {
+            return Err(invalid("set operator", word.text()));
         }
-        let upper = word.to_ascii_uppercase();
-        if !declared(&upper) {
+        if !declared(word.text()) {
             return Err(DialectError::UndeclaredWord {
-                word: upper,
+                word: word.text().to_owned(),
                 used_by: "a set operator".to_owned(),
             });
         }
         if config.set_operators.binding(&word).is_some() {
             return Err(DialectError::DuplicateName {
                 what: "set operator",
-                name: upper,
+                name: word.text().to_owned(),
             });
         }
-        let other = match &placement {
-            SetPlacement::SameLevelAs(other)
-            | SetPlacement::TighterThan(other)
-            | SetPlacement::LooserThan(other) => other.clone(),
-        };
-        if config.set_operators.insert(&word, &placement).is_none() {
+        let other = placement.anchor().text().to_owned();
+        if config.set_operators.insert(word, &placement).is_none() {
             return Err(DialectError::UnknownSetOperator { operator: other });
         }
     }

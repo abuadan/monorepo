@@ -962,7 +962,7 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
         .unwrap();
     // A dialect with a word postfix operator, so every expression node kind is exercised.
     let postfix = Dialect::builder("postfix")
-        .non_reserved(["ISNULL"])
+        .non_reserved([Word::other("ISNULL")])
         .operator_level(
             Level::new(
                 "post",
@@ -1054,7 +1054,7 @@ fn a_dialect_built_at_runtime_changes_what_parses() {
     let source = "SELECT set FROM t";
     assert!(parse(source, &Dialect::standard()).is_err());
     let lenient = Dialect::builder("lenient")
-        .unreserve(["set"])
+        .unreserve([Word::other("set")])
         .build()
         .unwrap();
     let _ = parse(source, &lenient).expect("SET is a name in this dialect");
@@ -1064,7 +1064,7 @@ fn a_dialect_built_at_runtime_changes_what_parses() {
     let source = "SELECT x FROM t QUALIFY x";
     assert!(parse(source, &Dialect::standard()).is_err());
     let reserved_only = Dialect::builder("reserved-only")
-        .reserve(["QUALIFY"])
+        .reserve([Word::other("QUALIFY")])
         .build()
         .unwrap();
     assert!(parse(source, &reserved_only).is_err());
@@ -1132,8 +1132,8 @@ fn first_error(source: &str, dialect: &Dialect) -> super::ParseError {
 #[test]
 fn a_declared_role_clause_produces_the_core_kind_and_a_private_clause_a_dialect_kind() {
     let dialect = Dialect::builder("x")
-        .reserve(["QUALIFY"])
-        .non_reserved(["SAMPLE"])
+        .reserve([Word::other("QUALIFY")])
+        .non_reserved([Word::other("SAMPLE")])
         .select_clause(clause(
             "qualify",
             after("having"),
@@ -1189,7 +1189,7 @@ fn a_clause_that_appears_twice_is_a_duplicate_with_the_first_as_related_span() {
 #[test]
 fn a_clause_after_one_that_must_follow_it_is_out_of_order() {
     let dialect = Dialect::builder("x")
-        .reserve(["HINT"])
+        .reserve([Word::other("HINT")])
         .select_clause(clause(
             "hint",
             Anchor::Before("from".into()),
@@ -1217,8 +1217,8 @@ fn a_clause_after_one_that_must_follow_it_is_out_of_order() {
 #[test]
 fn the_longest_matching_form_is_chosen_by_two_tokens_of_lookahead() {
     let dialect = Dialect::builder("x")
-        .reserve(["SAMPLE"])
-        .non_reserved(["BY"])
+        .reserve([Word::other("SAMPLE")])
+        .non_reserved([Word::other("BY")])
         .select_clause(clause(
             "sample",
             after("from"),
@@ -1248,8 +1248,12 @@ fn the_longest_matching_form_is_chosen_by_two_tokens_of_lookahead() {
 #[test]
 fn rules_are_interpreted_with_optional_alternative_and_list_parts() {
     let dialect = Dialect::builder("x")
-        .reserve(["FETCH"])
-        .non_reserved(["FIRST", "NEXT", "ROWS"])
+        .reserve([Word::other("FETCH")])
+        .non_reserved([
+            Word::other("FIRST"),
+            Word::other("NEXT"),
+            Word::other("ROWS"),
+        ])
         .select_clause(clause(
             "fetch",
             after("from"),
@@ -1294,8 +1298,8 @@ fn rules_are_interpreted_with_optional_alternative_and_list_parts() {
 #[test]
 fn a_clause_word_missing_from_a_sequence_is_expected_by_name() {
     let dialect = Dialect::builder("x")
-        .reserve(["SAMPLE"])
-        .non_reserved(["ROWS"])
+        .reserve([Word::other("SAMPLE")])
+        .non_reserved([Word::other("ROWS")])
         .select_clause(clause(
             "sample",
             after("from"),
@@ -1359,7 +1363,7 @@ fn the_table_source_role_is_a_core_kind() {
 fn a_table_named_like_a_source_form_is_still_a_name() {
     // `unnest(` begins a source form, but a table called `unnest` is just a name.
     let dialect = Dialect::builder("unnesting")
-        .non_reserved(["UNNEST"])
+        .non_reserved([Word::other("UNNEST")])
         .table_source(SourceSpec::new(
             "unnest",
             private("Unnest"),
@@ -1529,7 +1533,7 @@ fn a_parenthesised_query_in_an_expression_is_a_query_node() {
 #[test]
 fn a_dialect_adds_levels_operators_and_private_nodes_without_touching_the_parser() {
     let dialect = Dialect::builder("extra")
-        .non_reserved(["ISNULL"])
+        .non_reserved([Word::other("ISNULL")])
         .operator_level(
             Level::new(
                 "power",
@@ -1945,7 +1949,7 @@ fn a_cast_takes_a_data_type_with_optional_sizes() {
 #[test]
 fn a_dialect_can_declare_a_three_operand_operator_and_a_typed_right_operand() {
     let ok = Dialect::builder("tern")
-        .non_reserved(["WITHIN", "OF"])
+        .non_reserved([Word::other("WITHIN"), Word::other("OF")])
         .operator_level(
             Level::new(
                 "within",
@@ -2203,7 +2207,7 @@ fn incomplete_forms_are_typed_errors_that_say_what_was_expected() {
 #[test]
 fn a_dialect_declares_its_own_expression_form_and_repeats_with_many() {
     let dialect = Dialect::builder("forms")
-        .reserve(["ARRAY", "DECODE"])
+        .reserve([Word::other("ARRAY"), Word::other("DECODE")])
         .expression_form(FormSpec::new(
             "decode",
             NodeRef::Private("DecodeExpr".into()),
@@ -2230,7 +2234,7 @@ fn a_dialect_declares_its_own_expression_form_and_repeats_with_many() {
 #[test]
 fn a_repeated_rule_must_begin_with_a_terminal_and_form_names_are_unique() {
     let many_of_expr = Dialect::builder("x")
-        .reserve(["FOO"])
+        .reserve([Word::other("FOO")])
         .expression_form(FormSpec::new(
             "foo",
             NodeRef::Private("Foo".into()),
@@ -2391,8 +2395,8 @@ fn a_join_word_is_not_taken_as_an_alias_and_a_missing_piece_is_a_typed_error() {
 #[test]
 fn a_dialect_adds_a_join_form_and_its_word_is_not_an_alias() {
     let dialect = Dialect::builder("asof")
-        .non_reserved(["ASOF"])
-        .reserve(["MATCH_CONDITION"])
+        .non_reserved([Word::other("ASOF")])
+        .reserve([Word::other("MATCH_CONDITION")])
         .join_form(FormSpec::new(
             "asof_join",
             NodeRef::Private("AsofJoin".into()),
@@ -2633,7 +2637,7 @@ fn create_statements_come_from_the_dialect_spec_with_defining_names() {
 #[test]
 fn a_dialect_declares_its_own_statement() {
     let dialect = Dialect::builder("pragma")
-        .reserve(["PRAGMA"])
+        .reserve([Word::other("PRAGMA")])
         .statement_form(FormSpec::new(
             "pragma",
             NodeRef::Private("PragmaStatement".into()),
@@ -2800,7 +2804,7 @@ fn recovery_always_terminates_and_stays_lossless_on_hostile_input() {
 #[test]
 fn a_name_rule_reports_the_position_the_dialect_gave_it() {
     let dialect = Dialect::builder("x")
-        .reserve(["PIVOT"])
+        .reserve([Word::other("PIVOT")])
         .select_clause(clause(
             "pivot",
             after("having"),
@@ -2827,8 +2831,11 @@ fn a_name_rule_reports_the_position_the_dialect_gave_it() {
 fn a_dialect_adds_a_set_operator_that_binds_like_an_existing_one() {
     use chronicle_dialect::operators::SetPlacement;
     let dialect = Dialect::builder("oracleish")
-        .reserve(["MINUS"])
-        .set_operator("MINUS", SetPlacement::SameLevelAs("EXCEPT".into()))
+        .reserve([Word::other("MINUS")])
+        .set_operator(
+            Word::other("MINUS"),
+            SetPlacement::SameLevelAs(Word::other("EXCEPT")),
+        )
         .build()
         .unwrap();
     // Without the declaration `MINUS` would be a table alias.
@@ -2854,8 +2861,11 @@ fn a_dialect_adds_a_set_operator_that_binds_like_an_existing_one() {
     assert_eq!(inner, 2, "the INTERSECT nests inside the MINUS");
     assert!(matches!(
         Dialect::builder("bad")
-            .reserve(["MINUS"])
-            .set_operator("MINUS", SetPlacement::SameLevelAs("NOPE".into()))
+            .reserve([Word::other("MINUS")])
+            .set_operator(
+                Word::other("MINUS"),
+                SetPlacement::SameLevelAs(Word::other("NOPE"))
+            )
             .build(),
         Err(chronicle_dialect::DialectError::UnknownSetOperator { .. })
     ));

@@ -6,12 +6,13 @@
 //! other dialect, with [`DialectBuilder::extends`]) and states only the differences:
 //!
 //! ```
+//! use chronicle_dialect::operator_form::Word;
 //! use chronicle_dialect::{Dialect, KeywordClass};
 //!
 //! let acme = Dialect::builder("acme")
 //!     .extends(Dialect::standard())
-//!     .reserve(["QUALIFY"])       // a new reserved word
-//!     .unreserve(["USER"])        // a standard word this dialect allows as a name
+//!     .reserve([Word::other("QUALIFY")])       // a new reserved word
+//!     .unreserve([Word::other("USER")])        // a standard word this dialect allows as a name
 //!     .token_form("stage", "@")   // `@stage` is one token
 //!     .build()?;
 //!
@@ -126,7 +127,7 @@ impl Dialect {
         static SNOWFLAKE_POC: LazyLock<Dialect> = LazyLock::new(|| {
             Dialect::builder("snowflake-poc")
                 .extends(Dialect::standard())
-                .reserve(["QUALIFY"])
+                .reserve([Word::other("QUALIFY")])
                 // `@stage` is one token, usable as a table in FROM.
                 .token_form("stage", "@")
                 .table_source(SourceSpec::new(
@@ -497,9 +498,9 @@ impl Error for DialectError {}
 pub struct DialectBuilder {
     name: String,
     base: Option<Dialect>,
-    reserve: Vec<String>,
-    non_reserved: Vec<String>,
-    unreserve: Vec<String>,
+    reserve: Vec<Word>,
+    non_reserved: Vec<Word>,
+    unreserve: Vec<Word>,
     input: SyntaxInput,
 }
 
@@ -511,35 +512,32 @@ impl DialectBuilder {
     }
 
     /// Words that are reserved keywords in this dialect and cannot be names.
-    pub fn reserve<I, S>(mut self, words: I) -> Self
+    pub fn reserve<I, W>(mut self, words: I) -> Self
     where
-        I: IntoIterator<Item = S>,
-        S: AsRef<str>,
+        I: IntoIterator<Item = W>,
+        W: Into<Word>,
     {
-        self.reserve
-            .extend(words.into_iter().map(|word| word.as_ref().to_owned()));
+        self.reserve.extend(words.into_iter().map(Into::into));
         self
     }
 
     /// Words that are keywords in this dialect but can still be used as names.
-    pub fn non_reserved<I, S>(mut self, words: I) -> Self
+    pub fn non_reserved<I, W>(mut self, words: I) -> Self
     where
-        I: IntoIterator<Item = S>,
-        S: AsRef<str>,
+        I: IntoIterator<Item = W>,
+        W: Into<Word>,
     {
-        self.non_reserved
-            .extend(words.into_iter().map(|word| word.as_ref().to_owned()));
+        self.non_reserved.extend(words.into_iter().map(Into::into));
         self
     }
 
     /// Words that this dialect allows as names even though the base does not.
-    pub fn unreserve<I, S>(mut self, words: I) -> Self
+    pub fn unreserve<I, W>(mut self, words: I) -> Self
     where
-        I: IntoIterator<Item = S>,
-        S: AsRef<str>,
+        I: IntoIterator<Item = W>,
+        W: Into<Word>,
     {
-        self.unreserve
-            .extend(words.into_iter().map(|word| word.as_ref().to_owned()));
+        self.unreserve.extend(words.into_iter().map(Into::into));
         self
     }
 
@@ -616,10 +614,8 @@ impl DialectBuilder {
 
     /// Add a set operator such as Oracle's `MINUS`, placed relative to one that exists. Reserve
     /// the word too, or it reads as an alias.
-    pub fn set_operator(mut self, word: &str, placement: SetPlacement) -> Self {
-        self.input
-            .set_operator_adds
-            .push((word.to_owned(), placement));
+    pub fn set_operator(mut self, word: impl Into<Word>, placement: SetPlacement) -> Self {
+        self.input.set_operator_adds.push((word.into(), placement));
         self
     }
 
@@ -658,16 +654,16 @@ impl DialectBuilder {
             return Err(DialectError::EmptyName);
         }
         let mut seen = std::collections::BTreeSet::new();
-        let mut normalized = |words: &[String]| -> Result<Vec<Box<str>>, DialectError> {
+        let mut normalized = |words: &[Word]| -> Result<Vec<Box<str>>, DialectError> {
             words
                 .iter()
                 .map(|word| {
-                    let upper = word.to_ascii_uppercase();
+                    let upper = word.text().to_owned();
                     if !is_valid_word(&upper) {
-                        return Err(DialectError::InvalidWord { word: word.clone() });
+                        return Err(DialectError::InvalidWord { word: upper });
                     }
                     if !seen.insert(upper.clone()) {
-                        return Err(DialectError::ConflictingWord { word: word.clone() });
+                        return Err(DialectError::ConflictingWord { word: upper });
                     }
                     Ok(upper.into_boxed_str())
                 })
@@ -777,9 +773,9 @@ mod tests {
     #[test]
     fn a_dialect_states_only_its_differences() {
         let acme = Dialect::builder("acme")
-            .reserve(["sample"])
-            .non_reserved(["Vector"])
-            .unreserve(["set", "user"])
+            .reserve([Word::other("sample")])
+            .non_reserved([Word::other("Vector")])
+            .unreserve([Word::other("set"), Word::other("user")])
             .token_form("at", "@")
             .build()
             .unwrap();
@@ -804,13 +800,13 @@ mod tests {
     #[test]
     fn extends_inherits_a_base_and_later_layers_win() {
         let base = Dialect::builder("base")
-            .reserve(["QUALIFY"])
+            .reserve([Word::other("QUALIFY")])
             .token_form("at", "@")
             .build()
             .unwrap();
         let derived = Dialect::builder("derived")
             .extends(base.clone())
-            .unreserve(["qualify"])
+            .unreserve([Word::other("qualify")])
             .token_form("hash", "#")
             .build()
             .unwrap();
@@ -828,28 +824,28 @@ mod tests {
         let err = |builder: DialectBuilder| builder.build().unwrap_err();
         assert_eq!(err(Dialect::builder("  ")), DialectError::EmptyName);
         assert_eq!(
-            err(Dialect::builder("x").reserve(["not a word"])),
+            err(Dialect::builder("x").reserve([Word::other("not a word")])),
             DialectError::InvalidWord {
-                word: "not a word".into()
+                word: "NOT A WORD".into()
             }
         );
         assert_eq!(
-            err(Dialect::builder("x").reserve(["1abc"])),
+            err(Dialect::builder("x").reserve([Word::other("1abc")])),
             DialectError::InvalidWord {
-                word: "1abc".into()
+                word: "1ABC".into()
             }
         );
         assert_eq!(
             err(Dialect::builder("x")
-                .reserve(["SAMPLE"])
-                .unreserve(["sample"])),
+                .reserve([Word::other("SAMPLE")])
+                .unreserve([Word::other("sample")])),
             DialectError::ConflictingWord {
-                word: "sample".into()
+                word: "SAMPLE".into()
             }
         );
         assert_eq!(
-            err(Dialect::builder("x").reserve(["A", "a"])),
-            DialectError::ConflictingWord { word: "a".into() }
+            err(Dialect::builder("x").reserve([Word::other("A"), Word::other("a")])),
+            DialectError::ConflictingWord { word: "A".into() }
         );
         for bad in ["", "@@", "a", " ", "é"] {
             assert_eq!(
@@ -970,7 +966,7 @@ mod tests {
                     Word::other("TYPE"),
                 ])),
             )
-            .non_reserved(["OF", "TYPE"])
+            .non_reserved([Word::other("OF"), Word::other("TYPE")])
             .build()
             .unwrap();
         let levels: Vec<_> = flux
@@ -1048,7 +1044,7 @@ mod tests {
             )
         };
         let ok = Dialect::builder("x")
-            .reserve(["SAMPLE"])
+            .reserve([Word::other("SAMPLE")])
             .select_clause(grouped(NodeRef::Private("SampleSize".into())))
             .build()
             .unwrap();
@@ -1056,7 +1052,7 @@ mod tests {
         // A clause role cannot be used for a node inside a rule, and a role meant for inside a
         // rule cannot be a clause.
         let bad = Dialect::builder("x")
-            .reserve(["SAMPLE"])
+            .reserve([Word::other("SAMPLE")])
             .select_clause(grouped(NodeRef::Role(Role::Where)))
             .build();
         assert!(
@@ -1064,7 +1060,7 @@ mod tests {
             "{bad:?}"
         );
         let bad = Dialect::builder("x")
-            .reserve(["SAMPLE"])
+            .reserve([Word::other("SAMPLE")])
             .select_clause(ClauseSpec::new(
                 "sample",
                 Anchor::After("having".into()),
@@ -1085,7 +1081,7 @@ mod tests {
     fn a_clause_and_a_source_may_share_a_name_and_a_first_word() {
         // They are chosen in different places, so they never compete.
         let dialect = Dialect::builder("x")
-            .reserve(["SAMPLE"])
+            .reserve([Word::other("SAMPLE")])
             .select_clause(ClauseSpec::new(
                 "sample",
                 Anchor::After("having".into()),
@@ -1110,7 +1106,7 @@ mod tests {
             rule: spec::seq([spec::word(Word::other(name)), spec::expr()]),
         };
         let dialect = Dialect::builder("x")
-            .reserve(["SAMPLE", "LOOKUP"])
+            .reserve([Word::other("SAMPLE"), Word::other("LOOKUP")])
             .select_clause(clause("sample", Anchor::Before("where".into())))
             .select_clause(clause("lookup", Anchor::After("sample".into())))
             .build()
@@ -1136,7 +1132,7 @@ mod tests {
         let private = |name: &str| NodeRef::Private(name.into());
         let err = |b: DialectBuilder| b.build().unwrap_err();
         let sample_rule = || spec::seq([spec::word(Word::other("SAMPLE")), spec::expr()]);
-        let sampled = || Dialect::builder("x").reserve(["SAMPLE"]);
+        let sampled = || Dialect::builder("x").reserve([Word::other("SAMPLE")]);
 
         assert_eq!(
             err(Dialect::builder("x")
