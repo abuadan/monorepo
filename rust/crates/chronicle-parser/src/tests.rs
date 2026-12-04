@@ -1,0 +1,458 @@
+use super::{Dialect, Event, LexerSource, SourceText, TokenSource, parse, parse_events};
+
+fn src(source: &str) -> SourceText<'_> {
+    SourceText::try_from(source).unwrap()
+}
+use chronicle_lexer::{TextRange, TextSize};
+
+fn text_range(start: usize, end: usize) -> TextRange {
+    TextRange::new(
+        TextSize::from(u32::try_from(start).unwrap()),
+        TextSize::from(u32::try_from(end).unwrap()),
+    )
+}
+use chronicle_lexer::TokenKind;
+use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
+use miette::Diagnostic as _;
+
+fn syntax_snapshot(root: &SyntaxNode) -> Vec<String> {
+    fn visit(element: SyntaxElement, snapshot: &mut Vec<String>) {
+        match element {
+            SyntaxElement::Node(node) => {
+                snapshot.push(format!("Node({:?})", node.kind()));
+                for child in node.children_with_tokens() {
+                    visit(child, snapshot);
+                }
+            }
+            SyntaxElement::Token(token) => snapshot.push(format!(
+                "Token({:?}, {:?})",
+                token.kind(),
+                token.text().to_string()
+            )),
+        }
+    }
+
+    let mut snapshot = Vec::new();
+    visit(SyntaxElement::Node(root.clone()), &mut snapshot);
+    snapshot
+}
+
+#[test]
+fn parses_standard_select_and_preserves_source() {
+    let source = "SELECT x";
+    let root = parse(source, Dialect::STANDARD).expect("valid subset");
+    assert_eq!(root.text().to_string(), source);
+    assert_eq!(
+        syntax_snapshot(&root),
+        [
+            "Node(Root)",
+            "Node(QueryStatement)",
+            "Node(QueryExpression)",
+            "Node(QueryPrimary)",
+            "Node(SelectStatement)",
+            "Node(SelectCore)",
+            "Token(Keyword, \"SELECT\")",
+            "Node(SelectList)",
+            "Token(Whitespace, \" \")",
+            "Node(SelectItem)",
+            "Token(Identifier, \"x\")",
+        ]
+    );
+
+    let source = "SELECT x, 7 FROM t -- keep me";
+    let root = parse(source, Dialect::STANDARD).expect("valid subset");
+    assert_eq!(root.text().to_string(), source);
+    let events = parse_events(source, Dialect::STANDARD).unwrap();
+    for event in &events {
+        if let Event::Token { text, span, .. } = event {
+            assert_eq!(
+                &source[usize::from(span.start())..usize::from(span.end())],
+                *text
+            );
+        }
+    }
+    let event_kinds: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Start(kind) => Some(format!("Node({kind:?})")),
+            Event::Token { kind, text, .. } => Some(format!("Token({kind:?}, {text:?})")),
+            Event::Finish => None,
+        })
+        .collect();
+    assert_eq!(
+        event_kinds,
+        [
+            "Node(Root)",
+            "Node(QueryStatement)",
+            "Node(QueryExpression)",
+            "Node(QueryPrimary)",
+            "Node(SelectStatement)",
+            "Node(SelectCore)",
+            "Token(Keyword, \"SELECT\")",
+            "Node(SelectList)",
+            "Token(Whitespace, \" \")",
+            "Node(SelectItem)",
+            "Token(Identifier, \"x\")",
+            "Token(Comma, \",\")",
+            "Token(Whitespace, \" \")",
+            "Node(SelectItem)",
+            "Token(Number, \"7\")",
+            "Token(Whitespace, \" \")",
+            "Node(FromClause)",
+            "Token(Keyword, \"FROM\")",
+            "Token(Whitespace, \" \")",
+            "Node(TableReference)",
+            "Token(Identifier, \"t\")",
+            "Token(Whitespace, \" \")",
+            "Token(LineComment, \"-- keep me\")",
+        ]
+    );
+}
+
+#[test]
+fn parses_dialect_additions_only_when_selected() {
+    let source = "SELECT x FROM @stage QUALIFY x";
+    let root = parse(source, Dialect::SNOWFLAKE_POC).expect("Snowflake subset");
+    assert_eq!(root.text().to_string(), source);
+    assert_eq!(
+        syntax_snapshot(&root),
+        [
+            "Node(Root)",
+            "Node(QueryStatement)",
+            "Node(QueryExpression)",
+            "Node(QueryPrimary)",
+            "Node(SelectStatement)",
+            "Node(SelectCore)",
+            "Token(Keyword, \"SELECT\")",
+            "Node(SelectList)",
+            "Token(Whitespace, \" \")",
+            "Node(SelectItem)",
+            "Token(Identifier, \"x\")",
+            "Token(Whitespace, \" \")",
+            "Node(FromClause)",
+            "Token(Keyword, \"FROM\")",
+            "Token(Whitespace, \" \")",
+            "Node(TableReference)",
+            "Node(StageReference)",
+            "Token(CustomToken, \"@stage\")",
+            "Token(Whitespace, \" \")",
+            "Node(QualifyClause)",
+            "Token(Keyword, \"QUALIFY\")",
+            "Token(Whitespace, \" \")",
+            "Token(Identifier, \"x\")",
+        ]
+    );
+    let error = parse(source, Dialect::STANDARD).unwrap_err();
+    let offset = source.find('@').unwrap();
+    assert_eq!(error.span, text_range(offset, offset + 1));
+    assert_eq!(error.message, "unexpected character");
+}
+
+#[test]
+fn dialect_keyword_interpretation_is_above_the_raw_lexer() {
+    let mut standard = LexerSource::new(src("QUALIFY"), Dialect::STANDARD);
+    let standard_word = standard.current().unwrap().unwrap();
+    assert_eq!(standard_word.kind(), TokenKind::Word);
+    assert!(!standard.is_keyword(standard_word, "QUALIFY"));
+    assert_eq!(standard.syntax_kind(standard_word), SyntaxKind::Identifier);
+
+    let mut snowflake = LexerSource::new(src("QUALIFY"), Dialect::SNOWFLAKE_POC);
+    let snowflake_word = snowflake.current().unwrap().unwrap();
+    assert_eq!(snowflake_word.kind(), TokenKind::Word);
+    assert!(snowflake.is_keyword(snowflake_word, "QUALIFY"));
+    assert_eq!(snowflake.syntax_kind(snowflake_word), SyntaxKind::Keyword);
+}
+
+#[test]
+fn keyword_enum_uses_the_sql_2023_reserved_word_baseline() {
+    assert_eq!(super::keywords::Keyword::ALL.len(), 376);
+    assert_eq!(
+        super::keywords::Keyword::from_word("select"),
+        Some(super::keywords::Keyword::Select)
+    );
+    assert_eq!(super::keywords::Keyword::Select.as_str(), "SELECT");
+    assert_eq!(
+        super::keywords::Keyword::from_word("end-exec"),
+        Some(super::keywords::Keyword::EndExec)
+    );
+    assert_eq!(super::keywords::Keyword::from_word("QUALIFY"), None);
+
+    let mut source = LexerSource::new(src("CREATE"), Dialect::STANDARD);
+    let token = source.current().unwrap().unwrap();
+    assert!(source.is_keyword(token, "CREATE"));
+    assert_eq!(source.syntax_kind(token), SyntaxKind::Keyword);
+}
+
+#[test]
+fn reports_malformed_input_offsets_and_expectations() {
+    let error = parse("SELECT FROM t", Dialect::STANDARD).unwrap_err();
+    assert_eq!(error.span, text_range(7, 11));
+    assert_eq!(error.expected, Some("a select item"));
+    assert_eq!(error.found.as_deref(), Some("FROM"));
+    assert_eq!(
+        error.help.as_deref(),
+        Some(
+            "In SQL, the SELECT list supplies values to return, commonly column references or expressions; a nested SELECT may also appear as an item."
+        )
+    );
+
+    let source = "SELECT x FROM";
+    let error = parse(source, Dialect::STANDARD).unwrap_err();
+    assert_eq!(error.span, text_range(source.len(), source.len()));
+    assert_eq!(error.expected, Some("a table reference"));
+    assert_eq!(error.found, None);
+
+    let source = "SELECT 'oops";
+    let error = parse(source, Dialect::STANDARD).unwrap_err();
+    assert_eq!(
+        error.span,
+        text_range(source.find('\'').unwrap(), source.len())
+    );
+    assert_eq!(error.message, "unterminated string literal");
+}
+
+#[test]
+fn error_span_and_miette_label_use_utf8_byte_offsets() {
+    let source = "SELECT 'é', FROM t";
+    let error = parse(source, Dialect::STANDARD).unwrap_err();
+    let start = source.find("FROM").unwrap();
+
+    assert_eq!(error.span, text_range(start, start + 4));
+    assert_eq!(
+        &source[usize::from(error.span.start())..usize::from(error.span.end())],
+        "FROM"
+    );
+    let label = error.labels().unwrap().next().unwrap();
+    assert_eq!(label.offset(), start);
+    assert_eq!(label.len(), 4);
+    assert!(label.primary());
+}
+
+#[test]
+fn rejects_dialect_grammar_under_standard_mode() {
+    let source = "SELECT x FROM t QUALIFY x";
+    let error = parse(source, Dialect::STANDARD).unwrap_err();
+    let offset = source.find("QUALIFY").unwrap();
+    assert_eq!(error.span, text_range(offset, offset + 7));
+    assert_eq!(error.expected, Some("end of input"));
+}
+
+#[test]
+fn parses_ctes_and_nested_queries_into_distinct_cst_nodes() {
+    let source = "WITH c AS (SELECT x) SELECT * FROM (SELECT x)";
+    let root = parse(source, Dialect::STANDARD).expect("CTE and derived query");
+    assert_eq!(root.text().to_string(), source);
+    let node_kinds: Vec<_> = syntax_snapshot(&root)
+        .into_iter()
+        .filter(|entry| entry.starts_with("Node("))
+        .collect();
+    assert_eq!(
+        node_kinds,
+        [
+            "Node(Root)",
+            "Node(QueryStatement)",
+            "Node(WithClause)",
+            "Node(CommonTableExpression)",
+            "Node(ParenthesizedQuery)",
+            "Node(QueryStatement)",
+            "Node(QueryExpression)",
+            "Node(QueryPrimary)",
+            "Node(SelectStatement)",
+            "Node(SelectCore)",
+            "Node(SelectList)",
+            "Node(SelectItem)",
+            "Node(QueryExpression)",
+            "Node(QueryPrimary)",
+            "Node(SelectStatement)",
+            "Node(SelectCore)",
+            "Node(SelectList)",
+            "Node(SelectItem)",
+            "Node(FromClause)",
+            "Node(TableReference)",
+            "Node(ParenthesizedQuery)",
+            "Node(QueryStatement)",
+            "Node(QueryExpression)",
+            "Node(QueryPrimary)",
+            "Node(SelectStatement)",
+            "Node(SelectCore)",
+            "Node(SelectList)",
+            "Node(SelectItem)",
+        ]
+    );
+}
+
+#[test]
+fn parses_set_operations_as_a_query_expression() {
+    let source = "SELECT a UNION ALL SELECT b";
+    let root = parse(source, Dialect::STANDARD).expect("set operation");
+    assert_eq!(root.text().to_string(), source);
+    assert_eq!(
+        syntax_snapshot(&root),
+        [
+            "Node(Root)",
+            "Node(QueryStatement)",
+            "Node(QueryExpression)",
+            "Node(QueryPrimary)",
+            "Node(SelectStatement)",
+            "Node(SelectCore)",
+            "Token(Keyword, \"SELECT\")",
+            "Node(SelectList)",
+            "Token(Whitespace, \" \")",
+            "Node(SelectItem)",
+            "Token(Identifier, \"a\")",
+            "Token(Whitespace, \" \")",
+            "Token(SetOperator, \"UNION\")",
+            "Token(Whitespace, \" \")",
+            "Token(Keyword, \"ALL\")",
+            "Token(Whitespace, \" \")",
+            "Node(QueryPrimary)",
+            "Node(SelectStatement)",
+            "Node(SelectCore)",
+            "Token(Keyword, \"SELECT\")",
+            "Node(SelectList)",
+            "Token(Whitespace, \" \")",
+            "Node(SelectItem)",
+            "Token(Identifier, \"b\")",
+        ]
+    );
+}
+
+#[test]
+fn parses_every_query_production_and_rejects_incomplete_forms() {
+    let valid = [
+        "SELECT x;",
+        "WITH RECURSIVE c AS (SELECT x) SELECT x",
+        "WITH a AS (SELECT x), b AS ((SELECT y)) SELECT z FROM b",
+        "SELECT x UNION SELECT y INTERSECT ALL SELECT z EXCEPT DISTINCT SELECT q",
+        "(SELECT x UNION SELECT y)",
+    ];
+    for source in valid {
+        let root = parse(source, Dialect::STANDARD)
+            .unwrap_or_else(|error| panic!("expected valid query {source:?}: {error}"));
+        assert_eq!(root.text().to_string(), source, "{source:?}");
+    }
+
+    let invalid = [
+        "WITH SELECT x",
+        "WITH c AS SELECT x",
+        "WITH c AS (SELECT x; ) SELECT y",
+        "WITH c AS (SELECT x), SELECT y",
+        "SELECT x;;",
+        "SELECT x UNION",
+        "SELECT x INTERSECT ALL",
+        "SELECT x UNION ALL DISTINCT SELECT y",
+        "SELECT x UNION EXCEPT SELECT y",
+    ];
+    for source in invalid {
+        assert!(
+            parse(source, Dialect::STANDARD).is_err(),
+            "expected invalid query {source:?} to be rejected"
+        );
+    }
+}
+
+#[test]
+fn query_entry_point_rejects_non_query_statement_families() {
+    for source in [
+        "CREATE TABLE t (x INT)",
+        "ALTER TABLE t ADD x INT",
+        "UPDATE t SET x = 1",
+    ] {
+        let error = parse(source, Dialect::STANDARD).unwrap_err();
+        assert_eq!(
+            error.expected,
+            Some("a query statement (SELECT, WITH, or parenthesized query)"),
+            "{source:?}"
+        );
+        assert_eq!(error.span.start(), TextSize::from(0), "{source:?}");
+    }
+}
+
+#[test]
+fn allows_non_clause_keywords_as_names() {
+    let source = "SELECT date, user FROM value";
+    let root = parse(source, Dialect::STANDARD).expect("non-clause keywords as names");
+    assert_eq!(root.text().to_string(), source);
+}
+
+#[test]
+fn word_fallback_does_not_make_digit_leading_text_a_name() {
+    for source in ["SELECT 1eg3", "SELECT 1e+"] {
+        let error = parse(source, Dialect::STANDARD)
+            .expect_err("malformed numeric-looking word is not a name");
+        assert_eq!(error.expected, Some("a select item"), "{source:?}");
+        assert_eq!(
+            error.found.as_deref(),
+            Some(if source.ends_with("1eg3") {
+                "1eg3"
+            } else {
+                "1e+"
+            })
+        );
+    }
+}
+
+#[test]
+fn parse_with_recovery_preserves_partial_cst_and_records_errors() {
+    let source = "SELECT x FROM";
+    let output = super::parse_with_recovery(source, Dialect::STANDARD);
+    assert!(!output.errors.is_empty());
+    assert_eq!(output.syntax.text().to_string(), source);
+    assert!(
+        syntax_snapshot(&output.syntax)
+            .iter()
+            .any(|entry| entry == "Node(Error)")
+    );
+}
+
+#[test]
+fn oversized_source_yields_an_empty_root_and_one_error_instead_of_panicking() {
+    // A real 4 GiB string is never allocated: the output builder is exercised directly.
+    let output = super::ParseOutput::source_too_large(chronicle_lexer::SourceTooLarge {
+        len: 5_000_000_000,
+    });
+    assert_eq!(output.syntax.text().to_string(), "");
+    assert_eq!(output.errors.len(), 1);
+    assert!(output.errors[0].message.contains("5000000000 bytes"));
+    assert_eq!(output.errors[0].span, text_range(0, 0));
+}
+
+#[test]
+fn error_types_are_send_sync_and_static() {
+    fn assert_send_sync_static<T: Send + Sync + 'static>() {}
+    assert_send_sync_static::<super::ParseError>();
+    assert_send_sync_static::<chronicle_lexer::LexError>();
+    assert_send_sync_static::<chronicle_lexer::LexErrorKind>();
+    assert_send_sync_static::<chronicle_lexer::SourceTooLarge>();
+}
+
+#[test]
+fn recovery_keeps_every_byte_for_lexical_errors() {
+    for source in [
+        "SELECT 'oops",
+        "SELECT x £ FROM t",
+        "SELECT [a",
+        "/* open",
+        "SELECT $t$x",
+        "SELECT x ! y",
+        "SELECT x FROM t WHERE £",
+    ] {
+        let output = super::parse_with_recovery(source, Dialect::STANDARD);
+        assert!(!output.errors.is_empty(), "{source:?}");
+        assert_eq!(output.syntax.text().to_string(), source, "{source:?}");
+    }
+}
+
+#[test]
+fn recovery_keeps_every_byte_when_dialect_punctuation_has_no_word() {
+    for source in [
+        "SELECT x FROM @",
+        "SELECT x FROM @ t",
+        "@",
+        "SELECT ! FROM t",
+    ] {
+        let output = super::parse_with_recovery(source, Dialect::SNOWFLAKE_POC);
+        assert!(!output.errors.is_empty(), "{source:?}");
+        assert_eq!(output.syntax.text().to_string(), source, "{source:?}");
+    }
+}
