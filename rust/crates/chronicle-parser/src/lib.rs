@@ -12,6 +12,7 @@ mod keyword_macros {
     include!(concat!(env!("OUT_DIR"), "/keywords.rs"));
 }
 pub mod keywords;
+mod parser;
 mod sink;
 #[cfg(test)]
 mod tests;
