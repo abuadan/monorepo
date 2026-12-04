@@ -1172,7 +1172,7 @@ fn a_clause_that_appears_twice_is_a_duplicate_with_the_first_as_related_span() {
     assert_eq!(
         error.kind(),
         &ParseErrorKind::DuplicateClause {
-            clause: "qualify".into()
+            clause: ClauseKey::from(name!("qualify"))
         }
     );
     assert_eq!(error.span(), TextRange::new(26.into(), 33.into()));
@@ -1204,8 +1204,8 @@ fn a_clause_after_one_that_must_follow_it_is_out_of_order() {
     assert_eq!(
         error.kind(),
         &ParseErrorKind::ClauseOutOfOrder {
-            clause: "hint".into(),
-            must_precede: "from".into()
+            clause: ClauseKey::from(name!("hint")),
+            must_precede: CoreClause::From.into()
         }
     );
     // The related span is the FROM that should have come after.
@@ -1584,7 +1584,7 @@ fn chaining_a_non_associative_operator_is_an_error_naming_both() {
     assert_eq!(
         error.kind(),
         &ParseErrorKind::NonAssociativeOperator {
-            operator: "<".into()
+            operator: Symbol::Lt.into()
         }
     );
     assert_eq!(error.span(), TextRange::new(13.into(), 14.into()));
@@ -2084,8 +2084,8 @@ fn core_clauses_out_of_order_or_repeated_are_typed_errors() {
     assert_eq!(
         error.kind(),
         &ParseErrorKind::ClauseOutOfOrder {
-            clause: "where".into(),
-            must_precede: "order_by".into()
+            clause: CoreClause::Where.into(),
+            must_precede: CoreClause::OrderBy.into()
         }
     );
     let error = first_error("SELECT a FROM t WHERE a WHERE b", &standard);
@@ -2958,7 +2958,10 @@ fn a_type_no_catalog_names_is_still_a_name_and_a_dialect_can_add_spellings() {
                 chronicle_dialect::type_catalog::TypeForm::Decimal
             ))
             .build(),
-        Err(chronicle_dialect::DialectError::DuplicateName { what: "type", .. })
+        Err(chronicle_dialect::DialectError::DuplicateName {
+            what: chronicle_dialect::Construct::Type,
+            ..
+        })
     ));
 }
 

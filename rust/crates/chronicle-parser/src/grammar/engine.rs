@@ -62,17 +62,13 @@ pub(super) fn parse_select_clauses(parser: &mut Parser<'_>, from: Option<TextRan
                 return Ok(());
             };
             if let Some(&(_, first)) = seen.iter().find(|(seen_index, _)| *seen_index == index) {
-                return Err(ParseError::duplicate_clause(
-                    token,
-                    slot.key.as_str(),
-                    first,
-                ));
+                return Err(ParseError::duplicate_clause(token, &slot.key, first));
             }
             if let Some(&(later, span)) = seen.iter().find(|(seen_index, _)| *seen_index > index) {
                 return Err(ParseError::clause_out_of_order(
                     token,
-                    slot.key.as_str(),
-                    slots[later].key.as_str(),
+                    &slot.key,
+                    &slots[later].key,
                     span,
                 ));
             }

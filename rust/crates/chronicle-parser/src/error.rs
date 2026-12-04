@@ -13,7 +13,8 @@ mod diagnose;
 
 use crate::{keywords::Keyword, Input};
 use chronicle_diagnostics::Code;
-use chronicle_dialect::operator_form::{Symbol, Word};
+use chronicle_dialect::names::ClauseKey;
+use chronicle_dialect::operator_form::{Form, Symbol, Word};
 pub use chronicle_dialect::spec::{NamePosition, Terminal};
 use chronicle_lexer::{LexError, LexErrorKind, SourceTooLarge, TextRange, TextSize, Token};
 use chronicle_syntax::SyntaxKind;
@@ -43,22 +44,22 @@ pub enum ParseErrorKind {
     },
     /// A clause that may appear once appeared again. The first one is the related span.
     DuplicateClause {
-        clause: Box<str>,
+        clause: ClauseKey,
     },
     /// A clause appeared after one that must come after it. That later clause is the related
     /// span.
     ClauseOutOfOrder {
-        clause: Box<str>,
-        must_precede: Box<str>,
+        clause: ClauseKey,
+        must_precede: ClauseKey,
     },
     /// A non-associative operator was chained (`a < b < c`). The earlier operator is the related
     /// span.
     NonAssociativeOperator {
-        operator: Box<str>,
+        operator: Form,
     },
     /// An operator that applies only to a function call followed something else (`1 OVER w`).
     OperatorNeedsCall {
-        operator: Box<str>,
+        operator: Form,
     },
     /// Constructs are nested more deeply than the parser will follow, which protects its stack.
     NestingTooDeep {
@@ -323,10 +324,10 @@ impl ParseError {
     }
 
     /// `token` begins a second `clause` where one is allowed; `first` is where it began before.
-    pub(crate) fn duplicate_clause(token: Token<'_>, clause: &str, first: TextRange) -> Self {
+    pub(crate) fn duplicate_clause(token: Token<'_>, clause: &ClauseKey, first: TextRange) -> Self {
         Self {
             kind: ParseErrorKind::DuplicateClause {
-                clause: clause.into(),
+                clause: clause.clone(),
             },
             span: token.span,
             help: Some(Help::Static("remove one of the two clauses")),
@@ -337,14 +338,14 @@ impl ParseError {
     /// `token` begins `clause`, which must come before `must_precede`, already seen at `later`.
     pub(crate) fn clause_out_of_order(
         token: Token<'_>,
-        clause: &str,
-        must_precede: &str,
+        clause: &ClauseKey,
+        must_precede: &ClauseKey,
         later: TextRange,
     ) -> Self {
         Self {
             kind: ParseErrorKind::ClauseOutOfOrder {
-                clause: clause.into(),
-                must_precede: must_precede.into(),
+                clause: clause.clone(),
+                must_precede: must_precede.clone(),
             },
             span: token.span,
             help: Some(Help::Static(
@@ -356,10 +357,10 @@ impl ParseError {
 
     /// `operator`, at `span`, chains after another operator of the same non-associative level,
     /// which began at `previous`.
-    pub(crate) fn non_associative(operator: &str, span: TextRange, previous: TextRange) -> Self {
+    pub(crate) fn non_associative(operator: &Form, span: TextRange, previous: TextRange) -> Self {
         Self {
             kind: ParseErrorKind::NonAssociativeOperator {
-                operator: operator.into(),
+                operator: operator.clone(),
             },
             span,
             help: Some(Help::Static(
@@ -370,10 +371,10 @@ impl ParseError {
     }
 
     /// `operator`, at `span`, needs a function call on its left.
-    pub(crate) fn needs_call(operator: &str, span: TextRange) -> Self {
+    pub(crate) fn needs_call(operator: &Form, span: TextRange) -> Self {
         Self {
             kind: ParseErrorKind::OperatorNeedsCall {
-                operator: operator.into(),
+                operator: operator.clone(),
             },
             span,
             help: Some(Help::Static("write a function call before this operator")),

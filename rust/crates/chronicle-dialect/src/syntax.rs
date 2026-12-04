@@ -1,7 +1,7 @@
 //! Compiles the syntax parts of a dialect (operators, clause slots, table sources, token forms and
 //! private node kinds) from a base plus a dialect's additions, validating as it goes.
 
-use crate::dialect::DialectError;
+use crate::dialect::{Construct, DialectError};
 use crate::extension::ExtensionSlot;
 use crate::names::{ClauseKey, LevelKey, Name, NodeName};
 use crate::operator_form::{Form, Part, Symbol, Word};
@@ -129,7 +129,7 @@ fn is_word_token(text: &str) -> bool {
     text.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
 }
 
-fn invalid(what: &'static str, name: &str) -> DialectError {
+fn invalid(what: Construct, name: &str) -> DialectError {
     DialectError::InvalidName {
         what,
         name: name.to_owned(),
@@ -177,7 +177,7 @@ pub(crate) fn compile(
         }
         if config.token_forms.iter().any(|f| f.name == form.name) {
             return Err(DialectError::DuplicateName {
-                what: "token form",
+                what: Construct::TokenForm,
                 name: form.name.to_string(),
             });
         }
@@ -189,7 +189,7 @@ pub(crate) fn compile(
     for (level, placement) in input.level_inserts {
         if config.operators.position(&level.name).is_some() {
             return Err(DialectError::DuplicateName {
-                what: "operator level",
+                what: Construct::OperatorLevel,
                 name: level.name.to_string(),
             });
         }
@@ -199,7 +199,7 @@ pub(crate) fn compile(
         };
         let Some(position) = config.operators.position(anchor) else {
             return Err(DialectError::UnknownLevel {
-                level: anchor.to_string(),
+                level: anchor.clone(),
             });
         };
         config
@@ -212,7 +212,7 @@ pub(crate) fn compile(
             && spec.words.len() <= MAX_FORM_LEN
             && spec.words.iter().all(|word| is_word_token(word.text()));
         if !valid {
-            return Err(invalid("type", &type_words(&spec)));
+            return Err(invalid(Construct::Type, &type_words(&spec)));
         }
         if config
             .types
@@ -220,7 +220,7 @@ pub(crate) fn compile(
             .any(|existing| existing.words == spec.words)
         {
             return Err(DialectError::DuplicateName {
-                what: "type",
+                what: Construct::Type,
                 name: type_words(&spec),
             });
         }
@@ -228,21 +228,21 @@ pub(crate) fn compile(
     }
     for (word, placement) in input.set_operator_adds {
         if !is_word_token(word.text()) {
-            return Err(invalid("set operator", word.text()));
+            return Err(invalid(Construct::SetOperator, word.text()));
         }
         if !declared(word.text()) {
             return Err(DialectError::UndeclaredWord {
-                word: word.text().to_owned(),
+                word: word.clone(),
                 used_by: "a set operator".to_owned(),
             });
         }
         if config.set_operators.binding(&word).is_some() {
             return Err(DialectError::DuplicateName {
-                what: "set operator",
+                what: Construct::SetOperator,
                 name: word.text().to_owned(),
             });
         }
-        let other = placement.anchor().text().to_owned();
+        let other = placement.anchor().clone();
         if config.set_operators.insert(word, &placement).is_none() {
             return Err(DialectError::UnknownSetOperator { operator: other });
         }
@@ -250,7 +250,7 @@ pub(crate) fn compile(
     for (level, operator) in input.operator_adds {
         let Some(position) = config.operators.position(&level) else {
             return Err(DialectError::UnknownLevel {
-                level: level.to_string(),
+                level: level.clone(),
             });
         };
         config.operators.levels_mut()[position]
@@ -267,7 +267,7 @@ pub(crate) fn compile(
             let key = (operator.kind(), operator.form.to_string());
             if !seen_operators.insert(key) {
                 return Err(DialectError::DuplicateOperator {
-                    form: operator.form.to_string(),
+                    form: operator.form.clone(),
                 });
             }
             // A symbol the scanner does not read by itself becomes part of the dialect's lexing.
@@ -304,7 +304,7 @@ pub(crate) fn compile(
             .any(|slot| slot.key.as_str() == clause.name.as_str())
         {
             return Err(DialectError::DuplicateName {
-                what: "clause",
+                what: Construct::Clause,
                 name: clause.name.to_string(),
             });
         }
@@ -323,7 +323,7 @@ pub(crate) fn compile(
         };
         let Some(position) = config.clauses.iter().position(|slot| &slot.key == anchor) else {
             return Err(DialectError::UnknownClause {
-                clause: anchor.to_string(),
+                clause: anchor.clone(),
             });
         };
         config.clauses.insert(
@@ -340,7 +340,7 @@ pub(crate) fn compile(
     for source in input.sources {
         if config.sources.iter().any(|s| s.spec.name == source.name) {
             return Err(DialectError::DuplicateName {
-                what: "table source",
+                what: Construct::TableSource,
                 name: source.name.to_string(),
             });
         }
@@ -361,7 +361,7 @@ pub(crate) fn compile(
 
     // Forms chosen by their first words: expressions, joins and statements.
     add_forms(
-        "expression form",
+        Construct::ExpressionForm,
         Place::Expression,
         input.forms,
         &mut config.forms,
@@ -370,7 +370,7 @@ pub(crate) fn compile(
         &mut private_nodes,
     )?;
     add_forms(
-        "join form",
+        Construct::JoinForm,
         Place::Join,
         input.joins,
         &mut config.joins,
@@ -379,7 +379,7 @@ pub(crate) fn compile(
         &mut private_nodes,
     )?;
     add_forms(
-        "statement form",
+        Construct::StatementForm,
         Place::Statement,
         input.statements,
         &mut config.statements,
@@ -395,7 +395,7 @@ pub(crate) fn compile(
             .any(|slot| slot.name == extension.name)
         {
             return Err(DialectError::DuplicateName {
-                what: "extension",
+                what: Construct::Extension,
                 name: extension.name.to_string(),
             });
         }
@@ -409,7 +409,7 @@ pub(crate) fn compile(
 
 /// Validate `specs` and add them to `slots`, with their dispatch keys computed.
 fn add_forms(
-    what: &'static str,
+    what: Construct,
     place: Place,
     specs: Vec<FormSpec>,
     slots: &mut Vec<FormSlot>,
@@ -444,7 +444,7 @@ fn add_forms(
 fn register_node(nodes: &mut Vec<NodeName>, name: &NodeName) -> Result<(), DialectError> {
     if nodes.contains(name) {
         return Err(DialectError::DuplicateName {
-            what: "node",
+            what: Construct::Node,
             name: name.to_string(),
         });
     }
@@ -457,7 +457,7 @@ fn validate_operator(
     declared: &dyn Fn(&str) -> bool,
 ) -> Result<(), DialectError> {
     let bad = || DialectError::InvalidOperator {
-        form: operator.form.to_string(),
+        form: operator.form.clone(),
     };
     let check = |form: &Form| -> Result<(), DialectError> {
         if form.is_empty() || form.len() > crate::operators::MAX_FORM_LEN {
@@ -471,7 +471,7 @@ fn validate_operator(
                     }
                     if !declared(word.text()) {
                         return Err(DialectError::UndeclaredWord {
-                            word: word.text().to_owned(),
+                            word: word.clone(),
                             used_by: format!("operator `{}`", operator.form),
                         });
                     }
@@ -508,7 +508,7 @@ fn validate_construct(
     match node {
         NodeRef::Role(role) if !role.fits(place) => {
             return Err(DialectError::RoleMisused {
-                role: role.name(),
+                role: *role,
                 construct: name.to_owned(),
             });
         }
@@ -537,7 +537,7 @@ fn validate_rule(
         // allocated a kind.
         Rule::Node(NodeRef::Role(role), _) if !role.fits(Place::InsideRule) => {
             Err(DialectError::RoleMisused {
-                role: role.name(),
+                role: *role,
                 construct: construct.to_owned(),
             })
         }
@@ -557,7 +557,7 @@ fn validate_rule(
                 Ok(())
             } else {
                 Err(DialectError::UndeclaredWord {
-                    word: upper,
+                    word: word.clone(),
                     used_by: construct.to_owned(),
                 })
             }
@@ -566,9 +566,7 @@ fn validate_rule(
             symbol: symbol.text().to_owned(),
         }),
         Rule::Token(name) if !token_forms.iter().any(|form| &form.name == name) => {
-            Err(DialectError::UnknownTokenForm {
-                name: name.to_string(),
-            })
+            Err(DialectError::UnknownTokenForm { name: name.clone() })
         }
         _ => Ok(()),
     })

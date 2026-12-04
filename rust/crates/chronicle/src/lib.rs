@@ -51,11 +51,13 @@ pub use chronicle_lexer::{
 };
 pub use chronicle_parser::{
     build_tree, parse, parse_events, parse_events_with_recovery, parse_with_recovery, Code,
-    Delimiter, Diagnostic, Dialect, DialectBuilder, DialectError, EmptyErrorList, Event,
+    Construct, Delimiter, Diagnostic, Dialect, DialectBuilder, DialectError, EmptyErrorList, Event,
     Expectation, FoundToken, Help, Input, KeywordClass, NamePosition, Parse, ParseError,
     ParseErrorKind, ParseErrors, RelatedKind, RowanSink, TreeSink, UnknownDialect,
 };
-pub use chronicle_parser::{name, names, node_name, operator_form, operators, spec};
+pub use chronicle_parser::{
+    extension, name, names, node_name, operator_form, operators, spec, Keyword, ParameterStyles,
+};
 pub use chronicle_source::{
     FileId, LineCol, LineIndex, SourceFile, SourceMap, SourceMapError, Span, Utf16LineCol,
 };

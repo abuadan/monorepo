@@ -26,8 +26,8 @@
 
 use crate::extension::{ExtensionSlot, ParserExtension};
 use crate::keywords::{self, KeywordClass};
-use crate::names::{LevelKey, Name, NodeName};
-use crate::operator_form::Word;
+use crate::names::{ClauseKey, LevelKey, Name, NodeName};
+use crate::operator_form::{Form, Word};
 use crate::operators::{
     Level, LevelPlacement, Operator, OperatorTable, SetOperators, SetPlacement,
 };
@@ -342,6 +342,46 @@ impl FromStr for Dialect {
     }
 }
 
+/// What kind of declaration an error is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Construct {
+    Node,
+    TokenForm,
+    OperatorLevel,
+    Type,
+    SetOperator,
+    Clause,
+    TableSource,
+    Extension,
+    ExpressionForm,
+    JoinForm,
+    StatementForm,
+}
+
+impl Construct {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Node => "node",
+            Self::TokenForm => "token form",
+            Self::OperatorLevel => "operator level",
+            Self::Type => "type",
+            Self::SetOperator => "set operator",
+            Self::Clause => "clause",
+            Self::TableSource => "table source",
+            Self::Extension => "extension",
+            Self::ExpressionForm => "expression form",
+            Self::JoinForm => "join form",
+            Self::StatementForm => "statement form",
+        }
+    }
+}
+
+impl fmt::Display for Construct {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Why a dialect could not be built.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DialectError {
@@ -360,37 +400,37 @@ pub enum DialectError {
     },
     /// A name (of a level, clause, source, token form, node or extension) is not well formed.
     InvalidName {
-        what: &'static str,
+        what: Construct,
         name: String,
     },
     /// A name was declared twice.
     DuplicateName {
-        what: &'static str,
+        what: Construct,
         name: String,
     },
     /// A placement names an operator level that does not exist.
     UnknownLevel {
-        level: String,
+        level: LevelKey,
     },
     /// A placement names a set operator that does not exist.
     UnknownSetOperator {
-        operator: String,
+        operator: Word,
     },
     /// A placement names a select clause that does not exist.
     UnknownClause {
-        clause: String,
+        clause: ClauseKey,
     },
     /// An operator form is empty, malformed, or a multi-word prefix or postfix operator.
     InvalidOperator {
-        form: String,
+        form: Form,
     },
     /// The same operator (same position and form) appears twice.
     DuplicateOperator {
-        form: String,
+        form: Form,
     },
     /// A rule or operator uses a word the dialect does not declare as a keyword.
     UndeclaredWord {
-        word: String,
+        word: Word,
         used_by: String,
     },
     /// Punctuation that is empty or not ASCII punctuation.
@@ -399,11 +439,11 @@ pub enum DialectError {
     },
     /// A rule refers to a token form the dialect did not declare.
     UnknownTokenForm {
-        name: String,
+        name: Name,
     },
     /// A role was used where it does not make sense.
     RoleMisused {
-        role: &'static str,
+        role: Role,
         construct: String,
     },
     /// A rule does not begin with a word, symbol or token, so the parser cannot choose it by
@@ -455,7 +495,7 @@ impl fmt::Display for DialectError {
             ),
             Self::UnknownLevel { level } => write!(f, "there is no operator level named `{level}`"),
             Self::UnknownSetOperator { operator } => {
-                write!(f, "there is no set operator named `{operator}`")
+                write!(f, "there is no set operator named `{}`", operator.text())
             }
             Self::UnknownClause { clause } => {
                 write!(f, "there is no select clause named `{clause}`")
@@ -469,7 +509,8 @@ impl fmt::Display for DialectError {
             }
             Self::UndeclaredWord { word, used_by } => write!(
                 f,
-                "{used_by} uses the word `{word}`, which this dialect does not declare; add it with `reserve` or `non_reserved`"
+                "{used_by} uses the word `{}`, which this dialect does not declare; add it with `reserve` or `non_reserved`",
+                word.text()
             ),
             Self::InvalidSymbol { symbol } => {
                 write!(
@@ -484,7 +525,7 @@ impl fmt::Display for DialectError {
                 )
             }
             Self::RoleMisused { role, construct } => {
-                write!(f, "the role `{role}` does not fit `{construct}`")
+                write!(f, "the role `{}` does not fit `{construct}`", role.name())
             }
             Self::RuleMustStartWithTerminal { construct } => write!(
                 f,
@@ -1162,7 +1203,7 @@ mod tests {
                 LevelPlacement::TighterThan(name!("nope").into())
             )),
             DialectError::UnknownLevel {
-                level: "nope".into()
+                level: LevelKey::from(name!("nope"))
             }
         );
         assert_eq!(
@@ -1171,13 +1212,15 @@ mod tests {
                 Operator::infix(Symbol::custom("??").unwrap())
             )),
             DialectError::UnknownLevel {
-                level: "nope".into()
+                level: LevelKey::from(name!("nope"))
             }
         );
         assert_eq!(
             err(Dialect::builder("x")
                 .operator(StandardLevel::Additive, Operator::infix(Symbol::Plus))),
-            DialectError::DuplicateOperator { form: "+".into() }
+            DialectError::DuplicateOperator {
+                form: Symbol::Plus.into()
+            }
         );
         assert_eq!(
             err(Dialect::builder("x").operator(
@@ -1185,7 +1228,7 @@ mod tests {
                 Operator::infix(Word::other("FROBNICATE"))
             )),
             DialectError::UndeclaredWord {
-                word: "FROBNICATE".into(),
+                word: Word::other("FROBNICATE"),
                 used_by: "operator `FROBNICATE`".into()
             }
         );
@@ -1195,7 +1238,7 @@ mod tests {
                 Operator::prefix(Form::words([Keyword::Is, Keyword::Not]))
             )),
             DialectError::InvalidOperator {
-                form: "IS NOT".into()
+                form: Form::words([Keyword::Is, Keyword::Not])
             }
         );
         assert_eq!(
@@ -1206,7 +1249,7 @@ mod tests {
                 sample_rule()
             ))),
             DialectError::UnknownClause {
-                clause: "nope".into()
+                clause: ClauseKey::from(name!("nope"))
             }
         );
         assert_eq!(
@@ -1217,7 +1260,7 @@ mod tests {
                 sample_rule()
             ))),
             DialectError::UndeclaredWord {
-                word: "SAMPLE".into(),
+                word: Word::other("SAMPLE"),
                 used_by: "sample".into()
             }
         );
@@ -1229,7 +1272,7 @@ mod tests {
                 sample_rule()
             ))),
             DialectError::RoleMisused {
-                role: "table_source",
+                role: Role::TableSource,
                 construct: "sample".into()
             }
         );
@@ -1255,7 +1298,7 @@ mod tests {
                 ])
             ))),
             DialectError::UnknownTokenForm {
-                name: "nope".into()
+                name: name!("nope")
             }
         );
         assert_eq!(
@@ -1294,7 +1337,7 @@ mod tests {
                     ])
                 ))),
             DialectError::DuplicateName {
-                what: "node",
+                what: Construct::Node,
                 name: "Sample".into()
             }
         );
@@ -1358,7 +1401,7 @@ mod tests {
                 rule: spec::token(name!("stage"))
             })),
             DialectError::UnknownTokenForm {
-                name: "stage".into()
+                name: name!("stage")
             }
         );
         assert_eq!(
@@ -1366,12 +1409,12 @@ mod tests {
                 .token_form(name!("stage"), '@')
                 .token_form(name!("stage"), '#')),
             DialectError::DuplicateName {
-                what: "token form",
+                what: Construct::TokenForm,
                 name: "stage".into()
             }
         );
         assert!(DialectError::UnknownLevel {
-            level: "nope".into()
+            level: LevelKey::from(name!("nope"))
         }
         .to_string()
         .contains("`nope`"));

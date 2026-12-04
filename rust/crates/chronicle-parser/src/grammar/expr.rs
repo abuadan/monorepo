@@ -157,7 +157,7 @@ fn expr_bp_at_depth(
             && before.left == found.binding.left
         {
             return Err(ParseError::non_associative(
-                &found.operator.form.to_string(),
+                &found.operator.form,
                 found.span,
                 before_span,
             ));
@@ -165,10 +165,7 @@ fn expr_bp_at_depth(
         if found.operator.left == LeftOperand::Call
             && parser.node_kind_at(start) != Some(SyntaxKind::CallExpr)
         {
-            return Err(ParseError::needs_call(
-                &found.operator.form.to_string(),
-                found.span,
-            ));
+            return Err(ParseError::needs_call(&found.operator.form, found.span));
         }
         bump_tokens(parser, found.len);
         let mut third = false;
