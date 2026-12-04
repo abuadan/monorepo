@@ -2,6 +2,7 @@
 //! private node kinds) from a base plus a dialect's additions, validating as it goes.
 
 use crate::dialect::DialectError;
+use crate::operator_form::{Form, Part, Symbol};
 use crate::operators::{
     Level, LevelPlacement, MAX_FORM_LEN, MAX_LEVELS, OpKind, Operand, Operator, OperatorTable,
     Position, SetOperators, SetPlacement,
@@ -46,7 +47,6 @@ pub(crate) struct SyntaxInput {
     pub(crate) nested_block_comments: Option<bool>,
     pub(crate) string_prefixes: Vec<String>,
     pub(crate) parameters: Option<chronicle_lexer::ParameterStyles>,
-    pub(crate) extra_operators: Vec<String>,
     pub(crate) types: Vec<TypeSpec>,
     pub(crate) clauses: Vec<ClauseSpec>,
     pub(crate) sources: Vec<SourceSpec>,
@@ -177,18 +177,6 @@ pub(crate) fn compile(
             config.lexical.string_prefixes.push(prefix);
         }
     }
-    for spelling in input.extra_operators {
-        let valid = !spelling.is_empty()
-            && spelling
-                .bytes()
-                .all(|b| b"+-*/<>=~!@#%^&|?".contains(&b));
-        if !valid {
-            return Err(DialectError::InvalidOperatorSpelling { spelling });
-        }
-        if !config.lexical.extra_operators.contains(&spelling) {
-            config.lexical.extra_operators.push(spelling);
-        }
-    }
     let mut private_nodes = base
         .private_kinds
         .iter()
@@ -301,18 +289,34 @@ pub(crate) fn compile(
     for level in config.operators.levels() {
         for operator in &level.operators {
             validate_operator(operator, declared)?;
-            let key = (
-                operator.kind(),
-                operator
-                    .form
-                    .iter()
-                    .map(|token| token.to_ascii_uppercase())
-                    .collect::<Vec<_>>(),
-            );
+            let key = (operator.kind(), operator.form.to_string());
             if !seen_operators.insert(key) {
                 return Err(DialectError::DuplicateOperator {
-                    form: operator.form.join(" "),
+                    form: operator.form.to_string(),
                 });
+            }
+            // A symbol the scanner does not read by itself becomes part of the dialect's lexing.
+            let separator = match &operator.position {
+                Position::Infix(Operand::Ternary { separator, .. }) => Some(separator),
+                _ => None,
+            };
+            for symbol in operator
+                .form
+                .symbols()
+                .chain(separator.into_iter().flat_map(|form| form.symbols()))
+            {
+                if !symbol.is_scanned_by_default()
+                    && !config
+                        .lexical
+                        .extra_operators
+                        .iter()
+                        .any(|existing| existing == symbol.text())
+                {
+                    config
+                        .lexical
+                        .extra_operators
+                        .push(symbol.text().to_owned());
+                }
             }
             if let Some(NodeRef::Private(name)) = &operator.node {
                 register_node(&mut private_nodes, name)?;
@@ -479,49 +483,41 @@ fn validate_operator(
     declared: &dyn Fn(&str) -> bool,
 ) -> Result<(), DialectError> {
     let bad = || DialectError::InvalidOperator {
-        form: operator.form.join(" "),
+        form: operator.form.to_string(),
     };
-    if operator.form.is_empty() {
-        return Err(bad());
-    }
-    for token in &operator.form {
-        if is_word_token(token) {
-            let upper = token.to_ascii_uppercase();
-            if !declared(&upper) {
-                return Err(DialectError::UndeclaredWord {
-                    word: upper,
-                    used_by: format!("operator `{}`", operator.form.join(" ")),
-                });
-            }
-        } else if !is_symbol_text(token) {
+    let check = |form: &Form| -> Result<(), DialectError> {
+        if form.is_empty() || form.len() > crate::operators::MAX_FORM_LEN {
             return Err(bad());
         }
-    }
-    if operator.form.len() > crate::operators::MAX_FORM_LEN {
-        return Err(bad());
-    }
+        for part in form.parts() {
+            match part {
+                Part::Word(word) => {
+                    if !is_word_token(word.text()) {
+                        return Err(bad());
+                    }
+                    if !declared(word.text()) {
+                        return Err(DialectError::UndeclaredWord {
+                            word: word.text().to_owned(),
+                            used_by: format!("operator `{}`", operator.form),
+                        });
+                    }
+                }
+                // A custom symbol made without `Symbol::custom` is checked here.
+                Part::Symbol(Symbol::Custom(text)) if Symbol::custom(text).is_err() => {
+                    return Err(bad());
+                }
+                Part::Symbol(_) => {}
+            }
+        }
+        Ok(())
+    };
+    check(&operator.form)?;
     // A prefix operator is one token; infix and postfix operators may be several (`IS NOT NULL`).
     if operator.kind() == OpKind::Prefix && operator.form.len() != 1 {
         return Err(bad());
     }
     if let Position::Infix(Operand::Ternary { separator, .. }) = &operator.position {
-        // The separator must be something, and not too long.
-        if separator.is_empty() || separator.len() > MAX_FORM_LEN {
-            return Err(bad());
-        }
-        for token in separator {
-            if is_word_token(token) {
-                let upper = token.to_ascii_uppercase();
-                if !declared(&upper) {
-                    return Err(DialectError::UndeclaredWord {
-                        word: upper,
-                        used_by: format!("operator `{}`", operator.form.join(" ")),
-                    });
-                }
-            } else if !is_symbol_text(token) {
-                return Err(bad());
-            }
-        }
+        check(separator)?;
     }
     Ok(())
 }

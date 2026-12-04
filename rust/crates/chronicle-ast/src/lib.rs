@@ -240,9 +240,9 @@ impl Operand {
             SyntaxElement::Node(node) => Expr::cast(node).map(Self::Expr),
             SyntaxElement::Token(token)
                 if matches!(
-                token.kind(),
-                SyntaxKind::Number | SyntaxKind::String | SyntaxKind::Parameter
-            ) =>
+                    token.kind(),
+                    SyntaxKind::Number | SyntaxKind::String | SyntaxKind::Parameter
+                ) =>
             {
                 Some(Self::Literal(token))
             }

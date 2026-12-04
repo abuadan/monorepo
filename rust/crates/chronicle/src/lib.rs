@@ -4,6 +4,7 @@
 //! source and a `|>` operator level, and parses with them:
 //!
 //! ```
+//! use chronicle::operator_form::Symbol;
 //! use chronicle::operators::{Assoc, Level, LevelPlacement, Operator};
 //! use chronicle::spec::{self, Anchor, ClauseSpec, NodeRef, Role, SourceSpec};
 //! use chronicle::{Dialect, parse};
@@ -23,7 +24,7 @@
 //!         spec::seq([spec::word("QUALIFY"), spec::expr()]),
 //!     ))
 //!     .operator_level(
-//!         Level::new("pipe", Assoc::Left, [Operator::infix(&["|>"])]),
+//!         Level::new("pipe", Assoc::Left, [Operator::infix(Symbol::PipeForward)]),
 //!         LevelPlacement::LooserThan("additive".into()),
 //!     )
 //!     .build()?;
@@ -36,6 +37,9 @@
 // Library code must not panic on caller-controlled input (plan-implementation.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+/// The vocabulary for describing a dialect's syntax: [`spec`] (rules, clauses, sources, roles) and
+/// [`operators`] (levels and operators). See [`Dialect::builder`].
+pub use chronicle_ast as ast;
 pub use chronicle_lexer::{
     LexError, LexErrorKind, Lexer, RawKind, RawToken, SourceText, SourceTooLarge, TextRange,
     TextSize, Token, TokenClassification, TokenKind,
@@ -46,10 +50,7 @@ pub use chronicle_parser::{
     ParseErrorKind, ParseErrors, RelatedKind, RowanSink, TreeSink, UnknownDialect, build_tree,
     parse, parse_events, parse_events_with_recovery, parse_with_recovery,
 };
-/// The vocabulary for describing a dialect's syntax: [`spec`] (rules, clauses, sources, roles) and
-/// [`operators`] (levels and operators). See [`Dialect::builder`].
-pub use chronicle_ast as ast;
-pub use chronicle_parser::{operators, spec};
+pub use chronicle_parser::{operator_form, operators, spec};
 pub use chronicle_source::{
     FileId, LineCol, LineIndex, SourceFile, SourceMap, SourceMapError, Span, Utf16LineCol,
 };

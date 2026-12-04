@@ -6,6 +6,8 @@
 //! binding powers for a Pratt parser, so the parser reads the same table whether the operator is
 //! standard or added by a dialect.
 
+use crate::Keyword;
+use crate::operator_form::{Form, Symbol};
 use crate::spec::{NodeRef, Primitive, Role, Rule};
 
 /// How operators on one level group when chained.
@@ -48,8 +50,8 @@ pub enum Operand {
     /// (`a BETWEEN b AND c`). The node is a ternary expression, or only when the third operand is
     /// present if `optional` (`a LIKE b [ESCAPE c]`).
     Ternary {
-        /// The upper-cased words and symbols that separate the second operand from the third.
-        separator: Vec<String>,
+        /// What separates the second operand from the third.
+        separator: Form,
         optional: bool,
     },
 }
@@ -63,48 +65,45 @@ pub enum Position {
     Infix(Operand),
 }
 
-/// An operator form: one word or symbol, or several in order (`IS`, `DISTINCT`, `FROM`).
+/// An operator: what it is written as, where it sits and what it takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Operator {
     pub position: Position,
-    /// Upper-cased words and symbols as written.
-    pub form: Vec<String>,
+    /// What the operator is written as.
+    pub form: Form,
     /// A private node for the expression this builds; `None` uses the core binary/unary node.
     pub node: Option<NodeRef>,
     /// What the left operand must be for this operator to apply.
     pub left: LeftOperand,
 }
 
-fn owned(form: &[&str]) -> Vec<String> {
-    form.iter().map(|token| (*token).to_owned()).collect()
-}
-
 impl Operator {
-    fn new(position: Position, form: &[&str]) -> Self {
+    fn new(position: Position, form: impl Into<Form>) -> Self {
         Self {
             position,
-            form: owned(form),
+            form: form.into(),
             node: None,
             left: LeftOperand::Any,
         }
     }
 
-    pub fn infix(form: &[&str]) -> Self {
+    /// `a + b`: `Operator::infix(Symbol::Plus)`, `Operator::infix(Keyword::Or)`.
+    pub fn infix(form: impl Into<Form>) -> Self {
         Self::new(Position::Infix(Operand::Expression), form)
     }
-    pub fn prefix(form: &[&str]) -> Self {
+    pub fn prefix(form: impl Into<Form>) -> Self {
         Self::new(Position::Prefix, form)
     }
-    pub fn postfix(form: &[&str]) -> Self {
+    pub fn postfix(form: impl Into<Form>) -> Self {
         Self::new(Position::Postfix, form)
     }
 
     /// An infix operator with three operands, the third introduced by `separator`
     /// (`BETWEEN` ... `AND` ...).
-    pub fn ternary(form: &[&str], separator: &[&str]) -> Self {
+    pub fn ternary(form: impl Into<Form>, separator: impl Into<Form>) -> Self {
         Self::new(
             Position::Infix(Operand::Ternary {
-                separator: owned(separator),
+                separator: separator.into(),
                 optional: false,
             }),
             form,
@@ -112,10 +111,10 @@ impl Operator {
     }
 
     /// Like [`ternary`](Self::ternary), but the third operand may be absent (`LIKE ... ESCAPE`).
-    pub fn ternary_optional(form: &[&str], separator: &[&str]) -> Self {
+    pub fn ternary_optional(form: impl Into<Form>, separator: impl Into<Form>) -> Self {
         Self::new(
             Position::Infix(Operand::Ternary {
-                separator: owned(separator),
+                separator: separator.into(),
                 optional: true,
             }),
             form,
@@ -123,12 +122,12 @@ impl Operator {
     }
 
     /// An infix operator whose right operand is `primitive`, not an expression (`x::type`).
-    pub fn typed(form: &[&str], primitive: Primitive) -> Self {
+    pub fn typed(form: impl Into<Form>, primitive: Primitive) -> Self {
         Self::new(Position::Infix(Operand::Primitive(primitive)), form)
     }
 
     /// An infix operator whose right operand is described by `rule` (`OVER` takes a window).
-    pub fn with_rule(form: &[&str], rule: Rule) -> Self {
+    pub fn with_rule(form: impl Into<Form>, rule: Rule) -> Self {
         Self::new(Position::Infix(Operand::Rule(Box::new(rule))), form)
     }
 
@@ -211,79 +210,96 @@ pub struct OperatorTable {
 /// `(a = b) IS NULL`); `BETWEEN`, `IN` and `LIKE` bind tighter than comparison but looser than
 /// arithmetic (`a + 1 IN (2)` is `(a + 1) IN (2)`).
 pub(crate) fn standard_levels() -> Vec<Level> {
-    let infix = |forms: &[&[&str]]| {
-        forms
+    use Keyword as K;
+    let is = |tail: &[K]| {
+        let mut words = vec![K::Is];
+        words.extend_from_slice(tail);
+        Form::words(words)
+    };
+    let symbols = |symbols: &[Symbol]| {
+        symbols
             .iter()
-            .map(|form| Operator::infix(form))
+            .cloned()
+            .map(Operator::infix)
             .collect::<Vec<_>>()
     };
     vec![
-        Level::new("or", Assoc::Left, [Operator::infix(&["OR"])]),
-        Level::new("and", Assoc::Left, [Operator::infix(&["AND"])]),
-        Level::new("not", Assoc::Right, [Operator::prefix(&["NOT"])]),
+        Level::new("or", Assoc::Left, [Operator::infix(K::Or)]),
+        Level::new("and", Assoc::Left, [Operator::infix(K::And)]),
+        Level::new("not", Assoc::Right, [Operator::prefix(K::Not)]),
         Level::new(
             "is",
             Assoc::Left,
-            infix(&[
-                &["IS", "DISTINCT", "FROM"],
-                &["IS", "NOT", "DISTINCT", "FROM"],
-            ])
+            [
+                Operator::infix(is(&[K::Distinct, K::From])),
+                Operator::infix(is(&[K::Not, K::Distinct, K::From])),
+                Operator::postfix(is(&[K::Null])),
+                Operator::postfix(is(&[K::Not, K::Null])),
+            ]
             .into_iter()
-            .chain([
-                Operator::postfix(&["IS", "NULL"]),
-                Operator::postfix(&["IS", "NOT", "NULL"]),
-            ])
-            .chain(["TRUE", "FALSE", "UNKNOWN"].into_iter().flat_map(|word| {
-                [
-                    Operator::postfix(&["IS", word]),
-                    Operator::postfix(&["IS", "NOT", word]),
-                ]
-            })),
+            .chain(
+                [K::True, K::False, K::Unknown]
+                    .into_iter()
+                    .flat_map(|word| {
+                        [
+                            Operator::postfix(is(&[word])),
+                            Operator::postfix(is(&[K::Not, word])),
+                        ]
+                    }),
+            ),
         ),
         Level::new(
             "comparison",
             Assoc::NonAssoc,
-            ["=", "<>", "!=", "<", "<=", ">", ">="].map(|op| Operator::infix(&[op])),
+            symbols(&[
+                Symbol::Eq,
+                Symbol::NotEq,
+                Symbol::BangEq,
+                Symbol::Lt,
+                Symbol::LtEq,
+                Symbol::Gt,
+                Symbol::GtEq,
+            ]),
         ),
         Level::new(
             "predicate",
             Assoc::NonAssoc,
-            infix(&[
-                &["IN"],
-                &["NOT", "IN"],
-                &["SIMILAR", "TO"],
-                &["NOT", "SIMILAR", "TO"],
-            ])
-            .into_iter()
-            .chain([
-                Operator::ternary_optional(&["LIKE"], &["ESCAPE"]),
-                Operator::ternary_optional(&["NOT", "LIKE"], &["ESCAPE"]),
-                Operator::ternary(&["BETWEEN"], &["AND"]),
-                Operator::ternary(&["NOT", "BETWEEN"], &["AND"]),
-            ]),
+            [
+                Operator::infix(K::In),
+                Operator::infix(Form::words([K::Not, K::In])),
+                Operator::infix(Form::words([K::Similar, K::To])),
+                Operator::infix(Form::words([K::Not, K::Similar, K::To])),
+                Operator::ternary_optional(K::Like, K::Escape),
+                Operator::ternary_optional(Form::words([K::Not, K::Like]), K::Escape),
+                Operator::ternary(K::Between, K::And),
+                Operator::ternary(Form::words([K::Not, K::Between]), K::And),
+            ],
         ),
         Level::new(
             "additive",
             Assoc::Left,
-            ["+", "-", "||"].map(|op| Operator::infix(&[op])),
+            symbols(&[Symbol::Plus, Symbol::Minus, Symbol::Concat]),
         ),
         Level::new(
             "multiplicative",
             Assoc::Left,
-            ["*", "/", "%"].map(|op| Operator::infix(&[op])),
+            symbols(&[Symbol::Star, Symbol::Slash, Symbol::Percent]),
         ),
         Level::new(
             "unary",
             Assoc::Right,
-            [Operator::prefix(&["+"]), Operator::prefix(&["-"])],
+            [
+                Operator::prefix(Symbol::Plus),
+                Operator::prefix(Symbol::Minus),
+            ],
         ),
         // `x::type` takes a data type; `f(x) OVER w` takes a window. Neither is an expression.
         Level::new(
             "cast",
             Assoc::Left,
             [
-                Operator::typed(&["::"], Primitive::DataType),
-                Operator::with_rule(&["OVER"], crate::spec::window_spec_rule())
+                Operator::typed(Symbol::Cast, Primitive::DataType),
+                Operator::with_rule(K::Over, crate::spec::window_spec_rule())
                     .after_call()
                     .role_node(Role::WindowCall),
             ],
@@ -330,13 +346,9 @@ impl OperatorTable {
         for (index, level) in self.levels.iter().enumerate() {
             for operator in level.operators.iter().filter(|op| op.kind() == kind) {
                 let len = operator.form.len();
-                let matches = len <= tokens.len()
-                    && operator
-                        .form
-                        .iter()
-                        .zip(tokens)
-                        .all(|(form, token)| form.eq_ignore_ascii_case(token));
-                if matches && best.is_none_or(|(_, _, best_len)| len > best_len) {
+                if operator.form.matches(tokens)
+                    && best.is_none_or(|(_, _, best_len)| len > best_len)
+                {
                     best = Some((operator, binding(index, level.assoc, kind), len));
                 }
             }
@@ -408,7 +420,11 @@ mod tests {
         let lt = table.longest_match(OpKind::Infix, &["<"]).unwrap().1;
         assert!(lt.non_associative);
         let mut levels = standard_levels();
-        levels.push(Level::new("power", Assoc::Right, [Operator::infix(&["^"])]));
+        levels.push(Level::new(
+            "power",
+            Assoc::Right,
+            [Operator::infix(Symbol::Caret)],
+        ));
         let table = OperatorTable::new(levels);
         let pow = table.longest_match(OpKind::Infix, &["^"]).unwrap().1;
         assert!(pow.left > pow.right, "right assoc: left side binds tighter");
@@ -423,7 +439,7 @@ mod tests {
         levels.push(Level::new(
             "factorial",
             Assoc::Left,
-            [Operator::postfix(&["!"])],
+            [Operator::postfix(Symbol::Bang)],
         ));
         let table = OperatorTable::new(levels);
         let bang = table.longest_match(OpKind::Postfix, &["!"]).unwrap().1;
@@ -445,8 +461,14 @@ mod tests {
         let comparison = levels.iter().position(|l| l.name == "comparison").unwrap();
         levels[comparison]
             .operators
-            .push(Operator::infix(&["IS", "DISTINCT", "FROM"]));
-        levels[comparison].operators.push(Operator::infix(&["IS"]));
+            .push(Operator::infix(Form::words([
+                Keyword::Is,
+                Keyword::Distinct,
+                Keyword::From,
+            ])));
+        levels[comparison]
+            .operators
+            .push(Operator::infix(Keyword::Is));
         let table = OperatorTable::new(levels);
         let (op, _, used) = table
             .longest_match(OpKind::Infix, &["is", "distinct", "from", "x"])

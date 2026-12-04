@@ -863,7 +863,10 @@ mod lexical_config_tests {
         );
         assert_eq!(escaped, [(TokenKind::String, source.to_owned(), None)]);
         // `''` escapes either way.
-        assert_eq!(kinds("'a''b'", LexicalConfig::default()), [TokenKind::String]);
+        assert_eq!(
+            kinds("'a''b'", LexicalConfig::default()),
+            [TokenKind::String]
+        );
     }
 
     #[test]

@@ -14,6 +14,7 @@ fn text_range(start: usize, end: usize) -> TextRange {
     )
 }
 use super::ParseErrorKind;
+use chronicle_dialect::operator_form::{Symbol, Word};
 use chronicle_dialect::operators::{Assoc, Level, LevelPlacement, Operator};
 use chronicle_dialect::spec::{
     self, Anchor, ClauseSpec, FormSpec, NodeRef, Role, Rule, SourceSpec, Terminal,
@@ -962,7 +963,11 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
     let postfix = Dialect::builder("postfix")
         .non_reserved(["ISNULL"])
         .operator_level(
-            Level::new("post", Assoc::Left, [Operator::postfix(&["ISNULL"])]),
+            Level::new(
+                "post",
+                Assoc::Left,
+                [Operator::postfix(Word::other("ISNULL"))],
+            ),
             LevelPlacement::TighterThan("cast".into()),
         )
         .build()
@@ -1521,12 +1526,16 @@ fn a_dialect_adds_levels_operators_and_private_nodes_without_touching_the_parser
             Level::new(
                 "power",
                 Assoc::Right,
-                [Operator::infix(&["^"]).node("PowExpr")],
+                [Operator::infix(Symbol::Caret).node("PowExpr")],
             ),
             LevelPlacement::TighterThan("multiplicative".into()),
         )
         .operator_level(
-            Level::new("post", Assoc::Left, [Operator::postfix(&["ISNULL"])]),
+            Level::new(
+                "post",
+                Assoc::Left,
+                [Operator::postfix(Word::other("ISNULL"))],
+            ),
             LevelPlacement::TighterThan("unary".into()),
         )
         .build()
@@ -1933,7 +1942,7 @@ fn a_dialect_can_declare_a_three_operand_operator_and_a_typed_right_operand() {
             Level::new(
                 "within",
                 Assoc::NonAssoc,
-                [Operator::ternary(&["WITHIN"], &["OF"])],
+                [Operator::ternary(Word::other("WITHIN"), Word::other("OF"))],
             ),
             LevelPlacement::TighterThan("comparison".into()),
         )
@@ -1947,7 +1956,14 @@ fn a_dialect_can_declare_a_three_operand_operator_and_a_typed_right_operand() {
     // An undeclared word in the continuation is rejected when the dialect is built.
     let bad = Dialect::builder("bad")
         .operator_level(
-            Level::new("x", Assoc::Left, [Operator::ternary(&["+++"], &["NOPE"])]),
+            Level::new(
+                "x",
+                Assoc::Left,
+                [Operator::ternary(
+                    Symbol::custom("+++").unwrap(),
+                    Word::other("NOPE"),
+                )],
+            ),
             LevelPlacement::TighterThan("comparison".into()),
         )
         .build();
@@ -3196,9 +3212,8 @@ fn lexical_dialect() -> Dialect {
             colon_name: true,
             question_mark: true,
         })
-        .extra_operators(["->", "->>"])
-        .operator("additive", Operator::infix(&["->"]))
-        .operator("additive", Operator::infix(&["->>"]))
+        .operator("additive", Operator::infix(Symbol::Arrow))
+        .operator("additive", Operator::infix(Symbol::LongArrow))
         .build()
         .unwrap()
 }
@@ -3213,18 +3228,35 @@ fn dialect_lexical_options_reach_the_parser() {
         "SELECT j -> 'k' ->> 'v' FROM t",
     ] {
         let parsed = super::parse_with_recovery(source, &d);
-        assert!(parsed.errors().is_empty(), "{source}: {:?}", parsed.errors());
+        assert!(
+            parsed.errors().is_empty(),
+            "{source}: {:?}",
+            parsed.errors()
+        );
         assert_eq!(parsed.syntax().text().to_string(), source);
     }
     // The same text under STANDARD is not accepted: the options belong to the dialect.
-    assert!(!super::parse_with_recovery("SELECT a FROM t WHERE b = $1 AND c = :name", &Dialect::standard()).errors().is_empty());
-    assert!(!super::parse_with_recovery("SELECT j -> 'k'", &Dialect::standard()).errors().is_empty());
+    assert!(
+        !super::parse_with_recovery(
+            "SELECT a FROM t WHERE b = $1 AND c = :name",
+            &Dialect::standard()
+        )
+        .errors()
+        .is_empty()
+    );
+    assert!(
+        !super::parse_with_recovery("SELECT j -> 'k'", &Dialect::standard())
+            .errors()
+            .is_empty()
+    );
 }
 
 #[test]
 fn bad_lexical_declarations_are_rejected_when_the_dialect_is_built() {
     let bad_prefix = Dialect::builder("x").string_prefixes(["U&"]).build();
-    assert!(matches!(bad_prefix, Err(chronicle_dialect::DialectError::InvalidStringPrefix { .. })));
-    let bad_operator = Dialect::builder("x").extra_operators(["a>"]).build();
-    assert!(matches!(bad_operator, Err(chronicle_dialect::DialectError::InvalidOperatorSpelling { .. })));
+    assert!(matches!(
+        bad_prefix,
+        Err(chronicle_dialect::DialectError::InvalidStringPrefix { .. })
+    ));
+    assert!(chronicle_dialect::operator_form::Symbol::custom("a>").is_err());
 }

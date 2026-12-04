@@ -21,6 +21,7 @@ use crate::keywords::Keyword;
 use crate::parser::{Parser, is_literal, is_quoted_or_literal};
 use crate::{Expectation, NamePosition, ParseError};
 use chronicle_dialect::Dialect;
+use chronicle_dialect::operator_form::{Form, Part};
 use chronicle_dialect::operators::{
     Binding, LeftOperand, MAX_FORM_LEN, OpKind, Operand, Operator, Position,
 };
@@ -156,7 +157,7 @@ fn expr_bp_at_depth(
             && before.left == found.binding.left
         {
             return Err(ParseError::non_associative(
-                &found.operator.form.join(" "),
+                &found.operator.form.to_string(),
                 found.span,
                 before_span,
             ));
@@ -165,7 +166,7 @@ fn expr_bp_at_depth(
             && parser.node_kind_at(start) != Some(SyntaxKind::CallExpr)
         {
             return Err(ParseError::needs_call(
-                &found.operator.form.join(" "),
+                &found.operator.form.to_string(),
                 found.span,
             ));
         }
@@ -206,34 +207,31 @@ fn expr_bp_at_depth(
     Ok(())
 }
 
-/// Whether the next tokens are the words and symbols of `form`.
-fn at_form(parser: &Parser<'_>, form: &[String]) -> bool {
-    form.iter().enumerate().all(|(offset, text)| {
+/// Whether the next tokens are the parts of `form`.
+fn at_form(parser: &Parser<'_>, form: &Form) -> bool {
+    form.parts().iter().enumerate().all(|(offset, part)| {
         parser.nth(offset).is_some_and(|token| {
             token.error().is_none()
                 && !is_quoted_or_literal(token.kind())
-                && token.text.eq_ignore_ascii_case(text)
+                && part.matches(token.text)
         })
     })
 }
 
-/// Consume the words and symbols of `form`, which a three-operand operator needs between its
-/// second and third operands (`AND` in `BETWEEN a AND b`).
-fn expect_form(parser: &mut Parser<'_>, form: &[String]) -> Result<(), ParseError> {
-    for text in form {
+/// Consume the parts of `form`, which a three-operand operator needs between its second and third
+/// operands (`AND` in `BETWEEN a AND b`).
+fn expect_form(parser: &mut Parser<'_>, form: &Form) -> Result<(), ParseError> {
+    for part in form.parts() {
         let matches = parser.peek().is_some_and(|token| {
             token.error().is_none()
                 && !is_quoted_or_literal(token.kind())
-                && token.text.eq_ignore_ascii_case(text)
+                && part.matches(token.text)
         });
         if !matches {
-            return Err(
-                parser.error(if text.starts_with(|c: char| c.is_ascii_alphabetic()) {
-                    Expectation::Word(text.to_ascii_uppercase().into())
-                } else {
-                    Expectation::Token(text.as_str().into())
-                }),
-            );
+            return Err(parser.error(match part {
+                Part::Word(word) => Expectation::Word(word.text().into()),
+                Part::Symbol(symbol) => Expectation::Token(symbol.text().into()),
+            }));
         }
         parser.bump();
     }

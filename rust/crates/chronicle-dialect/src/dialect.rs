@@ -345,10 +345,6 @@ pub enum DialectError {
     InvalidStringPrefix {
         prefix: String,
     },
-    /// An extra operator must be one or more ASCII operator characters.
-    InvalidOperatorSpelling {
-        spelling: String,
-    },
     /// A name (of a level, clause, source, token form, node or extension) is not well formed.
     InvalidName {
         what: &'static str,
@@ -432,10 +428,6 @@ impl fmt::Display for DialectError {
             Self::InvalidStringPrefix { prefix } => write!(
                 f,
                 "`{prefix}` is not a valid string prefix (ASCII letters and digits only)"
-            ),
-            Self::InvalidOperatorSpelling { spelling } => write!(
-                f,
-                "`{spelling}` is not a valid operator spelling (one or more of + - * / < > = ~ ! @ # % ^ & | ?)"
             ),
             Self::InvalidName { what, name } => write!(
                 f,
@@ -621,19 +613,6 @@ impl DialectBuilder {
         self
     }
 
-    /// Operators beyond the standard spellings (`->`, `|>`). This makes them lex as one token; add
-    /// the operator itself with `operator` so the parser knows its precedence.
-    pub fn extra_operators<I, S>(mut self, spellings: I) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: AsRef<str>,
-    {
-        self.input
-            .extra_operators
-            .extend(spellings.into_iter().map(|s| s.as_ref().to_owned()));
-        self
-    }
-
     /// Add a set operator such as Oracle's `MINUS`, placed relative to one that exists. Reserve
     /// the word too, or it reads as an alias.
     pub fn set_operator(mut self, word: &str, placement: SetPlacement) -> Self {
@@ -755,6 +734,8 @@ fn is_valid_word(word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Keyword;
+    use crate::operator_form::{Form, Symbol, Word};
     use crate::operators::{Assoc, OpKind};
 
     #[test]
@@ -972,7 +953,7 @@ mod tests {
         Level::new(
             "pipe",
             Assoc::Left,
-            [Operator::infix(&["|>"]).node("PipeExpr")],
+            [Operator::infix(Symbol::PipeForward).node("PipeExpr")],
         )
     }
 
@@ -980,7 +961,14 @@ mod tests {
     fn a_dialect_adds_precedence_relative_to_existing_levels_and_operators_to_levels() {
         let flux = Dialect::builder("flux")
             .operator_level(pipe_level(), LevelPlacement::TighterThan("additive".into()))
-            .operator("comparison", Operator::infix(&["IS", "OF", "TYPE"]))
+            .operator(
+                "comparison",
+                Operator::infix(Form::words([
+                    Word::other("IS"),
+                    Word::other("OF"),
+                    Word::other("TYPE"),
+                ])),
+            )
             .non_reserved(["OF", "TYPE"])
             .build()
             .unwrap();
@@ -1012,8 +1000,8 @@ mod tests {
 
     #[test]
     fn levels_placed_against_the_same_level_apply_in_order_and_extension_stacks() {
-        let a = Level::new("a", Assoc::Left, [Operator::infix(&["@>"])]);
-        let b = Level::new("b", Assoc::Left, [Operator::infix(&["<@"])]);
+        let a = Level::new("a", Assoc::Left, [Operator::infix(Symbol::Contains)]);
+        let b = Level::new("b", Assoc::Left, [Operator::infix(Symbol::ContainedBy)]);
         let base = Dialect::builder("base")
             .operator_level(a, LevelPlacement::TighterThan("additive".into()))
             .operator_level(b, LevelPlacement::TighterThan("additive".into()))
@@ -1034,7 +1022,7 @@ mod tests {
         let derived = Dialect::builder("derived")
             .extends(base)
             .operator_level(
-                Level::new("c", Assoc::Right, [Operator::infix(&["^"])]),
+                Level::new("c", Assoc::Right, [Operator::infix(Symbol::Caret)]),
                 LevelPlacement::LooserThan("multiplicative".into()),
             )
             .build()
@@ -1154,24 +1142,29 @@ mod tests {
             }
         );
         assert_eq!(
-            err(Dialect::builder("x").operator("nope", Operator::infix(&["??"]))),
+            err(Dialect::builder("x")
+                .operator("nope", Operator::infix(Symbol::custom("??").unwrap()))),
             DialectError::UnknownLevel {
                 level: "nope".into()
             }
         );
         assert_eq!(
-            err(Dialect::builder("x").operator("additive", Operator::infix(&["+"]))),
+            err(Dialect::builder("x").operator("additive", Operator::infix(Symbol::Plus))),
             DialectError::DuplicateOperator { form: "+".into() }
         );
         assert_eq!(
-            err(Dialect::builder("x").operator("additive", Operator::infix(&["FROBNICATE"]))),
+            err(Dialect::builder("x")
+                .operator("additive", Operator::infix(Word::other("FROBNICATE")))),
             DialectError::UndeclaredWord {
                 word: "FROBNICATE".into(),
                 used_by: "operator `FROBNICATE`".into()
             }
         );
         assert_eq!(
-            err(Dialect::builder("x").operator("additive", Operator::prefix(&["IS", "NOT"]))),
+            err(Dialect::builder("x").operator(
+                "additive",
+                Operator::prefix(Form::words([Keyword::Is, Keyword::Not]))
+            )),
             DialectError::InvalidOperator {
                 form: "IS NOT".into()
             }
