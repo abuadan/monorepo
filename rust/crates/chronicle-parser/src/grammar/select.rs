@@ -1,4 +1,16 @@
 //! SELECT statement and clause productions.
+//!
+//! ```text
+//! select_statement = select_core [extension_clause]
+//! select_core      = "SELECT" select_list [from_clause]
+//! select_list      = select_item ("," select_item)*
+//! select_item      = "*" | name | number | string
+//! extension_clause = qualify_clause                    (a dialect seam, see W9a)
+//! qualify_clause   = "QUALIFY" (name | number | string)
+//! ```
+//!
+//! `from_clause` is owned by `from.rs`. Expressions replace the `select_item` and `qualify_clause`
+//! operands with W6.
 
 use crate::keywords::Keyword;
 use crate::parser::Parser;
@@ -19,7 +31,7 @@ fn parse_core(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     parser.expect_keyword(Keyword::Select)?;
     parse_list(parser)?;
     if parser.at_keyword("FROM") {
-        parse_from(parser)?;
+        super::from::parse_from(parser)?;
     }
     parser.finish();
     Ok(())
@@ -46,29 +58,6 @@ fn parse_list(parser: &mut Parser<'_>) -> Result<(), ParseError> {
         }
         parser.bump();
     }
-    parser.finish();
-    Ok(())
-}
-
-fn parse_from(parser: &mut Parser<'_>) -> Result<(), ParseError> {
-    parser.start(SyntaxKind::FromClause);
-    parser.expect_keyword(Keyword::From)?;
-    parser.start(SyntaxKind::TableReference);
-    match parser.peek() {
-        Some(token) if parser.is_name(token) => {
-            parser.bump_name();
-        }
-        Some(token) if token.kind() == TokenKind::Custom && token.text.starts_with('@') => {
-            parser.start(SyntaxKind::StageReference);
-            parser.bump();
-            parser.finish();
-        }
-        Some(token) if token.kind() == TokenKind::LParen => {
-            super::query::parse_parenthesized_query(parser)?
-        }
-        _ => return Err(parser.error(Expectation::TableReference)),
-    }
-    parser.finish();
     parser.finish();
     Ok(())
 }

@@ -139,7 +139,7 @@ Branch `chronicle-roadmap`, one commit per item. Design: W18 and W3 in [plan-imp
 - **Deleted:** `TokenSource`, `LexerSource`, `bump_trivia`, `Parser`'s lookahead/`eof` state and generic parameter, `consume_remaining_as_error`'s method form, the lifetime on `Event`.
 - **Tests added:** trivia never at node edges, leading/trailing trivia belong to the root, no empty `Error` node, each lexical error reported exactly once, `Lexer`/`Scanner` fused.
 
-**Verification.** `cargo test --offline --no-fail-fast` over the five `chronicle-*` crates: 86 passed, 0 failed after W11 (including the generator sweeps at the default depth). `cargo build --all-targets` has no warnings. `rustfmt --check --edition 2024` is clean on edited files. Same scratch workspace as M0.
+**Verification.** `cargo test --offline --no-fail-fast` over the five `chronicle-*` crates: 87 passed, 0 failed after W18 step 4 (including the generator sweeps at the default depth). `cargo build --all-targets` has no warnings. `rustfmt --check --edition 2024` is clean on edited files. Same scratch workspace as M0.
 
 **Not verified:** `cargo clippy`; Bazel (never run, by decision), so the `chronicle-benchmark` and any new-module BUILD wiring is untested.
 
@@ -153,7 +153,11 @@ Branch `chronicle-roadmap`, one commit per item. Design: W18 and W3 in [plan-imp
 
 - **W11 step 2 (`Parse`).** `parse_with_recovery` returns `Parse`, which stores the immutable `GreenNode` (private fields), so it is `Send + Sync` (compile-time assertion plus a test that moves one to another thread). `syntax()` rebuilds a navigable tree with a reference-count increment; `errors()`, `into_result()` and `IntoIterator for &Parse` expose the diagnostics. `ParseOutput` and its public fields are deleted. The facade re-exports the `chronicle-source` types and adds `render_short`, one `file:line:col: code: message` line per error with positions from a `LineIndex` (UTF-8 byte columns, one-based). **Repository follow-up:** `rust/Cargo.lock` has not been regenerated for the new crate (the scratch workspace was used); the next `cargo` run in the real workspace will add `chronicle-source`, and any Bazel crate-universe lock needs the same.
 
-**Next in M1:** W18 step 4 (the remaining new grammar modules); W9a work (open `SyntaxKind` first) is queued before more grammar (W6, W7).
+- **W18 step 4 (layout).** `from.rs` is split out of `select.rs` (move only, plus the `FROM` call now goes through `super::from`). Each grammar module documents its productions in EBNF at the top of the file, and `grammar.rs` carries the node-kind ownership table. `NODE_KIND_OWNERS` expresses it in code and a test compares it with the node kinds actually emitted by fixtures covering every production, a dialect clause and recovery; a deliberate removal of one entry was caught. The new modules the plan lists (`expr`, `name`, `statement`, `ddl`) are not created yet: each arrives with the work that fills it (W6 to W8).
+
+**M1 is complete** (W18, W3, W4 in part, W5, W11). W4 leaves the per-dialect word table to W9a and `KeywordClass` is not yet used for name acceptance.
+
+**Next:** the open `SyntaxKind` change and the `chronicle-dialect` crate (W9a), queued before W6 and W7 add more node kinds; then M2.
 
 ## Research references
 

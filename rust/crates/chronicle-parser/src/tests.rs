@@ -960,3 +960,43 @@ fn a_parse_result_exposes_errors_and_converts_into_a_result() {
     let errors = bad.into_result().unwrap_err();
     assert_eq!(errors.iter().count(), 2);
 }
+
+#[test]
+fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
+    use super::grammar::NODE_KIND_OWNERS;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let mut owner_of = BTreeMap::new();
+    for (module, kinds) in NODE_KIND_OWNERS {
+        for kind in *kinds {
+            let previous = owner_of.insert(*kind, *module);
+            assert!(previous.is_none(), "{kind:?} is owned by two modules");
+        }
+    }
+
+    // Fixtures that between them exercise every production, including a dialect clause and
+    // recovery. A node kind that appears here but is not in the table (or the reverse) fails.
+    let fixtures = [
+        (
+            "WITH c AS (SELECT x) SELECT * FROM (SELECT x) UNION ALL SELECT y FROM t",
+            Dialect::STANDARD,
+        ),
+        ("SELECT x FROM @stage QUALIFY x", Dialect::SNOWFLAKE_POC),
+        ("SELECT x FROM )", Dialect::STANDARD),
+    ];
+    let mut emitted = BTreeSet::new();
+    for (sql, dialect) in fixtures {
+        let input = Input::new(src(sql), dialect);
+        let (events, _) = super::parse_events_with_recovery(&input);
+        for event in events {
+            if let Event::Start(kind) = event {
+                emitted.insert(kind);
+            }
+        }
+    }
+    let owned: BTreeSet<_> = owner_of.keys().copied().collect();
+    assert_eq!(
+        emitted, owned,
+        "node kinds emitted vs listed in NODE_KIND_OWNERS"
+    );
+}

@@ -5,13 +5,65 @@
 //!
 //! Entry flow: query statement -> query -> optional WITH -> query expression
 //! -> query primary -> SELECT core or parenthesized query.
+//!
+//! ## Who owns which node kind
+//!
+//! Every node kind the grammar emits is produced by exactly one module, and each module documents
+//! its productions in EBNF at the top of its file. `NODE_KIND_OWNERS` is that table in code, and a
+//! test keeps it equal to what the grammar actually emits.
+//!
+//! | Module | Node kinds |
+//! |---|---|
+//! | `grammar.rs` | `Root`, `Error` |
+//! | `query.rs` | `QueryStatement`, `WithClause`, `CommonTableExpression`, `QueryExpression`, `QueryPrimary`, `ParenthesizedQuery` |
+//! | `select.rs` | `SelectStatement`, `SelectCore`, `SelectList`, `SelectItem`, `QualifyClause` |
+//! | `from.rs` | `FromClause`, `TableReference`, `StageReference` |
+//!
+//! Rule of thumb: add a module for a new production family, not for symmetry; split one when it
+//! passes roughly 300 lines or mixes two families.
 
+mod from;
 mod query;
 mod select;
 
 use crate::parser::{Parser, lexical_error};
 use crate::{Event, Expectation, Input, ParseError};
 use chronicle_syntax::SyntaxKind;
+
+/// Which module emits each node kind. Checked against the grammar by a test.
+#[cfg(test)]
+pub(crate) const NODE_KIND_OWNERS: &[(&str, &[SyntaxKind])] = &[
+    ("grammar.rs", &[SyntaxKind::Root, SyntaxKind::Error]),
+    (
+        "query.rs",
+        &[
+            SyntaxKind::QueryStatement,
+            SyntaxKind::WithClause,
+            SyntaxKind::CommonTableExpression,
+            SyntaxKind::QueryExpression,
+            SyntaxKind::QueryPrimary,
+            SyntaxKind::ParenthesizedQuery,
+        ],
+    ),
+    (
+        "select.rs",
+        &[
+            SyntaxKind::SelectStatement,
+            SyntaxKind::SelectCore,
+            SyntaxKind::SelectList,
+            SyntaxKind::SelectItem,
+            SyntaxKind::QualifyClause,
+        ],
+    ),
+    (
+        "from.rs",
+        &[
+            SyntaxKind::FromClause,
+            SyntaxKind::TableReference,
+            SyntaxKind::StageReference,
+        ],
+    ),
+];
 
 pub(super) fn parse_with_recovery(input: &Input<'_>) -> (Vec<Event>, Vec<ParseError>) {
     let mut p = Parser::new(input);
