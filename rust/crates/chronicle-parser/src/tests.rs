@@ -584,3 +584,33 @@ fn quoted_reserved_words_are_quoted_identifier_names() {
         .collect();
     assert_eq!(quoted, ["\"SELECT\"", "`from`", "[where]"]);
 }
+
+#[test]
+fn keyword_implements_the_std_traits() {
+    use super::keywords::{Keyword, UnknownKeyword};
+
+    assert_eq!("select".parse::<Keyword>(), Ok(Keyword::Select));
+    assert_eq!(Keyword::Select.to_string(), "SELECT");
+    assert_eq!(Keyword::EndExec.to_string(), "END-EXEC");
+    let spelling: &str = Keyword::Select.as_ref();
+    assert_eq!(spelling, "SELECT");
+
+    let error = "frobnicate".parse::<Keyword>().unwrap_err();
+    assert_eq!(
+        error,
+        UnknownKeyword {
+            input: "frobnicate".to_owned()
+        }
+    );
+    assert_eq!(
+        error.to_string(),
+        "`frobnicate` is not an SQL reserved word"
+    );
+    fn assert_error<E: std::error::Error + Send + Sync + 'static>() {}
+    assert_error::<UnknownKeyword>();
+
+    assert_eq!(Keyword::iter().count(), Keyword::ALL.len());
+    for keyword in Keyword::iter() {
+        assert_eq!(keyword.to_string().parse::<Keyword>(), Ok(keyword));
+    }
+}

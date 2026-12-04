@@ -2294,6 +2294,7 @@ Branch `chronicle-roadmap`, one commit per work item. Results are recorded in [c
 |---|---|
 | W18 steps 0, 1, 3 | Done. `lib.rs` split into modules (move-only), `Parser` machinery moved to `parser.rs`, `query.rs` restyled to free functions. Step 2 is W3 and step 4 (new modules) is still open. |
 | W3 | Done in two commits. `Iterator`/`FusedIterator` for `Lexer` and `Scanner`; then `Input`, infallible cursor, trivia placed by the sink, `bump_trivia`, `TokenSource` and `LexerSource` deleted. Full W1c redesign included. |
-| W4, W5, W11 | Not started. |
+| W4 | Partly done. Names are always `Identifier`/`QuotedIdentifier` tokens; reserved-as-name is per dialect (`Dialect::is_reserved_as_name`), `is_clause_reserved` deleted, so `qualify` is a name under STANDARD; `Keyword` has `FromStr` (`UnknownKeyword`), `Display`, `AsRef<str>`, `iter()`. **Open:** `KeywordClass` and the SQL:2023 non-reserved data (needs an authoritative source), `NamePosition`, the quote-it hint and keyword spellings in expectations (W5), and replacing the `STRUCTURAL` list with the W9a word table. |
+| W5, W11 | Not started. |
 
 Deviations from the W3 design as written: `Input` takes a `SourceText` rather than `&str`, and has no `IntoIterator` (callers use `nth`/`tokens()`); a token with a lexical error counts as significant even if it is a comment, so an unterminated `/* ...` is reported and kept in the tree; `Parser::error` returns the lexical error when the failing token carries one; and no empty `Error` node is created when nothing remains.

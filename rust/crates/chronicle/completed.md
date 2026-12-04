@@ -139,11 +139,13 @@ Branch `chronicle-roadmap`, one commit per item. Design: W18 and W3 in [plan-imp
 - **Deleted:** `TokenSource`, `LexerSource`, `bump_trivia`, `Parser`'s lookahead/`eof` state and generic parameter, `consume_remaining_as_error`'s method form, the lifetime on `Event`.
 - **Tests added:** trivia never at node edges, leading/trailing trivia belong to the root, no empty `Error` node, each lexical error reported exactly once, `Lexer`/`Scanner` fused.
 
-**Verification.** `cargo test --offline --no-fail-fast` over the five `chronicle-*` crates: 54 passed, 0 failed (including the generator sweeps at the default depth). `cargo build --all-targets` has no warnings. `rustfmt --check --edition 2024` is clean on edited files. Same scratch workspace as M0.
+**Verification.** `cargo test --offline --no-fail-fast` over the five `chronicle-*` crates: 58 passed, 0 failed after W4 (including the generator sweeps at the default depth). `cargo build --all-targets` has no warnings. `rustfmt --check --edition 2024` is clean on edited files. Same scratch workspace as M0.
 
 **Not verified:** `cargo clippy`; Bazel (never run, by decision), so the `chronicle-benchmark` and any new-module BUILD wiring is untested.
 
-**Next in M1:** W4 (name tokens and keyword classes), W5 (typed `ParseErrorKind`), W11 (`Parse`, `FileId`, `LineIndex`), then W18 step 4.
+- **W4 (part).** A name is always an `Identifier` or `QuotedIdentifier` token, even when its spelling is on the SQL reserved list (`SELECT date FROM value`); `Keyword` appears only for tokens parsed as keywords. The reserved-as-name list moved from the parser into `dialect.rs` (`STRUCTURAL`) and a dialect adds its own keywords, so `SELECT qualify FROM t` is accepted under STANDARD and rejected under SNOWFLAKE_POC; `is_clause_reserved` is deleted. `Keyword` implements `FromStr` (error `UnknownKeyword`), `Display`, `AsRef<str>` and has `iter()`. Open: `KeywordClass` with SQL:2023 non-reserved data, the quote-it hint (W5), the W9a word table.
+
+**Next in M1:** W5 (typed `ParseErrorKind`), W11 (`Parse`, `FileId`, `LineIndex`), W18 step 4; W9a work (open `SyntaxKind` first) is queued before more grammar (W6, W7).
 
 ## Research references
 

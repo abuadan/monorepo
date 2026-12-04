@@ -42,3 +42,52 @@ macro_rules! keyword_enum {
 }
 
 for_all_keywords!(keyword_enum);
+
+use std::{fmt, str::FromStr};
+
+/// The input is not one of the reserved words in the selected baseline.
+///
+/// This is the one failure a caller can act on, so it is a type rather than `None`; hot paths that
+/// do not need the error use [`Keyword::from_word`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownKeyword {
+    pub input: String,
+}
+
+impl fmt::Display for UnknownKeyword {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "`{}` is not an SQL reserved word", self.input)
+    }
+}
+
+impl std::error::Error for UnknownKeyword {}
+
+impl FromStr for Keyword {
+    type Err = UnknownKeyword;
+
+    /// ASCII case-insensitive, like [`Keyword::from_word`].
+    fn from_str(word: &str) -> Result<Self, UnknownKeyword> {
+        Self::from_word(word).ok_or_else(|| UnknownKeyword {
+            input: word.to_owned(),
+        })
+    }
+}
+
+impl fmt::Display for Keyword {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl AsRef<str> for Keyword {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl Keyword {
+    /// Every reserved word, in source-list order.
+    pub fn iter() -> impl Iterator<Item = Self> {
+        Self::ALL.iter().copied()
+    }
+}
