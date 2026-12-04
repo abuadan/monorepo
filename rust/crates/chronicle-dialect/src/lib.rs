@@ -12,6 +12,7 @@ mod keyword_macros {
 }
 mod dialect;
 pub mod keywords;
+pub mod names;
 pub mod operator_form;
 pub mod operators;
 pub mod spec;

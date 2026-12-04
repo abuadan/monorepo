@@ -7,6 +7,8 @@
 //! the same in every dialect) or a private name (an opaque kind the dialect owns).
 
 use crate::Keyword;
+use crate::name;
+use crate::names::{ClauseKey, Name, NodeName};
 use crate::operator_form::{Symbol, Word};
 use std::collections::BTreeSet;
 
@@ -197,7 +199,7 @@ pub enum NodeRef {
     Role(Role),
     /// An opaque kind this dialect names. It is allocated a number when the dialect is built;
     /// tools that do not know the dialect treat it as a leaf.
-    Private(String),
+    Private(NodeName),
 }
 
 catalog! {
@@ -288,13 +290,13 @@ pub enum Rule {
     /// Punctuation, spelled as in SQL.
     Symbol(Symbol),
     /// A token form the dialect declared, by name.
-    Token(String),
+    Token(Name),
     /// Hand over to the core grammar.
     Core(Primitive),
     /// A name or dotted name, as a use or as a definition.
     Name(NameSpec),
     /// A Rust extension the host provides, by name.
-    Extension(String),
+    Extension(Name),
     /// Wrap what `rule` parses in a node of this kind, so the tree groups it.
     Node(NodeRef, Box<Rule>),
     /// Zero or more of `rule`, while the next tokens begin it. The rule must begin with a
@@ -359,8 +361,8 @@ pub fn word(word: impl Into<Word>) -> Rule {
 pub fn symbol(symbol: impl Into<Symbol>) -> Rule {
     Rule::Symbol(symbol.into())
 }
-pub fn token(name: &str) -> Rule {
-    Rule::Token(name.to_owned())
+pub fn token(name: Name) -> Rule {
+    Rule::Token(name)
 }
 pub fn many(rule: Rule) -> Rule {
     Rule::Many(Box::new(rule))
@@ -368,8 +370,8 @@ pub fn many(rule: Rule) -> Rule {
 pub fn node(node: NodeRef, rule: Rule) -> Rule {
     Rule::Node(node, Box::new(rule))
 }
-pub fn extension(name: &str) -> Rule {
-    Rule::Extension(name.to_owned())
+pub fn extension(name: Name) -> Rule {
+    Rule::Extension(name)
 }
 pub fn expr() -> Rule {
     Rule::Core(Primitive::Expr)
@@ -410,8 +412,8 @@ pub fn data_type() -> Rule {
 /// Where a select clause goes, relative to a clause that already exists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Anchor {
-    After(String),
-    Before(String),
+    After(ClauseKey),
+    Before(ClauseKey),
 }
 
 /// An extra clause of a SELECT, placed in the ordered list of clause slots.
@@ -419,16 +421,16 @@ pub enum Anchor {
 #[non_exhaustive]
 pub struct ClauseSpec {
     /// Unique among clauses; used in errors and as an anchor for later dialects.
-    pub name: String,
+    pub name: Name,
     pub anchor: Anchor,
     pub node: NodeRef,
     pub rule: Rule,
 }
 
 impl ClauseSpec {
-    pub fn new(name: &str, anchor: Anchor, node: NodeRef, rule: Rule) -> Self {
+    pub fn new(name: Name, anchor: Anchor, node: NodeRef, rule: Rule) -> Self {
         Self {
-            name: name.to_owned(),
+            name,
             anchor,
             node,
             rule,
@@ -441,18 +443,14 @@ impl ClauseSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FormSpec {
-    pub name: String,
+    pub name: Name,
     pub node: NodeRef,
     pub rule: Rule,
 }
 
 impl FormSpec {
-    pub fn new(name: &str, node: NodeRef, rule: Rule) -> Self {
-        Self {
-            name: name.to_owned(),
-            node,
-            rule,
-        }
+    pub fn new(name: Name, node: NodeRef, rule: Rule) -> Self {
+        Self { name, node, rule }
     }
 }
 
@@ -475,7 +473,7 @@ pub(crate) fn core_forms() -> Vec<FormSpec> {
     };
     vec![
         FormSpec::new(
-            "cast",
+            name!("cast"),
             role(Role::Cast),
             seq([
                 word(Keyword::Cast),
@@ -487,7 +485,7 @@ pub(crate) fn core_forms() -> Vec<FormSpec> {
             ]),
         ),
         FormSpec::new(
-            "case",
+            name!("case"),
             role(Role::Case),
             seq([
                 word(Keyword::Case),
@@ -499,7 +497,7 @@ pub(crate) fn core_forms() -> Vec<FormSpec> {
             ]),
         ),
         FormSpec::new(
-            "extract",
+            name!("extract"),
             role(Role::Extract),
             seq([
                 word(Keyword::Extract),
@@ -511,7 +509,7 @@ pub(crate) fn core_forms() -> Vec<FormSpec> {
             ]),
         ),
         FormSpec::new(
-            "trim",
+            name!("trim"),
             role(Role::SpecialCall),
             seq([
                 word(Keyword::Trim),
@@ -527,7 +525,7 @@ pub(crate) fn core_forms() -> Vec<FormSpec> {
             ]),
         ),
         FormSpec::new(
-            "substring",
+            name!("substring"),
             role(Role::SpecialCall),
             seq([
                 word(Keyword::Substring),
@@ -545,7 +543,7 @@ pub(crate) fn core_forms() -> Vec<FormSpec> {
             ]),
         ),
         FormSpec::new(
-            "position",
+            name!("position"),
             role(Role::SpecialCall),
             seq([
                 word(Keyword::Position),
@@ -556,7 +554,7 @@ pub(crate) fn core_forms() -> Vec<FormSpec> {
             ]),
         ),
         FormSpec::new(
-            "overlay",
+            name!("overlay"),
             role(Role::SpecialCall),
             seq([
                 word(Keyword::Overlay),
@@ -571,7 +569,7 @@ pub(crate) fn core_forms() -> Vec<FormSpec> {
             ]),
         ),
         FormSpec::new(
-            "quantified",
+            name!("quantified"),
             role(Role::Quantified),
             seq([
                 one_of([word(Keyword::Any), word(Keyword::All), word(Keyword::Some)]),
@@ -775,7 +773,7 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
     };
     vec![
         FormSpec::new(
-            "create",
+            name!("create"),
             role(Role::Create),
             seq([
                 word(Keyword::Create),
@@ -803,7 +801,7 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
             ]),
         ),
         FormSpec::new(
-            "drop",
+            name!("drop"),
             role(Role::Drop),
             seq([
                 word(Keyword::Drop),
@@ -822,7 +820,7 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
             ]),
         ),
         FormSpec::new(
-            "alter",
+            name!("alter"),
             role(Role::Alter),
             seq([
                 word(Keyword::Alter),
@@ -833,7 +831,7 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
             ]),
         ),
         FormSpec::new(
-            "insert",
+            name!("insert"),
             role(Role::Insert),
             seq([
                 word(Keyword::Insert),
@@ -849,7 +847,7 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
             ]),
         ),
         FormSpec::new(
-            "update",
+            name!("update"),
             role(Role::Update),
             seq([
                 word(Keyword::Update),
@@ -862,7 +860,7 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
             ]),
         ),
         FormSpec::new(
-            "delete",
+            name!("delete"),
             role(Role::Delete),
             seq([
                 word(Keyword::Delete),
@@ -875,7 +873,7 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
             ]),
         ),
         FormSpec::new(
-            "merge",
+            name!("merge"),
             role(Role::Merge),
             seq([
                 word(Keyword::Merge),
@@ -923,7 +921,7 @@ pub(crate) fn core_joins() -> Vec<FormSpec> {
         ),
     ]);
     vec![FormSpec::new(
-        "join",
+        name!("join"),
         NodeRef::Role(Role::Join),
         seq([
             opt(word(Keyword::Natural)),
@@ -939,18 +937,14 @@ pub(crate) fn core_joins() -> Vec<FormSpec> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SourceSpec {
-    pub name: String,
+    pub name: Name,
     pub node: NodeRef,
     pub rule: Rule,
 }
 
 impl SourceSpec {
-    pub fn new(name: &str, node: NodeRef, rule: Rule) -> Self {
-        Self {
-            name: name.to_owned(),
-            node,
-            rule,
-        }
+    pub fn new(name: Name, node: NodeRef, rule: Rule) -> Self {
+        Self { name, node, rule }
     }
 }
 
@@ -969,7 +963,7 @@ pub struct SourceSlot {
 #[non_exhaustive]
 pub struct TokenForm {
     /// Lower-case name that rules refer to.
-    pub name: String,
+    pub name: Name,
     /// One ASCII punctuation character.
     pub prefix: char,
 }
@@ -977,9 +971,10 @@ pub struct TokenForm {
 impl TokenForm {
     /// The name of the node kind a token of this form has: the form's name in CamelCase plus
     /// `Token` (`stage` becomes `StageToken`).
-    pub fn kind_name(&self) -> String {
+    pub fn kind_name(&self) -> NodeName {
         let mut name: String = self
             .name
+            .as_str()
             .split('_')
             .map(|part| {
                 let mut chars = part.chars();
@@ -989,7 +984,7 @@ impl TokenForm {
             })
             .collect();
         name.push_str("Token");
-        name
+        NodeName::new(&name).expect("a snake_case name in CamelCase is a node name")
     }
 }
 
@@ -997,9 +992,8 @@ impl TokenForm {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ClauseSlot {
-    pub name: String,
-    /// The core clause this slot is, or `None` for a clause a dialect declared.
-    pub core: Option<CoreClause>,
+    /// Which clause this slot is: a core one, or one a dialect declared.
+    pub key: ClauseKey,
     /// `None` for a clause the parser's own code handles (`FROM`) or does not parse yet (`WINDOW`).
     pub spec: Option<ClauseSpec>,
     /// The ways the clause can begin (see [`Rule::dispatch_keys`]), computed once when the dialect
@@ -1165,7 +1159,7 @@ pub(crate) fn window_spec_rule() -> Rule {
 pub enum Terminal {
     Word(Word),
     Symbol(Symbol),
-    Token(String),
+    Token(Name),
 }
 
 /// The most terminals the engine looks at to choose between forms.
@@ -1251,7 +1245,7 @@ mod tests {
             ])),
             [["GROUP", "BY"]]
         );
-        assert_eq!(keys(&token("stage")), [["tok:stage"]]);
+        assert_eq!(keys(&token(name!("stage"))), [["tok:stage"]]);
     }
 
     #[test]
@@ -1275,7 +1269,7 @@ mod tests {
             keys(&seq([expr(), word(Word::other("x"))])),
             [Vec::<String>::new()]
         );
-        assert_eq!(keys(&extension("hook")), [Vec::<String>::new()]);
+        assert_eq!(keys(&extension(name!("hook"))), [Vec::<String>::new()]);
     }
 
     #[test]
@@ -1328,5 +1322,12 @@ mod tests {
             qualified_name(),
             name_of(NameShape::Path, NameRole::Use, NamePosition::Table)
         );
+    }
+}
+
+impl ClauseSlot {
+    /// The core clause this slot is, or `None` for a clause a dialect declared.
+    pub fn core(&self) -> Option<CoreClause> {
+        self.key.core()
     }
 }

@@ -37,7 +37,7 @@ pub(super) fn parse_select_clauses(parser: &mut Parser<'_>, from: Option<TextRan
     if let Some(span) = from {
         if let Some(index) = slots
             .iter()
-            .position(|slot| slot.core == Some(CoreClause::From))
+            .position(|slot| slot.core() == Some(CoreClause::From))
         {
             seen.push((index, span));
         }
@@ -60,13 +60,17 @@ pub(super) fn parse_select_clauses(parser: &mut Parser<'_>, from: Option<TextRan
                 return Ok(());
             };
             if let Some(&(_, first)) = seen.iter().find(|(seen_index, _)| *seen_index == index) {
-                return Err(ParseError::duplicate_clause(token, &slot.name, first));
+                return Err(ParseError::duplicate_clause(
+                    token,
+                    slot.key.as_str(),
+                    first,
+                ));
             }
             if let Some(&(later, span)) = seen.iter().find(|(seen_index, _)| *seen_index > index) {
                 return Err(ParseError::clause_out_of_order(
                     token,
-                    &slot.name,
-                    &slots[later].name,
+                    slot.key.as_str(),
+                    slots[later].key.as_str(),
                     span,
                 ));
             }
@@ -252,7 +256,7 @@ pub(super) fn node_kind(dialect: &Dialect, node: &NodeRef) -> SyntaxKind {
         NodeRef::Role(Role::AlterAction) => SyntaxKind::AlterAction,
         NodeRef::Role(Role::Drop) => SyntaxKind::DropStatement,
         NodeRef::Private(name) => dialect
-            .private_kind(name)
+            .private_kind(name.as_str())
             .map_or(SyntaxKind::Error, SyntaxKind::from_raw),
     }
 }
@@ -312,7 +316,7 @@ fn matches_terminal(
     match terminal {
         Terminal::Word(word) => at_word(parser, offset, word.text()),
         Terminal::Symbol(symbol) => at_symbol(parser, offset, symbol.text()),
-        Terminal::Token(name) => at_token_form(parser, dialect, offset, name),
+        Terminal::Token(name) => at_token_form(parser, dialect, offset, name.as_str()),
     }
 }
 
@@ -338,7 +342,7 @@ fn at_token_form(parser: &Parser<'_>, dialect: &Dialect, offset: usize, name: &s
     dialect
         .token_forms()
         .iter()
-        .find(|form| form.name == name)
+        .find(|form| form.name.as_str() == name)
         .is_some_and(|form| is_token_form(token, form.prefix))
 }
 
@@ -358,7 +362,7 @@ fn starts(parser: &Parser<'_>, dialect: &Dialect, rule: &Rule) -> bool {
     match rule {
         Rule::Word(word) => at_word(parser, 0, word.text()),
         Rule::Symbol(symbol) => at_symbol(parser, 0, symbol.text()),
-        Rule::Token(name) => at_token_form(parser, dialect, 0, name),
+        Rule::Token(name) => at_token_form(parser, dialect, 0, name.as_str()),
         Rule::Name(_) => parser.peek().is_some_and(|token| parser.is_name(token)),
         Rule::Core(primitive) => parser.peek().is_some_and(|token| match primitive {
             Primitive::Expr => expr::at_expr_start(parser),
@@ -428,7 +432,7 @@ pub(super) fn parse_rule(
             }
         }
         Rule::Token(name) => {
-            if at_token_form(parser, dialect, 0, name) {
+            if at_token_form(parser, dialect, 0, name.as_str()) {
                 parser.bump();
                 Ok(())
             } else {
@@ -531,7 +535,7 @@ pub(super) fn parse_query_tail(parser: &mut Parser<'_>) {
         Partial::Reject,
     ) {
         let slot = &slots[index];
-        let is_tail = matches!(slot.core, Some(CoreClause::OrderBy | CoreClause::Limit));
+        let is_tail = matches!(slot.core(), Some(CoreClause::OrderBy | CoreClause::Limit));
         // A repeated or reordered clause is left for the statement to report.
         if !is_tail || last.is_some_and(|previous| previous >= index) {
             break;

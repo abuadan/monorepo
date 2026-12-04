@@ -5,27 +5,29 @@
 //!
 //! ```
 //! use chronicle::operator_form::{Symbol, Word};
+//! use chronicle::{name, node_name};
 //! use chronicle::operators::{Assoc, Level, LevelPlacement, Operator};
-//! use chronicle::spec::{self, Anchor, ClauseSpec, NodeRef, Role, SourceSpec};
+//! use chronicle::names::StandardLevel;
+//! use chronicle::spec::{self, Anchor, ClauseSpec, CoreClause, NodeRef, Role, SourceSpec};
 //! use chronicle::{Dialect, parse};
 //!
 //! let acme = Dialect::builder("acme")
 //!     .reserve([Word::other("QUALIFY")])
-//!     .token_form("stage", '@')
+//!     .token_form(name!("stage"), '@')
 //!     .table_source(SourceSpec::new(
-//!         "stage_reference",
-//!         NodeRef::Private("StageReference".into()),
-//!         spec::token("stage"),
+//!         name!("stage_reference"),
+//!         NodeRef::Private(node_name!("StageReference")),
+//!         spec::token(name!("stage")),
 //!     ))
 //!     .select_clause(ClauseSpec::new(
-//!         "qualify",
-//!         Anchor::After("having".into()),
+//!         name!("qualify"),
+//!         Anchor::After(CoreClause::Having.into()),
 //!         NodeRef::Role(Role::WindowFilter),
 //!         spec::seq([spec::word(Word::other("QUALIFY")), spec::expr()]),
 //!     ))
 //!     .operator_level(
-//!         Level::new("pipe", Assoc::Left, [Operator::infix(Symbol::PipeForward)]),
-//!         LevelPlacement::LooserThan("additive".into()),
+//!         Level::new(name!("pipe"), Assoc::Left, [Operator::infix(Symbol::PipeForward)]),
+//!         LevelPlacement::LooserThan(StandardLevel::Additive.into()),
 //!     )
 //!     .build()?;
 //!
@@ -50,7 +52,7 @@ pub use chronicle_parser::{
     ParseErrorKind, ParseErrors, RelatedKind, RowanSink, TreeSink, UnknownDialect, build_tree,
     parse, parse_events, parse_events_with_recovery, parse_with_recovery,
 };
-pub use chronicle_parser::{operator_form, operators, spec};
+pub use chronicle_parser::{name, names, node_name, operator_form, operators, spec};
 pub use chronicle_source::{
     FileId, LineCol, LineIndex, SourceFile, SourceMap, SourceMapError, Span, Utf16LineCol,
 };

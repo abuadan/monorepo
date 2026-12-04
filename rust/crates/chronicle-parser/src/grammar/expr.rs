@@ -108,7 +108,7 @@ fn node_kind(dialect: &Dialect, operator: &Operator) -> SyntaxKind {
     match &operator.node {
         Some(node @ NodeRef::Role(_)) => return engine::node_kind(dialect, node),
         Some(NodeRef::Private(name)) => {
-            if let Some(raw) = dialect.private_kind(name) {
+            if let Some(raw) = dialect.private_kind(name.as_str()) {
                 return SyntaxKind::from_raw(raw);
             }
         }

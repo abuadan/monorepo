@@ -7,6 +7,7 @@
 //! standard or added by a dialect.
 
 use crate::Keyword;
+use crate::names::{LevelKey, NodeName, StandardLevel};
 use crate::operator_form::{Form, Symbol, Word};
 use crate::spec::{NodeRef, Primitive, Role, Rule};
 
@@ -144,8 +145,8 @@ impl Operator {
     }
 
     /// Build a private node kind named `name` instead of the core expression node.
-    pub fn node(mut self, name: &str) -> Self {
-        self.node = Some(NodeRef::Private(name.to_owned()));
+    pub fn node(mut self, name: NodeName) -> Self {
+        self.node = Some(NodeRef::Private(name));
         self
     }
 
@@ -162,15 +163,19 @@ impl Operator {
 /// One precedence level.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Level {
-    pub name: String,
+    pub name: LevelKey,
     pub assoc: Assoc,
     pub operators: Vec<Operator>,
 }
 
 impl Level {
-    pub fn new(name: &str, assoc: Assoc, operators: impl IntoIterator<Item = Operator>) -> Self {
+    pub fn new(
+        name: impl Into<LevelKey>,
+        assoc: Assoc,
+        operators: impl IntoIterator<Item = Operator>,
+    ) -> Self {
         Self {
-            name: name.to_owned(),
+            name: name.into(),
             assoc,
             operators: operators.into_iter().collect(),
         }
@@ -181,9 +186,9 @@ impl Level {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LevelPlacement {
     /// Binds tighter than the named level, immediately after it.
-    TighterThan(String),
+    TighterThan(LevelKey),
     /// Binds looser than the named level, immediately before it.
-    LooserThan(String),
+    LooserThan(LevelKey),
 }
 
 /// How an operator found in a table binds, in the numbers a Pratt loop wants.
@@ -224,11 +229,11 @@ pub(crate) fn standard_levels() -> Vec<Level> {
             .collect::<Vec<_>>()
     };
     vec![
-        Level::new("or", Assoc::Left, [Operator::infix(K::Or)]),
-        Level::new("and", Assoc::Left, [Operator::infix(K::And)]),
-        Level::new("not", Assoc::Right, [Operator::prefix(K::Not)]),
+        Level::new(StandardLevel::Or, Assoc::Left, [Operator::infix(K::Or)]),
+        Level::new(StandardLevel::And, Assoc::Left, [Operator::infix(K::And)]),
+        Level::new(StandardLevel::Not, Assoc::Right, [Operator::prefix(K::Not)]),
         Level::new(
-            "is",
+            StandardLevel::Is,
             Assoc::Left,
             [
                 Operator::infix(is(&[K::Distinct, K::From])),
@@ -249,7 +254,7 @@ pub(crate) fn standard_levels() -> Vec<Level> {
             ),
         ),
         Level::new(
-            "comparison",
+            StandardLevel::Comparison,
             Assoc::NonAssoc,
             symbols(&[
                 Symbol::Eq,
@@ -262,7 +267,7 @@ pub(crate) fn standard_levels() -> Vec<Level> {
             ]),
         ),
         Level::new(
-            "predicate",
+            StandardLevel::Predicate,
             Assoc::NonAssoc,
             [
                 Operator::infix(K::In),
@@ -276,17 +281,17 @@ pub(crate) fn standard_levels() -> Vec<Level> {
             ],
         ),
         Level::new(
-            "additive",
+            StandardLevel::Additive,
             Assoc::Left,
             symbols(&[Symbol::Plus, Symbol::Minus, Symbol::Concat]),
         ),
         Level::new(
-            "multiplicative",
+            StandardLevel::Multiplicative,
             Assoc::Left,
             symbols(&[Symbol::Star, Symbol::Slash, Symbol::Percent]),
         ),
         Level::new(
-            "unary",
+            StandardLevel::Unary,
             Assoc::Right,
             [
                 Operator::prefix(Symbol::Plus),
@@ -295,7 +300,7 @@ pub(crate) fn standard_levels() -> Vec<Level> {
         ),
         // `x::type` takes a data type; `f(x) OVER w` takes a window. Neither is an expression.
         Level::new(
-            "cast",
+            StandardLevel::Cast,
             Assoc::Left,
             [
                 Operator::typed(Symbol::Cast, Primitive::DataType),
@@ -331,8 +336,8 @@ impl OperatorTable {
         &mut self.levels
     }
 
-    pub(crate) fn position(&self, level: &str) -> Option<usize> {
-        self.levels.iter().position(|l| l.name == level)
+    pub(crate) fn position(&self, level: &LevelKey) -> Option<usize> {
+        self.levels.iter().position(|l| &l.name == level)
     }
 
     /// The operator of this kind whose form is the longest prefix of `tokens` (compared ASCII
@@ -397,6 +402,7 @@ pub const MAX_FORM_LEN: usize = 8;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::name;
 
     #[test]
     fn tighter_levels_get_larger_binding_powers() {
@@ -421,7 +427,7 @@ mod tests {
         assert!(lt.non_associative);
         let mut levels = standard_levels();
         levels.push(Level::new(
-            "power",
+            name!("power"),
             Assoc::Right,
             [Operator::infix(Symbol::Caret)],
         ));
@@ -437,7 +443,7 @@ mod tests {
         assert_eq!((neg.left, neg.right > 0), (0, true));
         let mut levels = standard_levels();
         levels.push(Level::new(
-            "factorial",
+            name!("factorial"),
             Assoc::Left,
             [Operator::postfix(Symbol::Bang)],
         ));
@@ -458,7 +464,10 @@ mod tests {
     #[test]
     fn the_longest_form_wins_and_matching_ignores_case() {
         let mut levels = standard_levels();
-        let comparison = levels.iter().position(|l| l.name == "comparison").unwrap();
+        let comparison = levels
+            .iter()
+            .position(|l| l.name == StandardLevel::Comparison.into())
+            .unwrap();
         levels[comparison]
             .operators
             .push(Operator::infix(Form::words([

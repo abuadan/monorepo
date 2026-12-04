@@ -15,11 +15,14 @@ fn text_range(start: usize, end: usize) -> TextRange {
 }
 use super::ParseErrorKind;
 use chronicle_dialect::Keyword;
+use chronicle_dialect::names::{ClauseKey, Name, NodeName, StandardLevel};
 use chronicle_dialect::operator_form::{Symbol, Word};
 use chronicle_dialect::operators::{Assoc, Level, LevelPlacement, Operator};
+use chronicle_dialect::spec::CoreClause;
 use chronicle_dialect::spec::{
     self, Anchor, ClauseSpec, FormSpec, NodeRef, Role, Rule, SourceSpec, Terminal,
 };
+use chronicle_dialect::{name, node_name};
 use chronicle_lexer::TokenKind;
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
 use miette::Diagnostic as _;
@@ -958,11 +961,11 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
     // recovery. A node kind that appears here but is not in the table (or the reverse) fails.
     // A dialect whose table source uses the core `TableSource` role.
     let role_source = Dialect::builder("role-source")
-        .token_form("stage", '@')
+        .token_form(name!("stage"), '@')
         .table_source(SourceSpec::new(
-            "stage",
+            name!("stage"),
             NodeRef::Role(Role::TableSource),
-            spec::token("stage"),
+            spec::token(name!("stage")),
         ))
         .build()
         .unwrap();
@@ -971,11 +974,11 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
         .non_reserved([Word::other("ISNULL")])
         .operator_level(
             Level::new(
-                "post",
+                name!("post"),
                 Assoc::Left,
                 [Operator::postfix(Word::other("ISNULL"))],
             ),
-            LevelPlacement::TighterThan("cast".into()),
+            LevelPlacement::TighterThan(StandardLevel::Cast.into()),
         )
         .build()
         .unwrap();
@@ -1080,7 +1083,7 @@ fn a_dialect_built_at_runtime_changes_what_parses() {
 
     // A prefix declared on the dialect glues to the following word.
     let staged = Dialect::builder("staged")
-        .token_form("stage", '@')
+        .token_form(name!("stage"), '@')
         .build()
         .unwrap();
     // ...but a token with no rule that uses it is not a table.
@@ -1112,15 +1115,15 @@ fn private_kind_numbers_start_where_the_core_kinds_end() {
 // Clause engine (W9a-B step 3): clauses come from the dialect's spec, not from the grammar.
 
 fn clause(name: &str, anchor: Anchor, node: NodeRef, rule: Rule) -> ClauseSpec {
-    ClauseSpec::new(name, anchor, node, rule)
+    ClauseSpec::new(Name::new(name).unwrap(), anchor, node, rule)
 }
 
 fn after(name: &str) -> Anchor {
-    Anchor::After(name.into())
+    Anchor::After(ClauseKey::from(Name::new(name).unwrap()))
 }
 
 fn private(name: &str) -> NodeRef {
-    NodeRef::Private(name.into())
+    NodeRef::Private(NodeName::new(name).unwrap())
 }
 
 fn kinds_in(parse: &super::Parse) -> Vec<SyntaxKind> {
@@ -1198,7 +1201,7 @@ fn a_clause_after_one_that_must_follow_it_is_out_of_order() {
         .reserve([Word::other("HINT")])
         .select_clause(clause(
             "hint",
-            Anchor::Before("from".into()),
+            Anchor::Before(CoreClause::From.into()),
             private("HintClause"),
             spec::seq([spec::word(Word::other("HINT")), spec::name()]),
         ))
@@ -1332,8 +1335,12 @@ fn a_dialect_without_clauses_still_rejects_trailing_words() {
 
 fn stage_dialect(node: NodeRef) -> Dialect {
     Dialect::builder("stages")
-        .token_form("stage", '@')
-        .table_source(SourceSpec::new("stage", node, spec::token("stage")))
+        .token_form(name!("stage"), '@')
+        .table_source(SourceSpec::new(
+            name!("stage"),
+            node,
+            spec::token(name!("stage")),
+        ))
         .build()
         .unwrap()
 }
@@ -1374,7 +1381,7 @@ fn a_table_named_like_a_source_form_is_still_a_name() {
     let dialect = Dialect::builder("unnesting")
         .non_reserved([Word::other("UNNEST")])
         .table_source(SourceSpec::new(
-            "unnest",
+            name!("unnest"),
             private("Unnest"),
             spec::seq([
                 spec::word(Keyword::Unnest),
@@ -1545,19 +1552,19 @@ fn a_dialect_adds_levels_operators_and_private_nodes_without_touching_the_parser
         .non_reserved([Word::other("ISNULL")])
         .operator_level(
             Level::new(
-                "power",
+                name!("power"),
                 Assoc::Right,
-                [Operator::infix(Symbol::Caret).node("PowExpr")],
+                [Operator::infix(Symbol::Caret).node(node_name!("PowExpr"))],
             ),
-            LevelPlacement::TighterThan("multiplicative".into()),
+            LevelPlacement::TighterThan(StandardLevel::Multiplicative.into()),
         )
         .operator_level(
             Level::new(
-                "post",
+                name!("post"),
                 Assoc::Left,
                 [Operator::postfix(Word::other("ISNULL"))],
             ),
-            LevelPlacement::TighterThan("unary".into()),
+            LevelPlacement::TighterThan(StandardLevel::Unary.into()),
         )
         .build()
         .unwrap();
@@ -1970,11 +1977,11 @@ fn a_dialect_can_declare_a_three_operand_operator_and_a_typed_right_operand() {
         .non_reserved([Word::other("WITHIN"), Word::other("OF")])
         .operator_level(
             Level::new(
-                "within",
+                name!("within"),
                 Assoc::NonAssoc,
                 [Operator::ternary(Word::other("WITHIN"), Word::other("OF"))],
             ),
-            LevelPlacement::TighterThan("comparison".into()),
+            LevelPlacement::TighterThan(StandardLevel::Comparison.into()),
         )
         .build()
         .unwrap();
@@ -1987,14 +1994,14 @@ fn a_dialect_can_declare_a_three_operand_operator_and_a_typed_right_operand() {
     let bad = Dialect::builder("bad")
         .operator_level(
             Level::new(
-                "x",
+                name!("x"),
                 Assoc::Left,
                 [Operator::ternary(
                     Symbol::custom("+++").unwrap(),
                     Word::other("NOPE"),
                 )],
             ),
-            LevelPlacement::TighterThan("comparison".into()),
+            LevelPlacement::TighterThan(StandardLevel::Comparison.into()),
         )
         .build();
     assert!(matches!(
@@ -2230,8 +2237,8 @@ fn a_dialect_declares_its_own_expression_form_and_repeats_with_many() {
     let dialect = Dialect::builder("forms")
         .reserve([Word::other("ARRAY"), Word::other("DECODE")])
         .expression_form(FormSpec::new(
-            "decode",
-            NodeRef::Private("DecodeExpr".into()),
+            name!("decode"),
+            NodeRef::Private(node_name!("DecodeExpr")),
             spec::seq([
                 spec::word(Word::other("DECODE")),
                 spec::symbol(Symbol::LParen),
@@ -2257,8 +2264,8 @@ fn a_repeated_rule_must_begin_with_a_terminal_and_form_names_are_unique() {
     let many_of_expr = Dialect::builder("x")
         .reserve([Word::other("FOO")])
         .expression_form(FormSpec::new(
-            "foo",
-            NodeRef::Private("Foo".into()),
+            name!("foo"),
+            NodeRef::Private(node_name!("Foo")),
             spec::seq([spec::word(Word::other("FOO")), spec::many(spec::expr())]),
         ))
         .build();
@@ -2268,8 +2275,8 @@ fn a_repeated_rule_must_begin_with_a_terminal_and_form_names_are_unique() {
     ));
     let duplicate = Dialect::builder("x")
         .expression_form(FormSpec::new(
-            "cast",
-            NodeRef::Private("Another".into()),
+            name!("cast"),
+            NodeRef::Private(node_name!("Another")),
             spec::seq([
                 spec::word(Word::other("TRY_CAST")),
                 spec::symbol(Symbol::LParen),
@@ -2419,8 +2426,8 @@ fn a_dialect_adds_a_join_form_and_its_word_is_not_an_alias() {
         .non_reserved([Word::other("ASOF")])
         .reserve([Word::other("MATCH_CONDITION")])
         .join_form(FormSpec::new(
-            "asof_join",
-            NodeRef::Private("AsofJoin".into()),
+            name!("asof_join"),
+            NodeRef::Private(node_name!("AsofJoin")),
             spec::seq([
                 spec::word(Word::other("ASOF")),
                 spec::word(Keyword::Join),
@@ -2660,8 +2667,8 @@ fn a_dialect_declares_its_own_statement() {
     let dialect = Dialect::builder("pragma")
         .reserve([Word::other("PRAGMA")])
         .statement_form(FormSpec::new(
-            "pragma",
-            NodeRef::Private("PragmaStatement".into()),
+            name!("pragma"),
+            NodeRef::Private(node_name!("PragmaStatement")),
             spec::seq([
                 spec::word(Word::other("PRAGMA")),
                 spec::name(),
@@ -3257,8 +3264,8 @@ fn lexical_dialect() -> Dialect {
             colon_name: true,
             question_mark: true,
         })
-        .operator("additive", Operator::infix(Symbol::Arrow))
-        .operator("additive", Operator::infix(Symbol::LongArrow))
+        .operator(StandardLevel::Additive, Operator::infix(Symbol::Arrow))
+        .operator(StandardLevel::Additive, Operator::infix(Symbol::LongArrow))
         .build()
         .unwrap()
 }

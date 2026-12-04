@@ -2,6 +2,7 @@
 //! private node kinds) from a base plus a dialect's additions, validating as it goes.
 
 use crate::dialect::DialectError;
+use crate::names::{ClauseKey, LevelKey, Name, NodeName};
 use crate::operator_form::{Form, Part, Symbol, Word};
 use crate::operators::{
     Level, LevelPlacement, MAX_FORM_LEN, MAX_LEVELS, OpKind, Operand, Operator, OperatorTable,
@@ -32,7 +33,7 @@ pub(crate) struct SyntaxConfig {
     pub(crate) statements: Vec<FormSlot>,
     pub(crate) token_forms: Vec<TokenForm>,
     /// Private node names; the name at index `i` has kind `PRIVATE_KIND_BASE + i`.
-    pub(crate) private_kinds: Vec<Box<str>>,
+    pub(crate) private_kinds: Vec<NodeName>,
 }
 
 /// What a builder collected, before validation.
@@ -40,7 +41,7 @@ pub(crate) struct SyntaxConfig {
 pub(crate) struct SyntaxInput {
     pub(crate) token_forms: Vec<TokenForm>,
     pub(crate) level_inserts: Vec<(Level, LevelPlacement)>,
-    pub(crate) operator_adds: Vec<(String, Operator)>,
+    pub(crate) operator_adds: Vec<(LevelKey, Operator)>,
     pub(crate) set_operator_adds: Vec<(Word, SetPlacement)>,
     pub(crate) brackets: Option<chronicle_lexer::BracketMode>,
     pub(crate) backslash_escapes: Option<bool>,
@@ -67,10 +68,15 @@ pub(crate) fn standard() -> SyntaxConfig {
             .map(|(index, &core)| {
                 let spec = core.grammar().map(|(role, rule)| {
                     let anchor = match index.checked_sub(1).and_then(|i| CoreClause::ALL.get(i)) {
-                        Some(previous) => Anchor::After(previous.name().to_owned()),
-                        None => Anchor::Before(CoreClause::From.name().to_owned()),
+                        Some(previous) => Anchor::After((*previous).into()),
+                        None => Anchor::Before(CoreClause::From.into()),
                     };
-                    ClauseSpec::new(core.name(), anchor, NodeRef::Role(role), rule)
+                    ClauseSpec::new(
+                        Name::new(core.name()).expect("core clause names are snake_case"),
+                        anchor,
+                        NodeRef::Role(role),
+                        rule,
+                    )
                 });
                 let dispatch = match &spec {
                     Some(spec) => spec.rule.dispatch_keys().into_iter().collect(),
@@ -83,8 +89,7 @@ pub(crate) fn standard() -> SyntaxConfig {
                     ],
                 };
                 ClauseSlot {
-                    name: core.name().to_owned(),
-                    core: Some(core),
+                    key: core.into(),
                     spec,
                     dispatch,
                 }
@@ -115,18 +120,6 @@ pub(crate) fn standard() -> SyntaxConfig {
         token_forms: Vec::new(),
         private_kinds: Vec::new(),
     }
-}
-
-fn is_snake_name(name: &str) -> bool {
-    name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-}
-
-fn is_node_name(name: &str) -> bool {
-    name.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
-        && name.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 fn is_word_token(text: &str) -> bool {
@@ -170,17 +163,10 @@ pub(crate) fn compile(
             config.lexical.string_prefixes.push(prefix);
         }
     }
-    let mut private_nodes = base
-        .private_kinds
-        .iter()
-        .map(|name| name.to_string())
-        .collect::<Vec<_>>();
+    let mut private_nodes = base.private_kinds.clone();
 
     // Token forms.
     for form in input.token_forms {
-        if !is_snake_name(&form.name) {
-            return Err(invalid("token form", &form.name));
-        }
         if !form.prefix.is_ascii_punctuation() {
             return Err(DialectError::InvalidPrefix {
                 prefix: form.prefix,
@@ -189,7 +175,7 @@ pub(crate) fn compile(
         if config.token_forms.iter().any(|f| f.name == form.name) {
             return Err(DialectError::DuplicateName {
                 what: "token form",
-                name: form.name,
+                name: form.name.to_string(),
             });
         }
         register_node(&mut private_nodes, &form.kind_name())?;
@@ -198,13 +184,10 @@ pub(crate) fn compile(
 
     // Operator levels, then operators added to existing levels.
     for (level, placement) in input.level_inserts {
-        if !is_snake_name(&level.name) {
-            return Err(invalid("operator level", &level.name));
-        }
         if config.operators.position(&level.name).is_some() {
             return Err(DialectError::DuplicateName {
                 what: "operator level",
-                name: level.name,
+                name: level.name.to_string(),
             });
         }
         let (anchor, offset) = match &placement {
@@ -213,7 +196,7 @@ pub(crate) fn compile(
         };
         let Some(position) = config.operators.position(anchor) else {
             return Err(DialectError::UnknownLevel {
-                level: anchor.clone(),
+                level: anchor.to_string(),
             });
         };
         config
@@ -263,7 +246,9 @@ pub(crate) fn compile(
     }
     for (level, operator) in input.operator_adds {
         let Some(position) = config.operators.position(&level) else {
-            return Err(DialectError::UnknownLevel { level });
+            return Err(DialectError::UnknownLevel {
+                level: level.to_string(),
+            });
         };
         config.operators.levels_mut()[position]
             .operators
@@ -310,17 +295,18 @@ pub(crate) fn compile(
 
     // Select clauses, placed in order.
     for clause in input.clauses {
-        if !is_snake_name(&clause.name) {
-            return Err(invalid("clause", &clause.name));
-        }
-        if config.clauses.iter().any(|slot| slot.name == clause.name) {
+        if config
+            .clauses
+            .iter()
+            .any(|slot| slot.key.as_str() == clause.name.as_str())
+        {
             return Err(DialectError::DuplicateName {
                 what: "clause",
-                name: clause.name,
+                name: clause.name.to_string(),
             });
         }
         validate_construct(
-            &clause.name,
+            clause.name.as_str(),
             &clause.node,
             &clause.rule,
             Place::SelectClause,
@@ -332,16 +318,15 @@ pub(crate) fn compile(
             Anchor::After(name) => (name, 1),
             Anchor::Before(name) => (name, 0),
         };
-        let Some(position) = config.clauses.iter().position(|slot| &slot.name == anchor) else {
+        let Some(position) = config.clauses.iter().position(|slot| &slot.key == anchor) else {
             return Err(DialectError::UnknownClause {
-                clause: anchor.clone(),
+                clause: anchor.to_string(),
             });
         };
         config.clauses.insert(
             position + offset,
             ClauseSlot {
-                name: clause.name.clone(),
-                core: None,
+                key: ClauseKey::Custom(clause.name.clone()),
                 dispatch: clause.rule.dispatch_keys().into_iter().collect(),
                 spec: Some(clause),
             },
@@ -350,17 +335,14 @@ pub(crate) fn compile(
 
     // Table sources.
     for source in input.sources {
-        if !is_snake_name(&source.name) {
-            return Err(invalid("table source", &source.name));
-        }
         if config.sources.iter().any(|s| s.spec.name == source.name) {
             return Err(DialectError::DuplicateName {
                 what: "table source",
-                name: source.name,
+                name: source.name.to_string(),
             });
         }
         validate_construct(
-            &source.name,
+            source.name.as_str(),
             &source.node,
             &source.rule,
             Place::TableSource,
@@ -404,10 +386,7 @@ pub(crate) fn compile(
     )?;
 
     check_dispatch(&config)?;
-    config.private_kinds = private_nodes
-        .into_iter()
-        .map(String::into_boxed_str)
-        .collect();
+    config.private_kinds = private_nodes.into_iter().collect();
     Ok(config)
 }
 
@@ -419,20 +398,17 @@ fn add_forms(
     slots: &mut Vec<FormSlot>,
     token_forms: &[TokenForm],
     declared: &dyn Fn(&str) -> bool,
-    private_nodes: &mut Vec<String>,
+    private_nodes: &mut Vec<NodeName>,
 ) -> Result<(), DialectError> {
     for spec in specs {
-        if !is_snake_name(&spec.name) {
-            return Err(invalid(what, &spec.name));
-        }
         if slots.iter().any(|slot| slot.spec.name == spec.name) {
             return Err(DialectError::DuplicateName {
                 what,
-                name: spec.name,
+                name: spec.name.to_string(),
             });
         }
         validate_construct(
-            &spec.name,
+            spec.name.as_str(),
             &spec.node,
             &spec.rule,
             place,
@@ -448,17 +424,14 @@ fn add_forms(
     Ok(())
 }
 
-fn register_node(nodes: &mut Vec<String>, name: &str) -> Result<(), DialectError> {
-    if !is_node_name(name) {
-        return Err(invalid("node", name));
-    }
-    if nodes.iter().any(|existing| existing == name) {
+fn register_node(nodes: &mut Vec<NodeName>, name: &NodeName) -> Result<(), DialectError> {
+    if nodes.contains(name) {
         return Err(DialectError::DuplicateName {
             what: "node",
-            name: name.to_owned(),
+            name: name.to_string(),
         });
     }
-    nodes.push(name.to_owned());
+    nodes.push(name.clone());
     Ok(())
 }
 
@@ -513,7 +486,7 @@ fn validate_construct(
     place: Place,
     token_forms: &[TokenForm],
     declared: &dyn Fn(&str) -> bool,
-    private_nodes: &mut Vec<String>,
+    private_nodes: &mut Vec<NodeName>,
 ) -> Result<(), DialectError> {
     match node {
         NodeRef::Role(role) if !role.fits(place) => {
@@ -540,7 +513,7 @@ fn validate_rule(
     rule: &Rule,
     token_forms: &[TokenForm],
     declared: &dyn Fn(&str) -> bool,
-    private_nodes: &mut Vec<String>,
+    private_nodes: &mut Vec<NodeName>,
 ) -> Result<(), DialectError> {
     rule.try_walk(&mut |node| match node {
         // A node inside a rule: a role must be one meant for inside a rule, a private name is
@@ -576,9 +549,10 @@ fn validate_rule(
             symbol: symbol.text().to_owned(),
         }),
         Rule::Token(name) if !token_forms.iter().any(|form| &form.name == name) => {
-            Err(DialectError::UnknownTokenForm { name: name.clone() })
+            Err(DialectError::UnknownTokenForm {
+                name: name.to_string(),
+            })
         }
-        Rule::Extension(name) if !is_snake_name(name) => Err(invalid("extension", name)),
         _ => Ok(()),
     })
 }
@@ -631,9 +605,13 @@ fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
         .clauses
         .iter()
         .filter_map(|slot| slot.spec.as_ref())
-        .filter(|clause| !is_core(&clause.name))
+        .filter(|clause| !is_core(clause.name.as_str()))
     {
-        register(&mut clauses, &clause.name, clause.rule.dispatch_keys())?;
+        register(
+            &mut clauses,
+            clause.name.as_str(),
+            clause.rule.dispatch_keys(),
+        )?;
     }
     // Each set of forms is chosen in its own place, so it only conflicts within itself.
     for slots in [&config.forms, &config.joins, &config.statements] {
@@ -641,7 +619,7 @@ fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
         for slot in slots {
             register(
                 &mut forms,
-                &slot.spec.name,
+                slot.spec.name.as_str(),
                 slot.dispatch.iter().cloned().collect(),
             )?;
         }
@@ -649,7 +627,7 @@ fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
     let mut sources: Forms = Vec::new();
     for source in &config.sources {
         let keys = source.dispatch.iter().cloned().collect();
-        register(&mut sources, &source.spec.name, keys)?;
+        register(&mut sources, source.spec.name.as_str(), keys)?;
     }
     Ok(())
 }
