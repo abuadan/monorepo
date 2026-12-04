@@ -12,7 +12,7 @@ rust_library(
         "//rust/crates/chronicle-parser",
         "//rust/crates/chronicle-source",
         "//rust/crates/chronicle-syntax",
-        "@crates//:miette",
+        "//rust/crates/chronicle-diagnostics",
     ],
 )
 

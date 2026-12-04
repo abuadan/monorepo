@@ -1,6 +1,6 @@
-use chronicle::{Dialect, Lexer, SourceText, parse};
+use chronicle::{parse, Dialect, Lexer, SourceText};
 use chronicle_benchmark::{snowflake_cases, standard_cases};
-use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
+use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion};
 
 fn benchmark_cases(
     c: &mut Criterion,

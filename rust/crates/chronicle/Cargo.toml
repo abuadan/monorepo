@@ -10,7 +10,7 @@ chronicle-lexer = { path = "../chronicle-lexer" }
 chronicle-parser = { path = "../chronicle-parser" }
 chronicle-source = { path = "../chronicle-source" }
 chronicle-syntax = { path = "../chronicle-syntax" }
-miette = { workspace = true, features = ["fancy-no-backtrace"] }
+chronicle-diagnostics = { path = "../chronicle-diagnostics" }
 
 [dev-dependencies]
 tempfile = { workspace = true }

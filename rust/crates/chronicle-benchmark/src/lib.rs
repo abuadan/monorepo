@@ -39,7 +39,7 @@ pub fn pending_dialect_cases() -> Vec<Case> {
 #[cfg(test)]
 mod tests {
     use super::{pending_dialect_cases, snowflake_cases, standard_cases};
-    use chronicle::{Dialect, parse};
+    use chronicle::{parse, Dialect};
 
     #[test]
     fn standard_smoke_cases_parse() {

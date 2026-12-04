@@ -1,0 +1,15 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "chronicle-diagnostics",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    deps = ["//rust/crates/chronicle-lexer"],
+)
+
+rust_test(
+    name = "chronicle_diagnostics_test",
+    crate = ":chronicle-diagnostics",
+)

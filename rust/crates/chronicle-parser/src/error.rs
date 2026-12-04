@@ -1,4 +1,4 @@
-//! Parse errors: a typed kind plus an exact span, and their `miette` rendering.
+//! Parse errors: a typed kind plus an exact span, and their conversion to a diagnostic.
 //!
 //! Rules this module follows (plan-implementation.md R1 to R11):
 //!
@@ -9,12 +9,14 @@
 //!   schema, not data.
 //! - Messages are built lazily in `Display`; the error stores facts, not text.
 
-use crate::{Input, keywords::Keyword};
+mod diagnose;
+
+use crate::{keywords::Keyword, Input};
+use chronicle_diagnostics::Code;
 use chronicle_dialect::operator_form::{Symbol, Word};
 pub use chronicle_dialect::spec::{NamePosition, Terminal};
 use chronicle_lexer::{LexError, LexErrorKind, SourceTooLarge, TextRange, TextSize, Token};
 use chronicle_syntax::SyntaxKind;
-use miette::{Diagnostic, LabeledSpan, Severity, SourceSpan};
 use std::{error::Error, fmt};
 
 /// What went wrong, without the location (that is [`ParseError::span`]).
@@ -264,30 +266,12 @@ impl fmt::Display for Help {
     }
 }
 
-/// A stable, documented identifier for a kind of error, such as `chronicle::parse::unexpected_token`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ErrorCode(&'static str);
-
-impl ErrorCode {
-    pub const fn as_str(self) -> &'static str {
-        self.0
-    }
-}
-
-impl fmt::Display for ErrorCode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseError {
     kind: ParseErrorKind,
     span: TextRange,
     help: Option<Help>,
     related: Option<(TextRange, RelatedKind)>,
-    /// What to underline when `span` is zero-width: the last token before the gap. Rendering only.
-    draw: Option<TextRange>,
 }
 
 impl ParseError {
@@ -305,7 +289,6 @@ impl ParseError {
             span: token.span,
             help: None,
             related: None,
-            draw: None,
         }
     }
 
@@ -319,7 +302,6 @@ impl ParseError {
             span: TextRange::empty(at),
             help: Some(Help::AddMissing),
             related: None,
-            draw: after.map(|token| token.span),
         }
     }
 
@@ -331,7 +313,6 @@ impl ParseError {
             span: token.span,
             help: Some(Help::QuoteReservedWord(word)),
             related: None,
-            draw: None,
         }
     }
 
@@ -349,7 +330,6 @@ impl ParseError {
             span: token.span,
             help: Some(Help::Static("remove one of the two clauses")),
             related: Some((first, RelatedKind::FirstClause)),
-            draw: None,
         }
     }
 
@@ -370,7 +350,6 @@ impl ParseError {
                 "move the clause to where the grammar expects it",
             )),
             related: Some((later, RelatedKind::LaterClause)),
-            draw: None,
         }
     }
 
@@ -386,7 +365,6 @@ impl ParseError {
                 "add parentheses to say which comparison goes first",
             )),
             related: Some((previous, RelatedKind::PreviousOperator)),
-            draw: None,
         }
     }
 
@@ -399,7 +377,6 @@ impl ParseError {
             span,
             help: Some(Help::Static("write a function call before this operator")),
             related: None,
-            draw: None,
         }
     }
 
@@ -412,7 +389,6 @@ impl ParseError {
                 "simplify the query, for example by splitting a deeply nested part into a CTE",
             )),
             related: None,
-            draw: None,
         }
     }
 
@@ -435,7 +411,6 @@ impl ParseError {
             span: TextRange::empty(at),
             help: Some(Help::CloseDelimiter(delimiter)),
             related: Some((open, RelatedKind::OpeningDelimiter(delimiter))),
-            draw: after.map(|token| token.span),
         }
     }
 
@@ -479,8 +454,8 @@ impl ParseError {
         }
     }
 
-    pub fn code(&self) -> ErrorCode {
-        ErrorCode(match &self.kind {
+    pub fn code(&self) -> Code {
+        Code::new(match &self.kind {
             ParseErrorKind::Lexical(LexErrorKind::UnexpectedCharacter) => {
                 "chronicle::lex::unexpected_character"
             }
@@ -555,7 +530,6 @@ impl From<LexError> for ParseError {
             span: error.span,
             help: None,
             related: None,
-            draw: None,
         }
     }
 }
@@ -568,7 +542,6 @@ impl From<SourceTooLarge> for ParseError {
             span: TextRange::empty(TextSize::from(0)),
             help: None,
             related: None,
-            draw: None,
         }
     }
 }
@@ -620,59 +593,6 @@ impl fmt::Display for ParseError {
 }
 
 impl Error for ParseError {}
-
-impl Diagnostic for ParseError {
-    fn code<'a>(&'a self) -> Option<Box<dyn fmt::Display + 'a>> {
-        Some(Box::new(self.code()))
-    }
-
-    fn severity(&self) -> Option<Severity> {
-        Some(Severity::Error)
-    }
-
-    fn help<'a>(&'a self) -> Option<Box<dyn fmt::Display + 'a>> {
-        self.help
-            .as_ref()
-            .map(|help| Box::new(help) as Box<dyn fmt::Display + 'a>)
-    }
-
-    fn labels(&self) -> Option<Box<dyn Iterator<Item = LabeledSpan> + '_>> {
-        fn source_span(range: TextRange) -> SourceSpan {
-            SourceSpan::new(usize::from(range.start()).into(), usize::from(range.len()))
-        }
-        let mut labels = Vec::with_capacity(3);
-        match self.draw.filter(|_| self.span.is_empty()) {
-            // miette draws nothing for a zero-width label, but takes the reported location from the
-            // primary one. Keep the exact position there and put the text under the token before it.
-            Some(drawn) => {
-                labels.push(LabeledSpan::new_primary_with_span(
-                    None,
-                    source_span(self.span),
-                ));
-                labels.push(LabeledSpan::new_with_span(
-                    Some(self.label()),
-                    source_span(drawn),
-                ));
-            }
-            None => labels.push(LabeledSpan::new_primary_with_span(
-                Some(self.label()),
-                source_span(self.span),
-            )),
-        }
-        if let Some((span, kind)) = self.related {
-            let text = match kind {
-                RelatedKind::OpeningDelimiter(delimiter) => {
-                    format!("this `{}` is not closed", delimiter.open())
-                }
-                RelatedKind::FirstClause => "first used here".to_owned(),
-                RelatedKind::LaterClause => "this comes first".to_owned(),
-                RelatedKind::PreviousOperator => "chained after this".to_owned(),
-            };
-            labels.push(LabeledSpan::new_with_span(Some(text), source_span(span)));
-        }
-        Some(Box::new(labels.into_iter()))
-    }
-}
 
 /// One or more parse errors as a single error value. Never empty.
 ///

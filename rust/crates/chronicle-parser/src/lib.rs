@@ -8,19 +8,22 @@ mod event;
 mod grammar;
 mod input;
 pub use chronicle_dialect::{keywords, name, names, node_name, operator_form, operators, spec};
+#[cfg(test)]
+mod diagnostics_tests;
 mod parser;
 mod sink;
 #[cfg(test)]
 mod tests;
 
+pub use chronicle_diagnostics::{Code, Diagnostic};
 pub use chronicle_dialect::{Dialect, DialectBuilder, DialectError, KeywordClass, UnknownDialect};
 pub use error::{
-    Delimiter, EmptyErrorList, ErrorCode, Expectation, FoundToken, Help, NamePosition, ParseError,
+    Delimiter, EmptyErrorList, Expectation, FoundToken, Help, NamePosition, ParseError,
     ParseErrorKind, ParseErrors, RelatedKind,
 };
 pub use event::Event;
 pub use input::Input;
-pub use sink::{RowanSink, TreeSink, build_tree};
+pub use sink::{build_tree, RowanSink, TreeSink};
 
 use chronicle_lexer::{SourceText, SourceTooLarge};
 use chronicle_syntax::{GreenNode, SyntaxKind, SyntaxNode};

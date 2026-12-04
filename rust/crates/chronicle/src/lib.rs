@@ -42,15 +42,18 @@
 /// The vocabulary for describing a dialect's syntax: [`spec`] (rules, clauses, sources, roles) and
 /// [`operators`] (levels and operators). See [`Dialect::builder`].
 pub use chronicle_ast as ast;
+pub use chronicle_diagnostics::{
+    closest_match, Applicability, Edit, Label, LabelRole, Severity, Suggestion,
+};
 pub use chronicle_lexer::{
     LexError, LexErrorKind, Lexer, RawKind, RawToken, SourceText, SourceTooLarge, TextRange,
     TextSize, Token, TokenClassification, TokenKind,
 };
 pub use chronicle_parser::{
-    Delimiter, Dialect, DialectBuilder, DialectError, EmptyErrorList, ErrorCode, Event,
+    build_tree, parse, parse_events, parse_events_with_recovery, parse_with_recovery, Code,
+    Delimiter, Diagnostic, Dialect, DialectBuilder, DialectError, EmptyErrorList, Event,
     Expectation, FoundToken, Help, Input, KeywordClass, NamePosition, Parse, ParseError,
-    ParseErrorKind, ParseErrors, RelatedKind, RowanSink, TreeSink, UnknownDialect, build_tree,
-    parse, parse_events, parse_events_with_recovery, parse_with_recovery,
+    ParseErrorKind, ParseErrors, RelatedKind, RowanSink, TreeSink, UnknownDialect,
 };
 pub use chronicle_parser::{name, names, node_name, operator_form, operators, spec};
 pub use chronicle_source::{
@@ -58,55 +61,41 @@ pub use chronicle_source::{
 };
 pub use chronicle_syntax::{GreenNode, Sql, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 
-/// One line per error, `file:line:column: code: message`, for scripts and terminals that want no
-/// source excerpt. Positions come from a [`LineIndex`]; the column counts UTF-8 bytes, like the
-/// spans themselves, and both are one-based.
+/// One line per error, `file:line:column: severity[code]: message`, for scripts and terminals that
+/// want no source excerpt. The column counts UTF-8 bytes, like the spans themselves, and both are
+/// one-based.
 pub fn render_short<'a>(
     errors: impl IntoIterator<Item = &'a ParseError>,
     source_name: &str,
     source: &str,
 ) -> String {
-    let index = SourceText::try_from(source).ok().map(LineIndex::new);
-    let mut rendered = String::new();
-    for error in errors {
-        let location = match &index {
-            Some(index) => {
-                let (line, col) = index.line_col(error.span().start()).one_based();
-                format!("{source_name}:{line}:{col}")
-            }
-            None => source_name.to_owned(),
-        };
-        rendered.push_str(&format!("{location}: {}: {error}\n", error.code()));
-    }
-    rendered
+    chronicle_diagnostics::render_short(&diagnostics(errors, source), source_name, source)
+}
+
+/// The parse errors as diagnostics, each with its labels, notes and suggested fixes.
+pub fn diagnostics<'a>(
+    errors: impl IntoIterator<Item = &'a ParseError>,
+    source: &str,
+) -> Vec<Diagnostic> {
+    errors
+        .into_iter()
+        .map(|error| error.to_diagnostic(source))
+        .collect()
 }
 
 /// Render every error in `errors`, one after another, each with its source excerpt.
 pub fn render_parse_errors(errors: &ParseErrors, source_name: &str, source: &str) -> String {
-    errors
-        .iter()
-        .map(|error| render_parse_error(error, source_name, source))
-        .collect()
+    chronicle_diagnostics::render(&diagnostics(errors, source), source_name, source)
 }
 
-/// Render a parser diagnostic with its SQL source excerpt and labeled span.
-#[allow(
-    clippy::expect_used,
-    reason = "invariant in our own code: rendering into a String cannot fail"
-)]
+/// Render one parse error with its source excerpt, labels, notes and suggested fixes.
 pub fn render_parse_error(error: &ParseError, source_name: &str, source: &str) -> String {
-    let report = miette::Report::new(error.clone())
-        .with_source_code(miette::NamedSource::new(source_name, source.to_owned()));
-    let mut rendered = String::new();
-    miette::GraphicalReportHandler::new()
-        .render_report(&mut rendered, report.as_ref())
-        .expect("rendering a diagnostic into a String cannot fail");
-    rendered
+    chronicle_diagnostics::render(&[error.to_diagnostic(source)], source_name, source)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Dialect, parse, render_parse_error};
+    use super::{parse, render_parse_error, Dialect};
 
     #[test]
     fn renders_unexpected_token_with_primary_span() {
@@ -198,7 +187,7 @@ mod tests {
 
 #[cfg(test)]
 mod short_tests {
-    use super::{Dialect, SourceMap, Span, parse, render_short};
+    use super::{parse, render_short, Dialect, SourceMap, Span};
 
     #[test]
     fn short_form_has_file_line_column_code_and_message() {
@@ -206,7 +195,7 @@ mod short_tests {
         let errors = parse(source, &Dialect::standard()).unwrap_err();
         assert_eq!(
             render_short(&errors, "q.sql", source),
-            "q.sql:2:5: chronicle::parse::unexpected_eof: expected a table reference, found end of input\n"
+            "q.sql:2:5: error[chronicle::parse::unexpected_eof]: expected a table reference, found end of input\n"
         );
     }
 
@@ -220,8 +209,8 @@ mod short_tests {
         assert_eq!(
             rendered,
             format!(
-                "q.sql:1:{from}: chronicle::parse::unexpected_token: expected a select item, found keyword `FROM`\n\
-                 q.sql:1:{pound}: chronicle::lex::unexpected_character: unexpected character\n"
+                "q.sql:1:{from}: error[chronicle::parse::unexpected_token]: expected a select item, found keyword `FROM`\n\
+                 q.sql:1:{pound}: error[chronicle::lex::unexpected_character]: unexpected character\n"
             )
         );
     }

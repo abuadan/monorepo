@@ -207,17 +207,15 @@ fn parse_size_args(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     if !parser.at_kind(SyntaxKind::LParen) {
         return Ok(());
     }
-    parser.delimited(Delimiter::Parenthesis, |parser| {
-        loop {
-            if !parser.peek().is_some_and(crate::parser::is_literal) {
-                return Err(parser.error(Expectation::TypeSize));
-            }
-            parser.bump();
-            if !parser.at_kind(SyntaxKind::Comma) {
-                return Ok(());
-            }
-            parser.bump();
+    parser.delimited(Delimiter::Parenthesis, |parser| loop {
+        if !parser.peek().is_some_and(crate::parser::is_literal) {
+            return Err(parser.error(Expectation::TypeSize));
         }
+        parser.bump();
+        if !parser.at_kind(SyntaxKind::Comma) {
+            return Ok(());
+        }
+        parser.bump();
     })
 }
 

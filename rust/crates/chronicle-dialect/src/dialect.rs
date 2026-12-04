@@ -34,7 +34,7 @@ use crate::spec::{
     self, Anchor, ClauseSlot, ClauseSpec, CoreClause, FormSlot, FormSpec, NodeRef, Role,
     SourceSlot, SourceSpec, TokenForm,
 };
-use crate::syntax::{self, PRIVATE_KIND_BASE, SyntaxConfig, SyntaxInput};
+use crate::syntax::{self, SyntaxConfig, SyntaxInput, PRIVATE_KIND_BASE};
 use crate::type_catalog::TypeSpec;
 use crate::{name, node_name};
 use chronicle_lexer::StringPrefix;
@@ -717,10 +717,10 @@ fn is_valid_word(word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Keyword;
     use crate::names::{ClauseKey, StandardLevel};
     use crate::operator_form::{Form, Symbol, Word};
     use crate::operators::{Assoc, OpKind};
+    use crate::Keyword;
 
     #[test]
     fn the_standard_baseline_matches_the_keyword_tables() {
@@ -841,11 +841,9 @@ mod tests {
                 "{bad:?}"
             );
         }
-        assert!(
-            DialectError::ConflictingWord { word: "w".into() }
-                .to_string()
-                .contains("`w`")
-        );
+        assert!(DialectError::ConflictingWord { word: "w".into() }
+            .to_string()
+            .contains("`w`"));
     }
 
     #[test]
@@ -876,9 +874,7 @@ mod tests {
         let standard = Dialect::standard();
         assert_eq!(
             names(&standard),
-            [
-                "from", "where", "group_by", "having", "window", "order_by", "limit"
-            ]
+            ["from", "where", "group_by", "having", "window", "order_by", "limit"]
         );
         assert!(standard.table_sources().is_empty());
         assert_eq!(standard.private_kind("StageToken"), None);
@@ -910,9 +906,7 @@ mod tests {
         let poc = Dialect::snowflake_poc();
         assert_eq!(
             names(&poc),
-            [
-                "from", "where", "group_by", "having", "qualify", "window", "order_by", "limit"
-            ]
+            ["from", "where", "group_by", "having", "qualify", "window", "order_by", "limit"]
         );
         let qualify = poc.select_clauses()[4].spec.as_ref().unwrap();
         assert_eq!(qualify.node, NodeRef::Role(Role::WindowFilter));
@@ -977,12 +971,10 @@ mod tests {
         assert_eq!(used, 3);
         assert_eq!(flux.private_kind("PipeExpr"), Some(PRIVATE_KIND_BASE));
         // The base is not changed by a derived dialect.
-        assert!(
-            Dialect::standard()
-                .operators()
-                .longest_match(OpKind::Infix, &["|>"])
-                .is_none()
-        );
+        assert!(Dialect::standard()
+            .operators()
+            .longest_match(OpKind::Infix, &["|>"])
+            .is_none());
     }
 
     #[test]
@@ -1318,21 +1310,19 @@ mod tests {
             }
         );
         // But a longer form beginning with a core word is fine: `LIMIT BY`.
-        assert!(
-            Dialect::builder("x")
-                .select_clause(clause(
-                    "limit_by",
-                    after("limit"),
-                    private("LimitBy"),
-                    spec::seq([
-                        spec::word(Word::other("LIMIT")),
-                        spec::word(Keyword::By),
-                        spec::expr()
-                    ])
-                ))
-                .build()
-                .is_ok()
-        );
+        assert!(Dialect::builder("x")
+            .select_clause(clause(
+                "limit_by",
+                after("limit"),
+                private("LimitBy"),
+                spec::seq([
+                    spec::word(Word::other("LIMIT")),
+                    spec::word(Keyword::By),
+                    spec::expr()
+                ])
+            ))
+            .build()
+            .is_ok());
         assert_eq!(
             err(Dialect::builder("x").table_source(SourceSpec {
                 name: name!("s"),
@@ -1352,13 +1342,11 @@ mod tests {
                 name: "stage".into()
             }
         );
-        assert!(
-            DialectError::UnknownLevel {
-                level: "nope".into()
-            }
-            .to_string()
-            .contains("`nope`")
-        );
+        assert!(DialectError::UnknownLevel {
+            level: "nope".into()
+        }
+        .to_string()
+        .contains("`nope`"));
     }
 
     #[test]

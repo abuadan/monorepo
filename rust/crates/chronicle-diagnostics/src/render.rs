@@ -1,0 +1,249 @@
+//! Printing diagnostics: a source excerpt with every label underlined, then notes and fixes.
+
+use crate::{Diagnostic, Label, LabelRole, Suggestion};
+use chronicle_lexer::TextRange;
+use std::fmt::Write as _;
+
+/// The start of each line of `source`, as byte offsets.
+fn line_starts(source: &str) -> Vec<usize> {
+    std::iter::once(0)
+        .chain(source.match_indices('\n').map(|(index, _)| index + 1))
+        .collect()
+}
+
+/// Zero-based line of a byte offset.
+fn line_of(starts: &[usize], offset: usize) -> usize {
+    starts.partition_point(|&start| start <= offset) - 1
+}
+
+fn line_text<'s>(source: &'s str, starts: &[usize], line: usize) -> &'s str {
+    let start = starts[line];
+    let end = starts.get(line + 1).map_or(source.len(), |next| *next);
+    source[start..end].trim_end_matches(['\n', '\r'])
+}
+
+/// `line:column`, one-based, the column counting bytes as spans do.
+fn position(starts: &[usize], offset: usize) -> (usize, usize) {
+    let line = line_of(starts, offset);
+    (line + 1, offset - starts[line] + 1)
+}
+
+fn clamp(span: TextRange, source: &str) -> usize {
+    usize::from(span.start()).min(source.len())
+}
+
+/// One line per diagnostic, `file:line:column: severity[code]: message`, for scripts and
+/// terminals that want no excerpt. A diagnostic with no label is placed at the start of the file.
+pub fn render_short(diagnostics: &[Diagnostic], name: &str, source: &str) -> String {
+    let starts = line_starts(source);
+    let mut out = String::new();
+    for diagnostic in diagnostics {
+        let offset = diagnostic
+            .primary_span()
+            .map_or(0, |span| clamp(span, source));
+        let (line, column) = position(&starts, offset);
+        let _ = writeln!(
+            out,
+            "{name}:{line}:{column}: {}[{}]: {}",
+            diagnostic.severity, diagnostic.code, diagnostic.message
+        );
+    }
+    out
+}
+
+/// A full report for each diagnostic: header, location, the source lines the labels are on with
+/// each label underlined (`^` for the primary one, `-` for context), notes, and fixes.
+pub fn render(diagnostics: &[Diagnostic], name: &str, source: &str) -> String {
+    let starts = line_starts(source);
+    let mut out = String::new();
+    for diagnostic in diagnostics {
+        render_one(&mut out, diagnostic, name, source, &starts);
+        out.push('\n');
+    }
+    out
+}
+
+fn render_one(
+    out: &mut String,
+    diagnostic: &Diagnostic,
+    name: &str,
+    source: &str,
+    starts: &[usize],
+) {
+    let _ = writeln!(
+        out,
+        "{}[{}]: {}",
+        diagnostic.severity, diagnostic.code, diagnostic.message
+    );
+    let last_line = diagnostic
+        .labels
+        .iter()
+        .map(|label| line_of(starts, clamp(label.span, source)))
+        .max()
+        .unwrap_or(0);
+    let gutter = (last_line + 1).to_string().len();
+    let pad = " ".repeat(gutter);
+
+    if let Some(span) = diagnostic.primary_span() {
+        let (line, column) = position(starts, clamp(span, source));
+        let _ = writeln!(out, "{pad}--> {name}:{line}:{column}");
+    }
+    if !diagnostic.labels.is_empty() {
+        let mut by_line: Vec<(usize, &Label)> = diagnostic
+            .labels
+            .iter()
+            .map(|label| (line_of(starts, clamp(label.span, source)), label))
+            .collect();
+        by_line.sort_by_key(|(line, label)| (*line, label.span.start()));
+        let _ = writeln!(out, "{pad} |");
+        let mut previous: Option<usize> = None;
+        let mut index = 0;
+        while index < by_line.len() {
+            let line = by_line[index].0;
+            if previous.is_some_and(|before| line > before + 1) {
+                let _ = writeln!(out, "{pad}...");
+            }
+            let text = line_text(source, starts, line).replace('\t', " ");
+            let _ = writeln!(out, "{:>gutter$} | {text}", line + 1);
+            while index < by_line.len() && by_line[index].0 == line {
+                underline(out, by_line[index].1, starts, source, line, &pad);
+                index += 1;
+            }
+            previous = Some(line);
+        }
+    }
+    for note in &diagnostic.notes {
+        let _ = writeln!(out, "{pad} = note: {note}");
+    }
+    for suggestion in &diagnostic.suggestions {
+        render_suggestion(out, suggestion, source, starts, &pad);
+    }
+}
+
+fn underline(
+    out: &mut String,
+    label: &Label,
+    starts: &[usize],
+    source: &str,
+    line: usize,
+    pad: &str,
+) {
+    let line_start = starts[line];
+    let text = line_text(source, starts, line);
+    let start = usize::from(label.span.start()).min(source.len());
+    let end = usize::from(label.span.end()).min(source.len());
+    // Columns are in characters so the marker lines up under the text above it.
+    let column = source[line_start..start.max(line_start)].chars().count();
+    let end_in_line = end.min(line_start + text.len()).max(start);
+    let width = source[start.min(source.len())..end_in_line]
+        .chars()
+        .count()
+        .max(1);
+    let marker = match label.role {
+        LabelRole::Primary => '^',
+        LabelRole::Secondary => '-',
+    };
+    let mut row = format!(
+        "{pad} | {}{}",
+        " ".repeat(column),
+        marker.to_string().repeat(width)
+    );
+    if let Some(message) = &label.message {
+        row.push(' ');
+        row.push_str(message);
+    }
+    out.push_str(&row);
+    out.push('\n');
+}
+
+fn render_suggestion(
+    out: &mut String,
+    suggestion: &Suggestion,
+    source: &str,
+    starts: &[usize],
+    pad: &str,
+) {
+    let _ = writeln!(out, "{pad} = help: {}", suggestion.message);
+    // Show the line the fix produces, when it touches one line only.
+    let Some(fixed) = suggestion.apply(source) else {
+        return;
+    };
+    let first = suggestion
+        .edits
+        .iter()
+        .map(|edit| edit.span.start())
+        .min()
+        .map(usize::from);
+    let Some(offset) = first else { return };
+    let line = line_of(starts, offset.min(source.len()));
+    let fixed_starts = line_starts(&fixed);
+    // The edit may add or remove lines; the line it starts on is the same number either way.
+    if line < fixed_starts.len() {
+        let text = line_text(&fixed, &fixed_starts, line).replace('\t', " ");
+        let _ = writeln!(out, "{pad}   {text}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Applicability, Code, Edit, Suggestion};
+
+    fn range(start: u32, end: u32) -> TextRange {
+        TextRange::new(start.into(), end.into())
+    }
+
+    #[test]
+    fn a_label_is_underlined_with_its_message() {
+        let diagnostic = Diagnostic::error(Code::new("t::x"), "expected a name")
+            .with_label(Label::primary(range(7, 11), "here"));
+        let text = render(&[diagnostic], "q.sql", "SELECT FROM t");
+        assert!(text.contains("error[t::x]: expected a name"), "{text}");
+        assert!(text.contains("--> q.sql:1:8"), "{text}");
+        assert!(text.contains("1 | SELECT FROM t"), "{text}");
+        assert!(text.contains("  |        ^^^^ here"), "{text}");
+    }
+
+    #[test]
+    fn labels_on_different_lines_each_show_their_line() {
+        let source = "SELECT (1,\n  2\nFROM t";
+        let diagnostic = Diagnostic::error(Code::new("t::x"), "unclosed")
+            .with_label(Label::primary(range(15, 19), "missing `)`"))
+            .with_label(Label::secondary(range(7, 8), "this is not closed"));
+        let text = render(&[diagnostic], "q.sql", source);
+        assert!(text.contains("1 | SELECT (1,"), "{text}");
+        assert!(text.contains("3 | FROM t"), "{text}");
+        assert!(text.contains("-"), "{text}");
+        assert!(text.contains("..."), "{text}");
+    }
+
+    #[test]
+    fn an_empty_span_gets_one_marker_and_a_fix_shows_its_result() {
+        let source = "SELECT (1";
+        let diagnostic = Diagnostic::error(Code::new("t::x"), "unclosed")
+            .with_label(Label::primary(range(9, 9), "missing `)`"))
+            .with_suggestion(Suggestion::new(
+                "close it",
+                Applicability::MachineApplicable,
+                [Edit::insert(9.into(), ")")],
+            ));
+        let text = render(&[diagnostic], "q.sql", source);
+        assert!(text.contains("^ missing `)`"), "{text}");
+        assert!(text.contains("= help: close it"), "{text}");
+        assert!(text.contains("SELECT (1)"), "{text}");
+    }
+
+    #[test]
+    fn short_form_is_one_line_per_diagnostic() {
+        let diagnostics = [
+            Diagnostic::error(Code::new("t::a"), "one")
+                .with_label(Label::primary(range(7, 8), "x")),
+            Diagnostic::warning(Code::new("t::b"), "two"),
+        ];
+        let text = render_short(&diagnostics, "q.sql", "SELECT x\nFROM");
+        assert_eq!(
+            text,
+            "q.sql:1:8: error[t::a]: one\nq.sql:1:1: warning[t::b]: two\n"
+        );
+    }
+}

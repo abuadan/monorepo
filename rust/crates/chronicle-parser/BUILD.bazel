@@ -10,7 +10,7 @@ rust_library(
         "//rust/crates/chronicle-dialect",
         "//rust/crates/chronicle-lexer",
         "//rust/crates/chronicle-syntax",
-        "@crates//:miette",
+        "//rust/crates/chronicle-diagnostics",
     ],
 )
 

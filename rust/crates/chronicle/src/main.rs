@@ -1,4 +1,4 @@
-use chronicle::{Dialect, SyntaxElement, SyntaxNode, parse, render_parse_errors};
+use chronicle::{parse, render_parse_errors, render_short, Dialect, SyntaxElement, SyntaxNode};
 use clap::Parser;
 use std::{
     fs,
@@ -16,6 +16,15 @@ struct Args {
     #[arg(long, value_name = "PATH", conflicts_with = "query")]
     compile: Option<PathBuf>,
 
+    /// Check a SQL file, or every .sql file under a directory, and report all diagnostics with
+    /// suggested fixes instead of printing the syntax tree. Exits with failure if any is found.
+    #[arg(long, value_name = "PATH", conflicts_with_all = ["compile", "query"])]
+    check: Option<PathBuf>,
+
+    /// With --check, print one `file:line:column: severity[code]: message` line per diagnostic.
+    #[arg(long, requires = "check")]
+    short: bool,
+
     /// Parse this SQL text directly.
     #[arg(long, value_name = "SQL", conflicts_with = "compile")]
     query: Option<String>,
@@ -27,6 +36,9 @@ struct Args {
 
 fn main() -> ExitCode {
     let args = Args::parse();
+    if let Some(path) = &args.check {
+        return check(path, &args.dialect, args.short);
+    }
     match (args.compile, args.query) {
         (Some(path), None) => match collect_sql_files(&path) {
             Ok(files) if files.is_empty() => {
@@ -60,6 +72,51 @@ fn main() -> ExitCode {
             eprintln!("choose either --compile <PATH> or --query <SQL>; see --help");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// `chronicle --check`: every diagnostic in every file, and a one-line summary.
+fn check(path: &Path, dialect: &Dialect, short: bool) -> ExitCode {
+    let files = match collect_sql_files(path) {
+        Ok(files) if files.is_empty() => {
+            eprintln!("no .sql files found under {}", path.display());
+            return ExitCode::FAILURE;
+        }
+        Ok(files) => files,
+        Err(error) => {
+            eprintln!("{}: {error}", path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let (mut errors, mut unreadable) = (0usize, 0usize);
+    for file in &files {
+        let name = file.display().to_string();
+        let source = match fs::read_to_string(file) {
+            Ok(source) => source,
+            Err(error) => {
+                eprintln!("{name}: could not read SQL file: {error}");
+                unreadable += 1;
+                continue;
+            }
+        };
+        if let Err(found) = parse(&source, dialect) {
+            errors += found.iter().count();
+            if short {
+                eprint!("{}", render_short(&found, &name, &source));
+            } else {
+                eprint!("{}", render_parse_errors(&found, &name, &source));
+            }
+        }
+    }
+    if errors == 0 && unreadable == 0 {
+        println!("checked {} file(s): no problems found", files.len());
+        ExitCode::SUCCESS
+    } else {
+        eprintln!(
+            "checked {} file(s): {errors} error(s), {unreadable} unreadable",
+            files.len()
+        );
+        ExitCode::FAILURE
     }
 }
 
@@ -134,7 +191,7 @@ fn collect_sql_files(path: &Path) -> std::io::Result<Vec<PathBuf>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, collect_sql_files};
+    use super::{collect_sql_files, Args};
     use chronicle::Dialect;
     use clap::Parser;
     use std::{fs, path::Path};
