@@ -1,8 +1,8 @@
 //! Compiles the syntax parts of a dialect (operators, clause slots, table sources, token forms and
 //! private node kinds) from a base plus a dialect's additions, validating as it goes.
 
-use crate::extension::ExtensionSlot;
 use crate::dialect::DialectError;
+use crate::extension::ExtensionSlot;
 use crate::names::{ClauseKey, LevelKey, Name, NodeName};
 use crate::operator_form::{Form, Part, Symbol, Word};
 use crate::operators::{
@@ -389,7 +389,11 @@ pub(crate) fn compile(
     )?;
 
     for extension in input.extensions {
-        if config.extensions.iter().any(|slot| slot.name == extension.name) {
+        if config
+            .extensions
+            .iter()
+            .any(|slot| slot.name == extension.name)
+        {
             return Err(DialectError::DuplicateName {
                 what: "extension",
                 name: extension.name.to_string(),
@@ -573,7 +577,13 @@ fn validate_rule(
 /// Every extension a rule names must be registered.
 fn check_extensions(config: &SyntaxConfig) -> Result<(), DialectError> {
     let mut rules: Vec<&Rule> = Vec::new();
-    rules.extend(config.clauses.iter().filter_map(|slot| slot.spec.as_ref()).map(|clause| &clause.rule));
+    rules.extend(
+        config
+            .clauses
+            .iter()
+            .filter_map(|slot| slot.spec.as_ref())
+            .map(|clause| &clause.rule),
+    );
     rules.extend(config.sources.iter().map(|slot| &slot.spec.rule));
     for slots in [&config.forms, &config.joins, &config.statements] {
         rules.extend(slots.iter().map(|slot| &slot.spec.rule));

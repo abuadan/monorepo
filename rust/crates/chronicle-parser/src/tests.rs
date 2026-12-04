@@ -3399,9 +3399,17 @@ fn pragma_dialect() -> Dialect {
 #[test]
 fn a_registered_extension_parses_part_of_a_rule() {
     let dialect = pragma_dialect();
-    for source in ["PRAGMA foreign_keys = ON", "PRAGMA cache_size = 2000", "PRAGMA x = 'a'"] {
+    for source in [
+        "PRAGMA foreign_keys = ON",
+        "PRAGMA cache_size = 2000",
+        "PRAGMA x = 'a'",
+    ] {
         let output = super::parse_with_recovery(source, &dialect);
-        assert!(output.errors().is_empty(), "{source}: {:?}", output.errors());
+        assert!(
+            output.errors().is_empty(),
+            "{source}: {:?}",
+            output.errors()
+        );
         assert_eq!(output.syntax().to_string(), source);
     }
 }

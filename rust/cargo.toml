@@ -98,6 +98,8 @@ default-members = [
   "crates/chronicle-ast",
   "crates/chronicle-dialect",
   "crates/chronicle-diagnostics",
+  "crates/chronicle-dialect-testing",
+  "crates/chronicle-sqlite",
   "crates/chronicle-lexer",
   "crates/chronicle-parser",
   "crates/chronicle-source",

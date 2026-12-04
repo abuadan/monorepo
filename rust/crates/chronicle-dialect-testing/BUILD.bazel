@@ -1,0 +1,18 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "chronicle-dialect-testing",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    deps = [
+        "//rust/crates/chronicle-diagnostics",
+        "//rust/crates/chronicle-parser",
+    ],
+)
+
+rust_test(
+    name = "chronicle_dialect_testing_test",
+    crate = ":chronicle-dialect-testing",
+)

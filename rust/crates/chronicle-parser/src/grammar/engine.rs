@@ -18,10 +18,10 @@ use super::{expr, from, name, query, select};
 use crate::keywords::Keyword;
 use crate::parser::{is_literal, is_quoted_or_literal, Parser, Recover};
 use crate::{Expectation, ParseError};
-use chronicle_dialect::spec::{CoreClause, NodeRef, Primitive, Role, Rule, Terminal};
 use chronicle_dialect::extension::{ExtensionContext, ExtensionFailed};
 use chronicle_dialect::names::{Name, NodeName};
 use chronicle_dialect::operator_form::Symbol;
+use chronicle_dialect::spec::{CoreClause, NodeRef, Primitive, Role, Rule, Terminal};
 use chronicle_dialect::Dialect;
 use chronicle_lexer::{TextRange, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
@@ -514,7 +514,6 @@ pub(super) fn parse_primitive(
         Primitive::DataType => name::parse_data_type(parser),
     }
 }
-
 
 /// The window onto the parser that an extension gets. It records the first error so the parser
 /// can report it as a normal [`ParseError`].

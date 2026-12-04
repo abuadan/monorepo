@@ -1,0 +1,17 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "chronicle-sqlite",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    deps = ["//rust/crates/chronicle-parser"],
+)
+
+rust_test(
+    name = "chronicle_sqlite_test",
+    crate = ":chronicle-sqlite",
+    data = glob(["tests/**"]),
+    deps = ["//rust/crates/chronicle-dialect-testing"],
+)

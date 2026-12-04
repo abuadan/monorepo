@@ -1,0 +1,296 @@
+//! A conformance harness for dialects: checks that a [`Dialect`] parses what it should, rejects
+//! what it should, and keeps the guarantees every dialect must keep.
+//!
+//! A dialect crate depends on this one in its tests and calls [`assert_fixture`] with a fixture
+//! file. A fixture is SQL cases, each introduced by a `--!` line that says what to expect:
+//!
+//! ```text
+//! --! ok
+//! SELECT a FROM t
+//!
+//! --! error chronicle::parse::unexpected_eof
+//! SELECT a FROM
+//!
+//! --! error
+//! SELECT FROM t
+//! ```
+//!
+//! `--! ok` means the SQL parses with no errors; `--! error CODE` means the first error has that
+//! code; `--! error` means any error. Every case, whichever the expectation, is also held to the
+//! invariants in [`check_invariants`], so a dialect that breaks one on any input is caught by the
+//! cases that happen to reach it.
+
+use chronicle_diagnostics::Applicability;
+use chronicle_parser::{parse_with_recovery, Dialect};
+use std::fmt;
+
+pub use chronicle_parser::Dialect as DialectUnderTest;
+
+/// What a fixture case expects.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Expect {
+    /// Parses with no errors.
+    Ok,
+    /// Fails; if a code is given, the first error has it.
+    Error(Option<String>),
+}
+
+/// One case of a fixture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Case {
+    /// The line of the `--!` header, one-based.
+    pub line: usize,
+    pub expect: Expect,
+    pub sql: String,
+}
+
+/// A case that did not behave as expected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub line: usize,
+    pub sql: String,
+    pub problem: String,
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "line {}: {}\n    {}",
+            self.line,
+            self.problem,
+            self.sql.replace('\n', "\n    ")
+        )
+    }
+}
+
+/// A fixture that is not well formed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixtureError {
+    pub line: usize,
+    pub message: String,
+}
+
+impl fmt::Display for FixtureError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "fixture line {}: {}", self.line, self.message)
+    }
+}
+
+impl std::error::Error for FixtureError {}
+
+/// Split a fixture into its cases.
+pub fn parse_fixture(fixture: &str) -> Result<Vec<Case>, FixtureError> {
+    let mut cases: Vec<Case> = Vec::new();
+    let mut current: Option<(usize, Expect, Vec<&str>)> = None;
+    let finish = |current: Option<(usize, Expect, Vec<&str>)>, cases: &mut Vec<Case>| {
+        if let Some((line, expect, lines)) = current {
+            cases.push(Case {
+                line,
+                expect,
+                sql: lines.join("\n").trim().to_owned(),
+            });
+        }
+    };
+    for (index, text) in fixture.lines().enumerate() {
+        let line = index + 1;
+        if let Some(header) = text.trim_start().strip_prefix("--!") {
+            finish(current.take(), &mut cases);
+            let header = header.trim();
+            let expect = match header.split_once(char::is_whitespace) {
+                None if header == "ok" => Expect::Ok,
+                None if header == "error" => Expect::Error(None),
+                Some(("error", code)) => Expect::Error(Some(code.trim().to_owned())),
+                _ => {
+                    return Err(FixtureError {
+                        line,
+                        message: format!(
+                            "expected `ok`, `error` or `error CODE`, found `{header}`"
+                        ),
+                    });
+                }
+            };
+            current = Some((line, expect, Vec::new()));
+        } else if let Some((_, _, lines)) = current.as_mut() {
+            lines.push(text);
+        } else if !text.trim().is_empty() {
+            return Err(FixtureError {
+                line,
+                message: "SQL before the first `--!` header".to_owned(),
+            });
+        }
+    }
+    finish(current.take(), &mut cases);
+    if let Some(case) = cases.iter().find(|case| case.sql.is_empty()) {
+        return Err(FixtureError {
+            line: case.line,
+            message: "a case has no SQL".to_owned(),
+        });
+    }
+    Ok(cases)
+}
+
+/// The guarantees every dialect keeps, whatever the input:
+///
+/// - the tree reproduces the source exactly (the parse is lossless, even with errors),
+/// - every error span lies within the source, on character boundaries,
+/// - every suggestion's edits apply to the source,
+/// - a machine-applicable suggestion leaves the parse with no more errors than before.
+pub fn check_invariants(dialect: &Dialect, sql: &str) -> Result<(), String> {
+    let parsed = parse_with_recovery(sql, dialect);
+    let rebuilt = parsed.syntax().to_string();
+    if rebuilt != sql {
+        return Err(format!(
+            "the tree does not reproduce the source: {rebuilt:?}"
+        ));
+    }
+    let before = parsed.errors().len();
+    for error in parsed.errors() {
+        let span = error.span();
+        let (start, end) = (usize::from(span.start()), usize::from(span.end()));
+        if end > sql.len() || !sql.is_char_boundary(start) || !sql.is_char_boundary(end) {
+            return Err(format!("error span {span:?} is not within the source"));
+        }
+        let diagnostic = error.to_diagnostic(sql);
+        for suggestion in &diagnostic.suggestions {
+            let Some(fixed) = suggestion.apply(sql) else {
+                return Err(format!(
+                    "suggestion {:?} does not apply",
+                    suggestion.message
+                ));
+            };
+            if suggestion.applicability == Applicability::MachineApplicable {
+                let after = parse_with_recovery(&fixed, dialect).errors().len();
+                if after > before {
+                    return Err(format!(
+                        "machine-applicable suggestion {:?} turns {before} error(s) into {after}",
+                        suggestion.message
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Run every case of `fixture` and return those that failed.
+pub fn run_fixture(dialect: &Dialect, fixture: &str) -> Result<Vec<Failure>, FixtureError> {
+    let mut failures = Vec::new();
+    for case in parse_fixture(fixture)? {
+        let fail = |problem: String| Failure {
+            line: case.line,
+            sql: case.sql.clone(),
+            problem,
+        };
+        if let Err(problem) = check_invariants(dialect, &case.sql) {
+            failures.push(fail(problem));
+            continue;
+        }
+        let parsed = parse_with_recovery(&case.sql, dialect);
+        match (&case.expect, parsed.errors().first()) {
+            (Expect::Ok, None) | (Expect::Error(None), Some(_)) => {}
+            (Expect::Ok, Some(error)) => {
+                failures.push(fail(format!("expected no errors, found: {error}")));
+            }
+            (Expect::Error(_), None) => {
+                failures.push(fail("expected an error, found none".to_owned()))
+            }
+            (Expect::Error(Some(code)), Some(error)) if error.code().as_str() == code => {}
+            (Expect::Error(Some(code)), Some(error)) => failures.push(fail(format!(
+                "expected error code {code}, found {} ({error})",
+                error.code()
+            ))),
+        }
+    }
+    Ok(failures)
+}
+
+/// Run a fixture and panic, listing every failed case, if any case fails.
+///
+/// # Panics
+/// If the fixture is malformed or a case fails.
+pub fn assert_fixture(dialect: &Dialect, fixture: &str) {
+    match run_fixture(dialect, fixture) {
+        Err(error) => panic!("{error}"),
+        Ok(failures) if failures.is_empty() => {}
+        Ok(failures) => {
+            let report: Vec<String> = failures.iter().map(ToString::to_string).collect();
+            panic!(
+                "{} of the fixture's cases failed:\n{}",
+                failures.len(),
+                report.join("\n")
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIXTURE: &str = "\
+--! ok
+SELECT a FROM t
+
+--! error chronicle::parse::unexpected_eof
+SELECT a FROM
+
+--! error
+SELECT FROM t
+";
+
+    #[test]
+    fn a_fixture_splits_into_cases() {
+        let cases = parse_fixture(FIXTURE).unwrap();
+        assert_eq!(cases.len(), 3);
+        assert_eq!(cases[0].expect, Expect::Ok);
+        assert_eq!(cases[0].sql, "SELECT a FROM t");
+        assert_eq!(
+            cases[1].expect,
+            Expect::Error(Some("chronicle::parse::unexpected_eof".to_owned()))
+        );
+        assert_eq!(cases[2].expect, Expect::Error(None));
+        assert_eq!(cases[2].line, 7);
+    }
+
+    #[test]
+    fn malformed_fixtures_are_rejected() {
+        assert!(parse_fixture("SELECT 1").is_err());
+        assert!(parse_fixture("--! maybe\nSELECT 1").is_err());
+        assert!(parse_fixture("--! ok\n").is_err());
+    }
+
+    #[test]
+    fn the_standard_dialect_meets_the_fixture() {
+        assert_fixture(&Dialect::standard(), FIXTURE);
+    }
+
+    #[test]
+    fn failing_cases_are_reported_with_their_line() {
+        let failures = run_fixture(
+            &Dialect::standard(),
+            "--! ok\nSELECT FROM t\n\n--! error\nSELECT 1\n",
+        )
+        .unwrap();
+        assert_eq!(failures.len(), 2);
+        assert_eq!(failures[0].line, 1);
+        assert_eq!(failures[1].line, 4);
+    }
+
+    #[test]
+    fn invariants_hold_for_a_spread_of_broken_inputs() {
+        let dialect = Dialect::standard();
+        for sql in [
+            "SELECT (1 +",
+            "SELECT 'é, FROM",
+            "SELECT a, b, FROM t WHERE (x = 1",
+            "SELECT x FORM t",
+            "SELECT 1 AS select",
+            "",
+            "))((",
+            "SELECT /* open",
+        ] {
+            check_invariants(&dialect, sql).unwrap_or_else(|problem| panic!("{sql:?}: {problem}"));
+        }
+    }
+}

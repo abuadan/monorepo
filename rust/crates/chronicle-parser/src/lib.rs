@@ -7,7 +7,9 @@ mod error;
 mod event;
 mod grammar;
 mod input;
-pub use chronicle_dialect::{keywords, name, names, node_name, operator_form, operators, spec};
+pub use chronicle_dialect::{
+    extension, keywords, name, names, node_name, operator_form, operators, spec,
+};
 #[cfg(test)]
 mod diagnostics_tests;
 mod parser;
@@ -16,7 +18,10 @@ mod sink;
 mod tests;
 
 pub use chronicle_diagnostics::{Code, Diagnostic};
-pub use chronicle_dialect::{Dialect, DialectBuilder, DialectError, KeywordClass, UnknownDialect};
+pub use chronicle_dialect::{
+    Dialect, DialectBuilder, DialectError, Keyword, KeywordClass, LexicalConfig, ParameterStyles,
+    UnknownDialect,
+};
 pub use error::{
     Delimiter, EmptyErrorList, Expectation, FoundToken, Help, NamePosition, ParseError,
     ParseErrorKind, ParseErrors, RelatedKind,
