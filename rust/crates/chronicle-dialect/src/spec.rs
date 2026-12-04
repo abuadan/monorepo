@@ -556,6 +556,8 @@ impl TokenForm {
 #[non_exhaustive]
 pub struct ClauseSlot {
     pub name: String,
+    /// The core clause this slot is, or `None` for a clause a dialect declared.
+    pub core: Option<CoreClause>,
     /// `None` for a clause the parser's own code handles (`FROM`) or does not parse yet (`WINDOW`).
     pub spec: Option<ClauseSpec>,
     /// The ways the clause can begin (see [`Rule::dispatch_keys`]), computed once when the dialect
@@ -563,54 +565,72 @@ pub struct ClauseSlot {
     pub dispatch: Vec<Vec<Terminal>>,
 }
 
-/// The clauses of a standard SELECT after the select list, in order, with the words each begins
-/// with. The core grammar implements the ones it implements; the names exist so a dialect can place
-/// a clause relative to any of them, and the words so a dialect clause cannot shadow one.
-pub(crate) const CORE_SELECT_CLAUSES: &[(&str, &[&str])] = &[
-    ("from", &["FROM"]),
-    ("where", &["WHERE"]),
-    ("group_by", &["GROUP", "BY"]),
-    ("having", &["HAVING"]),
-    ("window", &["WINDOW"]),
-    ("order_by", &["ORDER", "BY"]),
-    ("limit", &["LIMIT"]),
-];
+catalog! {
+/// A clause of a standard SELECT after the select list, in the order they appear. The core
+/// grammar implements the ones it implements; the names let a dialect place a clause relative to
+/// any of them, and the words stop a dialect clause from shadowing one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CoreClause {
+    From => "from",
+    Where => "where",
+    GroupBy => "group_by",
+    Having => "having",
+    Window => "window",
+    OrderBy => "order_by",
+    Limit => "limit",
+}
+}
 
-/// The grammar of a core select clause that the engine interprets, with the role of its node. The
-/// `from` clause and `window` have none: the core grammar handles `FROM` itself, and `WINDOW`
-/// arrives with window functions.
-pub(crate) fn core_clause(name: &str) -> Option<(Role, Rule)> {
-    Some(match name {
-        "where" => (Role::Where, seq([word("WHERE"), expr()])),
-        "group_by" => (
-            Role::GroupBy,
-            seq([word("GROUP"), word("BY"), list(expr(), ",")]),
-        ),
-        "having" => (Role::Having, seq([word("HAVING"), expr()])),
-        "order_by" => (
-            Role::OrderBy,
-            seq([
-                word("ORDER"),
-                word("BY"),
-                list(
-                    node(
-                        NodeRef::Role(Role::SortItem),
-                        seq([
-                            expr(),
-                            opt(one_of([word("ASC"), word("DESC")])),
-                            opt(seq([word("NULLS"), one_of([word("FIRST"), word("LAST")])])),
-                        ]),
+impl CoreClause {
+    /// The words the clause begins with.
+    pub const fn words(self) -> &'static [&'static str] {
+        match self {
+            Self::From => &["FROM"],
+            Self::Where => &["WHERE"],
+            Self::GroupBy => &["GROUP", "BY"],
+            Self::Having => &["HAVING"],
+            Self::Window => &["WINDOW"],
+            Self::OrderBy => &["ORDER", "BY"],
+            Self::Limit => &["LIMIT"],
+        }
+    }
+
+    /// The grammar of the clause that the engine interprets, with the role of its node. `FROM`
+    /// and `WINDOW` have none: the core grammar handles `FROM` itself, and `WINDOW` arrives with
+    /// window functions.
+    pub(crate) fn grammar(self) -> Option<(Role, Rule)> {
+        Some(match self {
+            Self::From | Self::Window => return None,
+            Self::Where => (Role::Where, seq([word("WHERE"), expr()])),
+            Self::GroupBy => (
+                Role::GroupBy,
+                seq([word("GROUP"), word("BY"), list(expr(), ",")]),
+            ),
+            Self::Having => (Role::Having, seq([word("HAVING"), expr()])),
+            Self::OrderBy => (
+                Role::OrderBy,
+                seq([
+                    word("ORDER"),
+                    word("BY"),
+                    list(
+                        node(
+                            NodeRef::Role(Role::SortItem),
+                            seq([
+                                expr(),
+                                opt(one_of([word("ASC"), word("DESC")])),
+                                opt(seq([word("NULLS"), one_of([word("FIRST"), word("LAST")])])),
+                            ]),
+                        ),
+                        ",",
                     ),
-                    ",",
-                ),
-            ]),
-        ),
-        "limit" => (
-            Role::Limit,
-            seq([word("LIMIT"), expr(), opt(seq([word("OFFSET"), expr()]))]),
-        ),
-        _ => return None,
-    })
+                ]),
+            ),
+            Self::Limit => (
+                Role::Limit,
+                seq([word("LIMIT"), expr(), opt(seq([word("OFFSET"), expr()]))]),
+            ),
+        })
+    }
 }
 
 /// One terminal that a rule begins with, used to tell two forms apart by lookahead. Words are

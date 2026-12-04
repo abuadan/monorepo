@@ -20,7 +20,7 @@ use crate::keywords::Keyword;
 use crate::parser::{Parser, Recover, is_literal, is_quoted_or_literal};
 use crate::{Expectation, ParseError};
 use chronicle_dialect::Dialect;
-use chronicle_dialect::spec::{NodeRef, Primitive, Role, Rule, Terminal};
+use chronicle_dialect::spec::{CoreClause, NodeRef, Primitive, Role, Rule, Terminal};
 use chronicle_lexer::{TextRange, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
 
@@ -35,7 +35,10 @@ pub(super) fn parse_select_clauses(parser: &mut Parser<'_>, from: Option<TextRan
     // Slots seen so far in this SELECT, with where each began.
     let mut seen: Vec<(usize, TextRange)> = Vec::new();
     if let Some(span) = from {
-        if let Some(index) = slots.iter().position(|slot| slot.name == "from") {
+        if let Some(index) = slots
+            .iter()
+            .position(|slot| slot.core == Some(CoreClause::From))
+        {
             seen.push((index, span));
         }
     }

@@ -6,9 +6,8 @@ use crate::operators::{
     Level, LevelPlacement, MAX_FORM_LEN, MAX_LEVELS, OpKind, Operator, OperatorTable,
 };
 use crate::spec::{
-    Anchor, CORE_SELECT_CLAUSES, ClauseSlot, ClauseSpec, FormSlot, FormSpec, LOOKAHEAD, NodeRef,
-    Place, Rule, SourceSlot, SourceSpec, Terminal, TokenForm, core_clause, core_forms, core_joins,
-    core_statements,
+    Anchor, ClauseSlot, ClauseSpec, CoreClause, FormSlot, FormSpec, LOOKAHEAD, NodeRef, Place,
+    Rule, SourceSlot, SourceSpec, Terminal, TokenForm, core_forms, core_joins, core_statements,
 };
 use std::collections::BTreeSet;
 
@@ -46,24 +45,21 @@ pub(crate) struct SyntaxInput {
 pub(crate) fn standard() -> SyntaxConfig {
     SyntaxConfig {
         operators: OperatorTable::new(crate::operators::standard_levels()),
-        clauses: CORE_SELECT_CLAUSES
+        clauses: CoreClause::ALL
             .iter()
             .enumerate()
-            .map(|(index, (name, words))| {
-                let spec = core_clause(name).map(|(role, rule)| {
-                    let anchor = match index
-                        .checked_sub(1)
-                        .and_then(|i| CORE_SELECT_CLAUSES.get(i))
-                    {
-                        Some((previous, _)) => Anchor::After((*previous).to_owned()),
-                        None => Anchor::Before("from".to_owned()),
+            .map(|(index, &core)| {
+                let spec = core.grammar().map(|(role, rule)| {
+                    let anchor = match index.checked_sub(1).and_then(|i| CoreClause::ALL.get(i)) {
+                        Some(previous) => Anchor::After(previous.name().to_owned()),
+                        None => Anchor::Before(CoreClause::From.name().to_owned()),
                     };
-                    ClauseSpec::new(name, anchor, NodeRef::Role(role), rule)
+                    ClauseSpec::new(core.name(), anchor, NodeRef::Role(role), rule)
                 });
                 let dispatch = match &spec {
                     Some(spec) => spec.rule.dispatch_keys().into_iter().collect(),
                     None => vec![
-                        words
+                        core.words()
                             .iter()
                             .take(LOOKAHEAD)
                             .map(|word| Terminal::Word((*word).to_owned()))
@@ -71,7 +67,8 @@ pub(crate) fn standard() -> SyntaxConfig {
                     ],
                 };
                 ClauseSlot {
-                    name: (*name).to_owned(),
+                    name: core.name().to_owned(),
+                    core: Some(core),
                     spec,
                     dispatch,
                 }
@@ -258,6 +255,7 @@ pub(crate) fn compile(
             position + offset,
             ClauseSlot {
                 name: clause.name.clone(),
+                core: None,
                 dispatch: clause.rule.dispatch_keys().into_iter().collect(),
                 spec: Some(clause),
             },
@@ -540,19 +538,20 @@ fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
         Ok(())
     }
 
-    let mut clauses: Forms = CORE_SELECT_CLAUSES
+    let mut clauses: Forms = CoreClause::ALL
         .iter()
-        .map(|(name, words)| {
-            let key = words
+        .map(|core| {
+            let key = core
+                .words()
                 .iter()
                 .take(LOOKAHEAD)
                 .map(|word| Terminal::Word((*word).to_owned()))
                 .collect();
-            ((*name).to_owned(), BTreeSet::from([key]))
+            (core.name().to_owned(), BTreeSet::from([key]))
         })
         .collect();
     // The core clauses are already registered above.
-    let is_core = |name: &str| CORE_SELECT_CLAUSES.iter().any(|(core, _)| *core == name);
+    let is_core = |name: &str| CoreClause::from_name(name).is_some();
     for clause in config
         .clauses
         .iter()
