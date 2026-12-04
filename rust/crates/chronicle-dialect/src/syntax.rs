@@ -1,6 +1,7 @@
 //! Compiles the syntax parts of a dialect (operators, clause slots, table sources, token forms and
 //! private node kinds) from a base plus a dialect's additions, validating as it goes.
 
+use crate::extension::ExtensionSlot;
 use crate::dialect::DialectError;
 use crate::names::{ClauseKey, LevelKey, Name, NodeName};
 use crate::operator_form::{Form, Part, Symbol, Word};
@@ -34,6 +35,7 @@ pub(crate) struct SyntaxConfig {
     pub(crate) token_forms: Vec<TokenForm>,
     /// Private node names; the name at index `i` has kind `PRIVATE_KIND_BASE + i`.
     pub(crate) private_kinds: Vec<NodeName>,
+    pub(crate) extensions: Vec<ExtensionSlot>,
 }
 
 /// What a builder collected, before validation.
@@ -54,6 +56,7 @@ pub(crate) struct SyntaxInput {
     pub(crate) forms: Vec<FormSpec>,
     pub(crate) joins: Vec<FormSpec>,
     pub(crate) statements: Vec<FormSpec>,
+    pub(crate) extensions: Vec<ExtensionSlot>,
 }
 
 pub(crate) fn standard() -> SyntaxConfig {
@@ -118,6 +121,7 @@ pub(crate) fn standard() -> SyntaxConfig {
             .collect(),
         token_forms: Vec::new(),
         private_kinds: Vec::new(),
+        extensions: Vec::new(),
     }
 }
 
@@ -384,6 +388,16 @@ pub(crate) fn compile(
         &mut private_nodes,
     )?;
 
+    for extension in input.extensions {
+        if config.extensions.iter().any(|slot| slot.name == extension.name) {
+            return Err(DialectError::DuplicateName {
+                what: "extension",
+                name: extension.name.to_string(),
+            });
+        }
+        config.extensions.push(extension);
+    }
+    check_extensions(&config)?;
     check_dispatch(&config)?;
     config.private_kinds = private_nodes.into_iter().collect();
     Ok(config)
@@ -554,6 +568,27 @@ fn validate_rule(
         }
         _ => Ok(()),
     })
+}
+
+/// Every extension a rule names must be registered.
+fn check_extensions(config: &SyntaxConfig) -> Result<(), DialectError> {
+    let mut rules: Vec<&Rule> = Vec::new();
+    rules.extend(config.clauses.iter().filter_map(|slot| slot.spec.as_ref()).map(|clause| &clause.rule));
+    rules.extend(config.sources.iter().map(|slot| &slot.spec.rule));
+    for slots in [&config.forms, &config.joins, &config.statements] {
+        rules.extend(slots.iter().map(|slot| &slot.spec.rule));
+    }
+    for rule in rules {
+        rule.try_walk(&mut |node| match node {
+            Rule::Extension(name) if !config.extensions.iter().any(|slot| &slot.name == name) => {
+                Err(DialectError::UnknownExtension {
+                    name: name.to_string(),
+                })
+            }
+            _ => Ok(()),
+        })?;
+    }
+    Ok(())
 }
 
 /// Two forms that begin identically within the lookahead cannot be told apart, so a dialect that

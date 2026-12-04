@@ -3357,3 +3357,79 @@ fn a_malformed_interval_is_reported() {
     let error = parse("SELECT INTERVAL '1' DAY TO", &Dialect::standard()).unwrap_err();
     assert!(!error.first().to_string().is_empty());
 }
+
+/// `PRAGMA <name> = <ON | OFF | literal>`: the value is parsed by Rust code.
+#[derive(Debug)]
+struct PragmaValue;
+
+impl chronicle_dialect::extension::ParserExtension for PragmaValue {
+    fn parse(
+        &self,
+        cx: &mut dyn chronicle_dialect::extension::ExtensionContext,
+    ) -> Result<(), chronicle_dialect::extension::ExtensionFailed> {
+        if cx.at_word(0, "ON") || cx.at_word(0, "OFF") {
+            cx.bump_keyword();
+            Ok(())
+        } else {
+            cx.parse(spec::Primitive::Literal)
+                .map_err(|_| cx.expected("`ON`, `OFF` or a literal"))
+        }
+    }
+}
+
+fn pragma_dialect() -> Dialect {
+    use spec::{extension, name, seq, symbol, word};
+    Dialect::builder("pragma")
+        .reserve([Word::other("PRAGMA")])
+        .extension(name!("pragma_value"), PragmaValue)
+        .statement_form(FormSpec::new(
+            name!("pragma"),
+            NodeRef::Private(node_name!("Pragma")),
+            seq([
+                word(Word::other("PRAGMA")),
+                name(),
+                symbol(Symbol::Eq),
+                extension(name!("pragma_value")),
+            ]),
+        ))
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn a_registered_extension_parses_part_of_a_rule() {
+    let dialect = pragma_dialect();
+    for source in ["PRAGMA foreign_keys = ON", "PRAGMA cache_size = 2000", "PRAGMA x = 'a'"] {
+        let output = super::parse_with_recovery(source, &dialect);
+        assert!(output.errors().is_empty(), "{source}: {:?}", output.errors());
+        assert_eq!(output.syntax().to_string(), source);
+    }
+}
+
+#[test]
+fn an_extension_failure_is_reported_where_it_happened() {
+    let source = "PRAGMA x = FROM";
+    let error = parse(source, &pragma_dialect()).unwrap_err();
+    assert_eq!(
+        error.first().expected(),
+        Some(&Expectation::Named("`ON`, `OFF` or a literal".into()))
+    );
+    assert_eq!(error.first().span(), text_range(11, 15));
+}
+
+#[test]
+fn a_rule_naming_an_unregistered_extension_is_rejected_at_build() {
+    use spec::{extension, seq, word};
+    let result = Dialect::builder("bad")
+        .reserve([Word::other("PRAGMA")])
+        .statement_form(FormSpec::new(
+            name!("pragma"),
+            NodeRef::Private(node_name!("Pragma")),
+            seq([word(Word::other("PRAGMA")), extension(name!("missing"))]),
+        ))
+        .build();
+    assert!(matches!(
+        result,
+        Err(chronicle_dialect::DialectError::UnknownExtension { .. })
+    ));
+}

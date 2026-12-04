@@ -12,14 +12,16 @@
 //! construct's [`Rule`]. It always consumes at least one token for an accepted clause, because every
 //! rule begins with a terminal (checked when the dialect is built).
 //!
-//! Not yet interpreted: `Extension` rules (named Rust extensions, W9a-B step 6), which report an
-//! error naming what is missing rather than being skipped.
+//! `Extension` rules run the Rust code the dialect registered under that name.
 
 use super::{expr, from, name, query, select};
 use crate::keywords::Keyword;
 use crate::parser::{is_literal, is_quoted_or_literal, Parser, Recover};
 use crate::{Expectation, ParseError};
 use chronicle_dialect::spec::{CoreClause, NodeRef, Primitive, Role, Rule, Terminal};
+use chronicle_dialect::extension::{ExtensionContext, ExtensionFailed};
+use chronicle_dialect::names::{Name, NodeName};
+use chronicle_dialect::operator_form::Symbol;
 use chronicle_dialect::Dialect;
 use chronicle_lexer::{TextRange, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
@@ -452,9 +454,7 @@ pub(super) fn parse_rule(
         }
         Rule::Core(primitive) => parse_primitive(parser, *primitive),
         Rule::Name(spec) => name::parse_spec(parser, *spec),
-        Rule::Extension(name) => Err(parser.error(Expectation::Named(
-            format!("the `{name}` extension, which is not available").into(),
-        ))),
+        Rule::Extension(name) => parse_extension(parser, dialect, name),
         Rule::Seq(rules) => rules
             .iter()
             .try_for_each(|rule| parse_rule(parser, dialect, rule)),
@@ -512,6 +512,94 @@ pub(super) fn parse_primitive(
         Primitive::Query => query::parse_query(parser),
         Primitive::TableReference => from::parse_table_reference(parser),
         Primitive::DataType => name::parse_data_type(parser),
+    }
+}
+
+
+/// The window onto the parser that an extension gets. It records the first error so the parser
+/// can report it as a normal [`ParseError`].
+struct ExtensionCx<'p, 'a> {
+    parser: &'p mut Parser<'a>,
+    dialect: &'p Dialect,
+    error: Option<ParseError>,
+}
+
+impl ExtensionContext for ExtensionCx<'_, '_> {
+    fn at_end(&self) -> bool {
+        self.parser.peek().is_none()
+    }
+
+    fn peek_text(&self, offset: usize) -> Option<&str> {
+        self.parser.nth(offset).map(|token| token.text)
+    }
+
+    fn at_word(&self, offset: usize, word: &str) -> bool {
+        at_word(self.parser, offset, word)
+    }
+
+    fn at_symbol(&self, offset: usize, symbol: &Symbol) -> bool {
+        at_symbol(self.parser, offset, symbol.text())
+    }
+
+    fn bump(&mut self) {
+        if !self.at_end() {
+            self.parser.bump();
+        }
+    }
+
+    fn bump_keyword(&mut self) {
+        if !self.at_end() {
+            self.parser.bump_as(SyntaxKind::Keyword);
+        }
+    }
+
+    fn start_node(&mut self, node: &NodeName) {
+        let kind = node_kind(self.dialect, &NodeRef::Private(node.clone()));
+        self.parser.start(kind);
+    }
+
+    fn finish_node(&mut self) {
+        self.parser.finish();
+    }
+
+    fn parse(&mut self, primitive: Primitive) -> Result<(), ExtensionFailed> {
+        parse_primitive(self.parser, primitive).map_err(|error| {
+            self.error.get_or_insert(error);
+            ExtensionFailed
+        })
+    }
+
+    fn expected(&mut self, what: &str) -> ExtensionFailed {
+        let error = self.parser.error(Expectation::Named(what.into()));
+        // An explicit expectation replaces what a nested parse recorded: the extension chose it.
+        self.error = Some(error);
+        ExtensionFailed
+    }
+}
+
+/// Run the extension registered as `name`.
+fn parse_extension(
+    parser: &mut Parser<'_>,
+    dialect: &Dialect,
+    name: &Name,
+) -> Result<(), ParseError> {
+    let Some(extension) = dialect.extension(name) else {
+        // The dialect builder rejects a rule naming an unregistered extension.
+        return Err(parser.error(Expectation::Named(
+            format!("the `{name}` extension, which is not registered").into(),
+        )));
+    };
+    let mut cx = ExtensionCx {
+        parser,
+        dialect,
+        error: None,
+    };
+    match extension.parse(&mut cx) {
+        Ok(()) => Ok(()),
+        Err(ExtensionFailed) => Err(cx.error.take().unwrap_or_else(|| {
+            cx.parser
+                .error(Expectation::Named("valid syntax for this construct".into()))
+        })),
     }
 }
 

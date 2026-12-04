@@ -24,6 +24,7 @@
 //!
 //! `build` validates, so a typo fails when the dialect is constructed, not in the middle of a parse.
 
+use crate::extension::{ExtensionSlot, ParserExtension};
 use crate::keywords::{self, KeywordClass};
 use crate::names::{LevelKey, Name, NodeName};
 use crate::operator_form::Word;
@@ -174,6 +175,16 @@ impl Dialect {
     /// The select clause slots after the select list, in the order a SELECT must have them.
     pub fn select_clauses(&self) -> &[ClauseSlot] {
         &self.0.syntax.clauses
+    }
+
+    /// The extension registered under `name`, if any.
+    pub fn extension(&self, name: &Name) -> Option<&dyn ParserExtension> {
+        self.0
+            .syntax
+            .extensions
+            .iter()
+            .find(|slot| &slot.name == name)
+            .map(|slot| &*slot.extension)
     }
 
     /// The forms of statement other than a query, by first words.
@@ -409,6 +420,10 @@ pub enum DialectError {
     TooManyLevels {
         max: usize,
     },
+    /// A rule names an extension that was not registered.
+    UnknownExtension {
+        name: String,
+    },
 }
 
 impl fmt::Display for DialectError {
@@ -434,6 +449,10 @@ impl fmt::Display for DialectError {
             Self::DuplicateName { what, name } => {
                 write!(f, "the {what} name `{name}` is declared more than once")
             }
+            Self::UnknownExtension { name } => write!(
+                f,
+                "a rule uses the extension `{name}`, which was not registered with `extension`"
+            ),
             Self::UnknownLevel { level } => write!(f, "there is no operator level named `{level}`"),
             Self::UnknownSetOperator { operator } => {
                 write!(f, "there is no set operator named `{operator}`")
@@ -620,6 +639,15 @@ impl DialectBuilder {
     /// Add a form of join, chosen by the words it begins with.
     pub fn join_form(mut self, form: FormSpec) -> Self {
         self.input.joins.push(form);
+        self
+    }
+
+    /// Register Rust code that a rule can run with [`spec::extension`].
+    pub fn extension(mut self, name: Name, extension: impl ParserExtension + 'static) -> Self {
+        self.input.extensions.push(ExtensionSlot {
+            name,
+            extension: Arc::new(extension),
+        });
         self
     }
 

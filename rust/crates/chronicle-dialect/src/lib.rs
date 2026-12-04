@@ -11,6 +11,7 @@ mod keyword_macros {
     include!(concat!(env!("OUT_DIR"), "/keywords.rs"));
 }
 mod dialect;
+pub mod extension;
 pub mod keywords;
 pub mod names;
 pub mod operator_form;
