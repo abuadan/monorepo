@@ -19,7 +19,7 @@ pub enum Assoc {
     NonAssoc,
 }
 
-/// Where an operator sits relative to its operands.
+/// Where an operator sits relative to its operands. This is the key the table is searched by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum OpKind {
     Infix,
@@ -27,69 +27,106 @@ pub enum OpKind {
     Postfix,
 }
 
+/// What follows an infix operator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Operand {
+    /// An expression: `a + b`.
+    Expression,
+    /// A core construct that is not an expression: `x::type` takes a data type.
+    Primitive(Primitive),
+    /// Two operands after the first, the second introduced by `separator`
+    /// (`a BETWEEN b AND c`). The node is a ternary expression, or only when the third operand is
+    /// present if `optional` (`a LIKE b [ESCAPE c]`).
+    Ternary {
+        /// The upper-cased words and symbols that separate the second operand from the third.
+        separator: Vec<String>,
+        optional: bool,
+    },
+}
+
+/// The place of an operator and, for an infix one, what it takes on its right. A form that does
+/// not apply cannot be written: a prefix operator has no operand shape to get wrong.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Position {
+    Prefix,
+    Postfix,
+    Infix(Operand),
+}
+
 /// An operator form: one word or symbol, or several in order (`IS`, `DISTINCT`, `FROM`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Operator {
-    pub kind: OpKind,
+    pub position: Position,
     /// Upper-cased words and symbols as written.
     pub form: Vec<String>,
     /// A private node for the expression this builds; `None` uses the core binary/unary node.
     pub node: Option<NodeRef>,
-    /// For an infix operator with three operands (`a BETWEEN b AND c`): the words and symbols
-    /// that separate the second operand from the third (`AND`). The node is then a ternary
-    /// expression.
-    pub then: Option<Vec<String>>,
-    /// Whether the third operand may be left out (`a LIKE b [ESCAPE c]`). The node is a ternary
-    /// expression only when it is present.
-    pub then_optional: bool,
-    /// What the right operand is, when it is not an expression (`x::type` takes a data type).
-    pub right: Option<Primitive>,
+}
+
+fn owned(form: &[&str]) -> Vec<String> {
+    form.iter().map(|token| (*token).to_owned()).collect()
 }
 
 impl Operator {
-    pub fn infix(form: &[&str]) -> Self {
-        Self::new(OpKind::Infix, form)
-    }
-    pub fn prefix(form: &[&str]) -> Self {
-        Self::new(OpKind::Prefix, form)
-    }
-    pub fn postfix(form: &[&str]) -> Self {
-        Self::new(OpKind::Postfix, form)
-    }
-    fn new(kind: OpKind, form: &[&str]) -> Self {
+    fn new(position: Position, form: &[&str]) -> Self {
         Self {
-            kind,
-            form: form.iter().map(|token| (*token).to_owned()).collect(),
+            position,
+            form: owned(form),
             node: None,
-            then: None,
-            then_optional: false,
-            right: None,
         }
     }
 
-    /// Give an infix operator a third operand, introduced by `form` (`BETWEEN` ... `AND` ...).
-    pub fn then(mut self, form: &[&str]) -> Self {
-        self.then = Some(form.iter().map(|token| (*token).to_owned()).collect());
-        self
+    pub fn infix(form: &[&str]) -> Self {
+        Self::new(Position::Infix(Operand::Expression), form)
+    }
+    pub fn prefix(form: &[&str]) -> Self {
+        Self::new(Position::Prefix, form)
+    }
+    pub fn postfix(form: &[&str]) -> Self {
+        Self::new(Position::Postfix, form)
     }
 
-    /// Like [`then`](Self::then), but the third operand may be absent.
-    pub fn then_optional(mut self, form: &[&str]) -> Self {
-        self.then = Some(form.iter().map(|token| (*token).to_owned()).collect());
-        self.then_optional = true;
-        self
+    /// An infix operator with three operands, the third introduced by `separator`
+    /// (`BETWEEN` ... `AND` ...).
+    pub fn ternary(form: &[&str], separator: &[&str]) -> Self {
+        Self::new(
+            Position::Infix(Operand::Ternary {
+                separator: owned(separator),
+                optional: false,
+            }),
+            form,
+        )
     }
 
-    /// Say that the right operand is `primitive`, not an expression.
-    pub fn right_operand(mut self, primitive: Primitive) -> Self {
-        self.right = Some(primitive);
-        self
+    /// Like [`ternary`](Self::ternary), but the third operand may be absent (`LIKE ... ESCAPE`).
+    pub fn ternary_optional(form: &[&str], separator: &[&str]) -> Self {
+        Self::new(
+            Position::Infix(Operand::Ternary {
+                separator: owned(separator),
+                optional: true,
+            }),
+            form,
+        )
+    }
+
+    /// An infix operator whose right operand is `primitive`, not an expression (`x::type`).
+    pub fn typed(form: &[&str], primitive: Primitive) -> Self {
+        Self::new(Position::Infix(Operand::Primitive(primitive)), form)
     }
 
     /// Build a private node kind named `name` instead of the core expression node.
     pub fn node(mut self, name: &str) -> Self {
         self.node = Some(NodeRef::Private(name.to_owned()));
         self
+    }
+
+    /// Where the operator sits, as the key the table is searched by.
+    pub const fn kind(&self) -> OpKind {
+        match self.position {
+            Position::Prefix => OpKind::Prefix,
+            Position::Postfix => OpKind::Postfix,
+            Position::Infix(_) => OpKind::Infix,
+        }
     }
 }
 
@@ -189,10 +226,10 @@ pub(crate) fn standard_levels() -> Vec<Level> {
             ])
             .into_iter()
             .chain([
-                Operator::infix(&["LIKE"]).then_optional(&["ESCAPE"]),
-                Operator::infix(&["NOT", "LIKE"]).then_optional(&["ESCAPE"]),
-                Operator::infix(&["BETWEEN"]).then(&["AND"]),
-                Operator::infix(&["NOT", "BETWEEN"]).then(&["AND"]),
+                Operator::ternary_optional(&["LIKE"], &["ESCAPE"]),
+                Operator::ternary_optional(&["NOT", "LIKE"], &["ESCAPE"]),
+                Operator::ternary(&["BETWEEN"], &["AND"]),
+                Operator::ternary(&["NOT", "BETWEEN"], &["AND"]),
             ]),
         ),
         Level::new(
@@ -214,7 +251,7 @@ pub(crate) fn standard_levels() -> Vec<Level> {
         Level::new(
             "cast",
             Assoc::Left,
-            [Operator::infix(&["::"]).right_operand(Primitive::DataType)],
+            [Operator::typed(&["::"], Primitive::DataType)],
         ),
     ]
 }
@@ -256,7 +293,7 @@ impl OperatorTable {
     ) -> Option<(&Operator, Binding, usize)> {
         let mut best: Option<(&Operator, Binding, usize)> = None;
         for (index, level) in self.levels.iter().enumerate() {
-            for operator in level.operators.iter().filter(|op| op.kind == kind) {
+            for operator in level.operators.iter().filter(|op| op.kind() == kind) {
                 let len = operator.form.len();
                 let matches = len <= tokens.len()
                     && operator
@@ -384,5 +421,78 @@ mod tests {
         assert_eq!(used, 1);
         assert!(table.longest_match(OpKind::Infix, &["??"]).is_none());
         assert!(table.longest_match(OpKind::Prefix, &["="]).is_none());
+    }
+}
+
+/// The set operators of a dialect (`UNION`, `INTERSECT`, ...) and how they bind. Each level is a
+/// list of words that bind equally, grouping left to right; levels run loosest first, so an
+/// operator on a later level binds tighter. A dialect adds an operator with
+/// [`SetPlacement`], never a number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetOperators {
+    levels: Vec<Vec<String>>,
+}
+
+/// Where a new set operator goes relative to one that exists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetPlacement {
+    /// On the level of the named operator, binding equally (`MINUS` like `EXCEPT`).
+    SameLevelAs(String),
+    /// On a new level just tighter than the named operator's.
+    TighterThan(String),
+    /// On a new level just looser than the named operator's.
+    LooserThan(String),
+}
+
+impl SetOperators {
+    /// The standard set operators: `INTERSECT` binds tighter than `UNION` and `EXCEPT`.
+    pub fn standard() -> Self {
+        Self {
+            levels: vec![
+                vec!["UNION".to_owned(), "EXCEPT".to_owned()],
+                vec!["INTERSECT".to_owned()],
+            ],
+        }
+    }
+
+    /// Every operator word, loosest level first.
+    pub fn words(&self) -> impl Iterator<Item = &str> {
+        self.levels.iter().flatten().map(String::as_str)
+    }
+
+    /// The binding powers `(left, right)` of the operator written `word`, in any case.
+    pub fn binding(&self, word: &str) -> Option<(u8, u8)> {
+        self.levels
+            .iter()
+            .position(|level| level.iter().any(|w| w.eq_ignore_ascii_case(word)))
+            .map(|index| {
+                let left = u8::try_from(index * 2 + 1).unwrap_or(u8::MAX - 1);
+                (left, left.saturating_add(1))
+            })
+    }
+
+    /// Add an operator. `None` if the placement names an operator that does not exist.
+    pub(crate) fn insert(&mut self, word: &str, placement: &SetPlacement) -> Option<()> {
+        let word = word.to_ascii_uppercase();
+        let find = |levels: &[Vec<String>], other: &str| {
+            levels
+                .iter()
+                .position(|level| level.iter().any(|w| w.eq_ignore_ascii_case(other)))
+        };
+        match placement {
+            SetPlacement::SameLevelAs(other) => {
+                let index = find(&self.levels, other)?;
+                self.levels[index].push(word);
+            }
+            SetPlacement::TighterThan(other) => {
+                let index = find(&self.levels, other)?;
+                self.levels.insert(index + 1, vec![word]);
+            }
+            SetPlacement::LooserThan(other) => {
+                let index = find(&self.levels, other)?;
+                self.levels.insert(index, vec![word]);
+            }
+        }
+        Some(())
     }
 }

@@ -23,7 +23,9 @@
 //! `build` validates, so a typo fails when the dialect is constructed, not in the middle of a parse.
 
 use crate::keywords::{self, KeywordClass};
-use crate::operators::{Level, LevelPlacement, Operator, OperatorTable};
+use crate::operators::{
+    Level, LevelPlacement, Operator, OperatorTable, SetOperators, SetPlacement,
+};
 use crate::spec::{
     self, Anchor, ClauseSlot, ClauseSpec, FormSlot, FormSpec, NodeRef, Role, SourceSlot,
     SourceSpec, TokenForm,
@@ -143,6 +145,10 @@ impl Dialect {
     }
 
     /// The operators and their precedence, loosest level first.
+    pub fn set_operators(&self) -> &SetOperators {
+        &self.0.syntax.set_operators
+    }
+
     pub fn operators(&self) -> &OperatorTable {
         &self.0.syntax.operators
     }
@@ -337,6 +343,10 @@ pub enum DialectError {
     UnknownLevel {
         level: String,
     },
+    /// A placement names a set operator that does not exist.
+    UnknownSetOperator {
+        operator: String,
+    },
     /// A placement names a select clause that does not exist.
     UnknownClause {
         clause: String,
@@ -407,6 +417,9 @@ impl fmt::Display for DialectError {
                 write!(f, "the {what} name `{name}` is declared more than once")
             }
             Self::UnknownLevel { level } => write!(f, "there is no operator level named `{level}`"),
+            Self::UnknownSetOperator { operator } => {
+                write!(f, "there is no set operator named `{operator}`")
+            }
             Self::UnknownClause { clause } => {
                 write!(f, "there is no select clause named `{clause}`")
             }
@@ -533,6 +546,15 @@ impl DialectBuilder {
     /// Add an operator to an existing level (including one added by this builder).
     pub fn operator(mut self, level: &str, operator: Operator) -> Self {
         self.input.operator_adds.push((level.to_owned(), operator));
+        self
+    }
+
+    /// Add a set operator such as Oracle's `MINUS`, placed relative to one that exists. Reserve
+    /// the word too, or it reads as an alias.
+    pub fn set_operator(mut self, word: &str, placement: SetPlacement) -> Self {
+        self.input
+            .set_operator_adds
+            .push((word.to_owned(), placement));
         self
     }
 

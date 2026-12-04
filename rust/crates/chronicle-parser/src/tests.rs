@@ -1921,7 +1921,7 @@ fn a_dialect_can_declare_a_three_operand_operator_and_a_typed_right_operand() {
             Level::new(
                 "within",
                 Assoc::NonAssoc,
-                [Operator::infix(&["WITHIN"]).then(&["OF"])],
+                [Operator::ternary(&["WITHIN"], &["OF"])],
             ),
             LevelPlacement::TighterThan("comparison".into()),
         )
@@ -1935,11 +1935,7 @@ fn a_dialect_can_declare_a_three_operand_operator_and_a_typed_right_operand() {
     // An undeclared word in the continuation is rejected when the dialect is built.
     let bad = Dialect::builder("bad")
         .operator_level(
-            Level::new(
-                "x",
-                Assoc::Left,
-                [Operator::infix(&["+++"]).then(&["NOPE"])],
-            ),
+            Level::new("x", Assoc::Left, [Operator::ternary(&["+++"], &["NOPE"])]),
             LevelPlacement::TighterThan("comparison".into()),
         )
         .build();
@@ -2783,4 +2779,42 @@ fn a_name_rule_reports_the_position_the_dialect_gave_it() {
         error.expected(),
         Some(&Expectation::Name(super::NamePosition::Schema))
     );
+}
+
+#[test]
+fn a_dialect_adds_a_set_operator_that_binds_like_an_existing_one() {
+    use chronicle_dialect::operators::SetPlacement;
+    let dialect = Dialect::builder("oracleish")
+        .reserve(["MINUS"])
+        .set_operator("MINUS", SetPlacement::SameLevelAs("EXCEPT".into()))
+        .build()
+        .unwrap();
+    // Without the declaration `MINUS` would be a table alias.
+    let output = parse("SELECT a FROM t MINUS SELECT b FROM u", &dialect).unwrap();
+    assert!(
+        output
+            .syntax()
+            .descendants()
+            .any(|n| n.kind() == SyntaxKind::SetOperation)
+    );
+    // It binds like `EXCEPT`: `a MINUS b INTERSECT c` is `a MINUS (b INTERSECT c)`.
+    let root = parse("SELECT 1 MINUS SELECT 2 INTERSECT SELECT 3", &dialect)
+        .unwrap()
+        .syntax();
+    let outer = root
+        .descendants()
+        .find(|n| n.kind() == SyntaxKind::SetOperation)
+        .unwrap();
+    let inner = outer
+        .descendants()
+        .filter(|n| n.kind() == SyntaxKind::SetOperation)
+        .count();
+    assert_eq!(inner, 2, "the INTERSECT nests inside the MINUS");
+    assert!(matches!(
+        Dialect::builder("bad")
+            .reserve(["MINUS"])
+            .set_operator("MINUS", SetPlacement::SameLevelAs("NOPE".into()))
+            .build(),
+        Err(chronicle_dialect::DialectError::UnknownSetOperator { .. })
+    ));
 }

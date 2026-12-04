@@ -21,7 +21,7 @@ use crate::keywords::Keyword;
 use crate::parser::{Parser, is_literal, is_quoted_or_literal};
 use crate::{Expectation, NamePosition, ParseError};
 use chronicle_dialect::Dialect;
-use chronicle_dialect::operators::{Binding, MAX_FORM_LEN, OpKind, Operator};
+use chronicle_dialect::operators::{Binding, MAX_FORM_LEN, OpKind, Operand, Operator, Position};
 use chronicle_dialect::spec::NodeRef;
 use chronicle_lexer::{TextRange, TokenKind};
 use chronicle_syntax::SyntaxKind;
@@ -107,13 +107,13 @@ fn node_kind(dialect: &Dialect, operator: &Operator) -> SyntaxKind {
             return SyntaxKind::from_raw(raw);
         }
     }
-    match operator.kind {
-        OpKind::Infix if operator.then.is_some() && !operator.then_optional => {
-            SyntaxKind::TernaryExpression
-        }
-        OpKind::Infix => SyntaxKind::BinaryExpression,
-        OpKind::Prefix => SyntaxKind::PrefixExpression,
-        OpKind::Postfix => SyntaxKind::PostfixExpression,
+    match &operator.position {
+        Position::Infix(Operand::Ternary {
+            optional: false, ..
+        }) => SyntaxKind::TernaryExpression,
+        Position::Infix(_) => SyntaxKind::BinaryExpression,
+        Position::Prefix => SyntaxKind::PrefixExpression,
+        Position::Postfix => SyntaxKind::PostfixExpression,
     }
 }
 
@@ -156,17 +156,26 @@ fn expr_bp_at_depth(
             ));
         }
         bump_tokens(parser, found.len);
-        match found.operator.right {
-            Some(primitive) => engine::parse_primitive(parser, primitive)?,
-            None => expr_bp(parser, dialect, found.binding.right)?,
-        }
         let mut third = false;
-        if let Some(then) = &found.operator.then {
-            // An optional third operand (`LIKE ... ESCAPE ...`) is there only if its separator is.
-            if !found.operator.then_optional || at_form(parser, then) {
-                expect_form(parser, then)?;
+        match &found.operator.position {
+            Position::Infix(Operand::Primitive(primitive)) => {
+                engine::parse_primitive(parser, *primitive)?;
+            }
+            Position::Infix(Operand::Ternary {
+                separator,
+                optional,
+            }) => {
                 expr_bp(parser, dialect, found.binding.right)?;
-                third = true;
+                // An optional third operand (`LIKE ... ESCAPE ...`) is there only if its
+                // separator is.
+                if !*optional || at_form(parser, separator) {
+                    expect_form(parser, separator)?;
+                    expr_bp(parser, dialect, found.binding.right)?;
+                    third = true;
+                }
+            }
+            Position::Infix(Operand::Expression) | Position::Prefix | Position::Postfix => {
+                expr_bp(parser, dialect, found.binding.right)?;
             }
         }
         let kind = if third && found.operator.node.is_none() {

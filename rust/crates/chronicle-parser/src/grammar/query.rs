@@ -22,8 +22,8 @@
 //! set_expression     = operand (set_operator ["ALL" | "DISTINCT"] set_expression)*   by precedence
 //! operand            = select | parenthesized_query
 //! parenthesized_query = "(" query ")"
-//! set_operator       = "UNION" | "EXCEPT"        (looser, left-associative)
-//!                    | "INTERSECT"               (tighter, left-associative)
+//! set_operator       = a word the dialect declares (standard: "UNION" | "EXCEPT", then the tighter
+//!                      "INTERSECT"; each level is left-associative)
 //! ```
 //!
 //! The tree is as shallow as the grammar allows: `Query` holds an optional `WithClause` and then the
@@ -35,8 +35,8 @@
 //!
 //! Each function corresponds to a meaningful grammar rule or choice between rules, rather than to an
 //! individual keyword, and emits Rowan-building events as it consumes tokens. Expression precedence
-//! lives in [`super::expr`], driven by the dialect's operator table. Set operators have two fixed
-//! levels, written here as a small table, because the SQL standard fixes them.
+//! lives in [`super::expr`], driven by the dialect's operator table. Set operators come from the dialect: two
+//! levels by default, written as data, because the SQL standard fixes them.
 
 use super::{name, select};
 use crate::error::Delimiter;
@@ -45,19 +45,13 @@ use crate::parser::Parser;
 use crate::{NamePosition, ParseError};
 use chronicle_syntax::SyntaxKind;
 
-/// A set operator with its binding power on each side, loosest first. `INTERSECT` binds tighter
-/// than `UNION` and `EXCEPT`, as in the standard.
-const SET_OPERATORS: [(Keyword, u8, u8); 3] = [
-    (Keyword::Union, 1, 2),
-    (Keyword::Except, 1, 2),
-    (Keyword::Intersect, 3, 4),
-];
-
+/// The binding powers of the set operator at the next token, from the dialect's table.
 fn set_operator_at(p: &Parser<'_>) -> Option<(u8, u8)> {
-    SET_OPERATORS
-        .iter()
-        .find(|(keyword, ..)| p.at_keyword(*keyword))
-        .map(|&(_, left, right)| (left, right))
+    let operators = p.dialect().set_operators();
+    operators
+        .words()
+        .find(|word| p.nth_is_word(0, word))
+        .and_then(|word| operators.binding(word))
 }
 
 /// Whether the next token is a set operator.

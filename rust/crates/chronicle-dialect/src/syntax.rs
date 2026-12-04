@@ -3,7 +3,8 @@
 
 use crate::dialect::DialectError;
 use crate::operators::{
-    Level, LevelPlacement, MAX_FORM_LEN, MAX_LEVELS, OpKind, Operator, OperatorTable,
+    Level, LevelPlacement, MAX_FORM_LEN, MAX_LEVELS, OpKind, Operand, Operator, OperatorTable,
+    Position, SetOperators, SetPlacement,
 };
 use crate::spec::{
     Anchor, ClauseSlot, ClauseSpec, CoreClause, FormSlot, FormSpec, LOOKAHEAD, NodeRef, Place,
@@ -19,6 +20,7 @@ pub const PRIVATE_KIND_BASE: u16 = 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SyntaxConfig {
     pub(crate) operators: OperatorTable,
+    pub(crate) set_operators: SetOperators,
     pub(crate) clauses: Vec<ClauseSlot>,
     pub(crate) sources: Vec<SourceSlot>,
     pub(crate) forms: Vec<FormSlot>,
@@ -35,6 +37,7 @@ pub(crate) struct SyntaxInput {
     pub(crate) token_forms: Vec<TokenForm>,
     pub(crate) level_inserts: Vec<(Level, LevelPlacement)>,
     pub(crate) operator_adds: Vec<(String, Operator)>,
+    pub(crate) set_operator_adds: Vec<(String, SetPlacement)>,
     pub(crate) clauses: Vec<ClauseSpec>,
     pub(crate) sources: Vec<SourceSpec>,
     pub(crate) forms: Vec<FormSpec>,
@@ -45,6 +48,7 @@ pub(crate) struct SyntaxInput {
 pub(crate) fn standard() -> SyntaxConfig {
     SyntaxConfig {
         operators: OperatorTable::new(crate::operators::standard_levels()),
+        set_operators: SetOperators::standard(),
         clauses: CoreClause::ALL
             .iter()
             .enumerate()
@@ -188,6 +192,32 @@ pub(crate) fn compile(
             .levels_mut()
             .insert(position + offset, level);
     }
+    for (word, placement) in input.set_operator_adds {
+        if !is_word_token(&word) || word.contains(' ') {
+            return Err(invalid("set operator", &word));
+        }
+        let upper = word.to_ascii_uppercase();
+        if !declared(&upper) {
+            return Err(DialectError::UndeclaredWord {
+                word: upper,
+                used_by: "a set operator".to_owned(),
+            });
+        }
+        if config.set_operators.binding(&word).is_some() {
+            return Err(DialectError::DuplicateName {
+                what: "set operator",
+                name: upper,
+            });
+        }
+        let other = match &placement {
+            SetPlacement::SameLevelAs(other)
+            | SetPlacement::TighterThan(other)
+            | SetPlacement::LooserThan(other) => other.clone(),
+        };
+        if config.set_operators.insert(&word, &placement).is_none() {
+            return Err(DialectError::UnknownSetOperator { operator: other });
+        }
+    }
     for (level, operator) in input.operator_adds {
         let Some(position) = config.operators.position(&level) else {
             return Err(DialectError::UnknownLevel { level });
@@ -204,7 +234,7 @@ pub(crate) fn compile(
         for operator in &level.operators {
             validate_operator(operator, declared)?;
             let key = (
-                operator.kind,
+                operator.kind(),
                 operator
                     .form
                     .iter()
@@ -403,15 +433,15 @@ fn validate_operator(
         return Err(bad());
     }
     // A prefix operator is one token; infix and postfix operators may be several (`IS NOT NULL`).
-    if operator.kind == OpKind::Prefix && operator.form.len() != 1 {
+    if operator.kind() == OpKind::Prefix && operator.form.len() != 1 {
         return Err(bad());
     }
-    if let Some(then) = &operator.then {
-        // Only an infix operator has a third operand, and it must be introduced by something.
-        if operator.kind != OpKind::Infix || then.is_empty() || then.len() > MAX_FORM_LEN {
+    if let Position::Infix(Operand::Ternary { separator, .. }) = &operator.position {
+        // The separator must be something, and not too long.
+        if separator.is_empty() || separator.len() > MAX_FORM_LEN {
             return Err(bad());
         }
-        for token in then {
+        for token in separator {
             if is_word_token(token) {
                 let upper = token.to_ascii_uppercase();
                 if !declared(&upper) {
@@ -423,9 +453,6 @@ fn validate_operator(
             } else if !is_symbol_text(token) {
                 return Err(bad());
             }
-        }
-        if operator.right.is_some() {
-            return Err(bad());
         }
     }
     Ok(())
