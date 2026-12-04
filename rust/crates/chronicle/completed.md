@@ -153,7 +153,7 @@ Branch `chronicle-roadmap`, one commit per item. Design: W18 and W3 in [plan-imp
 
 - **W11 step 2 (`Parse`).** `parse_with_recovery` returns `Parse`, which stores the immutable `GreenNode` (private fields), so it is `Send + Sync` (compile-time assertion plus a test that moves one to another thread). `syntax()` rebuilds a navigable tree with a reference-count increment; `errors()`, `into_result()` and `IntoIterator for &Parse` expose the diagnostics. `ParseOutput` and its public fields are deleted. The facade re-exports the `chronicle-source` types and adds `render_short`, one `file:line:col: code: message` line per error with positions from a `LineIndex` (UTF-8 byte columns, one-based). **Repository follow-up:** `rust/Cargo.lock` has not been regenerated for the new crate (the scratch workspace was used); the next `cargo` run in the real workspace will add `chronicle-source`, and any Bazel crate-universe lock needs the same.
 
-**Next in M1:** W11 (`Parse`, `FileId`, `LineIndex`), W18 step 4; W9a work (open `SyntaxKind` first) is queued before more grammar (W6, W7).
+**Next in M1:** W18 step 4 (the remaining new grammar modules); W9a work (open `SyntaxKind` first) is queued before more grammar (W6, W7).
 
 ## Research references
 
