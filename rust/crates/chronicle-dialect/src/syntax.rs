@@ -2,7 +2,7 @@
 //! private node kinds) from a base plus a dialect's additions, validating as it goes.
 
 use crate::dialect::DialectError;
-use crate::operator_form::{Form, Part, Symbol};
+use crate::operator_form::{Form, Part, Symbol, Word};
 use crate::operators::{
     Level, LevelPlacement, MAX_FORM_LEN, MAX_LEVELS, OpKind, Operand, Operator, OperatorTable,
     Position, SetOperators, SetPlacement,
@@ -78,7 +78,7 @@ pub(crate) fn standard() -> SyntaxConfig {
                         core.words()
                             .iter()
                             .take(LOOKAHEAD)
-                            .map(|word| Terminal::Word((*word).to_owned()))
+                            .map(|word| Terminal::Word(Word::other(word)))
                             .collect(),
                     ],
                 };
@@ -574,11 +574,11 @@ fn validate_rule(
                 construct: construct.to_owned(),
             })
         }
-        Rule::List { sep, .. } if !is_symbol_text(sep) => Err(DialectError::InvalidSymbol {
-            symbol: sep.clone(),
+        Rule::List { sep, .. } if !symbol_is_valid(sep) => Err(DialectError::InvalidSymbol {
+            symbol: sep.text().to_owned(),
         }),
         Rule::Word(word) => {
-            let upper = word.to_ascii_uppercase();
+            let upper = word.text().to_owned();
             if is_word_token(&upper) && declared(&upper) {
                 Ok(())
             } else {
@@ -588,8 +588,8 @@ fn validate_rule(
                 })
             }
         }
-        Rule::Symbol(symbol) if !is_symbol_text(symbol) => Err(DialectError::InvalidSymbol {
-            symbol: symbol.clone(),
+        Rule::Symbol(symbol) if !symbol_is_valid(symbol) => Err(DialectError::InvalidSymbol {
+            symbol: symbol.text().to_owned(),
         }),
         Rule::Token(name) if !token_forms.iter().any(|form| &form.name == name) => {
             Err(DialectError::UnknownTokenForm { name: name.clone() })
@@ -636,7 +636,7 @@ fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
                 .words()
                 .iter()
                 .take(LOOKAHEAD)
-                .map(|word| Terminal::Word((*word).to_owned()))
+                .map(|word| Terminal::Word(Word::other(word)))
                 .collect();
             (core.name().to_owned(), BTreeSet::from([key]))
         })
@@ -672,7 +672,16 @@ fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
 
 fn describe_terminal(terminal: &Terminal) -> String {
     match terminal {
-        Terminal::Word(text) | Terminal::Symbol(text) => text.clone(),
+        Terminal::Word(word) => word.text().to_owned(),
+        Terminal::Symbol(symbol) => symbol.text().to_owned(),
         Terminal::Token(name) => format!("<{name}>"),
+    }
+}
+
+/// A symbol the grammar can use: any named one, or a custom spelling of operator characters.
+fn symbol_is_valid(symbol: &Symbol) -> bool {
+    match symbol {
+        Symbol::Custom(text) => Symbol::custom(text).is_ok(),
+        _ => true,
     }
 }

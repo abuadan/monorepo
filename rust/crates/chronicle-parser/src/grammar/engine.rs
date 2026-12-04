@@ -310,8 +310,8 @@ fn matches_terminal(
     terminal: &Terminal,
 ) -> bool {
     match terminal {
-        Terminal::Word(word) => at_word(parser, offset, word),
-        Terminal::Symbol(symbol) => at_symbol(parser, offset, symbol),
+        Terminal::Word(word) => at_word(parser, offset, word.text()),
+        Terminal::Symbol(symbol) => at_symbol(parser, offset, symbol.text()),
         Terminal::Token(name) => at_token_form(parser, dialect, offset, name),
     }
 }
@@ -356,8 +356,8 @@ fn is_token_form(token: Token<'_>, prefix: &str) -> bool {
 /// Whether the next token could begin `rule`, with one token of lookahead.
 fn starts(parser: &Parser<'_>, dialect: &Dialect, rule: &Rule) -> bool {
     match rule {
-        Rule::Word(word) => at_word(parser, 0, word),
-        Rule::Symbol(symbol) => at_symbol(parser, 0, symbol),
+        Rule::Word(word) => at_word(parser, 0, word.text()),
+        Rule::Symbol(symbol) => at_symbol(parser, 0, symbol.text()),
         Rule::Token(name) => at_token_form(parser, dialect, 0, name),
         Rule::Name(_) => parser.peek().is_some_and(|token| parser.is_name(token)),
         Rule::Core(primitive) => parser.peek().is_some_and(|token| match primitive {
@@ -410,21 +410,21 @@ pub(super) fn parse_rule(
 ) -> Result<(), ParseError> {
     match rule {
         Rule::Word(word) => {
-            if at_word(parser, 0, word) {
+            if at_word(parser, 0, word.text()) {
                 // A word in a rule is a keyword of the construct, whether or not the dialect
                 // reserves it.
                 parser.bump_as(SyntaxKind::Keyword);
                 Ok(())
             } else {
-                Err(parser.error(Expectation::Word(word.to_ascii_uppercase().into())))
+                Err(parser.error(Expectation::Word(word.text().into())))
             }
         }
         Rule::Symbol(symbol) => {
-            if at_symbol(parser, 0, symbol) {
+            if at_symbol(parser, 0, symbol.text()) {
                 parser.bump();
                 Ok(())
             } else {
-                Err(parser.error(Expectation::Token(symbol.as_str().into())))
+                Err(parser.error(Expectation::Token(symbol.text().into())))
             }
         }
         Rule::Token(name) => {
@@ -476,7 +476,7 @@ pub(super) fn parse_rule(
             parse_rule(parser, dialect, item)?;
             while parser
                 .peek()
-                .is_some_and(|token| token.error().is_none() && is_symbol_token(token, sep))
+                .is_some_and(|token| token.error().is_none() && is_symbol_token(token, sep.text()))
             {
                 parser.bump();
                 parse_rule(parser, dialect, item)?;

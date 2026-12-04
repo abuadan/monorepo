@@ -14,6 +14,7 @@ fn text_range(start: usize, end: usize) -> TextRange {
     )
 }
 use super::ParseErrorKind;
+use chronicle_dialect::Keyword;
 use chronicle_dialect::operator_form::{Symbol, Word};
 use chronicle_dialect::operators::{Assoc, Level, LevelPlacement, Operator};
 use chronicle_dialect::spec::{
@@ -1137,13 +1138,13 @@ fn a_declared_role_clause_produces_the_core_kind_and_a_private_clause_a_dialect_
             "qualify",
             after("having"),
             NodeRef::Role(Role::WindowFilter),
-            spec::seq([spec::word("QUALIFY"), spec::expr()]),
+            spec::seq([spec::word(Word::other("QUALIFY")), spec::expr()]),
         ))
         .select_clause(clause(
             "sample",
             after("qualify"),
             private("SampleClause"),
-            spec::seq([spec::word("SAMPLE"), spec::literal()]),
+            spec::seq([spec::word(Word::other("SAMPLE")), spec::literal()]),
         ))
         .build()
         .unwrap();
@@ -1193,7 +1194,7 @@ fn a_clause_after_one_that_must_follow_it_is_out_of_order() {
             "hint",
             Anchor::Before("from".into()),
             private("HintClause"),
-            spec::seq([spec::word("HINT"), spec::name()]),
+            spec::seq([spec::word(Word::other("HINT")), spec::name()]),
         ))
         .build()
         .unwrap();
@@ -1222,13 +1223,17 @@ fn the_longest_matching_form_is_chosen_by_two_tokens_of_lookahead() {
             "sample",
             after("from"),
             private("Sample"),
-            spec::seq([spec::word("SAMPLE"), spec::literal()]),
+            spec::seq([spec::word(Word::other("SAMPLE")), spec::literal()]),
         ))
         .select_clause(clause(
             "sample_by",
             after("sample"),
             private("SampleBy"),
-            spec::seq([spec::word("SAMPLE"), spec::word("BY"), spec::name()]),
+            spec::seq([
+                spec::word(Word::other("SAMPLE")),
+                spec::word(Keyword::By),
+                spec::name(),
+            ]),
         ))
         .build()
         .unwrap();
@@ -1250,10 +1255,13 @@ fn rules_are_interpreted_with_optional_alternative_and_list_parts() {
             after("from"),
             private("FetchClause"),
             spec::seq([
-                spec::word("FETCH"),
-                spec::one_of([spec::word("FIRST"), spec::word("NEXT")]),
-                spec::list(spec::literal(), ","),
-                spec::opt(spec::word("ROWS")),
+                spec::word(Keyword::Fetch),
+                spec::one_of([
+                    spec::word(Word::other("FIRST")),
+                    spec::word(Word::other("NEXT")),
+                ]),
+                spec::list(spec::literal(), Symbol::Comma),
+                spec::opt(spec::word(Keyword::Rows)),
             ]),
         ))
         .build()
@@ -1272,8 +1280,8 @@ fn rules_are_interpreted_with_optional_alternative_and_list_parts() {
     assert_eq!(
         error.expected(),
         Some(&Expectation::OneOf(Box::new([
-            Terminal::Word("FIRST".into()),
-            Terminal::Word("NEXT".into())
+            Terminal::Word(Word::other("FIRST")),
+            Terminal::Word(Word::other("NEXT"))
         ])))
     );
     assert_eq!(error.span(), TextRange::new(22.into(), 26.into()));
@@ -1292,7 +1300,7 @@ fn a_clause_word_missing_from_a_sequence_is_expected_by_name() {
             "sample",
             after("from"),
             private("Sample"),
-            spec::seq([spec::word("SAMPLE"), spec::word("ROWS")]),
+            spec::seq([spec::word(Word::other("SAMPLE")), spec::word(Keyword::Rows)]),
         ))
         .build()
         .unwrap();
@@ -1356,10 +1364,10 @@ fn a_table_named_like_a_source_form_is_still_a_name() {
             "unnest",
             private("Unnest"),
             spec::seq([
-                spec::word("UNNEST"),
-                spec::symbol("("),
+                spec::word(Keyword::Unnest),
+                spec::symbol(Symbol::LParen),
                 spec::name(),
-                spec::symbol(")"),
+                spec::symbol(Symbol::RParen),
             ]),
         ))
         .build()
@@ -2200,11 +2208,11 @@ fn a_dialect_declares_its_own_expression_form_and_repeats_with_many() {
             "decode",
             NodeRef::Private("DecodeExpr".into()),
             spec::seq([
-                spec::word("DECODE"),
-                spec::symbol("("),
+                spec::word(Word::other("DECODE")),
+                spec::symbol(Symbol::LParen),
                 spec::expr(),
-                spec::many(spec::seq([spec::symbol(","), spec::expr()])),
-                spec::symbol(")"),
+                spec::many(spec::seq([spec::symbol(Symbol::Comma), spec::expr()])),
+                spec::symbol(Symbol::RParen),
             ]),
         ))
         .build()
@@ -2226,7 +2234,7 @@ fn a_repeated_rule_must_begin_with_a_terminal_and_form_names_are_unique() {
         .expression_form(FormSpec::new(
             "foo",
             NodeRef::Private("Foo".into()),
-            spec::seq([spec::word("FOO"), spec::many(spec::expr())]),
+            spec::seq([spec::word(Word::other("FOO")), spec::many(spec::expr())]),
         ))
         .build();
     assert!(matches!(
@@ -2237,7 +2245,10 @@ fn a_repeated_rule_must_begin_with_a_terminal_and_form_names_are_unique() {
         .expression_form(FormSpec::new(
             "cast",
             NodeRef::Private("Another".into()),
-            spec::seq([spec::word("TRY_CAST"), spec::symbol("(")]),
+            spec::seq([
+                spec::word(Word::other("TRY_CAST")),
+                spec::symbol(Symbol::LParen),
+            ]),
         ))
         .build();
     assert!(duplicate.is_err());
@@ -2386,13 +2397,13 @@ fn a_dialect_adds_a_join_form_and_its_word_is_not_an_alias() {
             "asof_join",
             NodeRef::Private("AsofJoin".into()),
             spec::seq([
-                spec::word("ASOF"),
-                spec::word("JOIN"),
+                spec::word(Word::other("ASOF")),
+                spec::word(Keyword::Join),
                 spec::table_reference(),
-                spec::word("MATCH_CONDITION"),
-                spec::symbol("("),
+                spec::word(Word::other("MATCH_CONDITION")),
+                spec::symbol(Symbol::LParen),
                 spec::expr(),
-                spec::symbol(")"),
+                spec::symbol(Symbol::RParen),
             ]),
         ))
         .build()
@@ -2602,15 +2613,15 @@ fn create_statements_come_from_the_dialect_spec_with_defining_names() {
     assert_eq!(
         first_error("CREATE INDEX i", &d).expected(),
         Some(&Expectation::OneOf(Box::new([
-            Terminal::Word("TABLE".into()),
-            Terminal::Word("VIEW".into())
+            Terminal::Word(Word::other("TABLE")),
+            Terminal::Word(Word::other("VIEW"))
         ])))
     );
     assert_eq!(
         first_error("CREATE TABLE t SELECT 1", &d).expected(),
         Some(&Expectation::OneOf(Box::new([
-            Terminal::Symbol("(".into()),
-            Terminal::Word("AS".into())
+            Terminal::Symbol(Symbol::custom("(").unwrap()),
+            Terminal::Word(Word::other("AS"))
         ])))
     );
     assert_eq!(
@@ -2627,9 +2638,9 @@ fn a_dialect_declares_its_own_statement() {
             "pragma",
             NodeRef::Private("PragmaStatement".into()),
             spec::seq([
-                spec::word("PRAGMA"),
+                spec::word(Word::other("PRAGMA")),
                 spec::name(),
-                spec::opt(spec::seq([spec::symbol("="), spec::literal()])),
+                spec::opt(spec::seq([spec::symbol(Symbol::Eq), spec::literal()])),
             ]),
         ))
         .build()
@@ -2795,7 +2806,7 @@ fn a_name_rule_reports_the_position_the_dialect_gave_it() {
             after("having"),
             private("PivotClause"),
             spec::seq([
-                spec::word("PIVOT"),
+                spec::word(Word::other("PIVOT")),
                 spec::name_of(
                     spec::NameShape::Single,
                     spec::NameRole::Use,

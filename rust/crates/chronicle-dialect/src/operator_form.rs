@@ -9,8 +9,22 @@ use crate::Keyword;
 use std::fmt;
 
 /// A symbolic operator spelling.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Symbol {
+    /// `(`
+    LParen,
+    /// `)`
+    RParen,
+    /// `[`
+    LBracket,
+    /// `]`
+    RBracket,
+    /// `,`
+    Comma,
+    /// `.`
+    Dot,
+    /// `;`
+    Semicolon,
     Plus,
     Minus,
     Star,
@@ -78,6 +92,13 @@ impl Symbol {
     /// How the symbol is written.
     pub fn text(&self) -> &str {
         match self {
+            Self::LParen => "(",
+            Self::RParen => ")",
+            Self::LBracket => "[",
+            Self::RBracket => "]",
+            Self::Comma => ",",
+            Self::Dot => ".",
+            Self::Semicolon => ";",
             Self::Plus => "+",
             Self::Minus => "-",
             Self::Star => "*",
@@ -112,7 +133,14 @@ impl Symbol {
     pub fn is_scanned_by_default(&self) -> bool {
         matches!(
             self,
-            Self::Plus
+            Self::LParen
+                | Self::RParen
+                | Self::LBracket
+                | Self::RBracket
+                | Self::Comma
+                | Self::Dot
+                | Self::Semicolon
+                | Self::Plus
                 | Self::Minus
                 | Self::Star
                 | Self::Slash
@@ -146,6 +174,13 @@ impl Symbol {
     /// The variant spelled `text`, if there is one.
     pub fn from_text(text: &str) -> Option<Self> {
         Some(match text {
+            "(" => Self::LParen,
+            ")" => Self::RParen,
+            "[" => Self::LBracket,
+            "]" => Self::RBracket,
+            "," => Self::Comma,
+            "." => Self::Dot,
+            ";" => Self::Semicolon,
             "+" => Self::Plus,
             "-" => Self::Minus,
             "*" => Self::Star,
@@ -211,7 +246,7 @@ impl From<Keyword> for Word {
 }
 
 /// One element of an operator form.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Part {
     Word(Word),
     Symbol(Symbol),
@@ -237,7 +272,7 @@ impl Part {
 }
 
 /// What an operator is written as: one or more parts, in order.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Form(Vec<Part>);
 
 impl Form {
@@ -353,5 +388,17 @@ mod tests {
         assert_eq!(form.to_string(), "IS NOT NULL");
         assert!(Form::from(Symbol::Arrow).matches(&["->"]));
         assert!(!Form::from(Symbol::Arrow).matches(&["->>"]));
+    }
+}
+
+impl PartialOrd for Word {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Word {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.text().cmp(other.text())
     }
 }

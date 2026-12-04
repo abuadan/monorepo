@@ -4,7 +4,7 @@
 //! source and a `|>` operator level, and parses with them:
 //!
 //! ```
-//! use chronicle::operator_form::Symbol;
+//! use chronicle::operator_form::{Symbol, Word};
 //! use chronicle::operators::{Assoc, Level, LevelPlacement, Operator};
 //! use chronicle::spec::{self, Anchor, ClauseSpec, NodeRef, Role, SourceSpec};
 //! use chronicle::{Dialect, parse};
@@ -21,7 +21,7 @@
 //!         "qualify",
 //!         Anchor::After("having".into()),
 //!         NodeRef::Role(Role::WindowFilter),
-//!         spec::seq([spec::word("QUALIFY"), spec::expr()]),
+//!         spec::seq([spec::word(Word::other("QUALIFY")), spec::expr()]),
 //!     ))
 //!     .operator_level(
 //!         Level::new("pipe", Assoc::Left, [Operator::infix(Symbol::PipeForward)]),

@@ -23,6 +23,7 @@
 //! `build` validates, so a typo fails when the dialect is constructed, not in the middle of a parse.
 
 use crate::keywords::{self, KeywordClass};
+use crate::operator_form::Word;
 use crate::operators::{
     Level, LevelPlacement, Operator, OperatorTable, SetOperators, SetPlacement,
 };
@@ -138,7 +139,7 @@ impl Dialect {
                     "qualify",
                     Anchor::After("having".into()),
                     NodeRef::Role(Role::WindowFilter),
-                    spec::seq([spec::word("QUALIFY"), spec::expr()]),
+                    spec::seq([spec::word(Word::other("QUALIFY")), spec::expr()]),
                 ))
                 .build()
                 .unwrap_or_else(|error| unreachable!("built-in dialect is valid: {error}"))
@@ -1040,7 +1041,10 @@ mod tests {
                 "sample",
                 Anchor::After("having".into()),
                 NodeRef::Private("SampleClause".into()),
-                spec::seq([spec::word("SAMPLE"), spec::node(node, spec::expr())]),
+                spec::seq([
+                    spec::word(Word::other("SAMPLE")),
+                    spec::node(node, spec::expr()),
+                ]),
             )
         };
         let ok = Dialect::builder("x")
@@ -1065,7 +1069,7 @@ mod tests {
                 "sample",
                 Anchor::After("having".into()),
                 NodeRef::Role(Role::SortItem),
-                spec::seq([spec::word("SAMPLE"), spec::expr()]),
+                spec::seq([spec::word(Word::other("SAMPLE")), spec::expr()]),
             ))
             .build();
         assert!(
@@ -1086,12 +1090,12 @@ mod tests {
                 "sample",
                 Anchor::After("having".into()),
                 NodeRef::Private("SampleClause".into()),
-                spec::seq([spec::word("SAMPLE"), spec::expr()]),
+                spec::seq([spec::word(Word::other("SAMPLE")), spec::expr()]),
             ))
             .table_source(SourceSpec::new(
                 "sample",
                 NodeRef::Private("SampleSource".into()),
-                spec::seq([spec::word("SAMPLE"), spec::name()]),
+                spec::seq([spec::word(Word::other("SAMPLE")), spec::name()]),
             ))
             .build();
         assert!(dialect.is_ok(), "{dialect:?}");
@@ -1103,7 +1107,7 @@ mod tests {
             name: name.into(),
             anchor,
             node: NodeRef::Private(format!("{}Clause", name.to_uppercase())),
-            rule: spec::seq([spec::word(name), spec::expr()]),
+            rule: spec::seq([spec::word(Word::other(name)), spec::expr()]),
         };
         let dialect = Dialect::builder("x")
             .reserve(["SAMPLE", "LOOKUP"])
@@ -1131,7 +1135,7 @@ mod tests {
         let after = |name: &str| Anchor::After(name.into());
         let private = |name: &str| NodeRef::Private(name.into());
         let err = |b: DialectBuilder| b.build().unwrap_err();
-        let sample_rule = || spec::seq([spec::word("SAMPLE"), spec::expr()]);
+        let sample_rule = || spec::seq([spec::word(Word::other("SAMPLE")), spec::expr()]);
         let sampled = || Dialect::builder("x").reserve(["SAMPLE"]);
 
         assert_eq!(
@@ -1209,7 +1213,7 @@ mod tests {
                 "sample",
                 after("having"),
                 private("Sample"),
-                spec::seq([spec::expr(), spec::word("SAMPLE")])
+                spec::seq([spec::expr(), spec::word(Word::other("SAMPLE"))])
             ))),
             DialectError::RuleMustStartWithTerminal {
                 construct: "sample".into()
@@ -1220,7 +1224,7 @@ mod tests {
                 "sample",
                 after("having"),
                 private("Sample"),
-                spec::seq([spec::word("SAMPLE"), spec::token("nope")])
+                spec::seq([spec::word(Word::other("SAMPLE")), spec::token("nope")])
             ))),
             DialectError::UnknownTokenForm {
                 name: "nope".into()
@@ -1231,7 +1235,10 @@ mod tests {
                 "sample",
                 after("having"),
                 private("Sample"),
-                spec::seq([spec::word("SAMPLE"), spec::list(spec::expr(), ", ")])
+                spec::seq([
+                    spec::word(Word::other("SAMPLE")),
+                    spec::list(spec::expr(), Symbol::Custom(", ".into()))
+                ])
             ))),
             DialectError::InvalidSymbol {
                 symbol: ", ".into()
@@ -1274,7 +1281,10 @@ mod tests {
                     "two",
                     after("having"),
                     private("Sample"),
-                    spec::seq([spec::word("SAMPLE"), spec::word("TWO")])
+                    spec::seq([
+                        spec::word(Word::other("SAMPLE")),
+                        spec::word(Word::other("TWO"))
+                    ])
                 ))),
             DialectError::DuplicateName {
                 what: "node",
@@ -1308,7 +1318,11 @@ mod tests {
                 "again",
                 after("having"),
                 private("Again"),
-                spec::seq([spec::word("GROUP"), spec::word("BY"), spec::expr()])
+                spec::seq([
+                    spec::word(Keyword::Group),
+                    spec::word(Keyword::By),
+                    spec::expr()
+                ])
             ))),
             DialectError::AmbiguousForms {
                 first: "group_by".into(),
@@ -1323,7 +1337,11 @@ mod tests {
                     "limit_by",
                     after("limit"),
                     private("LimitBy"),
-                    spec::seq([spec::word("LIMIT"), spec::word("BY"), spec::expr()])
+                    spec::seq([
+                        spec::word(Word::other("LIMIT")),
+                        spec::word(Keyword::By),
+                        spec::expr()
+                    ])
                 ))
                 .build()
                 .is_ok()

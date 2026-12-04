@@ -158,7 +158,8 @@ impl fmt::Display for Expectation {
                         f.write_str(", ")?;
                     }
                     match terminal {
-                        Terminal::Word(text) | Terminal::Symbol(text) => write!(f, "`{text}`")?,
+                        Terminal::Word(word) => write!(f, "`{}`", word.text())?,
+                        Terminal::Symbol(symbol) => write!(f, "`{}`", symbol.text())?,
                         Terminal::Token(name) => write!(f, "a `{name}` token")?,
                     }
                 }

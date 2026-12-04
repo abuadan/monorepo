@@ -6,6 +6,8 @@
 //! tagged with a [`NodeRef`]: a [`Role`] (a kind the core owns and understands, so tools treat it
 //! the same in every dialect) or a private name (an opaque kind the dialect owns).
 
+use crate::Keyword;
+use crate::operator_form::{Symbol, Word};
 use std::collections::BTreeSet;
 
 /// Declares a fieldless enum whose variants each have a dialect-file name, and derives from one
@@ -279,12 +281,12 @@ pub enum Rule {
     /// One or more `item`s separated by `sep`.
     List {
         item: Box<Rule>,
-        sep: String,
+        sep: Symbol,
     },
     /// A keyword, which the dialect must declare (reserved or not).
-    Word(String),
+    Word(Word),
     /// Punctuation, spelled as in SQL.
-    Symbol(String),
+    Symbol(Symbol),
     /// A token form the dialect declared, by name.
     Token(String),
     /// Hand over to the core grammar.
@@ -345,17 +347,17 @@ pub fn opt(rule: Rule) -> Rule {
 pub fn one_of<I: IntoIterator<Item = Rule>>(rules: I) -> Rule {
     Rule::OneOf(rules.into_iter().collect())
 }
-pub fn list(item: Rule, sep: &str) -> Rule {
+pub fn list(item: Rule, sep: Symbol) -> Rule {
     Rule::List {
         item: Box::new(item),
-        sep: sep.to_owned(),
+        sep,
     }
 }
-pub fn word(word: &str) -> Rule {
-    Rule::Word(word.to_owned())
+pub fn word(word: impl Into<Word>) -> Rule {
+    Rule::Word(word.into())
 }
-pub fn symbol(symbol: &str) -> Rule {
-    Rule::Symbol(symbol.to_owned())
+pub fn symbol(symbol: impl Into<Symbol>) -> Rule {
+    Rule::Symbol(symbol.into())
 }
 pub fn token(name: &str) -> Rule {
     Rule::Token(name.to_owned())
@@ -468,7 +470,7 @@ pub(crate) fn core_forms() -> Vec<FormSpec> {
     let when = || {
         node(
             role(Role::WhenBranch),
-            seq([word("WHEN"), expr(), word("THEN"), expr()]),
+            seq([word(Keyword::When), expr(), word(Keyword::Then), expr()]),
         )
     };
     vec![
@@ -476,98 +478,106 @@ pub(crate) fn core_forms() -> Vec<FormSpec> {
             "cast",
             role(Role::Cast),
             seq([
-                word("CAST"),
-                symbol("("),
+                word(Keyword::Cast),
+                symbol(Symbol::LParen),
                 expr(),
-                word("AS"),
+                word(Keyword::As),
                 data_type(),
-                symbol(")"),
+                symbol(Symbol::RParen),
             ]),
         ),
         FormSpec::new(
             "case",
             role(Role::Case),
             seq([
-                word("CASE"),
+                word(Keyword::Case),
                 opt(expr()),
                 when(),
                 many(when()),
-                opt(seq([word("ELSE"), expr()])),
-                word("END"),
+                opt(seq([word(Keyword::Else), expr()])),
+                word(Keyword::End),
             ]),
         ),
         FormSpec::new(
             "extract",
             role(Role::Extract),
             seq([
-                word("EXTRACT"),
-                symbol("("),
+                word(Keyword::Extract),
+                symbol(Symbol::LParen),
                 name(),
-                word("FROM"),
+                word(Keyword::From),
                 expr(),
-                symbol(")"),
+                symbol(Symbol::RParen),
             ]),
         ),
         FormSpec::new(
             "trim",
             role(Role::SpecialCall),
             seq([
-                word("TRIM"),
-                symbol("("),
-                opt(one_of([word("LEADING"), word("TRAILING"), word("BOTH")])),
+                word(Keyword::Trim),
+                symbol(Symbol::LParen),
+                opt(one_of([
+                    word(Keyword::Leading),
+                    word(Keyword::Trailing),
+                    word(Keyword::Both),
+                ])),
                 opt(expr()),
-                opt(seq([word("FROM"), expr()])),
-                symbol(")"),
+                opt(seq([word(Keyword::From), expr()])),
+                symbol(Symbol::RParen),
             ]),
         ),
         FormSpec::new(
             "substring",
             role(Role::SpecialCall),
             seq([
-                word("SUBSTRING"),
-                symbol("("),
+                word(Keyword::Substring),
+                symbol(Symbol::LParen),
                 expr(),
                 one_of([
-                    seq([word("FROM"), expr(), opt(seq([word("FOR"), expr()]))]),
-                    many(seq([symbol(","), expr()])),
+                    seq([
+                        word(Keyword::From),
+                        expr(),
+                        opt(seq([word(Keyword::For), expr()])),
+                    ]),
+                    many(seq([symbol(Symbol::Comma), expr()])),
                 ]),
-                symbol(")"),
+                symbol(Symbol::RParen),
             ]),
         ),
         FormSpec::new(
             "position",
             role(Role::SpecialCall),
             seq([
-                word("POSITION"),
-                symbol("("),
+                word(Keyword::Position),
+                symbol(Symbol::LParen),
                 expr(),
-                many(seq([symbol(","), expr()])),
-                symbol(")"),
+                many(seq([symbol(Symbol::Comma), expr()])),
+                symbol(Symbol::RParen),
             ]),
         ),
         FormSpec::new(
             "overlay",
             role(Role::SpecialCall),
             seq([
-                word("OVERLAY"),
-                symbol("("),
+                word(Keyword::Overlay),
+                symbol(Symbol::LParen),
                 expr(),
-                word("PLACING"),
+                word(Word::other("PLACING")),
                 expr(),
-                word("FROM"),
+                word(Keyword::From),
                 expr(),
-                opt(seq([word("FOR"), expr()])),
-                symbol(")"),
+                opt(seq([word(Keyword::For), expr()])),
+                symbol(Symbol::RParen),
             ]),
         ),
         FormSpec::new(
             "quantified",
             role(Role::Quantified),
             seq([
-                one_of([word("ANY"), word("ALL"), word("SOME")]),
-                symbol("("),
+                one_of([word(Keyword::Any), word(Keyword::All), word(Keyword::Some)]),
+                symbol(Symbol::LParen),
                 one_of([query(), expr()]),
-                symbol(")"),
+                symbol(Symbol::RParen),
             ]),
         ),
     ]
@@ -577,30 +587,36 @@ pub(crate) fn core_forms() -> Vec<FormSpec> {
 /// `UPDATE`, `DELETE` and `MERGE`. A query statement is core grammar.
 pub(crate) fn core_statements() -> Vec<FormSpec> {
     let role = |role| NodeRef::Role(role);
-    let exists = || opt(seq([word("IF"), word("EXISTS")]));
-    let column_names = || seq([symbol("("), list(name(), ","), symbol(")")]);
+    let exists = || opt(seq([word(Word::other("IF")), word(Keyword::Exists)]));
+    let column_names = || {
+        seq([
+            symbol(Symbol::LParen),
+            list(name(), Symbol::Comma),
+            symbol(Symbol::RParen),
+        ])
+    };
     let column_path = || name_of(NameShape::Path, NameRole::Use, NamePosition::Column);
-    let where_clause = || opt(node(role(Role::Where), seq([word("WHERE"), expr()])));
+    let where_clause = || opt(node(role(Role::Where), seq([word(Keyword::Where), expr()])));
     let returning = || {
         opt(node(
             role(Role::Returning),
-            seq([word("RETURNING"), list(expr(), ",")]),
+            seq([word(Word::other("RETURNING")), list(expr(), Symbol::Comma)]),
         ))
     };
-    let default_or_expr = || one_of([word("DEFAULT"), expr()]);
-    let alias = || opt(seq([opt(word("AS")), defined_name()]));
-    let tables = || list(table_reference(), ",");
+    let default_or_expr = || one_of([word(Keyword::Default), expr()]);
+    let alias = || opt(seq([opt(word(Keyword::As)), defined_name()]));
+    let tables = || list(table_reference(), Symbol::Comma);
     let assignments = || {
         node(
             role(Role::SetClause),
             seq([
-                word("SET"),
+                word(Keyword::Set),
                 list(
                     node(
                         role(Role::Assignment),
-                        seq([column_path(), symbol("="), default_or_expr()]),
+                        seq([column_path(), symbol(Symbol::Eq), default_or_expr()]),
                     ),
-                    ",",
+                    Symbol::Comma,
                 ),
             ]),
         )
@@ -609,28 +625,45 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
         node(
             role(Role::Values),
             seq([
-                word("VALUES"),
+                word(Keyword::Values),
                 list(
                     node(
                         role(Role::ValuesRow),
-                        seq([symbol("("), list(default_or_expr(), ","), symbol(")")]),
+                        seq([
+                            symbol(Symbol::LParen),
+                            list(default_or_expr(), Symbol::Comma),
+                            symbol(Symbol::RParen),
+                        ]),
                     ),
-                    ",",
+                    Symbol::Comma,
                 ),
             ]),
         )
     };
-    let references = || seq([word("REFERENCES"), qualified_name(), opt(column_names())]);
-    let check = || seq([word("CHECK"), symbol("("), expr(), symbol(")")]);
+    let references = || {
+        seq([
+            word(Keyword::References),
+            qualified_name(),
+            opt(column_names()),
+        ])
+    };
+    let check = || {
+        seq([
+            word(Keyword::Check),
+            symbol(Symbol::LParen),
+            expr(),
+            symbol(Symbol::RParen),
+        ])
+    };
     let column_constraint = || {
         node(
             role(Role::Constraint),
             one_of([
-                seq([word("NOT"), word("NULL")]),
-                word("NULL"),
-                seq([word("PRIMARY"), word("KEY")]),
-                word("UNIQUE"),
-                seq([word("DEFAULT"), expr()]),
+                seq([word(Keyword::Not), word(Keyword::Null)]),
+                word(Keyword::Null),
+                seq([word(Keyword::Primary), word(Word::other("KEY"))]),
+                word(Keyword::Unique),
+                seq([word(Keyword::Default), expr()]),
                 references(),
                 check(),
             ]),
@@ -640,11 +673,20 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
         node(
             role(Role::Constraint),
             seq([
-                opt(seq([word("CONSTRAINT"), defined_name()])),
+                opt(seq([word(Keyword::Constraint), defined_name()])),
                 one_of([
-                    seq([word("PRIMARY"), word("KEY"), column_names()]),
-                    seq([word("UNIQUE"), column_names()]),
-                    seq([word("FOREIGN"), word("KEY"), column_names(), references()]),
+                    seq([
+                        word(Keyword::Primary),
+                        word(Word::other("KEY")),
+                        column_names(),
+                    ]),
+                    seq([word(Keyword::Unique), column_names()]),
+                    seq([
+                        word(Keyword::Foreign),
+                        word(Word::other("KEY")),
+                        column_names(),
+                        references(),
+                    ]),
                     check(),
                 ]),
             ]),
@@ -661,27 +703,39 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
         node(
             role(Role::AlterAction),
             one_of([
-                seq([word("ADD"), opt(word("COLUMN")), table_element()]),
                 seq([
-                    word("DROP"),
-                    opt(word("COLUMN")),
-                    exists(),
-                    name(),
-                    opt(one_of([word("CASCADE"), word("RESTRICT")])),
+                    word(Word::other("ADD")),
+                    opt(word(Keyword::Column)),
+                    table_element(),
                 ]),
                 seq([
-                    word("RENAME"),
+                    word(Keyword::Drop),
+                    opt(word(Keyword::Column)),
+                    exists(),
+                    name(),
+                    opt(one_of([
+                        word(Word::other("CASCADE")),
+                        word(Word::other("RESTRICT")),
+                    ])),
+                ]),
+                seq([
+                    word(Word::other("RENAME")),
                     one_of([
-                        seq([word("TO"), defined_name()]),
-                        seq([opt(word("COLUMN")), name(), word("TO"), defined_name()]),
+                        seq([word(Keyword::To), defined_name()]),
+                        seq([
+                            opt(word(Keyword::Column)),
+                            name(),
+                            word(Keyword::To),
+                            defined_name(),
+                        ]),
                     ]),
                 ]),
                 seq([
-                    word("ALTER"),
-                    opt(word("COLUMN")),
+                    word(Keyword::Alter),
+                    opt(word(Keyword::Column)),
                     name(),
-                    opt(seq([word("SET"), word("DATA")])),
-                    word("TYPE"),
+                    opt(seq([word(Keyword::Set), word(Word::other("DATA"))])),
+                    word(Word::other("TYPE")),
                     data_type(),
                 ]),
             ]),
@@ -689,15 +743,15 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
     };
     let merge_action = || {
         one_of([
-            seq([word("UPDATE"), assignments()]),
-            word("DELETE"),
+            seq([word(Keyword::Update), assignments()]),
+            word(Keyword::Delete),
             seq([
-                word("INSERT"),
+                word(Keyword::Insert),
                 opt(column_names()),
                 one_of([
                     values(),
-                    word("ROW"),
-                    seq([word("DEFAULT"), word("VALUES")]),
+                    word(Keyword::Row),
+                    seq([word(Keyword::Default), word(Keyword::Values)]),
                 ]),
             ]),
         ])
@@ -706,12 +760,15 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
         node(
             role(Role::MergeWhen),
             seq([
-                word("WHEN"),
-                opt(word("NOT")),
-                word("MATCHED"),
-                opt(seq([word("BY"), one_of([word("SOURCE"), word("TARGET")])])),
-                opt(seq([word("AND"), expr()])),
-                word("THEN"),
+                word(Keyword::When),
+                opt(word(Keyword::Not)),
+                word(Word::other("MATCHED")),
+                opt(seq([
+                    word(Keyword::By),
+                    one_of([word(Word::other("SOURCE")), word(Word::other("TARGET"))]),
+                ])),
+                opt(seq([word(Keyword::And), expr()])),
+                word(Keyword::Then),
                 merge_action(),
             ]),
         )
@@ -721,20 +778,27 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
             "create",
             role(Role::Create),
             seq([
-                word("CREATE"),
-                opt(seq([word("OR"), word("REPLACE")])),
-                opt(one_of([word("TEMPORARY"), word("TEMP")])),
-                one_of([word("TABLE"), word("VIEW")]),
-                opt(seq([word("IF"), word("NOT"), word("EXISTS")])),
+                word(Keyword::Create),
+                opt(seq([word(Keyword::Or), word(Word::other("REPLACE"))])),
+                opt(one_of([
+                    word(Word::other("TEMPORARY")),
+                    word(Word::other("TEMP")),
+                ])),
+                one_of([word(Keyword::Table), word(Word::other("VIEW"))]),
+                opt(seq([
+                    word(Word::other("IF")),
+                    word(Keyword::Not),
+                    word(Keyword::Exists),
+                ])),
                 defined_path(),
                 one_of([
                     seq([
-                        symbol("("),
-                        list(table_element(), ","),
-                        symbol(")"),
-                        opt(seq([word("AS"), query()])),
+                        symbol(Symbol::LParen),
+                        list(table_element(), Symbol::Comma),
+                        symbol(Symbol::RParen),
+                        opt(seq([word(Keyword::As), query()])),
                     ]),
-                    seq([word("AS"), query()]),
+                    seq([word(Keyword::As), query()]),
                 ]),
             ]),
         ),
@@ -742,33 +806,45 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
             "drop",
             role(Role::Drop),
             seq([
-                word("DROP"),
-                one_of([word("TABLE"), word("VIEW"), word("SCHEMA"), word("INDEX")]),
+                word(Keyword::Drop),
+                one_of([
+                    word(Keyword::Table),
+                    word(Word::other("VIEW")),
+                    word(Word::other("SCHEMA")),
+                    word(Word::other("INDEX")),
+                ]),
                 exists(),
-                list(qualified_name(), ","),
-                opt(one_of([word("CASCADE"), word("RESTRICT")])),
+                list(qualified_name(), Symbol::Comma),
+                opt(one_of([
+                    word(Word::other("CASCADE")),
+                    word(Word::other("RESTRICT")),
+                ])),
             ]),
         ),
         FormSpec::new(
             "alter",
             role(Role::Alter),
             seq([
-                word("ALTER"),
-                word("TABLE"),
+                word(Keyword::Alter),
+                word(Keyword::Table),
                 exists(),
                 qualified_name(),
-                list(alter_action(), ","),
+                list(alter_action(), Symbol::Comma),
             ]),
         ),
         FormSpec::new(
             "insert",
             role(Role::Insert),
             seq([
-                word("INSERT"),
-                word("INTO"),
+                word(Keyword::Insert),
+                word(Keyword::Into),
                 qualified_name(),
                 opt(column_names()),
-                one_of([values(), seq([word("DEFAULT"), word("VALUES")]), query()]),
+                one_of([
+                    values(),
+                    seq([word(Keyword::Default), word(Keyword::Values)]),
+                    query(),
+                ]),
                 returning(),
             ]),
         ),
@@ -776,11 +852,11 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
             "update",
             role(Role::Update),
             seq([
-                word("UPDATE"),
+                word(Keyword::Update),
                 qualified_name(),
                 alias(),
                 assignments(),
-                opt(seq([word("FROM"), tables()])),
+                opt(seq([word(Keyword::From), tables()])),
                 where_clause(),
                 returning(),
             ]),
@@ -789,11 +865,11 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
             "delete",
             role(Role::Delete),
             seq([
-                word("DELETE"),
-                word("FROM"),
+                word(Keyword::Delete),
+                word(Keyword::From),
                 qualified_name(),
                 alias(),
-                opt(seq([word("USING"), tables()])),
+                opt(seq([word(Keyword::Using), tables()])),
                 where_clause(),
                 returning(),
             ]),
@@ -802,12 +878,12 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
             "merge",
             role(Role::Merge),
             seq([
-                word("MERGE"),
-                opt(word("INTO")),
+                word(Keyword::Merge),
+                opt(word(Keyword::Into)),
                 table_reference(),
-                word("USING"),
+                word(Keyword::Using),
                 table_reference(),
-                word("ON"),
+                word(Keyword::On),
                 expr(),
                 merge_when(),
                 many(merge_when()),
@@ -820,27 +896,39 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
 /// [ON expr | USING (columns)]`.
 pub(crate) fn core_joins() -> Vec<FormSpec> {
     let kind = one_of([
-        word("INNER"),
+        word(Keyword::Inner),
         seq([
-            one_of([word("LEFT"), word("RIGHT"), word("FULL")]),
-            opt(word("OUTER")),
+            one_of([
+                word(Keyword::Left),
+                word(Keyword::Right),
+                word(Keyword::Full),
+            ]),
+            opt(word(Keyword::Outer)),
         ]),
-        word("CROSS"),
+        word(Keyword::Cross),
     ]);
     let condition = one_of([
-        node(NodeRef::Role(Role::JoinOn), seq([word("ON"), expr()])),
+        node(
+            NodeRef::Role(Role::JoinOn),
+            seq([word(Keyword::On), expr()]),
+        ),
         node(
             NodeRef::Role(Role::JoinUsing),
-            seq([word("USING"), symbol("("), list(name(), ","), symbol(")")]),
+            seq([
+                word(Keyword::Using),
+                symbol(Symbol::LParen),
+                list(name(), Symbol::Comma),
+                symbol(Symbol::RParen),
+            ]),
         ),
     ]);
     vec![FormSpec::new(
         "join",
         NodeRef::Role(Role::Join),
         seq([
-            opt(word("NATURAL")),
+            opt(word(Keyword::Natural)),
             opt(kind),
-            word("JOIN"),
+            word(Keyword::Join),
             table_reference(),
             opt(condition),
         ]),
@@ -954,29 +1042,37 @@ impl CoreClause {
     pub(crate) fn grammar(self) -> Option<(Role, Rule)> {
         Some(match self {
             Self::From => return None,
-            Self::Where => (Role::Where, seq([word("WHERE"), expr()])),
+            Self::Where => (Role::Where, seq([word(Keyword::Where), expr()])),
             Self::GroupBy => (
                 Role::GroupBy,
-                seq([word("GROUP"), word("BY"), list(expr(), ",")]),
+                seq([
+                    word(Keyword::Group),
+                    word(Keyword::By),
+                    list(expr(), Symbol::Comma),
+                ]),
             ),
-            Self::Having => (Role::Having, seq([word("HAVING"), expr()])),
+            Self::Having => (Role::Having, seq([word(Keyword::Having), expr()])),
             Self::Window => (
                 Role::Window,
                 seq([
-                    word("WINDOW"),
+                    word(Keyword::Window),
                     list(
                         node(
                             NodeRef::Role(Role::NamedWindow),
-                            seq([defined_name(), word("AS"), window_body()]),
+                            seq([defined_name(), word(Keyword::As), window_body()]),
                         ),
-                        ",",
+                        Symbol::Comma,
                     ),
                 ]),
             ),
             Self::OrderBy => (Role::OrderBy, order_by_rule()),
             Self::Limit => (
                 Role::Limit,
-                seq([word("LIMIT"), expr(), opt(seq([word("OFFSET"), expr()]))]),
+                seq([
+                    word(Word::other("LIMIT")),
+                    expr(),
+                    opt(seq([word(Keyword::Offset), expr()])),
+                ]),
             ),
         })
     }
@@ -985,18 +1081,24 @@ impl CoreClause {
 /// `ORDER BY key [ASC | DESC] [NULLS FIRST | LAST] {, key ...}`.
 fn order_by_rule() -> Rule {
     seq([
-        word("ORDER"),
-        word("BY"),
+        word(Keyword::Order),
+        word(Keyword::By),
         list(
             node(
                 NodeRef::Role(Role::SortItem),
                 seq([
                     expr(),
-                    opt(one_of([word("ASC"), word("DESC")])),
-                    opt(seq([word("NULLS"), one_of([word("FIRST"), word("LAST")])])),
+                    opt(one_of([
+                        word(Word::other("ASC")),
+                        word(Word::other("DESC")),
+                    ])),
+                    opt(seq([
+                        word(Word::other("NULLS")),
+                        one_of([word(Word::other("FIRST")), word(Word::other("LAST"))]),
+                    ])),
                 ]),
             ),
-            ",",
+            Symbol::Comma,
         ),
     ])
 }
@@ -1006,19 +1108,32 @@ fn window_body() -> Rule {
     let bound = || {
         one_of([
             seq([
-                word("UNBOUNDED"),
-                one_of([word("PRECEDING"), word("FOLLOWING")]),
+                word(Word::other("UNBOUNDED")),
+                one_of([
+                    word(Word::other("PRECEDING")),
+                    word(Word::other("FOLLOWING")),
+                ]),
             ]),
-            seq([word("CURRENT"), word("ROW")]),
-            seq([expr(), one_of([word("PRECEDING"), word("FOLLOWING")])]),
+            seq([word(Keyword::Current), word(Keyword::Row)]),
+            seq([
+                expr(),
+                one_of([
+                    word(Word::other("PRECEDING")),
+                    word(Word::other("FOLLOWING")),
+                ]),
+            ]),
         ])
     };
     let frame = node(
         NodeRef::Role(Role::WindowFrame),
         seq([
-            one_of([word("ROWS"), word("RANGE"), word("GROUPS")]),
             one_of([
-                seq([word("BETWEEN"), bound(), word("AND"), bound()]),
+                word(Keyword::Rows),
+                word(Keyword::Range),
+                word(Keyword::Groups),
+            ]),
+            one_of([
+                seq([word(Keyword::Between), bound(), word(Keyword::And), bound()]),
                 bound(),
             ]),
         ]),
@@ -1026,11 +1141,15 @@ fn window_body() -> Rule {
     node(
         NodeRef::Role(Role::WindowSpec),
         seq([
-            symbol("("),
-            opt(seq([word("PARTITION"), word("BY"), list(expr(), ",")])),
+            symbol(Symbol::LParen),
+            opt(seq([
+                word(Keyword::Partition),
+                word(Keyword::By),
+                list(expr(), Symbol::Comma),
+            ])),
             opt(node(NodeRef::Role(Role::OrderBy), order_by_rule())),
             opt(frame),
-            symbol(")"),
+            symbol(Symbol::RParen),
         ]),
     )
 }
@@ -1044,8 +1163,8 @@ pub(crate) fn window_spec_rule() -> Rule {
 /// upper-cased.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Terminal {
-    Word(String),
-    Symbol(String),
+    Word(Word),
+    Symbol(Symbol),
     Token(String),
 }
 
@@ -1076,7 +1195,7 @@ pub(crate) fn dispatch_keys_of(rule: &Rule) -> BTreeSet<Vec<Terminal>> {
                 .collect()
         };
         match rule {
-            Rule::Word(w) => extend(prefixes, Terminal::Word(w.to_ascii_uppercase())),
+            Rule::Word(w) => extend(prefixes, Terminal::Word(w.clone())),
             Rule::Symbol(s) => extend(prefixes, Terminal::Symbol(s.clone())),
             Rule::Token(t) => extend(prefixes, Terminal::Token(t.clone())),
             Rule::Core(_) | Rule::Name(_) | Rule::Extension(_) => stop(prefixes),
@@ -1109,8 +1228,8 @@ mod tests {
             .map(|key| {
                 key.into_iter()
                     .map(|t| match t {
-                        Terminal::Word(w) => w,
-                        Terminal::Symbol(s) => format!("sym:{s}"),
+                        Terminal::Word(w) => w.text().to_owned(),
+                        Terminal::Symbol(s) => format!("sym:{}", s.text()),
                         Terminal::Token(t) => format!("tok:{t}"),
                     })
                     .collect()
@@ -1120,9 +1239,16 @@ mod tests {
 
     #[test]
     fn a_rule_is_dispatched_by_at_most_two_leading_terminals() {
-        assert_eq!(keys(&seq([word("qualify"), expr()])), [["QUALIFY"]]);
         assert_eq!(
-            keys(&seq([word("group"), word("by"), word("all")])),
+            keys(&seq([word(Word::other("qualify")), expr()])),
+            [["QUALIFY"]]
+        );
+        assert_eq!(
+            keys(&seq([
+                word(Keyword::Group),
+                word(Keyword::By),
+                word(Keyword::All)
+            ])),
             [["GROUP", "BY"]]
         );
         assert_eq!(keys(&token("stage")), [["tok:stage"]]);
@@ -1130,29 +1256,40 @@ mod tests {
 
     #[test]
     fn optional_and_alternative_starts_each_produce_a_key() {
-        let rule = seq([word("for"), one_of([word("update"), word("share")])]);
+        let rule = seq([
+            word(Keyword::For),
+            one_of([word(Keyword::Update), word(Word::other("share"))]),
+        ]);
         assert_eq!(keys(&rule), [vec!["FOR", "SHARE"], vec!["FOR", "UPDATE"]]);
-        let rule = seq([word("sample"), opt(word("bernoulli")), expr()]);
+        let rule = seq([
+            word(Word::other("sample")),
+            opt(word(Word::other("bernoulli"))),
+            expr(),
+        ]);
         assert_eq!(keys(&rule), [vec!["SAMPLE"], vec!["SAMPLE", "BERNOULLI"]]);
     }
 
     #[test]
     fn a_rule_that_starts_with_a_non_terminal_has_an_empty_key() {
-        assert_eq!(keys(&seq([expr(), word("x")])), [Vec::<String>::new()]);
+        assert_eq!(
+            keys(&seq([expr(), word(Word::other("x"))])),
+            [Vec::<String>::new()]
+        );
         assert_eq!(keys(&extension("hook")), [Vec::<String>::new()]);
     }
 
     #[test]
     fn walk_visits_parents_before_children_in_order_and_stops_at_the_first_error() {
         let rule = seq([
-            word("a"),
-            opt(list(word("b"), ",")),
-            one_of([symbol("("), word("c")]),
+            word(Word::other("a")),
+            opt(list(word(Word::other("b")), Symbol::Comma)),
+            one_of([symbol(Symbol::LParen), word(Word::other("c"))]),
         ]);
         let mut seen = Vec::new();
         let result: Result<(), ()> = rule.try_walk(&mut |node| {
             seen.push(match node {
-                Rule::Word(w) | Rule::Symbol(w) => w.clone(),
+                Rule::Word(w) => w.text().to_owned(),
+                Rule::Symbol(s) => s.text().to_owned(),
                 Rule::Seq(_) => "seq".into(),
                 Rule::Opt(_) => "opt".into(),
                 Rule::List { .. } => "list".into(),
@@ -1162,11 +1299,11 @@ mod tests {
             Ok(())
         });
         assert!(result.is_ok());
-        assert_eq!(seen, ["seq", "a", "opt", "list", "b", "one_of", "(", "c"]);
+        assert_eq!(seen, ["seq", "A", "opt", "list", "B", "one_of", "(", "C"]);
         let mut count = 0;
         let stopped = rule.try_walk(&mut |node| {
             count += 1;
-            if matches!(node, Rule::Word(w) if w == "b") {
+            if matches!(node, Rule::Word(w) if w.text() == "B") {
                 Err("b")
             } else {
                 Ok(())
@@ -1174,7 +1311,7 @@ mod tests {
         });
         assert_eq!(stopped, Err("b"));
         assert_eq!(count, 5, "nothing after the failing node is visited");
-        assert!(word("x").children().is_empty());
+        assert!(word(Word::other("x")).children().is_empty());
     }
 
     #[test]
