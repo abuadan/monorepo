@@ -191,12 +191,6 @@ impl OperatorTable {
         }
         best
     }
-
-    /// The binding of the level with this name.
-    pub fn binding_of(&self, level: &str, kind: OpKind) -> Option<Binding> {
-        let index = self.position(level)?;
-        Some(binding(index, self.levels[index].assoc, kind))
-    }
 }
 
 /// Levels are spaced two apart so a left-associative infix can bind slightly tighter on its right

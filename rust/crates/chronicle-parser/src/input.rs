@@ -49,15 +49,6 @@ impl<'src> Input<'src> {
         self.significant.get(n).map(|&index| self.all[index])
     }
 
-    /// Number of significant tokens.
-    pub fn len(&self) -> usize {
-        self.significant.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.significant.is_empty()
-    }
-
     /// Every token, trivia included, in source order.
     pub fn tokens(&self) -> &[Token<'src>] {
         &self.all

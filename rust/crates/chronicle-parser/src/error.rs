@@ -67,7 +67,6 @@ pub enum Expectation {
     TableReference,
     Expression,
     Name(NamePosition),
-    SetOperator,
     Keyword(Keyword),
     /// A word that only some dialect knows (for example `QUALIFY`), spelled as that dialect spells it.
     Word(Box<str>),
@@ -156,7 +155,6 @@ impl fmt::Display for Expectation {
             Self::TableReference => f.write_str("a table reference"),
             Self::Expression => f.write_str("an expression"),
             Self::Name(position) => position.fmt(f),
-            Self::SetOperator => f.write_str("a set operator"),
             Self::Keyword(keyword) => write!(f, "keyword `{keyword}`"),
             Self::Word(word) => write!(f, "keyword `{word}`"),
             Self::Token(token) => write!(f, "`{token}`"),

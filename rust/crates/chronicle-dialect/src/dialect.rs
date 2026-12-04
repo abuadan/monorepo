@@ -175,19 +175,6 @@ impl Dialect {
         self.0.syntax.private_kinds.get(index).map(AsRef::as_ref)
     }
 
-    /// Every private kind as `(number, name)`, in allocation order.
-    pub fn private_kinds(&self) -> impl Iterator<Item = (u16, &str)> {
-        self.0
-            .syntax
-            .private_kinds
-            .iter()
-            .enumerate()
-            .filter_map(|(index, name)| {
-                let raw = PRIVATE_KIND_BASE.checked_add(u16::try_from(index).ok()?)?;
-                Some((raw, name.as_ref()))
-            })
-    }
-
     /// The names [`FromStr`] accepts.
     pub const fn known_names() -> &'static [&'static str] {
         &["standard", "snowflake-poc"]
@@ -231,15 +218,6 @@ impl Dialect {
             .token_forms
             .iter()
             .any(|form| form.prefix == text)
-    }
-
-    /// The prefixes that glue to a following word.
-    pub fn word_prefixes(&self) -> impl Iterator<Item = &str> {
-        self.0
-            .syntax
-            .token_forms
-            .iter()
-            .map(|form| form.prefix.as_str())
     }
 
     /// The node kind number of the token that `text` forms, if it is a token form of this dialect
@@ -652,7 +630,7 @@ mod tests {
         assert_eq!(standard.keyword_class("date"), Some(KeywordClass::Reserved));
         assert!(!standard.is_reserved_as_name("date"));
         assert!(!standard.is_reserved_as_name("qualify"));
-        assert_eq!(standard.word_prefixes().count(), 0);
+        assert!(standard.token_forms().is_empty());
     }
 
     #[test]
@@ -689,7 +667,7 @@ mod tests {
         assert!(!acme.is_reserved_as_name("SET"));
         assert_eq!(acme.keyword_class("user"), Some(KeywordClass::Reserved));
         assert!(!acme.is_reserved_as_name("user"));
-        assert_eq!(acme.word_prefixes().collect::<Vec<_>>(), ["@"]);
+        assert_eq!(acme.token_forms()[0].prefix, "@");
         // Everything else is the baseline.
         assert!(acme.is_reserved_as_name("select"));
         assert_eq!(acme.keyword_class("qualify"), None);
@@ -714,7 +692,7 @@ mod tests {
             derived.keyword_class("qualify"),
             Some(KeywordClass::Reserved)
         );
-        assert_eq!(derived.word_prefixes().collect::<Vec<_>>(), ["@", "#"]);
+        assert_eq!(derived.token_forms().len(), 2);
     }
 
     #[test]
@@ -792,7 +770,7 @@ mod tests {
             ]
         );
         assert!(standard.table_sources().is_empty());
-        assert_eq!(standard.private_kinds().count(), 0);
+        assert_eq!(standard.private_kind("StageToken"), None);
         let levels: Vec<_> = standard
             .operators()
             .levels()
@@ -828,13 +806,7 @@ mod tests {
         assert_eq!(poc.table_sources().len(), 1);
         assert_eq!(poc.token_forms()[0].prefix, "@");
         // A role needs no private kind. The `@` token form gets one, then the stage reference.
-        assert_eq!(
-            poc.private_kinds().collect::<Vec<_>>(),
-            [
-                (PRIVATE_KIND_BASE, "StageToken"),
-                (PRIVATE_KIND_BASE + 1, "StageReference")
-            ]
-        );
+        assert_eq!(poc.private_kind("StageToken"), Some(PRIVATE_KIND_BASE));
         assert_eq!(poc.private_kind("StageReference"), Some(1025));
         assert_eq!(poc.private_kind_name(1025), Some("StageReference"));
         // A glued token's kind is found from its text.

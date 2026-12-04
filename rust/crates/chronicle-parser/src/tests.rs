@@ -95,7 +95,7 @@ fn parses_standard_select_and_preserves_source() {
             Event::Finish => None,
         })
         .collect();
-    assert_eq!(significant, input.len());
+    assert!(input.nth(significant).is_none(), "every token was consumed");
     assert_eq!(
         event_kinds,
         [
