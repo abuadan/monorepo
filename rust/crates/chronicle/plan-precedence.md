@@ -72,3 +72,11 @@ Differences from the first version of this plan, and why:
 
 - `cargo test --manifest-path rust/Cargo.toml -p chronicle -p chronicle-lexer -p chronicle-parser -p chronicle-syntax -p chronicle-benchmark --offline`
 - `cargo clippy --manifest-path rust/Cargo.toml -p chronicle -p chronicle-lexer -p chronicle-parser -p chronicle-syntax -p chronicle-benchmark --offline -- -D warnings`
+
+---
+
+## Decision record, 4 December 2026 (M2.5)
+
+- **Validation stays at dialect build time.** A dialect loaded from a file cannot be checked by the Rust compiler, so `Dialect` must only be obtainable through the validating builder; Rust-authored dialects get typed keys and operator forms so most mistakes are unrepresentable. Generating Rust from a spec at build time (compile-time checks, speed) is an option for built-in dialects, deferred until profiling shows a need.
+- **`#[non_exhaustive]` removed from the spec enums.** The engine had wildcard arms for it, so adding a variant was not a compile error. It stays only on the error enums.
+- **Corrections to earlier claims:** the parser still holds SQL words in `query.rs` (`WITH`, `RECURSIVE`, `MATERIALIZED`, `DISTINCT`, the set-operator table), fixed in M2.5 step 5; `Primitive::Name` and `QualifiedName` fixed the error position; core behaviour was chosen by comparing names to `"from"` and `"comparison"`; `MAX_DEPTH`, `LOOKAHEAD` and the 300-line module guideline were chosen, not derived; recovery termination rests on a doc comment and a bounded test; clippy and Bazel have never been run.

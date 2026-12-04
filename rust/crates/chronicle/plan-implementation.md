@@ -1582,6 +1582,8 @@ const _: fn() = || { fn assert<T: Send + Sync>() {} assert::<Parse>(); };
 
 ## W12. Typed AST over the CST
 
+> Moved into milestone M2.5 (step 7, crate `chronicle-ast`) on 4 December 2026; the design below still applies.
+
 Also replaces the hand-numbered `kind_from_raw` match so adding kinds cannot desync.
 
 ```rust
@@ -2263,6 +2265,7 @@ Per team policy, none of these may be added without explicit approval each time.
 | M0 Safety | W1, W2, W16 (Bazel, doc, lint and trait-audit items), W19 group A | No known panics; lossless invariant enforced over generated inputs; behaviour-preserving dead code removed |
 | M1 Foundations | W18, W3, W4, W5, W11 | Parser split into machinery and productions, stable trivia policy with `bump_trivia` deleted, name tokens, typed errors, `Send` parse results and `LineIndex` |
 | M2 Grammar | W6, W7, W8, W19 groups B and C | Expressions, qualified names, joins, multi-statement files, resilient recovery, simplified CST shape |
+| M2.5 Typed foundations | W12 (moved here), steps in "M2.5 Typed foundations" below | Exhaustive spec enums, typed names and keys, sum-type operators, spec-driven query words, typed AST in `chronicle-ast`, a data-type model (`chronicle-types`) declared by the dialect and parsed including multi-word, array and struct types |
 | M3 Dialects | W9, W10 | Config-driven dialects; bracket/operator/escape differences handled |
 | M4 Diagnostics | W13, W15 | Rust-style multi-label diagnostics; `chronicle check` with JSON output |
 | M5 Validation | W12, W14 | CTE validation, then table and column resolution, then project-level breakage detection |
@@ -2669,3 +2672,31 @@ For `SELECT x` the tree is now `Root > Query > Select > SelectList > ...`, three
 ### M2 Grammar status (4 December 2026)
 
 M2 is complete: W6 (expressions), W7 (names, paths, aliases, calls, predicates, data types, core clauses, expression forms, joins, CTE columns), W8 (statements and recovery) and W19 groups B and C. 188 tests pass, no warnings. Known gaps carried forward: `WINDOW`/`OVER`, `INTERVAL`, `ANY/ALL`, `TRIM`/`SUBSTRING`/`POSITION` forms, multi-word and array types, `ORDER BY`/`LIMIT` applied to a whole set operation, DML statements (`INSERT`, `UPDATE`, `DELETE`) and richer DDL, a `)` missing after an expression error, and strict name acceptance. Clippy and Bazel have still not been run. The next milestone is M3 (W9, W10).
+
+## Later roadmap (after a complete, working engine)
+
+Decided 4 December 2026. None of this starts until M0 to M6 and M2.5 are done and the engine is valid and complete; each item then adds a capability on top of it. Each is its own crate, and each new dependency or use of credentials needs the user's approval first.
+
+| Crate | Purpose | Needs |
+|---|---|---|
+| `chronicle-catalog` | Types only, no I/O: statements, tables, columns, data types, DDL and coarse statistics, with a manifest format that serialises them | binder (W14), `chronicle-ast`, `chronicle-types` |
+| `chronicle-lineage` | Lineage graphs and relationships between statements in a workspace; statement-level first, column-level once the binder resolves columns | binder, `chronicle-catalog` |
+| `chronicle-auth` | Credentials, authentication and authorisation for sources; the only crate that handles secrets | none of the above |
+| connector crates (one per source: Postgres, BigQuery, Athena, Iceberg over S3 or GCS, Bigtable) | Collect table DDL, some column statistics and lineage into the manifest, behind one trait so no core crate depends on a database driver | `chronicle-catalog`, `chronicle-auth` |
+
+Constraints: the manifest holds schema and coarse aggregates (null fraction, distinct-count estimate) only, never row values; credentials are supplied by the user's environment and never read or printed by tooling; the BigQuery reusable-column-alias feature (resolution order as dialect data, left-to-right alias scope in the select list and `WHERE`, lint rules for its documented limits) is a binder item in W14.
+
+## M2.5 Typed foundations (decided 4 December 2026)
+
+Why: a review of M2 found invariants kept in strings, flags and hand lists, a CST with no typed layer, and parser code that contradicts the "no SQL words for dialect-extensible constructs" rule. Corrections to earlier claims are recorded in `plan-precedence.md`. Steps, one commit each:
+
+1. **Exhaustive spec enums** (done, `c288158`): `#[non_exhaustive]` removed from `Role`, `NodeRef`, `Primitive`, `Rule`, `Anchor`; the engine's wildcard arms deleted; `Role` and `Primitive` declared once by `catalog!`.
+2. **Typed names and positions:** one name primitive carrying shape (single or path), role (use or define) and position; `Expectation::Named(String)` uses become variants.
+3. **Typed keys, not strings:** clause, source, form and level keys; no `== "from"` or `== "comparison"`; spec leaves become newtypes; `CORE_SELECT_CLAUSES` and `NODE_KIND_OWNERS` stop being hand lists; tuples become structs.
+4. **Sum-type operators:** `OperatorForm` replaces the `then`/`then_optional`/`right` flags; `Level` is an opaque id.
+5. **Spec-driven query words:** `WITH`, `RECURSIVE`, `MATERIALIZED`, `DISTINCT`/`ALL` and the set-operator table move into the dialect spec.
+6. **`SyntaxKind` decision:** `enum { Core(CoreKind), Dialect(u16) }` against the newtype.
+7. **Typed AST in a new `chronicle-ast` crate** (this is W12, moved forward): `AstNode: Sized`, generated structs per core kind, closed enums with an explicit `Other` variant, `ParserExtension` as an object-safe trait.
+8. **Data types:** (a) the dialect declares its types as spec data: names (including multi-word such as `DOUBLE PRECISION`), parameters (`NUMERIC(10, 2)`), and array and struct forms (`ARRAY<T>`, `STRUCT<a INT64>`); (b) a dialect-neutral logical type, an ADT (`Int { bits }`, `Decimal { precision, scale }`, `String`, `Array(Box<_>)`, `Struct(fields)`, …), in a new small `chronicle-types` crate so the parser, the later catalog and the connectors share one model; (c) the typed AST's `DataType` converts to it. This sits in M2.5, not later, so the type model is designed once.
+9. **Verify the unverified:** the builder is the only way to get a `Dialect`; measure `Dialect::rule` lookup and `start_at`; clippy if a matching toolchain exists, otherwise reported as unrun.
+10. **Decision record** in `plan-precedence.md`.

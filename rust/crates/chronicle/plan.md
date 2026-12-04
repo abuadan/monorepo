@@ -61,6 +61,7 @@ A review of all `chronicle-*` crates against the project goals (Rust-style diagn
 | M0 Safety | W1, W2, W16, W19 group A | No known panics; losslessness enforced over generated inputs, including malformed input; behaviour-preserving dead code removed |
 | M1 Foundations | W18, W3, W4, W5, W11 | Parser split into machinery and productions, one trivia policy with `bump_trivia` deleted, correct name tokens, typed errors, `Send` parse results, `LineIndex` |
 | M2 Grammar | W6, W7, W8, W19 groups B and C | Expressions, qualified names, joins, multi-statement files, resilient recovery, simplified CST shape |
+| M2.5 Typed foundations | W12 (moved here), steps in "M2.5 Typed foundations" below | Exhaustive spec enums, typed names and keys, sum-type operators, spec-driven query words, typed AST in `chronicle-ast`, a data-type model (`chronicle-types`) declared by the dialect and parsed including multi-word, array and struct types |
 | M3 Dialects | W9, W9a, W10 | Dialects authored outside Chronicle, for dialect authors and for engine implementers who reuse the parser (builder, TOML, declarative grammar, `Extension` trait, open `SyntaxKind`, conformance harness, SQLite example crate); bracket, operator, escape and parameter differences |
 | M4 Diagnostics | W13, W15 | Multi-label Rust-style diagnostics; `chronicle check` with JSON output |
 | M5 Validation | W12, W14 | CTE validation, then table and column resolution, then project-level breakage detection |
@@ -160,3 +161,16 @@ Designs: W16 (build and doc housekeeping), W17 (lint framework and LSP mapping).
 - Reconcile this file with `completed.md` and source before resuming.
 - Keep changes within `rust/crates/chronicle*` and necessary workspace metadata unless the task explicitly broadens scope.
 - After code changes, run focused Chronicle checks and report exact scope. Passing prototype checks do not imply broad SQL support.
+
+## Later roadmap (after a complete, working engine)
+
+Decided 4 December 2026. None of this starts until M0 to M6 and M2.5 are done and the engine is valid and complete; each item then adds a capability on top of it. Each is its own crate, and each new dependency or use of credentials needs the user's approval first.
+
+| Crate | Purpose | Needs |
+|---|---|---|
+| `chronicle-catalog` | Types only, no I/O: statements, tables, columns, data types, DDL and coarse statistics, with a manifest format that serialises them | binder (W14), `chronicle-ast`, `chronicle-types` |
+| `chronicle-lineage` | Lineage graphs and relationships between statements in a workspace; statement-level first, column-level once the binder resolves columns | binder, `chronicle-catalog` |
+| `chronicle-auth` | Credentials, authentication and authorisation for sources; the only crate that handles secrets | none of the above |
+| connector crates (one per source: Postgres, BigQuery, Athena, Iceberg over S3 or GCS, Bigtable) | Collect table DDL, some column statistics and lineage into the manifest, behind one trait so no core crate depends on a database driver | `chronicle-catalog`, `chronicle-auth` |
+
+Constraints: the manifest holds schema and coarse aggregates (null fraction, distinct-count estimate) only, never row values; credentials are supplied by the user's environment and never read or printed by tooling; the BigQuery reusable-column-alias feature (resolution order as dialect data, left-to-right alias scope in the select list and `WHERE`, lint rules for its documented limits) is a binder item in W14.
