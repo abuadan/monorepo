@@ -17,7 +17,10 @@ rust_library(
     name = "chronicle-dialect",
     srcs = glob(["src/**/*.rs"]),
     edition = "2024",
-    deps = [":build_script"],
+    deps = [
+        ":build_script",
+        "//rust/crates/chronicle-types",
+    ],
 )
 
 rust_test(

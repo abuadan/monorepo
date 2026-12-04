@@ -2818,3 +2818,81 @@ fn a_dialect_adds_a_set_operator_that_binds_like_an_existing_one() {
         Err(chronicle_dialect::DialectError::UnknownSetOperator { .. })
     ));
 }
+
+// Data types from the dialect's type catalog.
+
+fn data_types_in(source: &str, dialect: &Dialect) -> Vec<String> {
+    parse(source, dialect)
+        .unwrap()
+        .syntax()
+        .descendants()
+        .filter(|n| n.kind() == SyntaxKind::DataType)
+        .map(|n| n.text().to_string())
+        .collect()
+}
+
+#[test]
+fn multi_word_and_parameterised_types_parse_as_one_data_type() {
+    let standard = Dialect::standard();
+    assert_eq!(
+        data_types_in("SELECT CAST(a AS DOUBLE PRECISION)", &standard),
+        ["DOUBLE PRECISION"]
+    );
+    assert_eq!(
+        data_types_in("SELECT a::numeric(10, 2)", &standard),
+        ["numeric(10, 2)"]
+    );
+    assert_eq!(
+        data_types_in("SELECT CAST(a AS timestamp with time zone)", &standard),
+        ["timestamp with time zone"]
+    );
+}
+
+#[test]
+fn array_and_struct_types_nest() {
+    let standard = Dialect::standard();
+    let types = data_types_in(
+        "SELECT CAST(a AS ARRAY<STRUCT<id BIGINT, tags ARRAY<TEXT>, DOUBLE PRECISION>>)",
+        &standard,
+    );
+    // The outer type, then each nested one: outermost first.
+    assert_eq!(
+        types[0],
+        "ARRAY<STRUCT<id BIGINT, tags ARRAY<TEXT>, DOUBLE PRECISION>>"
+    );
+    assert_eq!(types.len(), 6, "{types:?}");
+}
+
+#[test]
+fn an_unclosed_angle_bracket_is_an_error_naming_the_missing_token() {
+    let error = first_error("SELECT CAST(a AS ARRAY<INT)", &Dialect::standard());
+    assert_eq!(error.expected(), Some(&Expectation::Token(">".into())));
+}
+
+#[test]
+fn a_type_no_catalog_names_is_still_a_name_and_a_dialect_can_add_spellings() {
+    let standard = Dialect::standard();
+    assert_eq!(
+        data_types_in("SELECT CAST(a AS my_schema.money)", &standard),
+        ["my_schema.money"]
+    );
+    let bigquery = Dialect::builder("bq")
+        .data_type(chronicle_dialect::type_catalog::TypeSpec::new(
+            &["INT64"],
+            chronicle_dialect::type_catalog::TypeForm::Fixed(chronicle_types::DataType::Int(
+                chronicle_types::IntWidth::W64,
+            )),
+        ))
+        .build()
+        .unwrap();
+    assert_eq!(data_types_in("SELECT a::INT64", &bigquery), ["INT64"]);
+    assert!(matches!(
+        Dialect::builder("dup")
+            .data_type(chronicle_dialect::type_catalog::TypeSpec::new(
+                &["int"],
+                chronicle_dialect::type_catalog::TypeForm::Decimal
+            ))
+            .build(),
+        Err(chronicle_dialect::DialectError::DuplicateName { what: "type", .. })
+    ));
+}

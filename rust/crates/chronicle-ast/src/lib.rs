@@ -11,6 +11,8 @@
 //! `Other` variant holding the plain node; code that must handle every case can match it
 //! exhaustively and decide what to do with a kind it does not know.
 
+mod data_type;
+
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 
 /// A typed view of one kind (or one family of kinds) of syntax node.
@@ -572,5 +574,62 @@ mod tests {
         let root = root("SELECT 1");
         assert!(Select::cast(root.syntax().clone()).is_none());
         assert!(Root::cast(root.syntax().clone()).is_some());
+    }
+}
+
+#[cfg(test)]
+mod data_type_tests {
+    use super::*;
+    use chronicle_dialect::Dialect;
+    use chronicle_types::{DataType as Logical, FloatWidth, IntWidth};
+
+    /// The logical type of the first `DataType` node in `CAST(a AS <ty>)`.
+    fn logical_of(ty: &str) -> Logical {
+        let dialect = Dialect::standard();
+        let sql = format!("SELECT CAST(a AS {ty})");
+        let tree = chronicle_parser::parse(&sql, &dialect).unwrap().syntax();
+        let node = tree
+            .descendants()
+            .find_map(DataType::cast)
+            .expect("a data type");
+        node.logical(&dialect)
+    }
+
+    #[test]
+    fn spellings_map_to_logical_types() {
+        assert_eq!(logical_of("bigint"), Logical::Int(IntWidth::W64));
+        assert_eq!(
+            logical_of("DOUBLE PRECISION"),
+            Logical::Float(FloatWidth::W64)
+        );
+        assert_eq!(
+            logical_of("numeric(10, 2)"),
+            Logical::Decimal {
+                precision: Some(10),
+                scale: Some(2)
+            }
+        );
+        assert_eq!(
+            logical_of("varchar(20)"),
+            Logical::String { max_len: Some(20) }
+        );
+        assert_eq!(
+            logical_of("timestamp with time zone"),
+            Logical::Timestamp {
+                with_time_zone: true
+            }
+        );
+    }
+
+    #[test]
+    fn nested_types_and_unknown_names_are_kept() {
+        assert_eq!(
+            logical_of("ARRAY<STRUCT<id BIGINT, DOUBLE PRECISION>>").to_string(),
+            "array<struct<id int64, float64>>"
+        );
+        assert_eq!(
+            logical_of("my_schema.money"),
+            Logical::Other("MY_SCHEMA.MONEY".into())
+        );
     }
 }

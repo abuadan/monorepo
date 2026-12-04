@@ -18,6 +18,8 @@ use crate::keywords::Keyword;
 use crate::parser::Parser;
 use crate::{Expectation, NamePosition, ParseError};
 use chronicle_dialect::spec::{NameRole, NameShape, NameSpec};
+use chronicle_dialect::type_catalog::TypeForm;
+use chronicle_lexer::TokenKind;
 use chronicle_syntax::SyntaxKind;
 
 /// One or more names joined by dots, each a `NameRef`, inside a `Path`.
@@ -108,27 +110,125 @@ pub(super) fn parse_opt_alias(parser: &mut Parser<'_>) -> Result<(), ParseError>
     Ok(())
 }
 
-/// A data type: a (possibly qualified) type name and optional size arguments, `numeric(10, 2)`.
-/// Multi-word type names (`double precision`) arrive with the type catalog.
+/// A data type: a spelling the dialect's type catalog knows, or else a (possibly qualified) type
+/// name. Catalog spellings can have several words (`DOUBLE PRECISION`) and are matched longest
+/// first; their words are `Keyword` tokens, since a known type is not a reference to resolve.
+///
+/// ```text
+/// data_type = catalog_type | path [ "(" literal {"," literal} ")" ]
+/// catalog_type = words [ "(" literal {"," literal} ")" ]       Fixed, Decimal, Text
+///              | "ARRAY" [ "<" data_type ">" ]                 Array
+///              | "STRUCT" [ "<" field {"," field} ">" ]        Struct
+/// field = [ name ] data_type
+/// ```
 pub(super) fn parse_data_type(parser: &mut Parser<'_>) -> Result<(), ParseError> {
-    parser.start(SyntaxKind::DataType);
-    parse_path(parser, NamePosition::DataType)?;
-    if parser.at_kind(SyntaxKind::LParen) {
-        parser.delimited(Delimiter::Parenthesis, |parser| {
-            loop {
-                if !parser.peek().is_some_and(crate::parser::is_literal) {
-                    return Err(parser.error(Expectation::TypeSize));
+    parser.nested(|parser| {
+        parser.start(SyntaxKind::DataType);
+        match longest_type_at(parser, 0) {
+            Some((form, len)) => {
+                for _ in 0..len {
+                    parser.bump_as(SyntaxKind::Keyword);
                 }
-                parser.bump();
-                if !parser.at_kind(SyntaxKind::Comma) {
-                    return Ok(());
+                match form {
+                    TypeForm::Fixed(_) | TypeForm::Decimal | TypeForm::Text => {
+                        parse_size_args(parser)?;
+                    }
+                    TypeForm::Array => {
+                        if at_symbol_text(parser, 0, "<") {
+                            parse_angle(parser, parse_data_type)?;
+                        }
+                    }
+                    TypeForm::Struct => {
+                        if at_symbol_text(parser, 0, "<") {
+                            parse_angle(parser, parse_struct_fields)?;
+                        }
+                    }
                 }
-                parser.bump();
             }
-        })?;
+            None => {
+                parse_path(parser, NamePosition::DataType)?;
+                parse_size_args(parser)?;
+            }
+        }
+        parser.finish();
+        Ok(())
+    })
+}
+
+/// The form and word count of the longest catalog spelling at token `offset`.
+fn longest_type_at(parser: &Parser<'_>, offset: usize) -> Option<(TypeForm, usize)> {
+    parser
+        .dialect()
+        .data_types()
+        .iter()
+        .filter(|spec| {
+            spec.words
+                .iter()
+                .enumerate()
+                .all(|(index, word)| parser.nth_is_word(offset + index, word))
+        })
+        .max_by_key(|spec| spec.words.len())
+        .map(|spec| (spec.form.clone(), spec.words.len()))
+}
+
+fn at_symbol_text(parser: &Parser<'_>, offset: usize, text: &str) -> bool {
+    parser.nth(offset).is_some_and(|token| {
+        token.kind() != TokenKind::Word
+            && !crate::parser::is_quoted_or_literal(token.kind())
+            && token.text == text
+    })
+}
+
+/// `( literal {, literal} )`, if the next token opens one.
+fn parse_size_args(parser: &mut Parser<'_>) -> Result<(), ParseError> {
+    if !parser.at_kind(SyntaxKind::LParen) {
+        return Ok(());
     }
-    parser.finish();
+    parser.delimited(Delimiter::Parenthesis, |parser| {
+        loop {
+            if !parser.peek().is_some_and(crate::parser::is_literal) {
+                return Err(parser.error(Expectation::TypeSize));
+            }
+            parser.bump();
+            if !parser.at_kind(SyntaxKind::Comma) {
+                return Ok(());
+            }
+            parser.bump();
+        }
+    })
+}
+
+/// `< inner >`.
+fn parse_angle(
+    parser: &mut Parser<'_>,
+    inner: fn(&mut Parser<'_>) -> Result<(), ParseError>,
+) -> Result<(), ParseError> {
+    parser.bump(); // the `<`
+    inner(parser)?;
+    if !at_symbol_text(parser, 0, ">") {
+        return Err(parser.error(Expectation::Token(">".into())));
+    }
+    parser.bump();
     Ok(())
+}
+
+/// `field {, field}`, where a field is `[name] data_type`. A field is named when a name is followed
+/// by another name; a multi-word catalog type (`DOUBLE PRECISION`) is not a name and a type.
+fn parse_struct_fields(parser: &mut Parser<'_>) -> Result<(), ParseError> {
+    loop {
+        let multi_word = longest_type_at(parser, 0).is_some_and(|(_, len)| len > 1);
+        let named = !multi_word
+            && parser.nth(0).is_some_and(|token| parser.is_name(token))
+            && parser.nth(1).is_some_and(|token| parser.is_name(token));
+        if named {
+            parse_name(parser, NamePosition::Column)?;
+        }
+        parse_data_type(parser)?;
+        if !parser.at_kind(SyntaxKind::Comma) {
+            return Ok(());
+        }
+        parser.bump();
+    }
 }
 
 /// A name rule from a dialect spec: one name or a path, as a use or a definition.

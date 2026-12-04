@@ -10,6 +10,7 @@ use crate::spec::{
     Anchor, ClauseSlot, ClauseSpec, CoreClause, FormSlot, FormSpec, LOOKAHEAD, NodeRef, Place,
     Rule, SourceSlot, SourceSpec, Terminal, TokenForm, core_forms, core_joins, core_statements,
 };
+use crate::type_catalog::{TypeSpec, standard_types};
 use std::collections::BTreeSet;
 
 /// The first private node kind number. Kept equal to `SyntaxKind::CORE_END` in `chronicle-syntax`;
@@ -21,6 +22,7 @@ pub const PRIVATE_KIND_BASE: u16 = 1024;
 pub(crate) struct SyntaxConfig {
     pub(crate) operators: OperatorTable,
     pub(crate) set_operators: SetOperators,
+    pub(crate) types: Vec<TypeSpec>,
     pub(crate) clauses: Vec<ClauseSlot>,
     pub(crate) sources: Vec<SourceSlot>,
     pub(crate) forms: Vec<FormSlot>,
@@ -38,6 +40,7 @@ pub(crate) struct SyntaxInput {
     pub(crate) level_inserts: Vec<(Level, LevelPlacement)>,
     pub(crate) operator_adds: Vec<(String, Operator)>,
     pub(crate) set_operator_adds: Vec<(String, SetPlacement)>,
+    pub(crate) types: Vec<TypeSpec>,
     pub(crate) clauses: Vec<ClauseSpec>,
     pub(crate) sources: Vec<SourceSpec>,
     pub(crate) forms: Vec<FormSpec>,
@@ -49,6 +52,7 @@ pub(crate) fn standard() -> SyntaxConfig {
     SyntaxConfig {
         operators: OperatorTable::new(crate::operators::standard_levels()),
         set_operators: SetOperators::standard(),
+        types: standard_types(),
         clauses: CoreClause::ALL
             .iter()
             .enumerate()
@@ -191,6 +195,25 @@ pub(crate) fn compile(
             .operators
             .levels_mut()
             .insert(position + offset, level);
+    }
+    for spec in input.types {
+        let valid = !spec.words.is_empty()
+            && spec.words.len() <= MAX_FORM_LEN
+            && spec.words.iter().all(|word| is_word_token(word));
+        if !valid {
+            return Err(invalid("type", &spec.words.join(" ")));
+        }
+        if config
+            .types
+            .iter()
+            .any(|existing| existing.words == spec.words)
+        {
+            return Err(DialectError::DuplicateName {
+                what: "type",
+                name: spec.words.join(" "),
+            });
+        }
+        config.types.push(spec);
     }
     for (word, placement) in input.set_operator_adds {
         if !is_word_token(&word) || word.contains(' ') {

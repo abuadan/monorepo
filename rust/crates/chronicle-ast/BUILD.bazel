@@ -7,7 +7,9 @@ rust_library(
     srcs = glob(["src/**/*.rs"]),
     edition = "2024",
     deps = [
+        "//rust/crates/chronicle-dialect",
         "//rust/crates/chronicle-syntax",
+        "//rust/crates/chronicle-types",
     ],
 )
 

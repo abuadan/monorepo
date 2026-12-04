@@ -8,3 +8,6 @@ chronicle-dialect = { path = "../chronicle-dialect" }
 chronicle-lexer = { path = "../chronicle-lexer" }
 chronicle-syntax = { path = "../chronicle-syntax" }
 miette = { workspace = true }
+
+[dev-dependencies]
+chronicle-types = { path = "../chronicle-types" }

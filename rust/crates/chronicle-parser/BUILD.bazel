@@ -17,4 +17,5 @@ rust_library(
 rust_test(
     name = "chronicle_parser_test",
     crate = ":chronicle-parser",
+    deps = ["//rust/crates/chronicle-types"],
 )

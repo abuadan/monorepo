@@ -31,6 +31,7 @@ use crate::spec::{
     SourceSpec, TokenForm,
 };
 use crate::syntax::{self, PRIVATE_KIND_BASE, SyntaxConfig, SyntaxInput};
+use crate::type_catalog::TypeSpec;
 use std::{collections::BTreeMap, error::Error, fmt, str::FromStr, sync::Arc, sync::LazyLock};
 
 /// Words a name can never be, because a clause or statement begins with them. A dialect adds its own
@@ -145,6 +146,11 @@ impl Dialect {
     }
 
     /// The operators and their precedence, loosest level first.
+    /// The data types this dialect spells, standard ones first.
+    pub fn data_types(&self) -> &[TypeSpec] {
+        &self.0.syntax.types
+    }
+
     pub fn set_operators(&self) -> &SetOperators {
         &self.0.syntax.set_operators
     }
@@ -546,6 +552,12 @@ impl DialectBuilder {
     /// Add an operator to an existing level (including one added by this builder).
     pub fn operator(mut self, level: &str, operator: Operator) -> Self {
         self.input.operator_adds.push((level.to_owned(), operator));
+        self
+    }
+
+    /// Add a type spelling, such as BigQuery's `INT64`.
+    pub fn data_type(mut self, spec: TypeSpec) -> Self {
+        self.input.types.push(spec);
         self
     }
 
