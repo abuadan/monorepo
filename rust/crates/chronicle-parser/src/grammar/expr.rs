@@ -37,6 +37,7 @@ pub(super) fn at_expr_start(parser: &Parser<'_>) -> bool {
         parser.is_name_or_literal(token)
             || (token.error().is_none() && token.kind() == TokenKind::LParen)
     }) || operator_at(parser, parser.dialect(), OpKind::Prefix).is_some()
+        || engine::at_expression_form(parser)
 }
 
 /// An operator found at the next tokens.
@@ -107,7 +108,9 @@ fn node_kind(dialect: &Dialect, operator: &Operator) -> SyntaxKind {
         }
     }
     match operator.kind {
-        OpKind::Infix if operator.then.is_some() => SyntaxKind::TernaryExpression,
+        OpKind::Infix if operator.then.is_some() && !operator.then_optional => {
+            SyntaxKind::TernaryExpression
+        }
         OpKind::Infix => SyntaxKind::BinaryExpression,
         OpKind::Prefix => SyntaxKind::PrefixExpression,
         OpKind::Postfix => SyntaxKind::PostfixExpression,
@@ -157,14 +160,35 @@ fn expr_bp_at_depth(
             Some(primitive) => engine::parse_primitive(parser, primitive)?,
             None => expr_bp(parser, dialect, found.binding.right)?,
         }
+        let mut third = false;
         if let Some(then) = &found.operator.then {
-            expect_form(parser, then)?;
-            expr_bp(parser, dialect, found.binding.right)?;
+            // An optional third operand (`LIKE ... ESCAPE ...`) is there only if its separator is.
+            if !found.operator.then_optional || at_form(parser, then) {
+                expect_form(parser, then)?;
+                expr_bp(parser, dialect, found.binding.right)?;
+                third = true;
+            }
         }
-        parser.start_at(start, node_kind(dialect, found.operator));
+        let kind = if third && found.operator.node.is_none() {
+            SyntaxKind::TernaryExpression
+        } else {
+            node_kind(dialect, found.operator)
+        };
+        parser.start_at(start, kind);
         previous = Some((found.binding, found.span));
     }
     Ok(())
+}
+
+/// Whether the next tokens are the words and symbols of `form`.
+fn at_form(parser: &Parser<'_>, form: &[String]) -> bool {
+    form.iter().enumerate().all(|(offset, text)| {
+        parser.nth(offset).is_some_and(|token| {
+            token.error().is_none()
+                && !is_quoted_or_literal(token.kind())
+                && token.text.eq_ignore_ascii_case(text)
+        })
+    })
 }
 
 /// Consume the words and symbols of `form`, which a three-operand operator needs between its
@@ -205,6 +229,11 @@ fn prefix_or_atom(
         bump_tokens(parser, found.len);
         expr_bp(parser, dialect, found.binding.right)?;
         parser.start_at(start, node_kind(dialect, found.operator));
+        return Ok(());
+    }
+    // A form the dialect declares (`CAST(...)`, `CASE ... END`) wins over a name, but only if it
+    // matches in full.
+    if engine::parse_expression_form(parser)? {
         return Ok(());
     }
     match parser.peek() {

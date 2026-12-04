@@ -46,9 +46,9 @@ A Pratt parser reads binding powers from the dialect's `OperatorTable`; no opera
 | `or` | left | `OR` |
 | `and` | left | `AND` |
 | `not` | right | prefix `NOT` |
-| `is` | left | postfix `IS NULL`, `IS NOT NULL`; infix `IS [NOT] DISTINCT FROM` |
+| `is` | left | postfix `IS [NOT] NULL`, `IS [NOT] TRUE/FALSE/UNKNOWN`; infix `IS [NOT] DISTINCT FROM` |
 | `comparison` | non-associative | `=` `<>` `!=` `<` `<=` `>` `>=` |
-| `predicate` | non-associative | `[NOT] IN`, `[NOT] LIKE`, `[NOT] BETWEEN ... AND ...` (three operands) |
+| `predicate` | non-associative | `[NOT] IN`, `[NOT] SIMILAR TO`, `[NOT] LIKE [ESCAPE ...]`, `[NOT] BETWEEN ... AND ...` (three operands) |
 | `additive` | left | `+` `-` `\|\|` |
 | `multiplicative` | left | `*` `/` `%` |
 | `unary` | right | prefix `+` `-` |
@@ -64,7 +64,7 @@ Differences from the first version of this plan, and why:
 - **Relative placement.** A dialect adds a level with `TighterThan("additive")` or `LooserThan(..)`, never a number; the table compiles levels to binding powers.
 - Tests: grouping assertions in `chronicle-parser/src/tests.rs` (`a OR b AND c = 1 + 2 * 3`, `NOT a = b`, `1 - 2 - 3`, predicate grouping, dialect-added levels).
 
-Not yet in the table: `IS TRUE/FALSE/UNKNOWN`, `LIKE ... ESCAPE`, `SIMILAR TO`, `ANY/ALL (...)`, `CAST`, `CASE`, `EXTRACT`, `INTERVAL` forms. Most need rule-described expression forms (see plan-implementation.md, W7 deferred items).
+`IS TRUE/FALSE/UNKNOWN`, `LIKE ... ESCAPE` (optional third operand) and `SIMILAR TO` are table entries; `CAST`, `CASE` and `EXTRACT` are rule-described expression forms (W7 slice 4), chosen by their first words before a name is tried. Not yet: `ANY/ALL (...)`, `INTERVAL` forms, `OVER`.
 
 ---
 

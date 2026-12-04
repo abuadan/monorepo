@@ -85,6 +85,39 @@ pub(super) fn at_select_clause(parser: &Parser<'_>) -> bool {
     .is_some()
 }
 
+/// The index of the expression form that begins at the next tokens, if any. Only a form that
+/// matches in full is chosen, so `cast` on its own is still a column name.
+fn expression_form_at(parser: &Parser<'_>) -> Option<usize> {
+    let dialect = parser.dialect();
+    choose(
+        parser,
+        dialect,
+        dialect
+            .expression_forms()
+            .iter()
+            .map(|form| form.dispatch.as_slice()),
+        Partial::Reject,
+    )
+}
+
+/// Whether the next tokens begin one of the dialect's expression forms.
+pub(super) fn at_expression_form(parser: &Parser<'_>) -> bool {
+    expression_form_at(parser).is_some()
+}
+
+/// Parse the expression form that begins at the next tokens. Returns whether there was one.
+pub(super) fn parse_expression_form(parser: &mut Parser<'_>) -> Result<bool, ParseError> {
+    let Some(index) = expression_form_at(parser) else {
+        return Ok(false);
+    };
+    let dialect = parser.dialect();
+    let form = &dialect.expression_forms()[index].spec;
+    parser.start(node_kind(dialect, &form.node));
+    parse_rule(parser, dialect, &form.rule)?;
+    parser.finish();
+    Ok(true)
+}
+
 /// A table in `FROM` that a dialect declares a form for, if the next tokens begin one. Returns
 /// whether one was parsed. Only a form that matches in full is chosen, so a table that merely
 /// shares a first word with a form (a table named `unnest`) is still an ordinary name.
@@ -117,6 +150,10 @@ fn node_kind(dialect: &Dialect, node: &NodeRef) -> SyntaxKind {
         NodeRef::Role(Role::OrderBy) => SyntaxKind::OrderByClause,
         NodeRef::Role(Role::Limit) => SyntaxKind::LimitClause,
         NodeRef::Role(Role::SortItem) => SyntaxKind::SortItem,
+        NodeRef::Role(Role::Cast) => SyntaxKind::CastExpr,
+        NodeRef::Role(Role::Case) => SyntaxKind::CaseExpr,
+        NodeRef::Role(Role::Extract) => SyntaxKind::ExtractExpr,
+        NodeRef::Role(Role::WhenBranch) => SyntaxKind::WhenBranch,
         NodeRef::Private(name) => dialect
             .private_kind(name)
             .map_or(SyntaxKind::Error, SyntaxKind::from_raw),
@@ -247,13 +284,15 @@ fn starts(parser: &Parser<'_>, dialect: &Dialect, rule: &Rule) -> bool {
                 if starts(parser, dialect, rule) {
                     return true;
                 }
-                if !matches!(rule, Rule::Opt(_)) {
+                if !matches!(rule, Rule::Opt(_) | Rule::Many(_)) {
                     return false;
                 }
             }
             false
         }
-        Rule::Opt(inner) | Rule::Node(_, inner) => starts(parser, dialect, inner),
+        Rule::Opt(inner) | Rule::Many(inner) | Rule::Node(_, inner) => {
+            starts(parser, dialect, inner)
+        }
         Rule::OneOf(rules) => rules.iter().any(|rule| starts(parser, dialect, rule)),
         Rule::List { item, .. } => starts(parser, dialect, item),
         // A rule form this engine does not know.
@@ -307,6 +346,14 @@ fn parse_rule(parser: &mut Parser<'_>, dialect: &Dialect, rule: &Rule) -> Result
             parser.start(node_kind(dialect, node));
             parse_rule(parser, dialect, inner)?;
             parser.finish();
+            Ok(())
+        }
+        Rule::Many(inner) => {
+            // The rule begins with a terminal (checked when the dialect is built), so each
+            // repetition consumes input and the loop ends.
+            while starts(parser, dialect, inner) {
+                parse_rule(parser, dialect, inner)?;
+            }
             Ok(())
         }
         Rule::Opt(inner) => {

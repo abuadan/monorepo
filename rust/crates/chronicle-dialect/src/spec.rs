@@ -32,6 +32,14 @@ pub enum Role {
     Limit,
     /// One sort key with its direction, inside an order-by rule. Valid inside a rule.
     SortItem,
+    /// `CAST(x AS type)`. Valid as an expression form.
+    Cast,
+    /// `CASE ... END`. Valid as an expression form.
+    Case,
+    /// `EXTRACT(field FROM x)`. Valid as an expression form.
+    Extract,
+    /// One `WHEN ... THEN ...` branch of a `CASE`. Valid inside a rule.
+    WhenBranch,
 }
 
 impl Role {
@@ -46,6 +54,10 @@ impl Role {
             Self::OrderBy => "order_by",
             Self::Limit => "limit",
             Self::SortItem => "sort_item",
+            Self::Cast => "cast",
+            Self::Case => "case",
+            Self::Extract => "extract",
+            Self::WhenBranch => "when_branch",
         }
     }
 
@@ -59,6 +71,10 @@ impl Role {
         Self::OrderBy,
         Self::Limit,
         Self::SortItem,
+        Self::Cast,
+        Self::Case,
+        Self::Extract,
+        Self::WhenBranch,
     ];
 
     /// The role with this name.
@@ -75,7 +91,8 @@ impl Role {
             | Self::OrderBy
             | Self::Limit => place == Place::SelectClause,
             Self::TableSource => place == Place::TableSource,
-            Self::SortItem => place == Place::InsideRule,
+            Self::SortItem | Self::WhenBranch => place == Place::InsideRule,
+            Self::Cast | Self::Case | Self::Extract => place == Place::Expression,
         }
     }
 }
@@ -87,6 +104,8 @@ pub(crate) enum Place {
     TableSource,
     /// A node nested in a construct's rule.
     InsideRule,
+    /// An expression form.
+    Expression,
 }
 
 /// The node kind a construct produces.
@@ -165,6 +184,9 @@ pub enum Rule {
     Extension(String),
     /// Wrap what `rule` parses in a node of this kind, so the tree groups it.
     Node(NodeRef, Box<Rule>),
+    /// Zero or more of `rule`, while the next tokens begin it. The rule must begin with a
+    /// terminal, so every repetition consumes input.
+    Many(Box<Rule>),
 }
 
 impl Rule {
@@ -178,7 +200,9 @@ impl Rule {
     pub fn children(&self) -> &[Rule] {
         match self {
             Self::Seq(rules) | Self::OneOf(rules) => rules,
-            Self::Opt(inner) | Self::Node(_, inner) => std::slice::from_ref(inner),
+            Self::Opt(inner) | Self::Many(inner) | Self::Node(_, inner) => {
+                std::slice::from_ref(inner)
+            }
             Self::List { item, .. } => std::slice::from_ref(item),
             Self::Word(_)
             | Self::Symbol(_)
@@ -223,6 +247,9 @@ pub fn symbol(symbol: &str) -> Rule {
 }
 pub fn token(name: &str) -> Rule {
     Rule::Token(name.to_owned())
+}
+pub fn many(rule: Rule) -> Rule {
+    Rule::Many(Box::new(rule))
 }
 pub fn node(node: NodeRef, rule: Rule) -> Rule {
     Rule::Node(node, Box::new(rule))
@@ -280,6 +307,83 @@ impl ClauseSpec {
             rule,
         }
     }
+}
+
+/// An extra form of expression, chosen by the words it begins with: `CAST(x AS t)`, `CASE ... END`.
+/// A dialect declares these like clauses; the parser holds none of their words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FormSpec {
+    pub name: String,
+    pub node: NodeRef,
+    pub rule: Rule,
+}
+
+impl FormSpec {
+    pub fn new(name: &str, node: NodeRef, rule: Rule) -> Self {
+        Self {
+            name: name.to_owned(),
+            node,
+            rule,
+        }
+    }
+}
+
+/// An expression form in a built dialect, with the ways it can begin precomputed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FormSlot {
+    pub spec: FormSpec,
+    pub dispatch: Vec<Vec<Terminal>>,
+}
+
+/// The expression forms of standard SQL that the engine interprets.
+pub(crate) fn core_forms() -> Vec<FormSpec> {
+    let role = |role| NodeRef::Role(role);
+    let when = || {
+        node(
+            role(Role::WhenBranch),
+            seq([word("WHEN"), expr(), word("THEN"), expr()]),
+        )
+    };
+    vec![
+        FormSpec::new(
+            "cast",
+            role(Role::Cast),
+            seq([
+                word("CAST"),
+                symbol("("),
+                expr(),
+                word("AS"),
+                data_type(),
+                symbol(")"),
+            ]),
+        ),
+        FormSpec::new(
+            "case",
+            role(Role::Case),
+            seq([
+                word("CASE"),
+                opt(expr()),
+                when(),
+                many(when()),
+                opt(seq([word("ELSE"), expr()])),
+                word("END"),
+            ]),
+        ),
+        FormSpec::new(
+            "extract",
+            role(Role::Extract),
+            seq([
+                word("EXTRACT"),
+                symbol("("),
+                name(),
+                word("FROM"),
+                expr(),
+                symbol(")"),
+            ]),
+        ),
+    ]
 }
 
 /// An extra form of a table in `FROM`, such as `@stage`.
@@ -443,7 +547,7 @@ pub(crate) fn dispatch_keys_of(rule: &Rule) -> BTreeSet<Vec<Terminal>> {
             Rule::Token(t) => extend(prefixes, Terminal::Token(t.clone())),
             Rule::Core(_) | Rule::Extension(_) => stop(prefixes),
             Rule::Seq(rules) => rules.iter().fold(prefixes, |acc, rule| go(rule, acc)),
-            Rule::Opt(inner) => {
+            Rule::Opt(inner) | Rule::Many(inner) => {
                 let mut all = prefixes.clone();
                 all.extend(go(inner, prefixes));
                 all

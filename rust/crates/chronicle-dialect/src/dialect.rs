@@ -25,7 +25,8 @@
 use crate::keywords::{self, KeywordClass};
 use crate::operators::{Level, LevelPlacement, Operator, OperatorTable};
 use crate::spec::{
-    self, Anchor, ClauseSlot, ClauseSpec, NodeRef, Role, SourceSlot, SourceSpec, TokenForm,
+    self, Anchor, ClauseSlot, ClauseSpec, FormSlot, FormSpec, NodeRef, Role, SourceSlot,
+    SourceSpec, TokenForm,
 };
 use crate::syntax::{self, PRIVATE_KIND_BASE, SyntaxConfig, SyntaxInput};
 use std::{collections::BTreeMap, error::Error, fmt, str::FromStr, sync::Arc, sync::LazyLock};
@@ -40,10 +41,13 @@ const NAME_RESERVED: &[&str] = &[
     "ALL",
     "ALTER",
     "AS",
+    "CASE",
     "CREATE",
     "DELETE",
     "DISTINCT",
     "DROP",
+    "ELSE",
+    "END",
     "EXCEPT",
     "FROM",
     "GROUP",
@@ -58,10 +62,12 @@ const NAME_RESERVED: &[&str] = &[
     "RECURSIVE",
     "SELECT",
     "SET",
+    "THEN",
     "UNION",
     "UPDATE",
     "USING",
     "VALUES",
+    "WHEN",
     "WHERE",
     "WITH",
 ];
@@ -144,6 +150,11 @@ impl Dialect {
     /// The select clause slots after the select list, in the order a SELECT must have them.
     pub fn select_clauses(&self) -> &[ClauseSlot] {
         &self.0.syntax.clauses
+    }
+
+    /// The forms of expression (`CAST`, `CASE`, `EXTRACT`, and a dialect's own), by first words.
+    pub fn expression_forms(&self) -> &[FormSlot] {
+        &self.0.syntax.forms
     }
 
     /// The extra forms a table in `FROM` can take, beyond a name or a subquery.
@@ -518,6 +529,12 @@ impl DialectBuilder {
     /// Add a select clause, placed relative to an existing one.
     pub fn select_clause(mut self, clause: ClauseSpec) -> Self {
         self.input.clauses.push(clause);
+        self
+    }
+
+    /// Add a form of expression, chosen by the words it begins with.
+    pub fn expression_form(mut self, form: FormSpec) -> Self {
+        self.input.forms.push(form);
         self
     }
 

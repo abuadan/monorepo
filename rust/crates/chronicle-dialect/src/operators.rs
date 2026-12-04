@@ -39,6 +39,9 @@ pub struct Operator {
     /// that separate the second operand from the third (`AND`). The node is then a ternary
     /// expression.
     pub then: Option<Vec<String>>,
+    /// Whether the third operand may be left out (`a LIKE b [ESCAPE c]`). The node is a ternary
+    /// expression only when it is present.
+    pub then_optional: bool,
     /// What the right operand is, when it is not an expression (`x::type` takes a data type).
     pub right: Option<Primitive>,
 }
@@ -59,6 +62,7 @@ impl Operator {
             form: form.iter().map(|token| (*token).to_owned()).collect(),
             node: None,
             then: None,
+            then_optional: false,
             right: None,
         }
     }
@@ -66,6 +70,13 @@ impl Operator {
     /// Give an infix operator a third operand, introduced by `form` (`BETWEEN` ... `AND` ...).
     pub fn then(mut self, form: &[&str]) -> Self {
         self.then = Some(form.iter().map(|token| (*token).to_owned()).collect());
+        self
+    }
+
+    /// Like [`then`](Self::then), but the third operand may be absent.
+    pub fn then_optional(mut self, form: &[&str]) -> Self {
+        self.then = Some(form.iter().map(|token| (*token).to_owned()).collect());
+        self.then_optional = true;
         self
     }
 
@@ -154,7 +165,13 @@ pub(crate) fn standard_levels() -> Vec<Level> {
             .chain([
                 Operator::postfix(&["IS", "NULL"]),
                 Operator::postfix(&["IS", "NOT", "NULL"]),
-            ]),
+            ])
+            .chain(["TRUE", "FALSE", "UNKNOWN"].into_iter().flat_map(|word| {
+                [
+                    Operator::postfix(&["IS", word]),
+                    Operator::postfix(&["IS", "NOT", word]),
+                ]
+            })),
         ),
         Level::new(
             "comparison",
@@ -164,12 +181,19 @@ pub(crate) fn standard_levels() -> Vec<Level> {
         Level::new(
             "predicate",
             Assoc::NonAssoc,
-            infix(&[&["IN"], &["NOT", "IN"], &["LIKE"], &["NOT", "LIKE"]])
-                .into_iter()
-                .chain([
-                    Operator::infix(&["BETWEEN"]).then(&["AND"]),
-                    Operator::infix(&["NOT", "BETWEEN"]).then(&["AND"]),
-                ]),
+            infix(&[
+                &["IN"],
+                &["NOT", "IN"],
+                &["SIMILAR", "TO"],
+                &["NOT", "SIMILAR", "TO"],
+            ])
+            .into_iter()
+            .chain([
+                Operator::infix(&["LIKE"]).then_optional(&["ESCAPE"]),
+                Operator::infix(&["NOT", "LIKE"]).then_optional(&["ESCAPE"]),
+                Operator::infix(&["BETWEEN"]).then(&["AND"]),
+                Operator::infix(&["NOT", "BETWEEN"]).then(&["AND"]),
+            ]),
         ),
         Level::new(
             "additive",

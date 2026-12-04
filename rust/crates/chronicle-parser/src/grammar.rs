@@ -18,7 +18,7 @@
 //! | `query.rs` | `QueryStatement`, `WithClause`, `CommonTableExpression`, `QueryExpression`, `QueryPrimary`, `ParenthesizedQuery` |
 //! | `select.rs` | `SelectStatement`, `SelectCore`, `SelectList`, `SelectItem`, `QualifiedStar` |
 //! | `expr.rs` | `BinaryExpression`, `PrefixExpression`, `PostfixExpression`, `ParenthesizedExpression`, `ColumnRef`, `TernaryExpression`, `CallExpr`, `ArgList` |
-//! | `engine.rs` | the node of each clause the dialect spec declares, core ones included (`WhereClause`, `GroupByClause`, `HavingClause`, `OrderByClause`, `LimitClause`, `SortItem`, `WindowFilterClause`, `TableSource`, or a dialect's private kind) |
+//! | `engine.rs` | the node of each clause the dialect spec declares, core ones included (`WhereClause`, `GroupByClause`, `HavingClause`, `OrderByClause`, `LimitClause`, `SortItem`, `CastExpr`, `CaseExpr`, `WhenBranch`, `ExtractExpr`, `WindowFilterClause`, `TableSource`, or a dialect's private kind) |
 //! | `from.rs` | `FromClause`, `TableReference` |
 //! | `name.rs` | `Path`, `NameRef`, `Name`, `Alias`, `DataType` |
 //!
@@ -96,6 +96,10 @@ pub(crate) const NODE_KIND_OWNERS: &[(&str, &[SyntaxKind])] = &[
             SyntaxKind::OrderByClause,
             SyntaxKind::LimitClause,
             SyntaxKind::SortItem,
+            SyntaxKind::CastExpr,
+            SyntaxKind::CaseExpr,
+            SyntaxKind::WhenBranch,
+            SyntaxKind::ExtractExpr,
         ],
     ),
     (

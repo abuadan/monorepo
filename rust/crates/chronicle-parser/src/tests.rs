@@ -15,7 +15,9 @@ fn text_range(start: usize, end: usize) -> TextRange {
 }
 use super::ParseErrorKind;
 use chronicle_dialect::operators::{Assoc, Level, LevelPlacement, Operator};
-use chronicle_dialect::spec::{self, Anchor, ClauseSpec, NodeRef, Role, Rule, SourceSpec};
+use chronicle_dialect::spec::{
+    self, Anchor, ClauseSpec, FormSpec, NodeRef, Role, Rule, SourceSpec,
+};
 use chronicle_lexer::TokenKind;
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
 use miette::Diagnostic as _;
@@ -990,6 +992,10 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
         ("SELECT -a + (b * c) isnull", &postfix),
         ("SELECT x FROM @stage", &role_source),
         ("SELECT t.*, a AS b, c d FROM s.t u", &Dialect::standard()),
+        (
+            "SELECT CAST(a AS int), CASE WHEN a THEN 1 ELSE 2 END, EXTRACT(year FROM d)",
+            &Dialect::standard(),
+        ),
         (
             "SELECT DISTINCT a FROM t WHERE a > 1 GROUP BY a HAVING count(*) > 1 ORDER BY a DESC NULLS LAST, b LIMIT 5 OFFSET 2",
             &Dialect::standard(),
@@ -2085,5 +2091,172 @@ fn a_dialect_clause_sits_among_the_core_clauses_and_where_still_parses_in_a_subq
             &Dialect::standard()
         )
         .is_ok()
+    );
+}
+
+// Rule-described expression forms (W7 slice 4).
+
+fn kinds_of(source: &str, dialect: &Dialect, wanted: &[SyntaxKind]) -> Vec<(SyntaxKind, String)> {
+    parse(source, dialect)
+        .unwrap_or_else(|e| panic!("{source}: {e:?}"))
+        .syntax()
+        .descendants()
+        .filter(|node| wanted.contains(&node.kind()))
+        .map(|node| (node.kind(), node.text().to_string()))
+        .collect()
+}
+
+#[test]
+fn cast_case_and_extract_come_from_the_dialect_spec() {
+    let d = Dialect::standard();
+    let found = kinds_of(
+        "SELECT CAST(a + 1 AS numeric(10, 2)), EXTRACT(year FROM d), CASE x WHEN 1 THEN 'a' WHEN 2 THEN 'b' ELSE 'c' END",
+        &d,
+        &[
+            SyntaxKind::CastExpr,
+            SyntaxKind::ExtractExpr,
+            SyntaxKind::CaseExpr,
+            SyntaxKind::WhenBranch,
+            SyntaxKind::DataType,
+        ],
+    );
+    let kinds: Vec<_> = found.iter().map(|(kind, _)| *kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            SyntaxKind::CastExpr,
+            SyntaxKind::DataType,
+            SyntaxKind::ExtractExpr,
+            SyntaxKind::CaseExpr,
+            SyntaxKind::WhenBranch,
+            SyntaxKind::WhenBranch,
+        ]
+    );
+    assert_eq!(found[0].1, "CAST(a + 1 AS numeric(10, 2))");
+    assert_eq!(found[4].1, "WHEN 1 THEN 'a'");
+    // A searched CASE has no operand, and a form is an operand like any other.
+    assert!(parse("SELECT CASE WHEN a > 1 THEN b END + 1 FROM t", &d).is_ok());
+    assert!(parse("SELECT CAST(CASE WHEN a THEN 1 END AS int) IS NULL", &d).is_ok());
+}
+
+#[test]
+fn a_form_word_without_its_second_token_is_still_a_name() {
+    // `cast` and `extract` begin a form only when `(` follows, so they remain usable as names.
+    let d = Dialect::standard();
+    assert!(parse("SELECT cast, extract FROM t", &d).is_ok());
+    // Once `(` follows, the form wins over a call of the same name.
+    assert_eq!(
+        first_error("SELECT extract(a)", &d).expected(),
+        Some(&Expectation::Word("FROM".into()))
+    );
+}
+
+#[test]
+fn incomplete_forms_are_typed_errors_that_say_what_was_expected() {
+    let d = Dialect::standard();
+    assert_eq!(
+        first_error("SELECT CAST(a int)", &d).expected(),
+        Some(&Expectation::Word("AS".into()))
+    );
+    assert_eq!(
+        first_error("SELECT CASE WHEN a THEN 1", &d).expected(),
+        Some(&Expectation::Word("END".into()))
+    );
+    assert!(parse("SELECT CASE END", &d).is_err(), "a CASE needs a WHEN");
+    assert_eq!(
+        first_error("SELECT EXTRACT(year d)", &d).expected(),
+        Some(&Expectation::Word("FROM".into()))
+    );
+    // The reserved words of the forms are not names.
+    assert_eq!(
+        first_error("WITH end AS (SELECT 1) SELECT 1", &d)
+            .code()
+            .as_str(),
+        "chronicle::parse::reserved_word_as_name"
+    );
+}
+
+#[test]
+fn a_dialect_declares_its_own_expression_form_and_repeats_with_many() {
+    let dialect = Dialect::builder("forms")
+        .reserve(["ARRAY", "DECODE"])
+        .expression_form(FormSpec::new(
+            "decode",
+            NodeRef::Private("DecodeExpr".into()),
+            spec::seq([
+                spec::word("DECODE"),
+                spec::symbol("("),
+                spec::expr(),
+                spec::many(spec::seq([spec::symbol(","), spec::expr()])),
+                spec::symbol(")"),
+            ]),
+        ))
+        .build()
+        .unwrap();
+    let parsed = parse("SELECT DECODE(a, 1, 'x', 2, 'y') + 1", &dialect).unwrap();
+    let decode = SyntaxKind::from_raw(dialect.private_kind("DecodeExpr").unwrap());
+    assert!(kinds_in(&parsed).contains(&decode));
+    assert_eq!(parsed.kind_name(decode), "DecodeExpr");
+    // The standard dialect does not have it: `decode(` is a call there.
+    assert!(
+        !kinds_in(&parse("SELECT decode(a, 1)", &Dialect::standard()).unwrap()).contains(&decode)
+    );
+}
+
+#[test]
+fn a_repeated_rule_must_begin_with_a_terminal_and_form_names_are_unique() {
+    let many_of_expr = Dialect::builder("x")
+        .reserve(["FOO"])
+        .expression_form(FormSpec::new(
+            "foo",
+            NodeRef::Private("Foo".into()),
+            spec::seq([spec::word("FOO"), spec::many(spec::expr())]),
+        ))
+        .build();
+    assert!(matches!(
+        many_of_expr,
+        Err(chronicle_dialect::DialectError::RuleMustStartWithTerminal { .. })
+    ));
+    let duplicate = Dialect::builder("x")
+        .expression_form(FormSpec::new(
+            "cast",
+            NodeRef::Private("Another".into()),
+            spec::seq([spec::word("TRY_CAST"), spec::symbol("(")]),
+        ))
+        .build();
+    assert!(duplicate.is_err());
+}
+
+#[test]
+fn like_takes_an_optional_escape_and_is_predicates_cover_true_false_unknown() {
+    let d = Dialect::standard();
+    assert_eq!(grouping("a LIKE b ESCAPE c", &d), "(LIKE a b c)");
+    assert_eq!(grouping("a LIKE b", &d), "(LIKE a b)");
+    assert_eq!(
+        grouping("a NOT LIKE b ESCAPE c AND d", &d),
+        "(AND (NOT LIKE a b c) d)"
+    );
+    assert_eq!(grouping("a IS TRUE", &d), "(IS TRUE a)");
+    assert_eq!(grouping("a IS NOT UNKNOWN", &d), "(IS NOT UNKNOWN a)");
+    assert_eq!(grouping("a SIMILAR TO b", &d), "(SIMILAR TO a b)");
+    assert_eq!(grouping("a NOT SIMILAR TO b", &d), "(NOT SIMILAR TO a b)");
+    // Without ESCAPE the node is binary; with it, ternary.
+    let node_kinds = |source: &str| {
+        kinds_of(
+            source,
+            &d,
+            &[SyntaxKind::BinaryExpression, SyntaxKind::TernaryExpression],
+        )
+        .into_iter()
+        .map(|(kind, _)| kind)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        node_kinds("SELECT a LIKE b"),
+        [SyntaxKind::BinaryExpression]
+    );
+    assert_eq!(
+        node_kinds("SELECT a LIKE b ESCAPE c"),
+        [SyntaxKind::TernaryExpression]
     );
 }

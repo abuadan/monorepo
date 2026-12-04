@@ -97,6 +97,10 @@ core_kinds! {
     OrderByClause = 49,
     LimitClause = 50,
     SortItem = 51,
+    CastExpr = 52,
+    CaseExpr = 53,
+    WhenBranch = 54,
+    ExtractExpr = 55,
 }
 
 impl SyntaxKind {
@@ -175,7 +179,7 @@ mod tests {
             })
             .collect();
         assert_eq!(names.len(), SyntaxKind::CORE.len());
-        assert_eq!(SyntaxKind::CORE.len(), 52);
+        assert_eq!(SyntaxKind::CORE.len(), 56);
     }
 
     #[test]

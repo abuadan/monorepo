@@ -6,8 +6,8 @@ use crate::operators::{
     Level, LevelPlacement, MAX_FORM_LEN, MAX_LEVELS, OpKind, Operator, OperatorTable,
 };
 use crate::spec::{
-    Anchor, CORE_SELECT_CLAUSES, ClauseSlot, ClauseSpec, LOOKAHEAD, NodeRef, Place, Rule,
-    SourceSlot, SourceSpec, Terminal, TokenForm, core_clause,
+    Anchor, CORE_SELECT_CLAUSES, ClauseSlot, ClauseSpec, FormSlot, FormSpec, LOOKAHEAD, NodeRef,
+    Place, Rule, SourceSlot, SourceSpec, Terminal, TokenForm, core_clause, core_forms,
 };
 use std::collections::BTreeSet;
 
@@ -21,6 +21,7 @@ pub(crate) struct SyntaxConfig {
     pub(crate) operators: OperatorTable,
     pub(crate) clauses: Vec<ClauseSlot>,
     pub(crate) sources: Vec<SourceSlot>,
+    pub(crate) forms: Vec<FormSlot>,
     pub(crate) token_forms: Vec<TokenForm>,
     /// Private node names; the name at index `i` has kind `PRIVATE_KIND_BASE + i`.
     pub(crate) private_kinds: Vec<Box<str>>,
@@ -34,6 +35,7 @@ pub(crate) struct SyntaxInput {
     pub(crate) operator_adds: Vec<(String, Operator)>,
     pub(crate) clauses: Vec<ClauseSpec>,
     pub(crate) sources: Vec<SourceSpec>,
+    pub(crate) forms: Vec<FormSpec>,
 }
 
 pub(crate) fn standard() -> SyntaxConfig {
@@ -71,6 +73,13 @@ pub(crate) fn standard() -> SyntaxConfig {
             })
             .collect(),
         sources: Vec::new(),
+        forms: core_forms()
+            .into_iter()
+            .map(|spec| FormSlot {
+                dispatch: spec.rule.dispatch_keys().into_iter().collect(),
+                spec,
+            })
+            .collect(),
         token_forms: Vec::new(),
         private_kinds: Vec::new(),
     }
@@ -262,6 +271,32 @@ pub(crate) fn compile(
         });
     }
 
+    // Expression forms.
+    for form in input.forms {
+        if !is_snake_name(&form.name) {
+            return Err(invalid("expression form", &form.name));
+        }
+        if config.forms.iter().any(|f| f.spec.name == form.name) {
+            return Err(DialectError::DuplicateName {
+                what: "expression form",
+                name: form.name,
+            });
+        }
+        validate_construct(
+            &form.name,
+            &form.node,
+            &form.rule,
+            Place::Expression,
+            &config.token_forms,
+            declared,
+            &mut private_nodes,
+        )?;
+        config.forms.push(FormSlot {
+            dispatch: form.rule.dispatch_keys().into_iter().collect(),
+            spec: form,
+        });
+    }
+
     check_dispatch(&config)?;
     config.private_kinds = private_nodes
         .into_iter()
@@ -385,6 +420,12 @@ fn validate_rule(
             })
         }
         Rule::Node(NodeRef::Private(name), _) => register_node(private_nodes, name),
+        // Each repetition must consume input, so the repeated rule must begin with a terminal.
+        Rule::Many(inner) if inner.dispatch_keys().iter().any(Vec::is_empty) => {
+            Err(DialectError::RuleMustStartWithTerminal {
+                construct: construct.to_owned(),
+            })
+        }
         Rule::List { sep, .. } if !is_symbol_text(sep) => Err(DialectError::InvalidSymbol {
             symbol: sep.clone(),
         }),
@@ -460,6 +501,14 @@ fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
         .filter(|clause| !is_core(&clause.name))
     {
         register(&mut clauses, &clause.name, clause.rule.dispatch_keys())?;
+    }
+    let mut forms: Forms = Vec::new();
+    for form in &config.forms {
+        register(
+            &mut forms,
+            &form.spec.name,
+            form.dispatch.iter().cloned().collect(),
+        )?;
     }
     let mut sources: Forms = Vec::new();
     for source in &config.sources {

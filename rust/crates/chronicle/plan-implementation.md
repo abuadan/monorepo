@@ -2616,3 +2616,17 @@ Done:
 - 163 tests pass, no warnings.
 
 Not done: `WINDOW` (with window functions), standalone `OFFSET`, `FETCH FIRST`, `GROUP BY ALL/ROLLUP/CUBE/GROUPING SETS`, `DISTINCT ON`, `ORDER BY` of set operations (a clause after `UNION` currently belongs to the last select). Next: rule-described expression forms, then joins.
+
+
+### W7 slice 4 status (4 December 2026): rule-described expression forms
+
+Done:
+
+- **Expression forms are spec data.** `FormSpec { name, node, rule }` (builder `expression_form`, accessor `Dialect::expression_forms`) declares an expression chosen by the words it begins with, using the same `Rule` vocabulary and the same two-token dispatch as clauses and table sources. The engine tries a form before a name, and only a form that matches in full is chosen, so `cast` or `extract` alone is still a column name; `cast(` begins the form.
+- **The standard dialect declares `CAST(x AS type)`, `CASE [x] WHEN ... THEN ... [ELSE ...] END` and `EXTRACT(field FROM x)`** (`core_forms` in `chronicle-dialect/src/spec.rs`), with new roles `Cast`, `Case`, `Extract`, `WhenBranch` and core kinds `CastExpr`, `CaseExpr`, `WhenBranch`, `ExtractExpr` (52 to 55). A form takes precedence over a call of the same name once its second token matches (`extract(a)` is an error expecting `FROM`).
+- **`Rule::Many(rule)`** (`spec::many`): zero or more repetitions; the repeated rule must begin with a terminal, checked when the dialect is built.
+- **Optional third operand:** `Operator::then_optional(form)`; `a LIKE b ESCAPE c` is a `TernaryExpression`, `a LIKE b` stays binary. `IS [NOT] TRUE/FALSE/UNKNOWN` (postfix) and `[NOT] SIMILAR TO` are table entries.
+- `CASE`, `WHEN`, `THEN`, `ELSE` and `END` are now reserved as names (they were being read as columns, which made `CASE WHEN` ambiguous).
+- Duplicate form names and forms that are ambiguous with each other are rejected at build time. 169 tests pass, no warnings.
+
+Not done (still deferred): `INTERVAL '1' DAY` (the word is a legal column name, so the form needs a literal-aware dispatch terminal), `ANY/ALL (...)` (a quantifier on a comparison operator, not an atom), `OVER (...)`/`WINDOW`, `TRIM(BOTH ... FROM ...)`, `SUBSTRING(... FROM ... FOR ...)`, `POSITION(a IN b)` (all are expressible as forms now; they need the words declared and tests), multi-word and array types. Next: joins and comma-separated tables, then the CTE column list, set-operator precedence, then W8.
