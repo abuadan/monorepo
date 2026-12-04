@@ -12,8 +12,10 @@ use chronicle_syntax::SyntaxKind;
 pub(crate) struct Parser<'a> {
     input: &'a Input<'a>,
     pos: usize,
-    pub(crate) events: Vec<Event>,
-    pub(crate) errors: Vec<ParseError>,
+    events: Vec<Event>,
+    errors: Vec<ParseError>,
+    /// Nodes started and not yet finished.
+    open: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -23,27 +25,38 @@ impl<'a> Parser<'a> {
             pos: 0,
             events: Vec::new(),
             errors: Vec::new(),
+            open: 0,
         }
+    }
+
+    /// Record an error without stopping.
+    pub(crate) fn report(&mut self, error: ParseError) {
+        self.errors.push(error);
+    }
+
+    /// The error most recently recorded.
+    pub(crate) fn last_error(&self) -> Option<&ParseError> {
+        self.errors.last()
+    }
+
+    /// How many nodes are started and not yet finished.
+    pub(crate) fn open_nodes(&self) -> usize {
+        self.open
+    }
+
+    /// The events and errors, consuming the parser.
+    pub(crate) fn into_parts(self) -> (Vec<Event>, Vec<ParseError>) {
+        (self.events, self.errors)
     }
 
     // Cursor and event helpers
 
     pub(crate) fn expect_keyword(&mut self, keyword: Keyword) -> Result<(), ParseError> {
-        if self.at_keyword(keyword.as_str()) {
+        if self.at_keyword(keyword) {
             self.bump();
             Ok(())
         } else {
             Err(self.error(Expectation::Keyword(keyword)))
-        }
-    }
-
-    pub(crate) fn expect_operator_keyword(&mut self, keyword: &str) -> Result<(), ParseError> {
-        match self.peek() {
-            Some(token) if self.input.is_keyword(token, keyword) => {
-                self.bump_as(SyntaxKind::SetOperator);
-                Ok(())
-            }
-            _ => Err(self.error(Expectation::SetOperator)),
         }
     }
 
@@ -107,9 +120,8 @@ impl<'a> Parser<'a> {
         })
     }
 
-    pub(crate) fn at_keyword(&self, spelling: &str) -> bool {
-        self.peek()
-            .is_some_and(|token| self.input.is_keyword(token, spelling))
+    pub(crate) fn at_keyword(&self, keyword: Keyword) -> bool {
+        self.nth_is_keyword(0, keyword)
     }
 
     pub(crate) fn at_kind(&self, kind: SyntaxKind) -> bool {
@@ -122,7 +134,9 @@ impl<'a> Parser<'a> {
         self.input.nth(self.pos + n)
     }
 
-    pub(crate) fn dialect(&self) -> &chronicle_dialect::Dialect {
+    /// The dialect being parsed. It outlives the parser's own borrow, so it can be held while the
+    /// parser is advanced.
+    pub(crate) fn dialect(&self) -> &'a chronicle_dialect::Dialect {
         self.input.dialect()
     }
 
@@ -173,9 +187,7 @@ impl<'a> Parser<'a> {
     }
 
     pub(crate) fn is_name_or_literal(&self, token: Token<'a>) -> bool {
-        self.is_name(token)
-            || (token.error().is_none()
-                && matches!(token.kind(), TokenKind::Number | TokenKind::String))
+        self.is_name(token) || is_literal(token)
     }
 
     /// An "expected X" error at the next token, or at the end of input.
@@ -203,6 +215,7 @@ impl<'a> Parser<'a> {
 
     pub(crate) fn start(&mut self, kind: SyntaxKind) {
         self.events.push(Event::Start(kind));
+        self.open += 1;
     }
 
     /// A position in the event stream, to start a node at later with [`start_at`](Self::start_at).
@@ -222,14 +235,29 @@ impl<'a> Parser<'a> {
     }
 
     /// Whether the significant token `n` places ahead is the keyword `spelling`.
-    pub(crate) fn nth_is_keyword(&self, n: usize, spelling: &str) -> bool {
+    pub(crate) fn nth_is_keyword(&self, n: usize, keyword: Keyword) -> bool {
         self.nth(n)
-            .is_some_and(|token| self.input.is_keyword(token, spelling))
+            .is_some_and(|token| self.input.is_keyword(token, keyword.as_str()))
     }
 
     pub(crate) fn finish(&mut self) {
         self.events.push(Event::Finish);
+        self.open = self.open.saturating_sub(1);
     }
+}
+
+/// Whether `token` is a clean number or string literal.
+pub(crate) fn is_literal(token: Token<'_>) -> bool {
+    token.error().is_none() && matches!(token.kind(), TokenKind::Number | TokenKind::String)
+}
+
+/// Whether `kind` is a literal or a quoted name, whose text is data and never a keyword, an
+/// operator or punctuation.
+pub(crate) fn is_quoted_or_literal(kind: TokenKind) -> bool {
+    matches!(
+        kind,
+        TokenKind::String | TokenKind::Number | TokenKind::QuotedIdentifier
+    )
 }
 
 /// The lexical error carried by `token`, if any, as a parse error spanning the whole token.

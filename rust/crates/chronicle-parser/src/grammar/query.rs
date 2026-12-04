@@ -53,7 +53,7 @@
 //!
 //! Each function corresponds to a meaningful grammar rule or choice between
 //! rules, rather than to an individual keyword. The functions share the
-//! parser's one-token lookahead and emit Rowan-building events as they consume
+//! parser's cursor (which can look a few tokens ahead) and emit Rowan-building events as they consume
 //! tokens. This makes the path from a grammar rule to its CST nodes explicit,
 //! and lets nested queries use the same parser state without copying or
 //! re-tokenizing input. It also keeps query structure separate from SELECT
@@ -65,9 +65,8 @@
 //! simpler than the standard's query-term hierarchy: it does not yet encode
 //! set-operator precedence or grouping, and the current CTE and SELECT rules
 //! omit many standard forms. This parser therefore must not claim full SQL
-//! standard conformance. When expression parsing is added, its operator
-//! precedence belongs in an expression grammar module; it should not become a
-//! function per operator.
+//! standard conformance. Expression precedence lives in [`super::expr`], driven by the dialect's
+//! operator table rather than a function per operator.
 
 use super::select;
 use crate::error::Delimiter;
@@ -77,7 +76,10 @@ use crate::{Expectation, NamePosition, ParseError};
 use chronicle_syntax::SyntaxKind;
 
 pub(super) fn parse_query_statement(p: &mut Parser<'_>) -> Result<(), ParseError> {
-    if !p.at_keyword("WITH") && !p.at_keyword("SELECT") && !p.at_kind(SyntaxKind::LParen) {
+    if !p.at_keyword(Keyword::With)
+        && !p.at_keyword(Keyword::Select)
+        && !p.at_kind(SyntaxKind::LParen)
+    {
         return Err(p.error(Expectation::QueryStatement));
     }
     parse_query(p, true)
@@ -88,7 +90,7 @@ pub(super) fn parse_query(
     statement_terminator: bool,
 ) -> Result<(), ParseError> {
     p.start(SyntaxKind::QueryStatement);
-    if p.at_keyword("WITH") {
+    if p.at_keyword(Keyword::With) {
         parse_with_clause(p)?;
     }
     parse_query_expression(p)?;
@@ -102,7 +104,7 @@ pub(super) fn parse_query(
 fn parse_with_clause(p: &mut Parser<'_>) -> Result<(), ParseError> {
     p.start(SyntaxKind::WithClause);
     p.expect_keyword(Keyword::With)?;
-    if p.at_keyword("RECURSIVE") {
+    if p.at_keyword(Keyword::Recursive) {
         p.bump();
     }
     loop {
@@ -125,22 +127,15 @@ fn parse_cte(p: &mut Parser<'_>) -> Result<(), ParseError> {
     Ok(())
 }
 
+/// The keywords that combine two query primaries.
+const SET_OPERATORS: [Keyword; 3] = [Keyword::Union, Keyword::Intersect, Keyword::Except];
+
 fn parse_query_expression(p: &mut Parser<'_>) -> Result<(), ParseError> {
     p.start(SyntaxKind::QueryExpression);
     parse_query_primary(p)?;
-    loop {
-        let operator = if p.at_keyword("UNION") {
-            Some("UNION")
-        } else if p.at_keyword("INTERSECT") {
-            Some("INTERSECT")
-        } else if p.at_keyword("EXCEPT") {
-            Some("EXCEPT")
-        } else {
-            None
-        };
-        let Some(operator) = operator else { break };
-        p.expect_operator_keyword(operator)?;
-        if p.at_keyword("ALL") || p.at_keyword("DISTINCT") {
+    while SET_OPERATORS.iter().any(|&operator| p.at_keyword(operator)) {
+        p.bump_as(SyntaxKind::SetOperator);
+        if p.at_keyword(Keyword::All) || p.at_keyword(Keyword::Distinct) {
             p.bump();
         }
         parse_query_primary(p)?;

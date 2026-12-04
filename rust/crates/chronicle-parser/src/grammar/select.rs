@@ -29,10 +29,11 @@ fn parse_core(parser: &mut Parser<'_>) -> Result<Option<TextRange>, ParseError> 
     parser.start(SyntaxKind::SelectCore);
     parser.expect_keyword(Keyword::Select)?;
     parse_list(parser)?;
-    let from = parser
-        .peek()
-        .filter(|_| parser.at_keyword("FROM"))
-        .map(|token| token.span);
+    let from = if parser.at_keyword(Keyword::From) {
+        parser.peek().map(|token| token.span)
+    } else {
+        None
+    };
     if from.is_some() {
         super::from::parse_from(parser)?;
     }
@@ -44,7 +45,10 @@ fn parse_list(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     parser.start(SyntaxKind::SelectList);
     loop {
         parser.start(SyntaxKind::SelectItem);
-        if parser.peek().is_some_and(|token| token.kind() == TokenKind::Star) {
+        if parser
+            .peek()
+            .is_some_and(|token| token.kind() == TokenKind::Star)
+        {
             parser.bump();
         } else if super::expr::at_expr_start(parser) {
             super::expr::parse_expr(parser)?;

@@ -16,7 +16,8 @@
 //! primitive (W7); both report an error naming what is missing rather than being skipped.
 
 use super::{expr, from, query};
-use crate::parser::Parser;
+use crate::keywords::Keyword;
+use crate::parser::{Parser, is_literal, is_quoted_or_literal};
 use crate::{Expectation, NamePosition, ParseError};
 use chronicle_dialect::Dialect;
 use chronicle_dialect::spec::{NodeRef, Primitive, Role, Rule, Terminal};
@@ -29,7 +30,7 @@ pub(super) fn parse_select_clauses(
     parser: &mut Parser<'_>,
     from: Option<TextRange>,
 ) -> Result<(), ParseError> {
-    let dialect = parser.dialect().clone();
+    let dialect = parser.dialect();
     let slots = dialect.select_clauses();
     // Slots seen so far in this SELECT, with where each began.
     let mut seen: Vec<(usize, TextRange)> = Vec::new();
@@ -41,7 +42,7 @@ pub(super) fn parse_select_clauses(
     while let Some(token) = parser.peek() {
         let Some(index) = choose(
             parser,
-            &dialect,
+            dialect,
             slots.iter().map(|slot| slot.dispatch.as_slice()),
             Partial::Choose,
         ) else {
@@ -61,8 +62,8 @@ pub(super) fn parse_select_clauses(
         }
         seen.push((index, token.span));
         let Some(spec) = &slot.spec else { break };
-        parser.start(node_kind(&dialect, &spec.node));
-        parse_rule(parser, &dialect, &spec.rule)?;
+        parser.start(node_kind(dialect, &spec.node));
+        parse_rule(parser, dialect, &spec.rule)?;
         parser.finish();
     }
     Ok(())
@@ -72,23 +73,19 @@ pub(super) fn parse_select_clauses(
 /// whether one was parsed. Only a form that matches in full is chosen, so a table that merely
 /// shares a first word with a form (a table named `unnest`) is still an ordinary name.
 pub(super) fn parse_table_source(parser: &mut Parser<'_>) -> Result<bool, ParseError> {
-    let dialect = parser.dialect().clone();
+    let dialect = parser.dialect();
     let sources = dialect.table_sources();
-    let keys: Vec<Vec<Vec<Terminal>>> = sources
-        .iter()
-        .map(|source| source.rule.dispatch_keys().into_iter().collect())
-        .collect();
     let Some(index) = choose(
         parser,
-        &dialect,
-        keys.iter().map(Vec::as_slice),
+        dialect,
+        sources.iter().map(|source| source.dispatch.as_slice()),
         Partial::Reject,
     ) else {
         return Ok(false);
     };
-    let source = &sources[index];
-    parser.start(node_kind(&dialect, &source.node));
-    parse_rule(parser, &dialect, &source.rule)?;
+    let source = &sources[index].spec;
+    parser.start(node_kind(dialect, &source.node));
+    parse_rule(parser, dialect, &source.rule)?;
     parser.finish();
     Ok(true)
 }
@@ -101,8 +98,8 @@ fn node_kind(dialect: &Dialect, node: &NodeRef) -> SyntaxKind {
         NodeRef::Private(name) => dialect
             .private_kind(name)
             .map_or(SyntaxKind::Error, SyntaxKind::from_raw),
-        // A role this engine does not know; `Role` is non-exhaustive.
-        NodeRef::Role(_) => SyntaxKind::Error,
+        // A role or node reference this engine does not know; both are non-exhaustive.
+        _ => SyntaxKind::Error,
     }
 }
 
@@ -158,27 +155,42 @@ fn matches_terminal(
     offset: usize,
     terminal: &Terminal,
 ) -> bool {
-    let Some(token) = parser.nth(offset).filter(|token| token.error().is_none()) else {
-        return false;
-    };
     match terminal {
-        Terminal::Word(word) => {
-            token.kind() == TokenKind::Word && token.text.eq_ignore_ascii_case(word)
-        }
-        Terminal::Symbol(symbol) => is_symbol(token, symbol),
-        Terminal::Token(name) => dialect
-            .token_forms()
-            .iter()
-            .find(|form| &form.name == name)
-            .is_some_and(|form| is_token_form(token, &form.prefix)),
+        Terminal::Word(word) => at_word(parser, offset, word),
+        Terminal::Symbol(symbol) => at_symbol(parser, offset, symbol),
+        Terminal::Token(name) => at_token_form(parser, dialect, offset, name),
     }
 }
 
-fn is_symbol(token: Token<'_>, symbol: &str) -> bool {
-    !matches!(
-        token.kind(),
-        TokenKind::Word | TokenKind::String | TokenKind::QuotedIdentifier | TokenKind::Number
-    ) && token.text == symbol
+/// A clean token at `offset`: one without a lexical error.
+fn clean_token<'a>(parser: &Parser<'a>, offset: usize) -> Option<Token<'a>> {
+    parser.nth(offset).filter(|token| token.error().is_none())
+}
+
+fn at_word(parser: &Parser<'_>, offset: usize, word: &str) -> bool {
+    clean_token(parser, offset).is_some_and(|token| {
+        token.kind() == TokenKind::Word && token.text.eq_ignore_ascii_case(word)
+    })
+}
+
+fn at_symbol(parser: &Parser<'_>, offset: usize, symbol: &str) -> bool {
+    clean_token(parser, offset).is_some_and(|token| is_symbol_token(token, symbol))
+}
+
+fn at_token_form(parser: &Parser<'_>, dialect: &Dialect, offset: usize, name: &str) -> bool {
+    let Some(token) = clean_token(parser, offset) else {
+        return false;
+    };
+    dialect
+        .token_forms()
+        .iter()
+        .find(|form| form.name == name)
+        .is_some_and(|form| is_token_form(token, &form.prefix))
+}
+
+/// Whether `token` is the punctuation or operator `symbol`.
+fn is_symbol_token(token: Token<'_>, symbol: &str) -> bool {
+    token.kind() != TokenKind::Word && !is_quoted_or_literal(token.kind()) && token.text == symbol
 }
 
 fn is_token_form(token: Token<'_>, prefix: &str) -> bool {
@@ -190,19 +202,17 @@ fn is_token_form(token: Token<'_>, prefix: &str) -> bool {
 /// Whether the next token could begin `rule`, with one token of lookahead.
 fn starts(parser: &Parser<'_>, dialect: &Dialect, rule: &Rule) -> bool {
     match rule {
-        Rule::Word(_) | Rule::Symbol(_) | Rule::Token(_) => terminal_of(rule)
-            .is_some_and(|terminal| matches_terminal(parser, dialect, 0, &terminal)),
+        Rule::Word(word) => at_word(parser, 0, word),
+        Rule::Symbol(symbol) => at_symbol(parser, 0, symbol),
+        Rule::Token(name) => at_token_form(parser, dialect, 0, name),
         Rule::Core(primitive) => parser.peek().is_some_and(|token| match primitive {
             Primitive::Expr => expr::at_expr_start(parser),
             Primitive::Name | Primitive::QualifiedName => parser.is_name(token),
-            Primitive::Literal => {
-                token.error().is_none()
-                    && matches!(token.kind(), TokenKind::Number | TokenKind::String)
-            }
+            Primitive::Literal => is_literal(token),
             Primitive::Query => {
                 token.kind() == TokenKind::LParen
-                    || parser.at_keyword("SELECT")
-                    || parser.at_keyword("WITH")
+                    || parser.at_keyword(Keyword::Select)
+                    || parser.at_keyword(Keyword::With)
             }
             Primitive::TableReference => parser.is_name(token) || token.kind() == TokenKind::LParen,
             _ => false,
@@ -222,15 +232,8 @@ fn starts(parser: &Parser<'_>, dialect: &Dialect, rule: &Rule) -> bool {
         Rule::Opt(inner) => starts(parser, dialect, inner),
         Rule::OneOf(rules) => rules.iter().any(|rule| starts(parser, dialect, rule)),
         Rule::List { item, .. } => starts(parser, dialect, item),
-    }
-}
-
-fn terminal_of(rule: &Rule) -> Option<Terminal> {
-    match rule {
-        Rule::Word(word) => Some(Terminal::Word(word.to_ascii_uppercase())),
-        Rule::Symbol(symbol) => Some(Terminal::Symbol(symbol.clone())),
-        Rule::Token(name) => Some(Terminal::Token(name.clone())),
-        _ => None,
+        // A rule form this engine does not know.
+        _ => false,
     }
 }
 
@@ -239,12 +242,7 @@ fn terminal_of(rule: &Rule) -> Option<Terminal> {
 fn parse_rule(parser: &mut Parser<'_>, dialect: &Dialect, rule: &Rule) -> Result<(), ParseError> {
     match rule {
         Rule::Word(word) => {
-            if matches_terminal(
-                parser,
-                dialect,
-                0,
-                &Terminal::Word(word.to_ascii_uppercase()),
-            ) {
+            if at_word(parser, 0, word) {
                 parser.bump();
                 Ok(())
             } else {
@@ -252,7 +250,7 @@ fn parse_rule(parser: &mut Parser<'_>, dialect: &Dialect, rule: &Rule) -> Result
             }
         }
         Rule::Symbol(symbol) => {
-            if matches_terminal(parser, dialect, 0, &Terminal::Symbol(symbol.clone())) {
+            if at_symbol(parser, 0, symbol) {
                 parser.bump();
                 Ok(())
             } else {
@@ -260,7 +258,7 @@ fn parse_rule(parser: &mut Parser<'_>, dialect: &Dialect, rule: &Rule) -> Result
             }
         }
         Rule::Token(name) => {
-            if matches_terminal(parser, dialect, 0, &Terminal::Token(name.clone())) {
+            if at_token_form(parser, dialect, 0, name) {
                 parser.bump();
                 Ok(())
             } else {
@@ -293,13 +291,17 @@ fn parse_rule(parser: &mut Parser<'_>, dialect: &Dialect, rule: &Rule) -> Result
             parse_rule(parser, dialect, item)?;
             while parser
                 .peek()
-                .is_some_and(|token| token.error().is_none() && is_symbol(token, sep))
+                .is_some_and(|token| token.error().is_none() && is_symbol_token(token, sep))
             {
                 parser.bump();
                 parse_rule(parser, dialect, item)?;
             }
             Ok(())
         }
+        // A rule form this engine does not know; `Rule` is non-exhaustive.
+        _ => Err(parser.error(Expectation::Named(
+            "a construct this parser does not support".into(),
+        ))),
     }
 }
 
@@ -318,10 +320,7 @@ fn parse_primitive(parser: &mut Parser<'_>, primitive: Primitive) -> Result<(), 
             Ok(())
         }
         Primitive::Literal => match parser.peek() {
-            Some(token)
-                if token.error().is_none()
-                    && matches!(token.kind(), TokenKind::Number | TokenKind::String) =>
-            {
+            Some(token) if is_literal(token) => {
                 parser.bump();
                 Ok(())
             }

@@ -943,11 +943,11 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
     // A dialect whose table source uses the core `TableSource` role.
     let role_source = Dialect::builder("role-source")
         .token_form("stage", "@")
-        .table_source(SourceSpec {
-            name: "stage".into(),
-            node: NodeRef::Role(Role::TableSource),
-            rule: spec::token("stage"),
-        })
+        .table_source(SourceSpec::new(
+            "stage",
+            NodeRef::Role(Role::TableSource),
+            spec::token("stage"),
+        ))
         .build()
         .unwrap();
     // A dialect with a word postfix operator, so every expression node kind is exercised.
@@ -1055,12 +1055,7 @@ fn private_kind_numbers_start_where_the_core_kinds_end() {
 // Clause engine (W9a-B step 3): clauses come from the dialect's spec, not from the grammar.
 
 fn clause(name: &str, anchor: Anchor, node: NodeRef, rule: Rule) -> ClauseSpec {
-    ClauseSpec {
-        name: name.into(),
-        anchor,
-        node,
-        rule,
-    }
+    ClauseSpec::new(name, anchor, node, rule)
 }
 
 fn after(name: &str) -> Anchor {
@@ -1267,11 +1262,7 @@ fn a_dialect_without_clauses_still_rejects_trailing_words() {
 fn stage_dialect(node: NodeRef) -> Dialect {
     Dialect::builder("stages")
         .token_form("stage", "@")
-        .table_source(SourceSpec {
-            name: "stage".into(),
-            node,
-            rule: spec::token("stage"),
-        })
+        .table_source(SourceSpec::new("stage", node, spec::token("stage")))
         .build()
         .unwrap()
 }
@@ -1311,16 +1302,16 @@ fn a_table_named_like_a_source_form_is_still_a_name() {
     // `unnest(` begins a source form, but a table called `unnest` is just a name.
     let dialect = Dialect::builder("unnesting")
         .non_reserved(["UNNEST"])
-        .table_source(SourceSpec {
-            name: "unnest".into(),
-            node: private("Unnest"),
-            rule: spec::seq([
+        .table_source(SourceSpec::new(
+            "unnest",
+            private("Unnest"),
+            spec::seq([
                 spec::word("UNNEST"),
                 spec::symbol("("),
                 spec::name(),
                 spec::symbol(")"),
             ]),
-        })
+        ))
         .build()
         .unwrap();
     let unnest = SyntaxKind::from_raw(dialect.private_kind("Unnest").unwrap());

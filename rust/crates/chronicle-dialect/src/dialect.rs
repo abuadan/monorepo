@@ -1,5 +1,6 @@
-//! A SQL dialect as data: which words are keywords, which words cannot be names, and which
-//! punctuation glues to a following word.
+//! A SQL dialect as data: which words are keywords and which cannot be names, plus the syntax it
+//! adds to the standard one: token forms (a punctuation prefix glued to a word), operator levels,
+//! select clauses and table sources (see [`crate::spec`] and [`crate::operators`]).
 //!
 //! A [`Dialect`] is built with [`Dialect::builder`], which starts from the standard baseline (or any
 //! other dialect, with [`DialectBuilder::extends`]) and states only the differences:
@@ -23,7 +24,9 @@
 
 use crate::keywords::{self, KeywordClass};
 use crate::operators::{Level, LevelPlacement, Operator, OperatorTable};
-use crate::spec::{self, Anchor, ClauseSlot, ClauseSpec, NodeRef, Role, SourceSpec, TokenForm};
+use crate::spec::{
+    self, Anchor, ClauseSlot, ClauseSpec, NodeRef, Role, SourceSlot, SourceSpec, TokenForm,
+};
 use crate::syntax::{self, PRIVATE_KIND_BASE, SyntaxConfig, SyntaxInput};
 use std::{collections::BTreeMap, error::Error, fmt, str::FromStr, sync::Arc, sync::LazyLock};
 
@@ -115,18 +118,18 @@ impl Dialect {
                 .reserve(["QUALIFY"])
                 // `@stage` is one token, usable as a table in FROM.
                 .token_form("stage", "@")
-                .table_source(SourceSpec {
-                    name: "stage_reference".into(),
-                    node: NodeRef::Private("StageReference".into()),
-                    rule: spec::token("stage"),
-                })
+                .table_source(SourceSpec::new(
+                    "stage_reference",
+                    NodeRef::Private("StageReference".into()),
+                    spec::token("stage"),
+                ))
                 // `QUALIFY <expr>` after HAVING: the shared window-filter role.
-                .select_clause(ClauseSpec {
-                    name: "qualify".into(),
-                    anchor: Anchor::After("having".into()),
-                    node: NodeRef::Role(Role::WindowFilter),
-                    rule: spec::seq([spec::word("QUALIFY"), spec::expr()]),
-                })
+                .select_clause(ClauseSpec::new(
+                    "qualify",
+                    Anchor::After("having".into()),
+                    NodeRef::Role(Role::WindowFilter),
+                    spec::seq([spec::word("QUALIFY"), spec::expr()]),
+                ))
                 .build()
                 .unwrap_or_else(|error| unreachable!("built-in dialect is valid: {error}"))
         });
@@ -144,7 +147,7 @@ impl Dialect {
     }
 
     /// The extra forms a table in `FROM` can take, beyond a name or a subquery.
-    pub fn table_sources(&self) -> &[SourceSpec] {
+    pub fn table_sources(&self) -> &[SourceSlot] {
         &self.0.syntax.sources
     }
 
@@ -916,6 +919,26 @@ mod tests {
             order(&derived)[4..9],
             ["additive", "b", "a", "c", "multiplicative"]
         );
+    }
+
+    #[test]
+    fn a_clause_and_a_source_may_share_a_name_and_a_first_word() {
+        // They are chosen in different places, so they never compete.
+        let dialect = Dialect::builder("x")
+            .reserve(["SAMPLE"])
+            .select_clause(ClauseSpec::new(
+                "sample",
+                Anchor::After("having".into()),
+                NodeRef::Private("SampleClause".into()),
+                spec::seq([spec::word("SAMPLE"), spec::expr()]),
+            ))
+            .table_source(SourceSpec::new(
+                "sample",
+                NodeRef::Private("SampleSource".into()),
+                spec::seq([spec::word("SAMPLE"), spec::name()]),
+            ))
+            .build();
+        assert!(dialect.is_ok(), "{dialect:?}");
     }
 
     #[test]

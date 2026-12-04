@@ -74,8 +74,8 @@ impl Parse {
 
     /// This parse if there were no errors, otherwise all of the errors. The `Ok` value still
     /// carries the dialect, so it can name private kinds.
-    pub fn into_result(self) -> Result<Parse, ParseErrors> {
-        match ParseErrors::try_from(self.errors.clone()) {
+    pub fn into_result(mut self) -> Result<Parse, ParseErrors> {
+        match ParseErrors::try_from(std::mem::take(&mut self.errors)) {
             Ok(errors) => Err(errors),
             Err(EmptyErrorList) => Ok(self),
         }

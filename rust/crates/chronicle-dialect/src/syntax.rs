@@ -5,7 +5,7 @@ use crate::dialect::DialectError;
 use crate::operators::{Level, LevelPlacement, MAX_LEVELS, OpKind, Operator, OperatorTable};
 use crate::spec::{
     Anchor, CORE_SELECT_CLAUSES, ClauseSlot, ClauseSpec, LOOKAHEAD, NodeRef, Place, Rule,
-    SourceSpec, Terminal, TokenForm,
+    SourceSlot, SourceSpec, Terminal, TokenForm,
 };
 use std::collections::BTreeSet;
 
@@ -18,7 +18,7 @@ pub const PRIVATE_KIND_BASE: u16 = 1024;
 pub(crate) struct SyntaxConfig {
     pub(crate) operators: OperatorTable,
     pub(crate) clauses: Vec<ClauseSlot>,
-    pub(crate) sources: Vec<SourceSpec>,
+    pub(crate) sources: Vec<SourceSlot>,
     pub(crate) token_forms: Vec<TokenForm>,
     /// Private node names; the name at index `i` has kind `PRIVATE_KIND_BASE + i`.
     pub(crate) private_kinds: Vec<Box<str>>,
@@ -63,7 +63,7 @@ fn is_node_name(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
-fn is_symbol(text: &str) -> bool {
+fn is_symbol_text(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_punctuation())
 }
 
@@ -154,7 +154,7 @@ pub(crate) fn compile(
         for operator in &level.operators {
             validate_operator(operator, declared)?;
             let key = (
-                operator.kind as u8,
+                operator.kind,
                 operator
                     .form
                     .iter()
@@ -216,7 +216,7 @@ pub(crate) fn compile(
         if !is_snake_name(&source.name) {
             return Err(invalid("table source", &source.name));
         }
-        if config.sources.iter().any(|s| s.name == source.name) {
+        if config.sources.iter().any(|s| s.spec.name == source.name) {
             return Err(DialectError::DuplicateName {
                 what: "table source",
                 name: source.name,
@@ -231,7 +231,10 @@ pub(crate) fn compile(
             declared,
             &mut private_nodes,
         )?;
-        config.sources.push(source);
+        config.sources.push(SourceSlot {
+            dispatch: source.rule.dispatch_keys().into_iter().collect(),
+            spec: source,
+        });
     }
 
     check_dispatch(&config)?;
@@ -275,7 +278,7 @@ fn validate_operator(
                     used_by: format!("operator `{}`", operator.form.join(" ")),
                 });
             }
-        } else if !is_symbol(token) {
+        } else if !is_symbol_text(token) {
             return Err(bad());
         }
     }
@@ -325,7 +328,7 @@ fn validate_rule(
     declared: &dyn Fn(&str) -> bool,
 ) -> Result<(), DialectError> {
     rule.try_walk(&mut |node| match node {
-        Rule::List { sep, .. } if !is_symbol(sep) => Err(DialectError::InvalidSymbol {
+        Rule::List { sep, .. } if !is_symbol_text(sep) => Err(DialectError::InvalidSymbol {
             symbol: sep.clone(),
         }),
         Rule::Word(word) => {
@@ -339,7 +342,7 @@ fn validate_rule(
                 })
             }
         }
-        Rule::Symbol(symbol) if !is_symbol(symbol) => Err(DialectError::InvalidSymbol {
+        Rule::Symbol(symbol) if !is_symbol_text(symbol) => Err(DialectError::InvalidSymbol {
             symbol: symbol.clone(),
         }),
         Rule::Token(name) if !token_forms.iter().any(|form| &form.name == name) => {
@@ -352,9 +355,35 @@ fn validate_rule(
 
 /// Two forms that begin identically within the lookahead cannot be told apart, so a dialect that
 /// declares both is rejected. When one form's lookahead is a strict prefix of another's (`LIMIT`
-/// and `LIMIT BY`), the longer one wins, as with operators.
+/// and `LIMIT BY`), the longer one wins, as with operators. Clauses and table sources are chosen in
+/// different places, so each set only conflicts within itself.
 fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
-    let mut seen: Vec<(String, BTreeSet<Vec<Terminal>>)> = CORE_SELECT_CLAUSES
+    type Forms = Vec<(String, BTreeSet<Vec<Terminal>>)>;
+    fn register(
+        forms: &mut Forms,
+        name: &str,
+        keys: BTreeSet<Vec<Terminal>>,
+    ) -> Result<(), DialectError> {
+        if let Some((other, shared)) = forms.iter().find_map(|(other, other_keys)| {
+            keys.intersection(other_keys)
+                .next()
+                .map(|key| (other.clone(), key.clone()))
+        }) {
+            return Err(DialectError::AmbiguousForms {
+                first: other,
+                second: name.to_owned(),
+                lookahead: shared
+                    .iter()
+                    .map(describe_terminal)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            });
+        }
+        forms.push((name.to_owned(), keys));
+        Ok(())
+    }
+
+    let mut clauses: Forms = CORE_SELECT_CLAUSES
         .iter()
         .map(|(name, words)| {
             let key = words
@@ -365,43 +394,13 @@ fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
             ((*name).to_owned(), BTreeSet::from([key]))
         })
         .collect();
-    let constructs = config
-        .clauses
-        .iter()
-        .filter_map(|slot| slot.spec.as_ref())
-        .map(|clause| (&clause.name, &clause.rule))
-        .chain(
-            config
-                .sources
-                .iter()
-                .map(|source| (&source.name, &source.rule)),
-        );
-    // Sources are a different place from clauses, so they only conflict with each other.
-    let mut source_seen: Vec<(String, BTreeSet<Vec<Terminal>>)> = Vec::new();
-    for (name, rule) in constructs {
-        let keys = rule.dispatch_keys();
-        let is_source = config.sources.iter().any(|source| &source.name == name);
-        let list = if is_source {
-            &mut source_seen
-        } else {
-            &mut seen
-        };
-        if let Some((other, shared)) = list.iter().find_map(|(other, other_keys)| {
-            keys.intersection(other_keys)
-                .next()
-                .map(|key| (other.clone(), key.clone()))
-        }) {
-            return Err(DialectError::AmbiguousForms {
-                first: other,
-                second: name.clone(),
-                lookahead: shared
-                    .iter()
-                    .map(describe_terminal)
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            });
-        }
-        list.push((name.clone(), keys));
+    for clause in config.clauses.iter().filter_map(|slot| slot.spec.as_ref()) {
+        register(&mut clauses, &clause.name, clause.rule.dispatch_keys())?;
+    }
+    let mut sources: Forms = Vec::new();
+    for source in &config.sources {
+        let keys = source.dispatch.iter().cloned().collect();
+        register(&mut sources, &source.spec.name, keys)?;
     }
     Ok(())
 }

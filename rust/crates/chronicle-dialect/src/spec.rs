@@ -55,6 +55,7 @@ pub(crate) enum Place {
 
 /// The node kind a construct produces.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NodeRef {
     /// A kind the core owns, chosen by role.
     Role(Role),
@@ -106,6 +107,7 @@ impl Primitive {
 
 /// What a construct looks like. A plain tree; the parser's engine interprets it.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Rule {
     Seq(Vec<Rule>),
     Opt(Box<Rule>),
@@ -211,6 +213,7 @@ pub fn data_type() -> Rule {
 
 /// Where a select clause goes, relative to a clause that already exists.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Anchor {
     After(String),
     Before(String),
@@ -218,6 +221,7 @@ pub enum Anchor {
 
 /// An extra clause of a SELECT, placed in the ordered list of clause slots.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ClauseSpec {
     /// Unique among clauses; used in errors and as an anchor for later dialects.
     pub name: String,
@@ -226,16 +230,49 @@ pub struct ClauseSpec {
     pub rule: Rule,
 }
 
+impl ClauseSpec {
+    pub fn new(name: &str, anchor: Anchor, node: NodeRef, rule: Rule) -> Self {
+        Self {
+            name: name.to_owned(),
+            anchor,
+            node,
+            rule,
+        }
+    }
+}
+
 /// An extra form of a table in `FROM`, such as `@stage`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SourceSpec {
     pub name: String,
     pub node: NodeRef,
     pub rule: Rule,
 }
 
+impl SourceSpec {
+    pub fn new(name: &str, node: NodeRef, rule: Rule) -> Self {
+        Self {
+            name: name.to_owned(),
+            node,
+            rule,
+        }
+    }
+}
+
+/// A table source in a built dialect, with the ways it can begin precomputed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SourceSlot {
+    pub spec: SourceSpec,
+    /// The ways the source can begin (see [`Rule::dispatch_keys`]), computed once when the dialect
+    /// is built.
+    pub dispatch: Vec<Vec<Terminal>>,
+}
+
 /// A glued prefix and word that become one named token (`@stage`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TokenForm {
     /// Lower-case name that rules refer to.
     pub name: String,
@@ -264,6 +301,7 @@ impl TokenForm {
 
 /// One slot in a select's ordered clause list: a core clause, or one a dialect added.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ClauseSlot {
     pub name: String,
     /// `None` for a core clause the parser's own code handles.

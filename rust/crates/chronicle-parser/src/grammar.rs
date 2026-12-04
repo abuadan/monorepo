@@ -83,32 +83,21 @@ pub(super) fn parse_with_recovery(input: &Input<'_>) -> (Vec<Event>, Vec<ParseEr
     p.start(SyntaxKind::Root);
     match query::parse_query_statement(&mut p) {
         Err(err) => {
-            p.errors.push(err);
+            p.report(err);
             consume_remaining_as_error(&mut p);
         }
         Ok(()) if p.peek().is_some() => {
             let err = p.error(Expectation::EndOfInput);
-            p.errors.push(err);
+            p.report(err);
             consume_remaining_as_error(&mut p);
         }
         Ok(()) => {}
     }
-    // Close any unclosed inner nodes left open by an early Err return
-    // before closing the Root node.
-    let mut depth = 0usize;
-    for event in &p.events {
-        match event {
-            Event::Start(_) => depth += 1,
-            Event::Finish => depth = depth.saturating_sub(1),
-            Event::Token { .. } => {}
-        }
-    }
-    while depth > 1 {
+    // Close the nodes an early `Err` return left open, then the Root.
+    while p.open_nodes() > 0 {
         p.finish();
-        depth -= 1;
     }
-    p.finish();
-    (p.events, p.errors)
+    p.into_parts()
 }
 
 /// Put every remaining token into one `Error` node, reporting each lexical error exactly once.
@@ -123,9 +112,9 @@ fn consume_remaining_as_error(p: &mut Parser<'_>) {
     while let Some(token) = p.peek() {
         // The token the grammar failed on was already reported by `Parser::error`.
         if let Some(err) = lexical_error(token)
-            && p.errors.last().map(|last| last.span()) != Some(err.span())
+            && p.last_error().map(|last| last.span()) != Some(err.span())
         {
-            p.errors.push(err);
+            p.report(err);
         }
         p.bump();
     }

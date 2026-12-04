@@ -17,7 +17,8 @@
 
 use super::query;
 use crate::error::Delimiter;
-use crate::parser::Parser;
+use crate::keywords::Keyword;
+use crate::parser::{Parser, is_quoted_or_literal};
 use crate::{Expectation, ParseError};
 use chronicle_dialect::Dialect;
 use chronicle_dialect::operators::{Binding, MAX_FORM_LEN, OpKind, Operator};
@@ -26,8 +27,8 @@ use chronicle_lexer::{TextRange, TokenKind};
 use chronicle_syntax::SyntaxKind;
 
 pub(super) fn parse_expr(parser: &mut Parser<'_>) -> Result<(), ParseError> {
-    let dialect = parser.dialect().clone();
-    expr_bp(parser, &dialect, 0)
+    let dialect = parser.dialect();
+    expr_bp(parser, dialect, 0)
 }
 
 /// Whether the next token can begin an expression: a name, a literal, `(`, or a prefix operator.
@@ -48,28 +49,46 @@ struct Found<'d> {
     span: TextRange,
 }
 
-fn operator_at<'d>(parser: &Parser<'_>, dialect: &'d Dialect, kind: OpKind) -> Option<Found<'d>> {
-    let table = dialect.operators();
-    let wanted = table.max_form_len().min(MAX_FORM_LEN);
-    // The texts of the next tokens. A literal or a token with an error never matches an operator.
-    let mut texts = [""; MAX_FORM_LEN];
-    let mut count = 0;
-    while count < wanted {
-        let Some(token) = parser.nth(count) else {
-            break;
-        };
-        let is_operator_text = token.error().is_none()
-            && !matches!(
-                token.kind(),
-                TokenKind::String | TokenKind::Number | TokenKind::QuotedIdentifier
-            );
-        if !is_operator_text {
-            break;
+/// The texts of the next tokens that could belong to an operator form. A literal, a quoted name or a
+/// token with an error never does, so the scan stops before it.
+struct Lookahead<'t> {
+    texts: [&'t str; MAX_FORM_LEN],
+    count: usize,
+}
+
+impl<'t> Lookahead<'t> {
+    fn scan(parser: &Parser<'t>, dialect: &Dialect) -> Self {
+        let wanted = dialect.operators().max_form_len().min(MAX_FORM_LEN);
+        let mut texts = [""; MAX_FORM_LEN];
+        let mut count = 0;
+        while count < wanted {
+            let Some(token) = parser.nth(count) else {
+                break;
+            };
+            if token.error().is_some() || is_quoted_or_literal(token.kind()) {
+                break;
+            }
+            texts[count] = token.text;
+            count += 1;
         }
-        texts[count] = token.text;
-        count += 1;
+        Self { texts, count }
     }
-    let (operator, binding, len) = table.longest_match(kind, &texts[..count])?;
+}
+
+fn operator_at<'d>(parser: &Parser<'_>, dialect: &'d Dialect, kind: OpKind) -> Option<Found<'d>> {
+    operator_in(parser, dialect, &Lookahead::scan(parser, dialect), kind)
+}
+
+/// The operator of `kind` that begins at the next tokens, given their already scanned `texts`.
+fn operator_in<'d>(
+    parser: &Parser<'_>,
+    dialect: &'d Dialect,
+    look: &Lookahead<'_>,
+    kind: OpKind,
+) -> Option<Found<'d>> {
+    let (operator, binding, len) = dialect
+        .operators()
+        .longest_match(kind, &look.texts[..look.count])?;
     let first = parser.nth(0)?;
     let last = parser.nth(len - 1)?;
     Some(Found {
@@ -100,14 +119,15 @@ fn expr_bp(parser: &mut Parser<'_>, dialect: &Dialect, min_bp: u8) -> Result<(),
     // The last infix operator applied at this level, to reject chaining a non-associative one.
     let mut previous: Option<(Binding, TextRange)> = None;
     loop {
-        if let Some(found) = operator_at(parser, dialect, OpKind::Postfix)
+        let look = Lookahead::scan(parser, dialect);
+        if let Some(found) = operator_in(parser, dialect, &look, OpKind::Postfix)
             && found.binding.left >= min_bp
         {
             bump_tokens(parser, found.len);
             parser.start_at(start, node_kind(dialect, found.operator));
             continue;
         }
-        let Some(found) = operator_at(parser, dialect, OpKind::Infix) else {
+        let Some(found) = operator_in(parser, dialect, &look, OpKind::Infix) else {
             break;
         };
         if found.binding.left < min_bp {
@@ -154,7 +174,8 @@ fn prefix_or_atom(
             Ok(())
         }
         Some(token) if token.error().is_none() && token.kind() == TokenKind::LParen => {
-            if parser.nth_is_keyword(1, "SELECT") || parser.nth_is_keyword(1, "WITH") {
+            if parser.nth_is_keyword(1, Keyword::Select) || parser.nth_is_keyword(1, Keyword::With)
+            {
                 query::parse_parenthesized_query(parser)
             } else {
                 parser.start(SyntaxKind::ParenthesizedExpression);

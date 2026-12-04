@@ -20,7 +20,7 @@ pub enum Assoc {
 }
 
 /// Where an operator sits relative to its operands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum OpKind {
     Infix,
     Prefix,
@@ -108,7 +108,7 @@ pub struct OperatorTable {
 
 /// The levels of standard SQL, loosest first. `NOT` binds looser than comparison, as in the
 /// standard (`NOT a = b` is `NOT (a = b)`); the multi-word predicates (`IS NULL`, `IN`, `LIKE`,
-/// `BETWEEN`) arrive with W6.
+/// `BETWEEN`) arrive with W7.
 pub(crate) fn standard_levels() -> Vec<Level> {
     vec![
         Level::new("or", Assoc::Left, [Operator::infix(&["OR"])]),
@@ -274,7 +274,11 @@ mod tests {
         let neg = table.longest_match(OpKind::Prefix, &["-"]).unwrap().1;
         assert_eq!((neg.left, neg.right > 0), (0, true));
         let mut levels = standard_levels();
-        levels.push(Level::new("factorial", Assoc::Left, [Operator::postfix(&["!"])]));
+        levels.push(Level::new(
+            "factorial",
+            Assoc::Left,
+            [Operator::postfix(&["!"])],
+        ));
         let table = OperatorTable::new(levels);
         let bang = table.longest_match(OpKind::Postfix, &["!"]).unwrap().1;
         assert_eq!((bang.right, bang.left > 0), (0, true));
