@@ -1105,132 +1105,221 @@ impl Default for Dialect { fn default() -> Self { Dialect::STANDARD } }
 
 ---
 
-## W9a. The dialect/parser interface and authoring a dialect
+## W9a. Dialects authored outside Chronicle
 
-**Problem (found by test, 4 December 2026):** the dialect reaches the grammar only as "is this word a keyword?". Three consequences:
+**Requirement (4 December 2026):** dialects are authored and published outside this repository. Someone must be able to take Chronicle and write the SQL of SQLite, a Postgres-based vendor, or an in-house dialect without forking it, without editing Chronicle, and without a heavy effort. The earlier draft of this section assumed in-repo dialects with a closed list of `Feature` flags; that does not meet the requirement and is replaced.
 
-1. `SELECT qualify FROM t` is **rejected under `STANDARD`**, although `QUALIFY` is not a keyword there. `is_clause_reserved` in `parser.rs` is a hardcoded, dialect-independent list that includes `QUALIFY` (and `RECURSIVE`, `SET`, `VALUES`, ...). A dialect cannot make those words usable as names, and `STANDARD` is stricter than the standard it claims to follow.
-2. A grammar difference is implicit. `select.rs` parses `QUALIFY` because `at_keyword("QUALIFY")` happens to be true when the dialect added the word. Adding a keyword silently changes grammar; adding grammar without the keyword is impossible; and "this dialect supports `QUALIFY`" is not written down anywhere.
-3. A custom dialect is a `const` with `&'static` slices. A project cannot define one from a file, and a downstream author must edit this crate.
+**Problems found (by reading and by test):**
 
-**Principle:** a dialect is **data plus named features**. Data covers what is cheap to vary (words, punctuation, operators, quoting, name folding). A feature is a named, tested piece of grammar that the crate implements and a dialect switches on. Writing a dialect must never require touching the parser.
+1. `SELECT qualify FROM t` is rejected under `STANDARD`, although `QUALIFY` is not a keyword there: `is_clause_reserved` (`parser.rs`) is a hardcoded, dialect-independent list. A dialect cannot un-reserve words.
+2. The grammar learns about a dialect only as "is this word a keyword?". The `QUALIFY` clause parses only because `at_keyword("QUALIFY")` happens to be true. A grammar difference is implicit and cannot be written down.
+3. `SyntaxKind` is a closed `#[repr(u16)]` enum and `Sql::kind_from_raw` panics on an unknown value. An external dialect cannot create a node kind (`PragmaStatement`, `OnConflictClause`), and a `SyntaxKind` from a newer or other dialect is a panic, which breaks R4.
+4. `Parser` and every production are `pub(crate)`. There is no public surface a dialect crate could write a production against.
+5. `Dialect` is `Copy` with `&'static` slices, so it cannot be built at run time.
 
-### Three layers, one boundary
+**Principle:** a dialect is **data plus optional extensions**, defined entirely against a small, stable, public crate. The core grammar uses the same API an extension does (we dogfood it), so the API cannot be too weak for real use. Dialects differ in three ways, each with its own tier:
 
-| Layer | What varies | Who writes it | Form |
+| Tier | What varies | Author writes | Needs Rust? |
 |---|---|---|---|
-| Lexical (W10) | quote styles, escapes, string prefixes, extra operators, parameter forms, `@`-style tokens | dialect author | data |
-| Words (W4) | extra reserved words, extra non-reserved words, standard words this dialect allows as names, contextual words | dialect author | data |
-| Grammar | `QUALIFY`, `LATERAL`, `ILIKE`, array subscripts, ... | crate maintainers (Rust), selected by the author | `Feature` flags |
+| 1. Lexical + words (W10, W4) | quoting, escapes, string prefixes, operators, parameter forms, reserved / non-reserved / un-reserved words, name folding | builder calls or a TOML table | no |
+| 2. Declarative grammar | an extra clause, an extra statement, a table option, a select-item modifier | a small grammar expression (below) | no |
+| 3. Procedural grammar | forms the declarative language cannot say (`INSERT OR REPLACE ... ON CONFLICT`, custom expression syntax) | a Rust `Extension` impl | yes |
 
-The parser sees a dialect through exactly two questions, both asked via `Input` and `Parser`, never by reading the lists:
+Most dialects need only tiers 1 and 2. Tier 3 is the escape hatch, not the default.
 
-```rust
-input.keyword_class(token) -> KeywordClass          // Reserved | NonReserved | Contextual(..) | NotAKeyword  (W4)
-parser.has(Feature::Qualify) -> bool                // grammar switch
+### Crate layout (dependency direction)
+
+```text
+chronicle-syntax   SyntaxKind (open), Rowan Language
+chronicle-lexer    LexicalConfig, Scanner/Lexer            -> syntax
+chronicle-dialect  Dialect, DialectBuilder, KeywordClass,  -> lexer, syntax
+                   Extension, Seam, ParserApi, KindRegistry, API_VERSION      <- external dialect crates depend on THIS
+chronicle-parser   implements ParserApi; core grammar       -> dialect
+chronicle          facade, CLI                              -> parser
+chronicle-dialect-testing (dev-dep)  conformance harness for dialect authors
 ```
 
-`is_clause_reserved` is deleted: reserved-ness comes from `KeywordClass`, so it is per dialect and STANDARD no longer rejects `qualify`.
+An external crate such as `chronicle-dialect-sqlite` depends on `chronicle-dialect` only, never on parser internals. `chronicle-parser` depends on `chronicle-dialect`, not the reverse, so there is no cycle: the `Extension` trait takes a `&mut dyn ParserApi` that the parser implements.
 
-### Authoring API (the "easy to insert" part)
+### 1. Open syntax kinds
 
 ```rust
-// Start from a base, change only the differences. Everything else is inherited.
-let dialect = Dialect::builder("acme")
-    .extends(Dialect::STANDARD)
-    .reserve(["QUALIFY"])                  // new reserved word
-    .non_reserved(["SAMPLE"])              // keyword, but still usable as a name
-    .unreserve(["USER", "VALUE"])          // standard-reserved words this dialect allows as names
+// chronicle-syntax
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SyntaxKind(pub u16);                      // was a closed enum
+impl SyntaxKind {
+    pub const ROOT: Self = Self(0);
+    pub const QUERY_STATEMENT: Self = Self(1);
+    /* ... one const per core kind, in 0..CORE_END ... */
+    pub const CORE_END: u16 = 1024;                  // dialect kinds are allocated at or above this
+    pub const fn is_core(self) -> bool { self.0 < Self::CORE_END }
+}
+impl Language for Sql {
+    type Kind = SyntaxKind;
+    fn kind_from_raw(raw: RowanSyntaxKind) -> SyntaxKind { SyntaxKind(raw.0) }      // total: no panic (fixes the R4 break)
+    fn kind_to_raw(kind: SyntaxKind) -> RowanSyntaxKind { RowanSyntaxKind(kind.0) }
+}
+
+// chronicle-dialect: an extension declares its kinds by name; the registry assigns numbers
+let pragma = registry.node("PragmaStatement");       // SyntaxKind(1024 + n), stable for this Dialect
+```
+
+`Debug`/`Display` for a kind looks the name up in the active `Dialect`'s registry (`dialect.kind_name(kind)`); core kinds print as before. Two dialects may assign different numbers to different names, so a tree is only meaningful with the `Dialect` that produced it, and `Parse` (W11) carries the `Dialect`. Typed AST (W12) matches kinds with `cast`, so losing enum exhaustiveness costs nothing there. Rowan's raw kind is already `u16`, so this is the natural shape (rust-analyzer does the same).
+
+### 2. Words and lexical data (tier 1)
+
+```rust
+let acme = Dialect::builder("acme")
+    .extends(Dialect::standard())                  // or any other Dialect value, including one from another crate
+    .reserve(["QUALIFY"])                          // extra reserved word
+    .non_reserved(["SAMPLE"])                      // keyword, still usable as a name
+    .unreserve(["USER", "VALUE"])                  // standard-reserved words this dialect allows as names
     .operators(["::", "->", "->>"])
-    .string_prefixes(["E", "N"])
-    .parameter_prefix("@")                 // @stage, @name  (replaces additional_punctuation)
+    .string_prefixes(["E", "N", "X"])
+    .parameters(Parameters { colon_name: true, qmark: true, dollar_num: true, .. })
+    .quoting(Quoting { backtick: true, brackets: Brackets::Subscript, .. })
     .fold_unquoted(Fold::Lower)
-    .enable([Feature::Qualify])
-    .build()?;                             // Result<Dialect, DialectError>
+    .build()?;                                     // Result<Dialect, DialectError>
 ```
 
-`build()` validates and returns a `DialectError` that names the problem, so a typo fails at construction, not at parse time:
+`KeywordClass` (W4) comes from one hash lookup in a table built once in `build()`: `Reserved | NonReserved | Contextual(Seam) | NotAKeyword`. `is_clause_reserved` is deleted; reserved-ness is per dialect, so `STANDARD` accepts `qualify` as a name.
 
-- `Feature::Qualify` enabled but `QUALIFY` not reserved or contextual (the feature needs the word): error `feature Qualify needs keyword QUALIFY`.
-- a word in `reserve` and `unreserve` at once; a spelling that is not a valid keyword spelling; an unknown base or feature name.
+### 3. Grammar seams and declarative extensions (tier 2)
 
-The same shape from a file, so a project can add a dialect without writing Rust (this is what the CLI's `--dialect` and a project config use):
+The grammar exposes a closed, documented, `#[non_exhaustive]` list of **seams**, the places where a dialect may add syntax. New seams are added over time (additive, semver-minor).
+
+```rust
+#[non_exhaustive]
+pub enum Seam {
+    Statement,          // a statement that starts with a word the core does not know: PRAGMA, VACUUM, ATTACH
+    SelectClause,       // after the core SELECT body: QUALIFY, LIMIT BY, WINDOW
+    SelectItemModifier, // after `*` or an expression: EXCLUDE (...), REPLACE (...)
+    TableFactor,        // in FROM: @stage, UNNEST(..), TABLE(..)
+    TableOption,        // after CREATE TABLE (...): WITHOUT ROWID, STRICT
+    InsertVerb,         // INSERT OR REPLACE
+    Expression,         // a new prefix or infix form (see below)
+    DataType,
+}
+```
+
+Tier 2 is a tiny grammar over **core nonterminals**, interpreted by one engine in `chronicle-parser`:
+
+```rust
+use chronicle_dialect::grammar::*;                 // seq, opt, kw, one_of, list, paren, expr, name, literal
+
+builder
+    // QUALIFY <expr>
+    .clause(Seam::SelectClause, "QualifyClause", seq([kw("QUALIFY"), expr()]))
+    // PRAGMA [schema.]name [= value | (value)]
+    .statement("PragmaStatement", seq([
+        kw("PRAGMA"), qualified_name(),
+        opt(one_of([ seq([sym("="), literal()]), paren(literal()) ])),
+    ]))
+    // SQLite table options:  ... ) WITHOUT ROWID, STRICT
+    .clause(Seam::TableOption, "TableOptions", list(one_of([ seq([kw("WITHOUT"), kw("ROWID")]), kw("STRICT") ]), sep(",")))
+```
+
+The interpreter guarantees what a hand-written extension cannot: it **always consumes at least one token** per accepted form, never loops, produces error messages of the form "expected `ROWID`", reports spans exactly, and wraps the result in the named node. `build()` checks that the first token of each form is a keyword the dialect reserved or marked contextual (so `at` is a one-token lookahead), and that two forms at the same seam do not start with the same word.
+
+The same data in TOML, for a project that cannot write Rust:
 
 ```toml
-# chronicle.toml
 [dialect.acme]
-extends      = "standard"
-reserve      = ["QUALIFY"]
-non_reserved = ["SAMPLE"]
-unreserve    = ["USER", "VALUE"]
-operators    = ["::", "->"]
-parameter_prefix = "@"
-fold_unquoted = "lower"
-features     = ["qualify"]
+extends = "standard"
+reserve = ["QUALIFY"]
+unreserve = ["USER"]
+[[dialect.acme.clause]]
+seam = "select-clause"
+node = "QualifyClause"
+grammar = 'QUALIFY expr'
+[[dialect.acme.statement]]
+node = "PragmaStatement"
+grammar = 'PRAGMA qualified_name [ "=" literal | "(" literal ")" ]'
 ```
 
-Both forms build the same `DialectConfig`. Built-ins (`STANDARD`, `SNOWFLAKE_POC`, later `postgres`, `bigquery`) are written with the builder, so the built-ins are the worked examples of the API.
-
-### Representation
+### 4. Procedural extensions (tier 3)
 
 ```rust
-#[derive(Clone)]
-pub struct Dialect(Arc<DialectConfig>);        // cheap Clone, Send + Sync; no Copy, no Box::leak
-pub struct DialectConfig {
-    name: Box<str>,
-    lexical: LexicalConfig,                    // W10
-    words: WordTable,                          // HashMap<Box<str> (uppercase), KeywordClass>, built once in build()
-    names: NamePolicy,                         // W9
-    features: FeatureSet,                      // bitset over `Feature`
+pub trait Extension: Send + Sync {
+    /// The seams this extension handles, so the parser only calls it where it can matter.
+    fn seams(&self) -> &'static [Seam];
+    /// One-token-ish lookahead, no consumption: "is the next thing mine?"
+    fn at(&self, seam: Seam, p: &dyn ParserView) -> bool;
+    /// Parse it. If `at` returned true this MUST consume at least one token.
+    fn parse(&self, seam: Seam, p: &mut dyn ParserApi) -> Result<(), ParseError>;
 }
-impl Dialect {
-    pub const fn standard() -> Self { /* once_cell / LazyLock */ }
-    pub fn has(&self, f: Feature) -> bool;
-    pub fn keyword_class(&self, word: &str) -> KeywordClass;   // one hash lookup, replaces the linear scan and the 376-entry match
+
+/// What an extension may do: the stable, public parser surface. Core grammar is written against the same thing.
+pub trait ParserApi: ParserView {
+    fn bump(&mut self); fn bump_as(&mut self, kind: SyntaxKind);
+    fn start(&mut self) -> Marker;                            // W6: marker.complete(p, kind) / marker.abandon(p)
+    fn expect_keyword(&mut self, kw: &str) -> Result<(), ParseError>;
+    fn expect(&mut self, what: Expected) -> Result<(), ParseError>;
+    fn error(&self, expected: Expected) -> ParseError;
+    // compose with the core grammar instead of reimplementing it:
+    fn expr(&mut self) -> Result<(), ParseError>;
+    fn name(&mut self) -> Result<(), ParseError>;
+    fn query(&mut self) -> Result<(), ParseError>;
+    fn table_reference(&mut self) -> Result<(), ParseError>;
 }
-#[non_exhaustive]
-pub enum Feature { Qualify, Lateral, ILike, ArraySubscript, /* one per tested grammar addition */ }
+pub trait ParserView { fn nth(&self, n: usize) -> Option<TokenView>; fn at_keyword(&self, kw: &str) -> bool; fn dialect(&self) -> &Dialect; }
 ```
 
-Why not keep `Copy`: runtime configs (file, tests) would need `Box::leak`, which leaks per parse in a long-running LSP. `Arc` costs one clone per `parse` call and removes the `&'static` restriction. `Input` holds `Dialect` by reference for the duration of a parse.
+Safety against third-party code (a parser must stay total on caller input, R4): the engine calls `parse` only after `at` returned true; it checks afterwards that the position advanced and that events are balanced, and on violation records an internal-error diagnostic and consumes the offending token into an `Error` node, so a buggy extension cannot hang the parser. A panic in an extension is not caught by default (unwinding across an LSP request is the host's decision); `ParseOptions::catch_extension_panics` turns it into the same diagnostic. Document: extensions must not panic.
 
-### Grammar hooks, and what is deliberately not done
+Extensions compose: `builder.extension(Arc<dyn Extension>)` may be called many times. Two extensions that claim the same `(Seam, leading word)` make `build()` return `DialectError::Conflict { seam, word, a, b }`.
 
-A feature is checked in exactly one place per grammar addition:
+### 5. Building on another dialect
+
+`extends` takes a `Dialect` value, so a vendor starts from a published base instead of STANDARD:
 
 ```rust
-// grammar/select.rs
-fn parse_extension_clauses(p: &mut Parser<'_>) -> Result<(), ParseError> {
-    if p.has(Feature::Qualify) && p.at_keyword("QUALIFY") { parse_qualify(p)?; }
-    Ok(())
+// crate chronicle-dialect-vercel-postgres  (a Postgres-compatible vendor)
+pub fn dialect() -> Result<Dialect, DialectError> {
+    Dialect::builder("vercel-postgres")
+        .extends(chronicle_dialect_postgres::dialect())
+        .non_reserved(["NEON"])
+        .clause(Seam::SelectClause, "ForUpdateSkip", seq([kw("FOR"), kw("UPDATE"), kw("SKIP"), kw("LOCKED")]))
+        .build()
 }
 ```
 
-Not done now: a trait that lets a downstream crate register arbitrary productions (`trait ClauseParser`). It needs a stable `Parser` API, error-recovery contracts and CST kind registration (`SyntaxKind` is a closed enum). Revisit when a third dialect needs grammar the crate does not have; until then a new grammar feature is a small PR here plus a `Feature` variant, and the dialect file just names it.
+Later `extends` layers win over earlier ones; `unreserve` beats `reserve` only within one layer; conflicts across extensions are reported, never silently resolved.
 
-### Conformance: how a dialect proves itself
+### 6. Author workflow and verification
 
-One table-driven harness per dialect, so a new dialect is a data file plus a test table:
+A dialect crate is: one `dialect()` function, optional `Extension` impls, a test file. `chronicle-dialect-testing` provides the harness and the invariants every dialect must keep:
 
 ```rust
-dialect_cases!(acme, Dialect::from_toml(ACME)?, [
-    ("SELECT x FROM t QUALIFY x",  Accepts),
-    ("SELECT qualify FROM t",      Rejects { expected: "a select item" }),   // reserved here
-    ("SELECT user FROM t",         Accepts),                                 // unreserved here
-    ("SELECT @s.x",                Lexes(&[Param, Dot, Word])),
+dialect_cases!(sqlite, sqlite::dialect(), [
+    ("PRAGMA foreign_keys = ON",                Accepts),
+    ("PRAGMA main.user_version",                Accepts),
+    ("SELECT 1 WITHOUT ROWID",                  Rejects { expected: "end of input" }),
+    ("INSERT OR REPLACE INTO t VALUES (1)",     Accepts),
+    ("SELECT x'4142', ?1, :name, @n, $v",       Lexes(&[Number|String, Param, Param, Param, Param])),
+    ("SELECT user FROM t",                      Accepts),                  // un-reserved here
 ]);
+// plus, for free on every dialect: the W2 generator (lossless, ordered, progress, spans in bounds, balanced events),
+// and "every extension form consumes at least one token".
 ```
 
-The same harness asserts the cross-dialect invariants (lossless, errors in bounds), so every dialect gets the W2 guarantees for free.
+`Dialect::API_VERSION` (an integer in `chronicle-dialect`) is stored in every built `Dialect`, and the facade refuses a dialect built against an incompatible major version with a clear error.
 
-### Order of work
+### 7. What this does not do (stated plainly)
 
-1. **With W4:** `KeywordClass` and `WordTable`; delete `is_clause_reserved`; failing test first: `SELECT qualify FROM t` accepted under STANDARD, rejected under SNOWFLAKE_POC.
-2. **W9a core:** `Dialect(Arc<..>)`, builder, `build() -> Result`, `Feature` and `has`, `FromStr`/`Display`; migrate `STANDARD` and `SNOWFLAKE_POC` onto the builder; replace the `QUALIFY` keyword check with `Feature::Qualify`.
-3. **With W10:** the lexical part of the builder (`operators`, `string_prefixes`, `parameter_prefix`); delete `additional_punctuation`.
-4. **Later (W15):** the TOML loader and `--dialect` / project-config wiring through one `FromStr` path; `dialect_cases!` harness.
+- **Rust dialects are linked at build time.** `chronicle` the CLI cannot load an arbitrary Rust crate at run time. A user either builds a small `main` that registers their dialect (`DialectRegistry::new().with(sqlite::dialect())`; the facade exposes a `run(registry)` for this) or restricts themselves to tiers 1 and 2, which load from TOML at run time. A WebAssembly plugin tier is possible later and is out of scope.
+- **Semantics of extension nodes are opaque to W14.** Name resolution treats an unknown extension node as a leaf. If a dialect's syntax introduces tables or columns (for example a custom `TABLE(...)` factor), the extension also implements `fn references(&self, node: &SyntaxNode) -> Vec<Reference>` (added with W14, default empty). Until then such SQL parses and round-trips but is not validated.
+- **No new tokens from extensions.** Lexical forms are tier 1 data (W10). If a dialect needs a token form the scanner cannot express, that is a request for a new `LexicalConfig` option, not a plug-in point, because the scanner must stay a total function over bytes.
 
-**Done when:** a new dialect that differs from STANDARD by one reserved word, one unreserved word, one operator and one feature is under 15 lines of builder code or a 6-line TOML table, `build()` rejects a feature whose keyword is missing, STANDARD accepts `qualify` as a name, and no `is_clause_reserved`-style list remains in the parser.
+### 8. Order of work
+
+1. **Now, before more grammar lands:** `SyntaxKind` becomes an open newtype (`kind_from_raw` is total). It is a mechanical change that gets more expensive with every kind W6 and W7 add.
+2. **With W4:** `KeywordClass` and the word table; delete `is_clause_reserved`. Failing test first: `SELECT qualify FROM t` accepted under STANDARD, rejected under SNOWFLAKE_POC.
+3. **W9a core:** create `chronicle-dialect` (Dialect, builder, `build() -> Result`, `Extension`, `Seam`, `ParserApi`, `KindRegistry`); make `Parser`'s public methods the `ParserApi`; reimplement `QUALIFY` and `@stage` in `SNOWFLAKE_POC` as a tier-2 declarative clause and a table-factor form. This is the proof that the API is enough: the in-repo dialect has no privileged access.
+4. **With W10:** the lexical builder options; delete `additional_punctuation`.
+5. **Then:** the declarative grammar engine and its TOML form, `chronicle-dialect-testing`, and a worked example crate `examples/dialect-sqlite` (PRAGMA, `x'..'` blobs, `?NNN`/`:name`/`@name`/`$name` parameters, `WITHOUT ROWID`, `INSERT OR REPLACE`) kept in the repository as the template authors copy.
+
+**Done when:** `examples/dialect-sqlite` lives outside the `chronicle-parser` crate, depends only on `chronicle-dialect`, parses SQLite's `PRAGMA`, `INSERT OR REPLACE` and `WITHOUT ROWID` tables with exact spans, passes the conformance harness, and adds a reserved word, an un-reserved word, an operator and a new statement in fewer than 40 lines; `SELECT qualify FROM t` is accepted under STANDARD; no `is_clause_reserved`-style list remains in the parser; and `kind_from_raw` cannot panic.
 
 ---
 
