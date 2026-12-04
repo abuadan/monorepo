@@ -9,10 +9,36 @@ pub use chronicle_lexer::{
 };
 pub use chronicle_parser::{
     Delimiter, Dialect, EmptyErrorList, ErrorCode, Event, Expectation, FoundToken, Help, Input,
-    NamePosition, ParseError, ParseErrorKind, ParseErrors, ParseOutput, RelatedKind, RowanSink,
-    TreeSink, build_tree, parse, parse_events, parse_events_with_recovery, parse_with_recovery,
+    NamePosition, Parse, ParseError, ParseErrorKind, ParseErrors, RelatedKind, RowanSink, TreeSink,
+    build_tree, parse, parse_events, parse_events_with_recovery, parse_with_recovery,
+};
+pub use chronicle_source::{
+    FileId, LineCol, LineIndex, SourceFile, SourceMap, SourceMapError, Span, Utf16LineCol,
 };
 pub use chronicle_syntax::{GreenNode, Sql, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
+
+/// One line per error, `file:line:column: code: message`, for scripts and terminals that want no
+/// source excerpt. Positions come from a [`LineIndex`]; the column counts UTF-8 bytes, like the
+/// spans themselves, and both are one-based.
+pub fn render_short<'a>(
+    errors: impl IntoIterator<Item = &'a ParseError>,
+    source_name: &str,
+    source: &str,
+) -> String {
+    let index = SourceText::try_from(source).ok().map(LineIndex::new);
+    let mut rendered = String::new();
+    for error in errors {
+        let location = match &index {
+            Some(index) => {
+                let (line, col) = index.line_col(error.span().start()).one_based();
+                format!("{source_name}:{line}:{col}")
+            }
+            None => source_name.to_owned(),
+        };
+        rendered.push_str(&format!("{location}: {}: {error}\n", error.code()));
+    }
+    rendered
+}
 
 /// Render every error in `errors`, one after another, each with its source excerpt.
 pub fn render_parse_errors(errors: &ParseErrors, source_name: &str, source: &str) -> String {
@@ -126,5 +152,50 @@ mod tests {
 
         assert!(rendered.contains("query.sql:1:"), "{rendered}");
         assert!(rendered.contains("FROM"), "{rendered}");
+    }
+}
+
+#[cfg(test)]
+mod short_tests {
+    use super::{Dialect, SourceMap, Span, parse, render_short};
+
+    #[test]
+    fn short_form_has_file_line_column_code_and_message() {
+        let source = "SELECT x\nFROM";
+        let errors = parse(source, Dialect::STANDARD).unwrap_err();
+        assert_eq!(
+            render_short(&errors, "q.sql", source),
+            "q.sql:2:5: chronicle::parse::unexpected_eof: expected a table reference, found end of input\n"
+        );
+    }
+
+    #[test]
+    fn short_form_columns_are_utf8_bytes_and_every_error_gets_a_line() {
+        let source = "SELECT 'é', FROM t £";
+        let errors = parse(source, Dialect::STANDARD).unwrap_err();
+        let rendered = render_short(&errors, "q.sql", source);
+        let from = source.find("FROM").unwrap() + 1;
+        let pound = source.find('£').unwrap() + 1;
+        assert_eq!(
+            rendered,
+            format!(
+                "q.sql:1:{from}: chronicle::parse::unexpected_token: expected a select item, found keyword `FROM`\n\
+                 q.sql:1:{pound}: chronicle::lex::unexpected_character: unexpected character\n"
+            )
+        );
+    }
+
+    #[test]
+    fn a_source_map_positions_a_parse_error_in_its_file() {
+        let mut map = SourceMap::new();
+        let source = "SELECT x\nFROM t junk";
+        let file = map.add("b.sql", source).unwrap();
+        let errors = parse(source, Dialect::STANDARD).unwrap_err();
+        let span = Span {
+            file,
+            range: errors.first().span(),
+        };
+        let (line, col) = map.line_col(span).unwrap().one_based();
+        assert_eq!((line, col), (2, 8));
     }
 }

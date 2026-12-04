@@ -7,6 +7,7 @@ edition = "2024"
 clap = { workspace = true, features = ["derive"] }
 chronicle-lexer = { path = "../chronicle-lexer" }
 chronicle-parser = { path = "../chronicle-parser" }
+chronicle-source = { path = "../chronicle-source" }
 chronicle-syntax = { path = "../chronicle-syntax" }
 miette = { workspace = true, features = ["fancy-no-backtrace"] }
 

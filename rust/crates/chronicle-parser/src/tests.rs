@@ -412,10 +412,10 @@ fn word_fallback_does_not_make_digit_leading_text_a_name() {
 fn parse_with_recovery_preserves_partial_cst_and_records_errors() {
     let source = "SELECT x FROM )";
     let output = super::parse_with_recovery(source, Dialect::STANDARD);
-    assert!(!output.errors.is_empty());
-    assert_eq!(output.syntax.text().to_string(), source);
+    assert!(!output.errors().is_empty());
+    assert_eq!(output.syntax().text().to_string(), source);
     assert!(
-        syntax_snapshot(&output.syntax)
+        syntax_snapshot(&output.syntax())
             .iter()
             .any(|entry| entry == "Node(Error)")
     );
@@ -424,13 +424,12 @@ fn parse_with_recovery_preserves_partial_cst_and_records_errors() {
 #[test]
 fn oversized_source_yields_an_empty_root_and_one_error_instead_of_panicking() {
     // A real 4 GiB string is never allocated: the output builder is exercised directly.
-    let output = super::ParseOutput::source_too_large(chronicle_lexer::SourceTooLarge {
-        len: 5_000_000_000,
-    });
-    assert_eq!(output.syntax.text().to_string(), "");
-    assert_eq!(output.errors.len(), 1);
-    assert!(output.errors[0].to_string().contains("5000000000 bytes"));
-    assert_eq!(output.errors[0].span(), text_range(0, 0));
+    let output =
+        super::Parse::source_too_large(chronicle_lexer::SourceTooLarge { len: 5_000_000_000 });
+    assert_eq!(output.syntax().text().to_string(), "");
+    assert_eq!(output.errors().len(), 1);
+    assert!(output.errors()[0].to_string().contains("5000000000 bytes"));
+    assert_eq!(output.errors()[0].span(), text_range(0, 0));
 }
 
 #[test]
@@ -454,8 +453,8 @@ fn recovery_keeps_every_byte_for_lexical_errors() {
         "SELECT x FROM t WHERE £",
     ] {
         let output = super::parse_with_recovery(source, Dialect::STANDARD);
-        assert!(!output.errors.is_empty(), "{source:?}");
-        assert_eq!(output.syntax.text().to_string(), source, "{source:?}");
+        assert!(!output.errors().is_empty(), "{source:?}");
+        assert_eq!(output.syntax().text().to_string(), source, "{source:?}");
     }
 }
 
@@ -468,8 +467,8 @@ fn recovery_keeps_every_byte_when_dialect_punctuation_has_no_word() {
         "SELECT ! FROM t",
     ] {
         let output = super::parse_with_recovery(source, Dialect::SNOWFLAKE_POC);
-        assert!(!output.errors.is_empty(), "{source:?}");
-        assert_eq!(output.syntax.text().to_string(), source, "{source:?}");
+        assert!(!output.errors().is_empty(), "{source:?}");
+        assert_eq!(output.syntax().text().to_string(), source, "{source:?}");
     }
 }
 
@@ -523,10 +522,10 @@ fn trailing_and_leading_trivia_belong_to_the_root() {
 #[test]
 fn recovery_creates_no_empty_error_node_when_nothing_remains() {
     let output = super::parse_with_recovery("SELECT x FROM", Dialect::STANDARD);
-    assert_eq!(output.errors.len(), 1);
+    assert_eq!(output.errors().len(), 1);
     assert!(
         output
-            .syntax
+            .syntax()
             .descendants()
             .all(|node| node.kind() != SyntaxKind::Error)
     );
@@ -546,8 +545,8 @@ fn each_lexical_error_is_reported_exactly_once() {
             .iter()
             .filter(|error| error.expected().is_none())
             .count();
-        assert_eq!(lexical, expected, "{source:?}: {:?}", output.errors);
-        assert_eq!(output.syntax.text().to_string(), source, "{source:?}");
+        assert_eq!(lexical, expected, "{source:?}: {:?}", output.errors());
+        assert_eq!(output.syntax().text().to_string(), source, "{source:?}");
     }
 }
 
@@ -759,7 +758,7 @@ fn a_reserved_word_used_as_a_name_gets_a_quoting_hint() {
     );
     let output =
         super::parse_with_recovery("WITH \"select\" AS (SELECT 1) SELECT x", Dialect::STANDARD);
-    assert!(output.errors.is_empty(), "{:?}", output.errors);
+    assert!(output.errors().is_empty(), "{:?}", output.errors());
 }
 
 #[test]
@@ -928,4 +927,36 @@ fn missing_syntax_is_drawn_under_the_last_token_but_its_span_stays_zero_width() 
     assert_eq!(error.span(), text_range(0, 0));
     assert_eq!(error.labels().unwrap().count(), 1);
     assert_eq!(error.labels().unwrap().next().unwrap().len(), 0);
+}
+
+const _: fn() = || {
+    fn assert_send_sync<T: Send + Sync + 'static>() {}
+    assert_send_sync::<super::Parse>();
+};
+
+#[test]
+fn a_parse_result_crosses_threads_and_rebuilds_its_tree_on_demand() {
+    let parse = super::parse_with_recovery("SELECT x FROM t -- c", Dialect::STANDARD);
+    assert!(parse.errors().is_empty());
+    let text = std::thread::spawn(move || parse.syntax().text().to_string())
+        .join()
+        .unwrap();
+    assert_eq!(text, "SELECT x FROM t -- c");
+}
+
+#[test]
+fn a_parse_result_exposes_errors_and_converts_into_a_result() {
+    let good = super::parse_with_recovery("SELECT x", Dialect::STANDARD);
+    assert_eq!(good.syntax().text().to_string(), "SELECT x");
+    assert_eq!(
+        good.clone().into_result().unwrap().text().to_string(),
+        "SELECT x"
+    );
+
+    let bad = super::parse_with_recovery("SELECT FROM t £", Dialect::STANDARD);
+    assert_eq!(bad.errors().len(), 2);
+    assert_eq!((&bad).into_iter().count(), 2);
+    assert_eq!(bad.syntax().text().to_string(), "SELECT FROM t £");
+    let errors = bad.into_result().unwrap_err();
+    assert_eq!(errors.iter().count(), 2);
 }

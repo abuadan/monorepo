@@ -80,10 +80,10 @@ fn parse_with_recovery_is_lossless_and_never_panics() {
     for dialect in DIALECTS {
         check_all("parse_with_recovery", |input| {
             let output = parse_with_recovery(input, dialect);
-            assert_eq!(output.syntax.text().to_string(), input);
+            assert_eq!(output.syntax().text().to_string(), input);
             assert_eq!(
                 parse(input, dialect).is_ok(),
-                output.errors.is_empty(),
+                output.errors().is_empty(),
                 "parse and parse_with_recovery disagree about success"
             );
         });
@@ -100,7 +100,7 @@ fn error_spans_are_in_bounds_and_token_aligned() {
                 edges.insert(usize::from(token.span.start()));
                 edges.insert(usize::from(token.span.end()));
             }
-            for error in &output.errors {
+            for error in output.errors() {
                 let start = usize::from(error.span().start());
                 let end = usize::from(error.span().end());
                 assert!(start <= end && end <= input.len(), "out of bounds: {error}");

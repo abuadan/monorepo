@@ -28,49 +28,84 @@ pub use input::Input;
 pub use sink::{RowanSink, TreeSink, build_tree};
 
 use chronicle_lexer::{SourceText, SourceTooLarge};
-use chronicle_syntax::{SyntaxKind, SyntaxNode};
+use chronicle_syntax::{GreenNode, SyntaxKind, SyntaxNode};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParseOutput {
-    pub syntax: SyntaxNode,
-    pub errors: Vec<ParseError>,
-}
-
-/// Parse SQL into a lossless CST, failing with every error found if there is any.
-pub fn parse(source: &str, dialect: Dialect) -> Result<SyntaxNode, ParseErrors> {
-    let output = parse_with_recovery(source, dialect);
-    match ParseErrors::try_from(output.errors) {
-        Ok(errors) => Err(errors),
-        Err(EmptyErrorList) => Ok(output.syntax),
-    }
-}
-
-/// Parse SQL into a lossless Rowan CST and collect all lexical/syntax diagnostics.
+/// The result of parsing: a lossless tree plus every error found.
 ///
-/// The tree reproduces the source exactly, with one documented exception: a source longer than
-/// `SourceText::MAX_LEN` cannot be indexed, so it yields an empty `Root` and one error.
-pub fn parse_with_recovery(source: &str, dialect: Dialect) -> ParseOutput {
-    let source = match SourceText::try_from(source) {
-        Ok(source) => source,
-        Err(too_large) => return ParseOutput::source_too_large(too_large),
-    };
-    let input = Input::new(source, dialect);
-    let (events, errors) = parse_events_with_recovery(&input);
-    let syntax = build_tree(events, &input, RowanSink::default());
-    ParseOutput { syntax, errors }
+/// It stores the immutable green tree, not a Rowan `SyntaxNode`, so it is `Send + Sync` and can be
+/// parsed on one thread and used on another (project analysis parses files in parallel). Call
+/// [`Parse::syntax`] for a navigable tree; that is a cheap reference-count increment.
+#[must_use]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Parse {
+    green: GreenNode,
+    errors: Vec<ParseError>,
 }
 
-impl ParseOutput {
+impl Parse {
+    fn new(syntax: &SyntaxNode, errors: Vec<ParseError>) -> Self {
+        Self {
+            green: syntax.green().to_owned(),
+            errors,
+        }
+    }
+
+    /// The root of the tree. It always exists and always reproduces the source text.
+    pub fn syntax(&self) -> SyntaxNode {
+        SyntaxNode::new_root(self.green.clone())
+    }
+
+    /// Every lexical and syntax error, in source order of discovery. Empty if the source is valid.
+    pub fn errors(&self) -> &[ParseError] {
+        &self.errors
+    }
+
+    /// The tree if there were no errors, otherwise all of the errors.
+    pub fn into_result(self) -> Result<SyntaxNode, ParseErrors> {
+        let syntax = self.syntax();
+        match ParseErrors::try_from(self.errors) {
+            Ok(errors) => Err(errors),
+            Err(EmptyErrorList) => Ok(syntax),
+        }
+    }
+
     /// An empty `Root` plus the one error explaining why nothing was parsed.
     fn source_too_large(error: SourceTooLarge) -> Self {
         let mut sink = RowanSink::default();
         sink.start_node(SyntaxKind::Root);
         sink.finish_node();
-        Self {
-            syntax: sink.finish(),
-            errors: vec![ParseError::from(error)],
-        }
+        Self::new(&sink.finish(), vec![ParseError::from(error)])
     }
+}
+
+/// Iterate the errors directly.
+impl<'a> IntoIterator for &'a Parse {
+    type Item = &'a ParseError;
+    type IntoIter = std::slice::Iter<'a, ParseError>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.errors.iter()
+    }
+}
+
+/// Parse SQL into a lossless CST, failing with every error found if there is any.
+pub fn parse(source: &str, dialect: Dialect) -> Result<SyntaxNode, ParseErrors> {
+    parse_with_recovery(source, dialect).into_result()
+}
+
+/// Parse SQL into a lossless CST and collect all lexical and syntax errors.
+///
+/// The tree reproduces the source exactly, with one documented exception: a source longer than
+/// `SourceText::MAX_LEN` cannot be indexed, so it yields an empty `Root` and one error.
+pub fn parse_with_recovery(source: &str, dialect: Dialect) -> Parse {
+    let source = match SourceText::try_from(source) {
+        Ok(source) => source,
+        Err(too_large) => return Parse::source_too_large(too_large),
+    };
+    let input = Input::new(source, dialect);
+    let (events, errors) = parse_events_with_recovery(&input);
+    let syntax = build_tree(events, &input, RowanSink::default());
+    Parse::new(&syntax, errors)
 }
 
 /// Parse SQL into a rust-analyzer-style flat event stream, failing with every error found if there is any.

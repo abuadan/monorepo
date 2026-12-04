@@ -9,6 +9,7 @@ rust_library(
     deps = [
         "//rust/crates/chronicle-lexer",
         "//rust/crates/chronicle-parser",
+        "//rust/crates/chronicle-source",
         "//rust/crates/chronicle-syntax",
         "@crates//:miette",
     ],
