@@ -1554,3 +1554,58 @@ fn dialect_clauses_take_full_expressions() {
         .unwrap();
     assert_eq!(sexpr(expression.into()), "(AND (> a 1) (< b 2))");
 }
+
+// Nesting depth: the parser follows only so much nesting, so hostile input cannot overflow the stack.
+
+#[test]
+fn nesting_past_the_limit_is_a_typed_error_not_a_stack_overflow() {
+    let deep = 100_000;
+    let sources = [
+        format!("SELECT {}1{}", "(".repeat(deep), ")".repeat(deep)),
+        format!("SELECT {}1", "NOT ".repeat(deep)),
+        format!("SELECT {}1", "- ".repeat(deep)),
+        format!("SELECT {}SELECT 1", "(".repeat(deep)),
+        format!("{}SELECT 1", "WITH a AS (".repeat(deep)),
+    ];
+    for source in &sources {
+        let output = super::parse_with_recovery(source, &Dialect::standard());
+        assert!(
+            output
+                .errors()
+                .iter()
+                .any(|error| matches!(error.kind(), ParseErrorKind::NestingTooDeep { limit: 256 })),
+            "{:?}",
+            output.errors().first()
+        );
+        assert_eq!(
+            output.syntax().text().to_string(),
+            *source,
+            "stays lossless"
+        );
+    }
+}
+
+#[test]
+fn nesting_within_the_limit_still_parses() {
+    let depth = 100;
+    let source = format!("SELECT {}1{}", "(".repeat(depth), ")".repeat(depth));
+    assert!(
+        parse(&source, &Dialect::standard()).is_ok(),
+        "100 nested parentheses is well within the limit"
+    );
+    let source = format!("SELECT {}1", "NOT ".repeat(200));
+    assert!(parse(&source, &Dialect::standard()).is_ok());
+}
+
+#[test]
+fn the_nesting_error_has_its_own_code_and_help() {
+    let source = format!("SELECT {}1", "NOT ".repeat(300));
+    let output = super::parse_with_recovery(&source, &Dialect::standard());
+    let error = &output.errors()[0];
+    assert_eq!(
+        error.code().to_string(),
+        "chronicle::parse::nesting_too_deep"
+    );
+    assert!(error.to_string().contains("256"), "{error}");
+    assert!(error.help().is_some());
+}

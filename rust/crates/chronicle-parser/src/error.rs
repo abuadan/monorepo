@@ -52,6 +52,10 @@ pub enum ParseErrorKind {
     NonAssociativeOperator {
         operator: Box<str>,
     },
+    /// Constructs are nested more deeply than the parser will follow, which protects its stack.
+    NestingTooDeep {
+        limit: usize,
+    },
     SourceTooLarge {
         len: usize,
     },
@@ -376,6 +380,19 @@ impl ParseError {
         }
     }
 
+    /// Nesting passed `limit` at `span`.
+    pub(crate) fn nesting_too_deep(limit: usize, span: TextRange) -> Self {
+        Self {
+            kind: ParseErrorKind::NestingTooDeep { limit },
+            span,
+            help: Some(Help::Static(
+                "simplify the query, for example by splitting a deeply nested part into a CTE",
+            )),
+            related: None,
+            draw: None,
+        }
+    }
+
     /// Attach the opening delimiter that this error is about as a second span.
     pub(crate) fn with_open_delimiter(mut self, open: TextRange, delimiter: Delimiter) -> Self {
         self.related = Some((open, RelatedKind::OpeningDelimiter(delimiter)));
@@ -465,6 +482,7 @@ impl ParseError {
             ParseErrorKind::NonAssociativeOperator { .. } => {
                 "chronicle::parse::non_associative_operator"
             }
+            ParseErrorKind::NestingTooDeep { .. } => "chronicle::parse::nesting_too_deep",
             ParseErrorKind::SourceTooLarge { .. } => "chronicle::source::too_large",
         })
     }
@@ -497,6 +515,7 @@ impl ParseError {
             ParseErrorKind::ClauseOutOfOrder { must_precede, .. } => {
                 format!("this clause must come before `{must_precede}`")
             }
+            ParseErrorKind::NestingTooDeep { .. } => "nested too deeply".to_owned(),
             ParseErrorKind::SourceTooLarge { .. } => "source is too large to index".to_owned(),
         }
     }
@@ -557,6 +576,9 @@ impl fmt::Display for ParseError {
                 clause,
                 must_precede,
             } => write!(f, "the `{clause}` clause must come before `{must_precede}`"),
+            ParseErrorKind::NestingTooDeep { limit } => {
+                write!(f, "nesting is deeper than the supported limit of {limit}")
+            }
             ParseErrorKind::SourceTooLarge { len } => {
                 write!(
                     f,

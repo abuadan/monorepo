@@ -6,7 +6,7 @@
 use crate::error::Delimiter;
 use crate::keywords::Keyword;
 use crate::{Event, Expectation, Input, NamePosition, ParseError};
-use chronicle_lexer::{LexError, Token, TokenKind};
+use chronicle_lexer::{LexError, TextRange, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
 
 pub(crate) struct Parser<'a> {
@@ -16,7 +16,14 @@ pub(crate) struct Parser<'a> {
     errors: Vec<ParseError>,
     /// Nodes started and not yet finished.
     open: usize,
+    /// How many [`nested`](Self::nested) constructs are being parsed.
+    depth: usize,
 }
+
+/// The deepest nesting the parser follows: parentheses, subqueries and chained prefix or
+/// right-associative operators each count. Recursive descent uses the thread's stack, so input
+/// nested without limit would overflow it and abort the process. Real queries stay far below this.
+pub(crate) const MAX_DEPTH: usize = 256;
 
 impl<'a> Parser<'a> {
     pub(crate) fn new(input: &'a Input<'a>) -> Self {
@@ -26,7 +33,27 @@ impl<'a> Parser<'a> {
             events: Vec::new(),
             errors: Vec::new(),
             open: 0,
+            depth: 0,
         }
+    }
+
+    /// Run `inner` one level deeper, or fail with `NestingTooDeep` past [`MAX_DEPTH`]. Every
+    /// recursive production goes through this, so no input can exhaust the stack.
+    pub(crate) fn nested<T>(
+        &mut self,
+        inner: impl FnOnce(&mut Self) -> Result<T, ParseError>,
+    ) -> Result<T, ParseError> {
+        if self.depth >= MAX_DEPTH {
+            let span = match self.peek() {
+                Some(token) => token.span,
+                None => TextRange::empty(self.input.eof()),
+            };
+            return Err(ParseError::nesting_too_deep(MAX_DEPTH, span));
+        }
+        self.depth += 1;
+        let result = inner(self);
+        self.depth -= 1;
+        result
     }
 
     /// Record an error without stopping.
@@ -107,7 +134,7 @@ impl<'a> Parser<'a> {
             return Err(self.error(Expectation::Token(delimiter.open().into())));
         };
         self.expect_kind(open_kind, Expectation::Token(delimiter.open().into()))?;
-        inner(self)?;
+        self.nested(inner)?;
         if self.at_kind(close_kind) {
             self.bump();
             return Ok(());

@@ -1,4 +1,37 @@
 //! Public entry point for the Chronicle SQL parsing prototype.
+//!
+//! A dialect is built from this crate alone. This one adds a `QUALIFY` clause, a `@stage` table
+//! source and a `|>` operator level, and parses with them:
+//!
+//! ```
+//! use chronicle::operators::{Assoc, Level, LevelPlacement, Operator};
+//! use chronicle::spec::{self, Anchor, ClauseSpec, NodeRef, Role, SourceSpec};
+//! use chronicle::{Dialect, parse};
+//!
+//! let acme = Dialect::builder("acme")
+//!     .reserve(["QUALIFY"])
+//!     .token_form("stage", "@")
+//!     .table_source(SourceSpec::new(
+//!         "stage_reference",
+//!         NodeRef::Private("StageReference".into()),
+//!         spec::token("stage"),
+//!     ))
+//!     .select_clause(ClauseSpec::new(
+//!         "qualify",
+//!         Anchor::After("having".into()),
+//!         NodeRef::Role(Role::WindowFilter),
+//!         spec::seq([spec::word("QUALIFY"), spec::expr()]),
+//!     ))
+//!     .operator_level(
+//!         Level::new("pipe", Assoc::Left, [Operator::infix(&["|>"])]),
+//!         LevelPlacement::LooserThan("additive".into()),
+//!     )
+//!     .build()?;
+//!
+//! let parsed = parse("SELECT a FROM @stage QUALIFY a > 1", &acme).map_err(|e| e.to_string())?;
+//! assert!(parsed.errors().is_empty());
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
 
 // Library code must not panic on caller-controlled input (plan-implementation.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
@@ -13,6 +46,9 @@ pub use chronicle_parser::{
     ParseErrorKind, ParseErrors, RelatedKind, RowanSink, TreeSink, UnknownDialect, build_tree,
     parse, parse_events, parse_events_with_recovery, parse_with_recovery,
 };
+/// The vocabulary for describing a dialect's syntax: [`spec`] (rules, clauses, sources, roles) and
+/// [`operators`] (levels and operators). See [`Dialect::builder`].
+pub use chronicle_parser::{operators, spec};
 pub use chronicle_source::{
     FileId, LineCol, LineIndex, SourceFile, SourceMap, SourceMapError, Span, Utf16LineCol,
 };

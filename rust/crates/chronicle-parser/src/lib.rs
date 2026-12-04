@@ -7,7 +7,7 @@ mod error;
 mod event;
 mod grammar;
 mod input;
-pub use chronicle_dialect::keywords;
+pub use chronicle_dialect::{keywords, operators, spec};
 mod parser;
 mod sink;
 #[cfg(test)]

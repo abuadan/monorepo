@@ -114,6 +114,14 @@ fn node_kind(dialect: &Dialect, operator: &Operator) -> SyntaxKind {
 }
 
 fn expr_bp(parser: &mut Parser<'_>, dialect: &Dialect, min_bp: u8) -> Result<(), ParseError> {
+    parser.nested(|parser| expr_bp_at_depth(parser, dialect, min_bp))
+}
+
+fn expr_bp_at_depth(
+    parser: &mut Parser<'_>,
+    dialect: &Dialect,
+    min_bp: u8,
+) -> Result<(), ParseError> {
     let start = parser.checkpoint();
     prefix_or_atom(parser, dialect, start)?;
     // The last infix operator applied at this level, to reject chaining a non-associative one.
