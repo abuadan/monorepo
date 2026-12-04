@@ -1,17 +1,23 @@
 //! Public entry point for the Chronicle SQL parsing prototype.
 
+// Library code must not panic on caller-controlled input (plan-implementation.md R4).
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 pub use chronicle_lexer::{
-    LexError, LexErrorKind, Lexer, RawKind, RawToken, TextRange, TextSize, Token,
-    TokenClassification, TokenKind,
+    LexError, LexErrorKind, Lexer, RawKind, RawToken, SourceText, SourceTooLarge, TextRange,
+    TextSize, Token, TokenClassification, TokenKind,
 };
 pub use chronicle_parser::{
     Dialect, Event, LexerSource, ParseError, ParseOutput, RowanSink, TokenSource, TreeSink,
-    build_tree, green_tree, parse, parse_events, parse_events_with_recovery,
-    parse_events_with_source, parse_with_recovery,
+    build_tree, parse, parse_events, parse_events_with_recovery, parse_with_recovery,
 };
 pub use chronicle_syntax::{GreenNode, Sql, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 
 /// Render a parser diagnostic with its SQL source excerpt and labeled span.
+#[allow(
+    clippy::expect_used,
+    reason = "invariant in our own code: rendering into a String cannot fail"
+)]
 pub fn render_parse_error(error: &ParseError, source_name: &str, source: &str) -> String {
     let report = miette::Report::new(error.clone())
         .with_source_code(miette::NamedSource::new(source_name, source.to_owned()));

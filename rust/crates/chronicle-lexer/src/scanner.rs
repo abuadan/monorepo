@@ -51,6 +51,10 @@ fn scan_block_comment(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>
     }
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "invariant: `next_token` dispatches here only after peeking an opening quote"
+)]
 fn scan_quoted_candidate(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
     let opening = cursor
         .peek()
@@ -129,6 +133,10 @@ fn has_dollar_quote_delimiter(cursor: &Cursor<'_>) -> bool {
         .all(|ch| ch.is_alphanumeric() || ch == '_')
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "invariant: the dispatcher calls this only when `has_dollar_quote_delimiter` found a closing `$`"
+)]
 fn scan_dollar_quoted_candidate(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
     let tail = cursor.remaining();
     let close = tail[1..]
@@ -146,6 +154,10 @@ fn scan_dollar_quoted_candidate(cursor: &mut Cursor<'_>) -> (RawKind, Option<Lex
     (RawKind::Candidate, None)
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "invariant: `next_token` peeked a byte before dispatching, so one character remains"
+)]
 fn scan_punctuation(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
     const PUNCTUATION: &[(&str, RawKind)] = &[
         (",", RawKind::Comma),

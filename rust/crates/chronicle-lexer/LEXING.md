@@ -57,7 +57,11 @@ These describe the current code, not verified SQL conformance:
 
 - A complete single-quoted candidate is `String`; a complete double-quoted,
   backtick-quoted, or bracket-quoted candidate is `QuotedIdentifier`.
-- A complete dollar-delimited candidate is `String`.
+- A complete dollar-delimited candidate is `String`. A `$tag$` opener with no
+  matching closer is word-classified **and** carries an unterminated
+  dollar-quoted-string error fact, like the other unterminated forms. A word
+  that merely contains `$` (for example `ab$ab$`) is never a dollar-quoted
+  string: the text must begin with `$`.
 - A candidate matching the current decimal/scientific-number recognizer is
   `Number`.
 - Any other candidate is `Word`. An unterminated quote is currently
@@ -69,6 +73,9 @@ These describe the current code, not verified SQL conformance:
 
 ## Required invariants
 
+- `Lexer::new` takes a `SourceText`, which proves the source fits Rowan's `u32`
+  offsets, so no span computation can overflow or panic. Longer sources are
+  rejected when the `SourceText` is built.
 - Scanner lengths are positive for every emitted token and are UTF-8 byte
   counts ending at character boundaries.
 - Lexer classification preserves the scanner's start/end range and borrows the

@@ -1,7 +1,13 @@
 //! Event-stream recursive-descent SQL parser prototype.
 
-use chronicle_lexer::{LexError, Lexer, TextRange, Token, TokenKind};
-use chronicle_syntax::{GreenNode, GreenNodeBuilder, SyntaxKind, SyntaxNode, to_raw};
+// Library code must not panic on caller-controlled input (plan-implementation.md R4).
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
+use chronicle_lexer::{
+    LexError, LexErrorKind, Lexer, SourceText, SourceTooLarge, TextRange, TextSize, Token,
+    TokenClassification, TokenKind,
+};
+use chronicle_syntax::{GreenNodeBuilder, Language, Sql, SyntaxKind, SyntaxNode};
 use miette::{Diagnostic, LabeledSpan, Severity, SourceSpan};
 use std::{error::Error, fmt};
 mod grammar;
@@ -89,6 +95,18 @@ impl ParseError {
         error
     }
 
+    /// The source cannot be indexed with Rowan's `u32` offsets, so nothing was parsed.
+    pub(crate) fn source_too_large(error: SourceTooLarge) -> Self {
+        Self {
+            span: TextRange::empty(TextSize::from(0)),
+            expected: None,
+            found: None,
+            message: error.to_string(),
+            label: "source is too large to index".to_owned(),
+            help: None,
+        }
+    }
+
     pub(crate) fn lexical(error: LexError) -> Self {
         let (message, label) = match error.kind {
             chronicle_lexer::LexErrorKind::UnexpectedCharacter => {
@@ -105,6 +123,10 @@ impl ParseError {
             chronicle_lexer::LexErrorKind::UnterminatedBlockComment => (
                 "unterminated block comment",
                 "comment starts here but is not closed",
+            ),
+            chronicle_lexer::LexErrorKind::UnterminatedDollarString => (
+                "unterminated dollar-quoted string",
+                "string starts here but is not closed",
             ),
         };
         Self {
@@ -174,9 +196,9 @@ pub struct LexerSource<'src> {
 }
 
 impl<'src> LexerSource<'src> {
-    pub fn new(source: &'src str, dialect: Dialect) -> Self {
+    pub fn new(source: SourceText<'src>, dialect: Dialect) -> Self {
         Self {
-            source,
+            source: source.as_str(),
             lexer: Lexer::new(source),
             lookahead: None,
             pending: None,
@@ -185,70 +207,59 @@ impl<'src> LexerSource<'src> {
         }
     }
 
-    fn raw_token(&mut self) -> Result<Option<Token<'src>>, LexError> {
-        let Some(token) = self.lexer.next_token() else {
-            return Ok(None);
-        };
-        if let Some(kind) = token.error() {
-            return Err(LexError {
-                kind,
-                span: token.span,
-            });
-        }
-        Ok(Some(token))
-    }
-
-    fn next_token(&mut self) -> Result<Option<Token<'src>>, LexError> {
+    /// Next token after dialect interpretation. This never fails and never drops a token: lexical
+    /// errors stay on the token (`Token::error`), and the parser reports each one exactly once while
+    /// keeping the token in the tree, so every source byte survives error recovery.
+    fn next_token(&mut self) -> Option<Token<'src>> {
         let token = match self.pending.take() {
-            Some(token) => Some(token),
-            None => self.raw_token()?,
+            Some(token) => token,
+            None => self.lexer.next_token()?,
         };
-        let Some(token) = token else {
-            return Ok(None);
-        };
-        if token.kind() == TokenKind::Punctuation {
-            let is_dialect_prefix = self.dialect.additional_punctuation.contains(&token.text);
-            if !is_dialect_prefix {
-                return Err(LexError {
-                    kind: chronicle_lexer::LexErrorKind::UnexpectedCharacter,
-                    span: token.span,
-                });
-            }
-            return match self.raw_token()? {
-                Some(payload)
-                    if payload.kind() == TokenKind::Word
-                        && payload.span.start() == token.span.end() =>
-                {
-                    Ok(Some(Token {
-                        classification: chronicle_lexer::TokenClassification::Token(
-                            TokenKind::Custom,
-                        ),
-                        text: &self.source
-                            [usize::from(token.span.start())..usize::from(payload.span.end())],
-                        span: TextRange::new(token.span.start(), payload.span.end()),
-                    }))
-                }
-                Some(payload) => {
-                    self.pending = Some(payload);
-                    Err(LexError {
-                        kind: chronicle_lexer::LexErrorKind::UnexpectedCharacter,
-                        span: token.span,
-                    })
-                }
-                None => Err(LexError {
-                    kind: chronicle_lexer::LexErrorKind::UnexpectedCharacter,
-                    span: token.span,
-                }),
-            };
+        if token.kind() != TokenKind::Punctuation {
+            return Some(token);
         }
-
-        Ok(Some(token))
+        if !self.dialect.additional_punctuation.contains(&token.text) {
+            return Some(unexpected_character(token));
+        }
+        // A dialect prefix such as `@` glues to an immediately following clean word.
+        match self.lexer.next_token() {
+            Some(payload)
+                if payload.kind() == TokenKind::Word
+                    && payload.error().is_none()
+                    && payload.span.start() == token.span.end() =>
+            {
+                Some(Token {
+                    classification: TokenClassification::Token(TokenKind::Custom),
+                    text: &self.source
+                        [usize::from(token.span.start())..usize::from(payload.span.end())],
+                    span: TextRange::new(token.span.start(), payload.span.end()),
+                })
+            }
+            other => {
+                // Not a prefixed word: flag the prefix and keep whatever followed for the next call.
+                self.pending = other;
+                Some(unexpected_character(token))
+            }
+        }
     }
 }
+
+/// The same token, marked as an unexpected character. Text and span are unchanged.
+fn unexpected_character(token: Token<'_>) -> Token<'_> {
+    Token {
+        classification: TokenClassification::TokenWithError {
+            kind: TokenKind::Unknown,
+            error: LexErrorKind::UnexpectedCharacter,
+        },
+        ..token
+    }
+}
+
 impl<'src> TokenSource<'src> for LexerSource<'src> {
+    /// `LexerSource` never returns `Err`: lexical errors travel on the token itself.
     fn current(&mut self) -> Result<Option<Token<'src>>, LexError> {
         if self.lookahead.is_none() && !self.finished {
-            self.lookahead = self.next_token()?;
+            self.lookahead = self.next_token();
             self.finished = self.lookahead.is_none();
         }
         Ok(self.lookahead)
@@ -267,6 +278,9 @@ impl<'src> TokenSource<'src> for LexerSource<'src> {
         token.kind() == TokenKind::Word && token.has_unquoted_name_shape()
     }
     fn syntax_kind(&self, token: Token<'src>) -> SyntaxKind {
+        if token.error().is_some() {
+            return SyntaxKind::Error;
+        }
         match token.kind() {
             TokenKind::Word if is_keyword(token.text, self.dialect) => SyntaxKind::Keyword,
             TokenKind::Word => SyntaxKind::Identifier,
@@ -305,10 +319,10 @@ pub struct RowanSink {
 impl TreeSink for RowanSink {
     type Output = SyntaxNode;
     fn start_node(&mut self, kind: SyntaxKind) {
-        self.builder.start_node(to_raw(kind));
+        self.builder.start_node(Sql::kind_to_raw(kind));
     }
     fn token(&mut self, kind: SyntaxKind, text: &str, _span: TextRange) {
-        self.builder.token(to_raw(kind), text);
+        self.builder.token(Sql::kind_to_raw(kind), text);
     }
     fn finish_node(&mut self) {
         self.builder.finish_node();
@@ -334,10 +348,30 @@ pub fn parse(source: &str, dialect: Dialect) -> Result<SyntaxNode, ParseError> {
 }
 
 /// Parse SQL into a lossless Rowan CST and collect all lexical/syntax diagnostics.
+///
+/// The tree reproduces the source exactly, with one documented exception: a source longer than
+/// `SourceText::MAX_LEN` cannot be indexed, so it yields an empty `Root` and one error.
 pub fn parse_with_recovery(source: &str, dialect: Dialect) -> ParseOutput {
+    let source = match SourceText::try_from(source) {
+        Ok(source) => source,
+        Err(too_large) => return ParseOutput::source_too_large(too_large),
+    };
     let (events, errors) = parse_events_with_recovery(LexerSource::new(source, dialect));
     let syntax = build_tree(events, RowanSink::default());
     ParseOutput { syntax, errors }
+}
+
+impl ParseOutput {
+    /// An empty `Root` plus the one error explaining why nothing was parsed.
+    fn source_too_large(error: SourceTooLarge) -> Self {
+        Self {
+            syntax: build_tree(
+                [Event::Start(SyntaxKind::Root), Event::Finish],
+                RowanSink::default(),
+            ),
+            errors: vec![ParseError::source_too_large(error)],
+        }
+    }
 }
 
 pub fn build_tree<'src, S: TreeSink>(
@@ -354,19 +388,17 @@ pub fn build_tree<'src, S: TreeSink>(
     sink.finish()
 }
 
-/// Parse SQL into a rust-analyzer-style flat event stream.
+/// Parse SQL into a rust-analyzer-style flat event stream, failing on the first error.
 pub fn parse_events<'src>(
     source: &'src str,
     dialect: Dialect,
 ) -> Result<Vec<Event<'src>>, ParseError> {
-    parse_events_with_source(LexerSource::new(source, dialect))
-}
-
-/// Parse from any token source satisfying Chronicle's cursor/keyword contract.
-pub fn parse_events_with_source<'src, I: TokenSource<'src>>(
-    input: I,
-) -> Result<Vec<Event<'src>>, ParseError> {
-    grammar::parse(input)
+    let source = SourceText::try_from(source).map_err(ParseError::source_too_large)?;
+    let (events, errors) = parse_events_with_recovery(LexerSource::new(source, dialect));
+    match errors.into_iter().next() {
+        Some(first_error) => Err(first_error),
+        None => Ok(events),
+    }
 }
 
 /// Parse from any token source, recovering from errors into `SyntaxKind::Error` nodes.
@@ -376,13 +408,13 @@ pub fn parse_events_with_recovery<'src, I: TokenSource<'src>>(
     grammar::parse_with_recovery(input)
 }
 
-pub fn green_tree(source: &str, dialect: Dialect) -> Result<GreenNode, ParseError> {
-    parse(source, dialect).map(|root| root.green().to_owned())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Dialect, Event, LexerSource, TokenSource, parse, parse_events};
+    use super::{Dialect, Event, LexerSource, SourceText, TokenSource, parse, parse_events};
+
+    fn src(source: &str) -> SourceText<'_> {
+        SourceText::try_from(source).unwrap()
+    }
     use chronicle_lexer::{TextRange, TextSize};
 
     fn text_range(start: usize, end: usize) -> TextRange {
@@ -530,13 +562,13 @@ mod tests {
 
     #[test]
     fn dialect_keyword_interpretation_is_above_the_raw_lexer() {
-        let mut standard = LexerSource::new("QUALIFY", Dialect::STANDARD);
+        let mut standard = LexerSource::new(src("QUALIFY"), Dialect::STANDARD);
         let standard_word = standard.current().unwrap().unwrap();
         assert_eq!(standard_word.kind(), TokenKind::Word);
         assert!(!standard.is_keyword(standard_word, "QUALIFY"));
         assert_eq!(standard.syntax_kind(standard_word), SyntaxKind::Identifier);
 
-        let mut snowflake = LexerSource::new("QUALIFY", Dialect::SNOWFLAKE_POC);
+        let mut snowflake = LexerSource::new(src("QUALIFY"), Dialect::SNOWFLAKE_POC);
         let snowflake_word = snowflake.current().unwrap().unwrap();
         assert_eq!(snowflake_word.kind(), TokenKind::Word);
         assert!(snowflake.is_keyword(snowflake_word, "QUALIFY"));
@@ -557,7 +589,7 @@ mod tests {
         );
         assert_eq!(super::keywords::Keyword::from_word("QUALIFY"), None);
 
-        let mut source = LexerSource::new("CREATE", Dialect::STANDARD);
+        let mut source = LexerSource::new(src("CREATE"), Dialect::STANDARD);
         let token = source.current().unwrap().unwrap();
         assert!(source.is_keyword(token, "CREATE"));
         assert_eq!(source.syntax_kind(token), SyntaxKind::Keyword);
@@ -783,5 +815,57 @@ mod tests {
                 .iter()
                 .any(|entry| entry == "Node(Error)")
         );
+    }
+
+    #[test]
+    fn oversized_source_yields_an_empty_root_and_one_error_instead_of_panicking() {
+        // A real 4 GiB string is never allocated: the output builder is exercised directly.
+        let output = super::ParseOutput::source_too_large(chronicle_lexer::SourceTooLarge {
+            len: 5_000_000_000,
+        });
+        assert_eq!(output.syntax.text().to_string(), "");
+        assert_eq!(output.errors.len(), 1);
+        assert!(output.errors[0].message.contains("5000000000 bytes"));
+        assert_eq!(output.errors[0].span, text_range(0, 0));
+    }
+
+    #[test]
+    fn error_types_are_send_sync_and_static() {
+        fn assert_send_sync_static<T: Send + Sync + 'static>() {}
+        assert_send_sync_static::<super::ParseError>();
+        assert_send_sync_static::<chronicle_lexer::LexError>();
+        assert_send_sync_static::<chronicle_lexer::LexErrorKind>();
+        assert_send_sync_static::<chronicle_lexer::SourceTooLarge>();
+    }
+
+    #[test]
+    fn recovery_keeps_every_byte_for_lexical_errors() {
+        for source in [
+            "SELECT 'oops",
+            "SELECT x £ FROM t",
+            "SELECT [a",
+            "/* open",
+            "SELECT $t$x",
+            "SELECT x ! y",
+            "SELECT x FROM t WHERE £",
+        ] {
+            let output = super::parse_with_recovery(source, Dialect::STANDARD);
+            assert!(!output.errors.is_empty(), "{source:?}");
+            assert_eq!(output.syntax.text().to_string(), source, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn recovery_keeps_every_byte_when_dialect_punctuation_has_no_word() {
+        for source in [
+            "SELECT x FROM @",
+            "SELECT x FROM @ t",
+            "@",
+            "SELECT ! FROM t",
+        ] {
+            let output = super::parse_with_recovery(source, Dialect::SNOWFLAKE_POC);
+            assert!(!output.errors.is_empty(), "{source:?}");
+            assert_eq!(output.syntax.text().to_string(), source, "{source:?}");
+        }
     }
 }

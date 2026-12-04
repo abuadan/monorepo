@@ -60,8 +60,12 @@ eprintln!("{}", chronicle::render_parse_error(&error, "query.sql", sql));
 
 An unexpected token is labeled across its full token span. An error at end of
 input uses a zero-width span; unterminated strings and comments are labeled
-from their opening delimiter through EOF. Parsing still fails on the first
-error; recovery and partial error-bearing CSTs are not implemented yet.
+from their opening delimiter through EOF. `parse` returns the first error.
+`parse_with_recovery` returns a lossless partial tree plus every error it
+found: after the first failure the rest of the input is consumed into one
+`Error` node, and a token with a lexical error is kept in that node so no
+source byte is lost. Finer-grained resynchronisation (reporting later
+independent errors) is not implemented yet.
 For a missing SELECT-list item, the diagnostic also explains the role of that
 list in the query. Column-name typo suggestions will require later scope and
 schema resolution so suggestions can be grounded in columns actually visible

@@ -107,6 +107,26 @@ This is a limited Chronicle grammar, not the complete SQL-standard query grammar
 - git diff --check: passed.
 - These focused checks do not indicate full SQL support or a workspace-wide test run.
 
+## M0 safety checkpoint (4 December 2026)
+
+Implemented on branch `chronicle-m0-safety` (uncommitted when written). Design and rationale: W1, W2, W16 and W19 group A in [plan-implementation.md](plan-implementation.md).
+
+- **Lexer panic fixed.** Words starting with a non-ASCII letter (`élan`) no longer panic in classification; `is_dollar_quoted` is replaced by `dollar_delimiter`, which requires a leading `$`, so `ab$ab$` is a `Word`, not a string.
+- **New lexical error.** An unterminated dollar-quoted string now carries `LexErrorKind::UnterminatedDollarString` (previously it had no error fact).
+- **No bytes lost in recovery.** A token with a lexical error (and an unrecognised dialect punctuation token) now stays in the CST as a `SyntaxKind::Error` token. Previously `LexerSource` consumed it without emitting it, so `SELECT 'oops` produced a tree containing only `SELECT `. `LexerSource` no longer fails; errors travel on the token and `Parser::peek` reports each once.
+- **Source size is a type.** `SourceText` (in `chronicle-lexer`) proves a source fits Rowan's `u32` offsets. `Lexer::new` and `LexerSource::new` take it, so the lexer no longer panics on oversized input. A source over `SourceText::MAX_LEN` yields an empty `Root` plus one error from `parse_with_recovery`.
+- **Error traits.** `LexErrorKind`, `LexError` and `SourceTooLarge` implement `Display`; `LexError` and `SourceTooLarge` implement `std::error::Error`. Error types are asserted `Send + Sync + 'static`.
+- **Invariant tests.** `chronicle/tests/invariants.rs` enumerates every concatenation of up to 3 atoms (about 40,000 inputs, both dialects) and checks that the lexer is lossless, ordered and always makes progress, that `parse_with_recovery` is lossless and agrees with `parse`, and that every error span is in bounds, on character boundaries and on token edges. `CHRONICLE_INVARIANT_DEPTH=4` runs about 1.3 million inputs per check. Both depths pass.
+- **Deleted:** `green_tree`, `parse_events_with_source`, the fail-fast `Parser::parse` driver (`parse_events` now takes the first error from the recovery driver), `Parser::bump_as_current`, `chronicle_syntax::to_raw` (use `Sql::kind_to_raw`; `chronicle-syntax` re-exports `Language`), the duplicate `TextRange`/`TextSize` re-exports from `chronicle-syntax`, the duplicated parenthesised-body code in `parse_cte`, and a silently discarded `Result` in `bump_as`.
+- **Lints added** to `chronicle-lexer`, `chronicle-parser`, `chronicle-syntax` and `chronicle`: `#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]`, with reasoned `#[allow]`s at the four remaining invariant `expect`s.
+- **Docs fixed:** the `chronicle-parser` README no longer claims recovery is unimplemented; `LEXING.md` records the dollar-quote and `SourceText` rules.
+
+**Verification.** `cargo test --offline --no-fail-fast` over the five `chronicle-*` crates: 49 passed, 0 failed (lexer 17, parser 16, chronicle 6 + 2 + 3 invariant tests, benchmark 3). `cargo build --all-targets` has no warnings. `rustfmt --check --edition 2024` is clean on the edited Rust files. The full repository workspace was not used, because it includes unrelated crates with a git dependency that was not available offline. The runs used a scratch workspace outside the repository containing only symlinks to the five chronicle crates, with the repository's lockfile versions.
+
+**Not verified:** `cargo clippy` (the installed clippy is for Rust 1.79 and cannot build the dependencies, so the new lint attributes were not run); Bazel (never run, by decision), including the hand edit adding `@crates//:serde_json` to the `chronicle-benchmark` library target.
+
+**Deferred from M0:** the full W1c redesign (infallible `peek`, no `Result` on helpers) moves to W3; `parse_text` moves to W11; W19 A8 became a W10 feature (leading-dot numbers), A9 is superseded by B1, and A10 waits for W8a.
+
 ## Research references
 
 - SQL:2023 ISO page: https://www.iso.org/standard/76584.html

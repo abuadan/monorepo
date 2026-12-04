@@ -1,7 +1,13 @@
 //! Shared SQL scanner and context-free lexer classification.
 
+// Library code must not panic on caller-controlled input (plan-implementation.md R4). The few
+// `expect`s that remain guard invariants in this crate's own code and carry an `allow` with the reason.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 mod cursor;
 mod scanner;
+
+use std::fmt;
 
 pub use rowan::{TextRange, TextSize};
 
@@ -11,12 +17,91 @@ pub enum LexErrorKind {
     UnterminatedString,
     UnterminatedQuotedIdentifier,
     UnterminatedBlockComment,
+    UnterminatedDollarString,
+}
+
+impl fmt::Display for LexErrorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::UnexpectedCharacter => "unexpected character",
+            Self::UnterminatedString => "unterminated string literal",
+            Self::UnterminatedQuotedIdentifier => "unterminated quoted identifier",
+            Self::UnterminatedBlockComment => "unterminated block comment",
+            Self::UnterminatedDollarString => "unterminated dollar-quoted string",
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LexError {
     pub kind: LexErrorKind,
     pub span: TextRange,
+}
+
+impl fmt::Display for LexError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} at bytes {}..{}",
+            self.kind,
+            u32::from(self.span.start()),
+            u32::from(self.span.end())
+        )
+    }
+}
+
+impl std::error::Error for LexError {}
+
+/// The source text is longer than Rowan's `u32` offsets can address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceTooLarge {
+    /// Length of the rejected source in bytes.
+    pub len: usize,
+}
+
+impl fmt::Display for SourceTooLarge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "source is {} bytes, which exceeds the supported maximum of {} bytes",
+            self.len,
+            SourceText::MAX_LEN
+        )
+    }
+}
+
+impl std::error::Error for SourceTooLarge {}
+
+/// Source text proven to fit Rowan's `u32` offsets.
+///
+/// Building one is the only place the size is checked, so every span the lexer produces is
+/// representable and `Lexer` needs no fallible offset conversion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceText<'src>(&'src str);
+
+impl<'src> SourceText<'src> {
+    /// Largest source, in bytes, that Chronicle can index.
+    pub const MAX_LEN: usize = u32::MAX as usize;
+
+    /// The validated source text.
+    pub fn as_str(self) -> &'src str {
+        self.0
+    }
+
+    fn with_limit(source: &'src str, limit: usize) -> Result<Self, SourceTooLarge> {
+        if source.len() > limit {
+            return Err(SourceTooLarge { len: source.len() });
+        }
+        Ok(Self(source))
+    }
+}
+
+impl<'src> TryFrom<&'src str> for SourceText<'src> {
+    type Error = SourceTooLarge;
+
+    fn try_from(source: &'src str) -> Result<Self, SourceTooLarge> {
+        Self::with_limit(source, Self::MAX_LEN)
+    }
 }
 
 /// Classification retains the lexical category even when the spelling is
@@ -163,7 +248,8 @@ pub struct Lexer<'src> {
 }
 
 impl<'src> Lexer<'src> {
-    pub fn new(source: &'src str) -> Self {
+    pub fn new(source: SourceText<'src>) -> Self {
+        let source = source.as_str();
         Self {
             source,
             scanner: Scanner::new(source),
@@ -217,8 +303,15 @@ fn classify_candidate(text: &str) -> TokenClassification {
             },
         };
     }
-    if is_dollar_quoted(text) {
-        return TokenClassification::Token(TokenKind::String);
+    if let Some(delimiter) = dollar_delimiter(text) {
+        return if text.len() >= delimiter.len() * 2 && text.ends_with(delimiter) {
+            TokenClassification::Token(TokenKind::String)
+        } else {
+            TokenClassification::TokenWithError {
+                kind: TokenKind::Word,
+                error: LexErrorKind::UnterminatedDollarString,
+            }
+        };
     }
     if is_number(text) {
         return TokenClassification::Token(TokenKind::Number);
@@ -227,9 +320,13 @@ fn classify_candidate(text: &str) -> TokenClassification {
 }
 
 fn text_range(start: usize, end: usize) -> TextRange {
-    let start = TextSize::from(u32::try_from(start).expect("source exceeds Rowan TextSize range"));
-    let end = TextSize::from(u32::try_from(end).expect("source exceeds Rowan TextSize range"));
-    TextRange::new(start, end)
+    // Invariant, not input validation: `Lexer::new` takes a `SourceText`, which guarantees that
+    // every offset into the source fits in `TextSize`.
+    let to_size = |offset: usize| {
+        TextSize::try_from(offset)
+            .unwrap_or_else(|_| unreachable!("SourceText guarantees offsets fit in TextSize"))
+    };
+    TextRange::new(to_size(start), to_size(end))
 }
 
 fn classify_raw_kind(kind: RawKind) -> TokenKind {
@@ -282,12 +379,17 @@ fn is_closed_delimited(text: &str, opening: char, closing: char) -> bool {
     true
 }
 
-fn is_dollar_quoted(text: &str) -> bool {
-    let Some(first_end) = text[1..].find('$').map(|offset| offset + 1) else {
-        return false;
-    };
-    let delimiter = &text[..=first_end];
-    text.len() >= delimiter.len() * 2 && text.ends_with(delimiter)
+/// The opening delimiter (`$tag$`) of a dollar-quoted candidate, if `text` starts with one.
+///
+/// The tag must match what the scanner accepted (alphanumeric or `_`), and the text must begin
+/// with `$`, so identifiers such as `ab$ab$` are never mistaken for dollar-quoted strings.
+/// This does not slice by byte index, so it cannot split a multibyte character.
+fn dollar_delimiter(text: &str) -> Option<&str> {
+    let (tag, _) = text.strip_prefix('$')?.split_once('$')?;
+    if !tag.chars().all(|ch| ch.is_alphanumeric() || ch == '_') {
+        return None;
+    }
+    text.get(..tag.len() + 2)
 }
 
 fn is_number(text: &str) -> bool {
@@ -334,12 +436,91 @@ fn is_number(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{LexErrorKind, Lexer, RawKind, Scanner, TextSize, TokenKind};
+    use super::{
+        LexError, LexErrorKind, Lexer, RawKind, Scanner, SourceText, SourceTooLarge, TextRange,
+        TextSize, TokenKind,
+    };
+
+    /// Single construction point for test lexers.
+    fn lex(source: &str) -> Lexer<'_> {
+        Lexer::new(SourceText::try_from(source).unwrap())
+    }
+
+    #[test]
+    fn source_text_rejects_input_over_the_limit_without_allocating_it() {
+        assert!(SourceText::with_limit("abcd", 4).is_ok());
+        assert_eq!(
+            SourceText::with_limit("abcde", 4),
+            Err(SourceTooLarge { len: 5 })
+        );
+        assert_eq!(
+            SourceText::try_from("select 1").unwrap().as_str(),
+            "select 1"
+        );
+    }
+
+    #[test]
+    fn lexical_errors_have_display_and_error_impls() {
+        let error = LexError {
+            kind: LexErrorKind::UnterminatedString,
+            span: TextRange::new(TextSize::from(7), TextSize::from(12)),
+        };
+        assert_eq!(
+            error.to_string(),
+            "unterminated string literal at bytes 7..12"
+        );
+        let boxed: Box<dyn std::error::Error + Send + Sync> = Box::new(error);
+        assert!(boxed.source().is_none());
+        assert!(SourceTooLarge { len: 9 }.to_string().contains("9 bytes"));
+    }
+
+    #[test]
+    fn words_starting_with_non_ascii_letters_classify_without_panic() {
+        for source in ["é", "élan", "ñandú", "日本", "éa$éa$"] {
+            let token = lex(source).next_token().unwrap();
+            assert_eq!(token.kind(), TokenKind::Word, "{source}");
+            assert_eq!(token.error(), None, "{source}");
+            assert_eq!(token.text, source);
+        }
+    }
+
+    #[test]
+    fn dollar_suffixed_identifiers_are_not_dollar_quoted_strings() {
+        for source in ["ab$ab$", "x$y$x$"] {
+            let token = lex(source).next_token().unwrap();
+            assert_eq!(token.kind(), TokenKind::Word, "{source}");
+            assert_eq!(token.error(), None, "{source}");
+            assert_eq!(token.text, source);
+        }
+    }
+
+    #[test]
+    fn unterminated_dollar_quoted_string_reports_an_error() {
+        for source in ["$tag$abc", "$tag$tag$tag", "$$abc", "$a$", "$$"] {
+            let token = lex(source).next_token().unwrap();
+            assert_eq!(token.kind(), TokenKind::Word, "{source}");
+            assert_eq!(
+                token.error(),
+                Some(LexErrorKind::UnterminatedDollarString),
+                "{source}"
+            );
+            assert_eq!(usize::from(token.span.len()), source.len(), "{source}");
+        }
+    }
+
+    #[test]
+    fn terminated_dollar_quoted_strings_have_no_error() {
+        for source in ["$tag$hello$tag$", "$$body$$", "$$$$", "$a$ $a$"] {
+            let token = lex(source).next_token().unwrap();
+            assert_eq!(token.kind(), TokenKind::String, "{source}");
+            assert_eq!(token.error(), None, "{source}");
+        }
+    }
 
     #[test]
     fn retains_exact_token_slices_and_trivia() {
         let source = "SELECT x, 12.5 FROM t -- note\n";
-        let mut lexer = Lexer::new(source);
+        let mut lexer = lex(source);
         let mut rebuilt = String::new();
         while let Some(token) = lexer.next_token() {
             let text = token.text;
@@ -366,7 +547,7 @@ mod tests {
     #[test]
     fn scans_scientific_notation_numbers() {
         let source = "1e10 1.5e-3 2E+4";
-        let mut lexer = Lexer::new(source);
+        let mut lexer = lex(source);
         let mut numbers = Vec::new();
         while let Some(token) = lexer.next_token() {
             if token.kind() == TokenKind::Number {
@@ -379,7 +560,7 @@ mod tests {
     #[test]
     fn scans_backtick_bracket_and_unicode_identifiers() {
         let source = "`col` [a]]b] café";
-        let mut lexer = Lexer::new(source);
+        let mut lexer = lex(source);
         assert_eq!(
             lexer.next_token().unwrap().kind(),
             TokenKind::QuotedIdentifier
@@ -395,7 +576,7 @@ mod tests {
 
     #[test]
     fn malformed_number_does_not_swallow_multiple_dots() {
-        let mut lexer = Lexer::new("1.2.3");
+        let mut lexer = lex("1.2.3");
         let number = lexer.next_token().unwrap();
         assert_eq!(number.kind(), TokenKind::Number);
         assert_eq!(usize::from(number.span.len()), 3);
@@ -408,7 +589,7 @@ mod tests {
     #[test]
     fn classifies_complete_candidates_without_changing_their_spans() {
         let source = "1eg3 1e3 1e+ 12.5x $ign Ty Dolla $ign 'closed' \"two words\" [two words]";
-        let mut lexer = Lexer::new(source);
+        let mut lexer = lex(source);
         let mut classified = Vec::new();
         let mut previous_end = TextSize::from(0);
         while let Some(token) = lexer.next_token() {
@@ -442,7 +623,7 @@ mod tests {
             ]
         );
 
-        let mut unterminated = Lexer::new("'open");
+        let mut unterminated = lex("'open");
         let token = unterminated.next_token().unwrap();
         assert_eq!(token.kind(), TokenKind::Word);
         assert!(matches!(
@@ -455,12 +636,12 @@ mod tests {
         assert_eq!(usize::from(token.span.len()), "'open".len());
         assert_eq!(token.error(), Some(LexErrorKind::UnterminatedString));
 
-        let mut dollar_word = Lexer::new("$tag$tag$tag");
+        let mut dollar_word = lex("$tag$tag$tag");
         let token = dollar_word.next_token().unwrap();
         assert_eq!(token.kind(), TokenKind::Word);
         assert_eq!(usize::from(token.span.len()), "$tag$tag$tag".len());
 
-        let mut dollar_string = Lexer::new("$tag$hello world$tag$");
+        let mut dollar_string = lex("$tag$hello world$tag$");
         let token = dollar_string.next_token().unwrap();
         assert_eq!(token.kind(), TokenKind::String);
         assert_eq!(usize::from(token.span.len()), "$tag$hello world$tag$".len());
@@ -468,7 +649,7 @@ mod tests {
 
     #[test]
     fn reports_name_shape_separately_from_word_classification() {
-        let mut lexer = Lexer::new("name_1 1eg3 $ign café");
+        let mut lexer = lex("name_1 1eg3 $ign café");
         let tokens = std::iter::from_fn(|| lexer.next_token())
             .filter(|token| token.kind() != TokenKind::Whitespace)
             .collect::<Vec<_>>();
@@ -490,7 +671,7 @@ mod tests {
     #[test]
     fn scans_operators_with_longest_match_and_exact_spans() {
         let source = "+ - / % ^ = < <= <> > >= != || ::";
-        let mut lexer = Lexer::new(source);
+        let mut lexer = lex(source);
         let mut operators = Vec::new();
         while let Some(token) = lexer.next_token() {
             if token.kind() == TokenKind::Operator {
@@ -508,7 +689,7 @@ mod tests {
     #[test]
     fn malformed_tokens_carry_error_flags_and_scanning_continues() {
         let source = "€ SELECT 'open";
-        let mut lexer = Lexer::new(source);
+        let mut lexer = lex(source);
         let invalid = lexer.next_token().unwrap();
         assert_eq!(invalid.kind(), TokenKind::Unknown);
         assert_eq!(usize::from(invalid.span.len()), "€".len());

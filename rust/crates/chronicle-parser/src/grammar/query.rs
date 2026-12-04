@@ -127,13 +127,7 @@ impl<'src, I: TokenSource<'src>> Parser<'src, I> {
         self.bump_trivia()?;
         self.expect_keyword("AS")?;
         self.bump_trivia()?;
-        self.start(SyntaxKind::ParenthesizedQuery);
-        self.expect_kind(SyntaxKind::LParen, "'('")?;
-        self.bump_trivia()?;
-        self.parse_query(false)?;
-        self.bump_trivia()?;
-        self.expect_kind(SyntaxKind::RParen, "')'")?;
-        self.finish();
+        self.parse_parenthesized_query()?;
         self.finish();
         Ok(())
     }

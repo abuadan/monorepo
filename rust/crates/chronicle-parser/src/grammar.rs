@@ -10,12 +10,8 @@ mod query;
 mod select;
 
 use crate::{Event, ParseError, TokenSource};
-use chronicle_lexer::{Token, TokenKind};
+use chronicle_lexer::{LexError, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
-
-pub(super) fn parse<'src, I: TokenSource<'src>>(input: I) -> Result<Vec<Event<'src>>, ParseError> {
-    Parser::new(input).parse()
-}
 
 pub(super) fn parse_with_recovery<'src, I: TokenSource<'src>>(
     input: I,
@@ -40,21 +36,6 @@ impl<'src, I: TokenSource<'src>> Parser<'src, I> {
             errors: Vec::new(),
             eof: chronicle_lexer::TextSize::from(0),
         }
-    }
-
-    fn parse(mut self) -> Result<Vec<Event<'src>>, ParseError> {
-        self.start(SyntaxKind::Root);
-        self.parse_query_statement()?;
-        self.bump_trivia()?;
-        if let Some(token) = self.peek()? {
-            return Err(ParseError::expected(
-                "end of input",
-                token.span,
-                Some(token.text),
-            ));
-        }
-        self.finish();
-        Ok(self.events)
     }
 
     fn parse_recovering(mut self) -> (Vec<Event<'src>>, Vec<ParseError>) {
@@ -113,9 +94,9 @@ impl<'src, I: TokenSource<'src>> Parser<'src, I> {
                 Ok(None) => break,
                 Err(err) => {
                     self.errors.push(err);
-                    // LexerSource advances past the erroneous token before returning Err,
-                    // so continuing the loop makes forward progress.
-                    self.lookahead = None;
+                    // `peek` keeps a token with a lexical error in `lookahead`, so consuming it
+                    // here both preserves its bytes in the tree and guarantees forward progress.
+                    self.bump();
                 }
             }
         }
@@ -195,29 +176,38 @@ impl<'src, I: TokenSource<'src>> Parser<'src, I> {
             self.lookahead = self.input.current().map_err(ParseError::lexical)?;
             if let Some(token) = self.lookahead {
                 self.eof = token.end();
+                // A token with a lexical error stays in `lookahead` and is reported exactly once,
+                // on this first fetch. Recovery then consumes it into an `Error` node, so the
+                // bytes of the malformed token are never dropped from the tree.
+                if let Some(kind) = token.error() {
+                    return Err(ParseError::lexical(LexError {
+                        kind,
+                        span: token.span,
+                    }));
+                }
             }
         }
         Ok(self.lookahead)
     }
 
+    /// Consume the lookahead token, choosing its syntax kind from the token source.
     fn bump(&mut self) -> Option<Token<'src>> {
-        self.bump_as_current()
+        let kind = self.input.syntax_kind(self.lookahead?);
+        self.bump_as(kind)
     }
 
     fn bump_as(&mut self, kind: SyntaxKind) -> Option<Token<'src>> {
         let token = self.lookahead.take()?;
-        let _ = self.input.bump();
+        // `peek` already fetched this token, so the source's own lookahead is populated and
+        // `bump` cannot fail.
+        let bumped = self.input.bump();
+        debug_assert!(bumped.is_ok(), "lookahead was already fetched");
         self.events.push(Event::Token {
             kind,
             text: token.text,
             span: token.span,
         });
         Some(token)
-    }
-
-    fn bump_as_current(&mut self) -> Option<Token<'src>> {
-        let kind = self.input.syntax_kind(self.lookahead?);
-        self.bump_as(kind)
     }
 
     pub(super) fn is_name(&self, token: Token<'src>) -> bool {

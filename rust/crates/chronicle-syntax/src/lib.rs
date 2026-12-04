@@ -1,6 +1,12 @@
 //! Rowan syntax-tree types shared by the Chronicle SQL frontend.
 
-use rowan::{Language, SyntaxKind as RowanSyntaxKind};
+// Library code must not panic on caller-controlled input (plan-implementation.md R4).
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
+use rowan::SyntaxKind as RowanSyntaxKind;
+// Re-exported so tree builders can call `Sql::kind_to_raw`, the single place a `SyntaxKind`
+// becomes a Rowan kind. `TextRange` and `TextSize` come from `chronicle-lexer`.
+pub use rowan::Language;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u16)]
@@ -93,8 +99,4 @@ impl Language for Sql {
 pub type SyntaxNode = rowan::SyntaxNode<Sql>;
 pub type SyntaxToken = rowan::SyntaxToken<Sql>;
 pub type SyntaxElement = rowan::SyntaxElement<Sql>;
-pub use rowan::{GreenNode, GreenNodeBuilder, TextRange, TextSize};
-
-pub fn to_raw(kind: SyntaxKind) -> RowanSyntaxKind {
-    RowanSyntaxKind(kind as u16)
-}
+pub use rowan::{GreenNode, GreenNodeBuilder};

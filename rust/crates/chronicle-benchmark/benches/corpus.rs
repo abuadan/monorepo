@@ -1,4 +1,4 @@
-use chronicle::{Dialect, Lexer, parse};
+use chronicle::{Dialect, Lexer, SourceText, parse};
 use chronicle_benchmark::{snowflake_cases, standard_cases};
 use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
 
@@ -10,9 +10,11 @@ fn benchmark_cases(
 ) {
     let mut group = c.benchmark_group(format!("chronicle/{prefix}"));
     for case in &cases {
-        group.bench_with_input(BenchmarkId::new("lex", &case.id), &case.sql, |b, sql| {
+        // Validated once, outside the timed loop.
+        let text = SourceText::try_from(case.sql.as_str()).expect("corpus case fits SourceText");
+        group.bench_with_input(BenchmarkId::new("lex", &case.id), &case.sql, |b, _sql| {
             b.iter(|| {
-                let mut lexer = Lexer::new(black_box(sql));
+                let mut lexer = Lexer::new(black_box(text));
                 while let Some(token) = lexer.next_token() {
                     black_box(token);
                 }
