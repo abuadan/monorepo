@@ -4,7 +4,7 @@
 //! tree sink can place them (see `sink.rs`), which keeps trivia placement a single policy in a
 //! single place instead of a call in every production.
 
-use crate::dialect::{Dialect, is_keyword};
+use chronicle_dialect::{Dialect, KeywordClass};
 use chronicle_lexer::{
     LexErrorKind, Lexer, SourceText, TextRange, TextSize, Token, TokenClassification, TokenKind,
 };
@@ -25,7 +25,7 @@ pub struct Input<'src> {
 }
 
 impl<'src> Input<'src> {
-    pub fn new(source: SourceText<'src>, dialect: Dialect) -> Self {
+    pub fn new(source: SourceText<'src>, dialect: &Dialect) -> Self {
         let all = retokenize(source, dialect);
         let significant = all
             .iter()
@@ -36,7 +36,7 @@ impl<'src> Input<'src> {
         Self {
             all,
             significant,
-            dialect,
+            dialect: dialect.clone(),
         }
     }
 
@@ -75,7 +75,7 @@ impl<'src> Input<'src> {
     pub fn is_keyword(&self, token: Token<'src>, spelling: &str) -> bool {
         token.kind() == TokenKind::Word
             && token.text.eq_ignore_ascii_case(spelling)
-            && is_keyword(token.text, self.dialect)
+            && self.dialect.keyword_class(token.text) == Some(KeywordClass::Reserved)
     }
 
     /// Whether the unquoted `word` may not be a name in this input's dialect.
@@ -94,7 +94,11 @@ impl<'src> Input<'src> {
             return SyntaxKind::Error;
         }
         match token.kind() {
-            TokenKind::Word if is_keyword(token.text, self.dialect) => SyntaxKind::Keyword,
+            TokenKind::Word
+                if self.dialect.keyword_class(token.text) == Some(KeywordClass::Reserved) =>
+            {
+                SyntaxKind::Keyword
+            }
             TokenKind::Word => SyntaxKind::Identifier,
             TokenKind::QuotedIdentifier => SyntaxKind::QuotedIdentifier,
             TokenKind::Number => SyntaxKind::Number,
@@ -129,14 +133,14 @@ fn is_trivia(token: Token<'_>) -> bool {
 ///
 /// Punctuation the dialect does not declare becomes an unexpected-character token. A declared
 /// prefix such as `@` glues to an immediately following clean word into one `Custom` token.
-fn retokenize<'src>(source: SourceText<'src>, dialect: Dialect) -> Vec<Token<'src>> {
+fn retokenize<'src>(source: SourceText<'src>, dialect: &Dialect) -> Vec<Token<'src>> {
     let text = source.as_str();
     let mut lexer = Lexer::new(source).peekable();
     let mut tokens = Vec::new();
     while let Some(token) = lexer.next() {
         if token.kind() != TokenKind::Punctuation {
             tokens.push(token);
-        } else if !dialect.additional_punctuation.contains(&token.text) {
+        } else if !dialect.is_word_prefix(token.text) {
             tokens.push(unexpected_character(token));
         } else {
             let payload = lexer.next_if(|next| {

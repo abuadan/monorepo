@@ -8,9 +8,10 @@ pub use chronicle_lexer::{
     TextSize, Token, TokenClassification, TokenKind,
 };
 pub use chronicle_parser::{
-    Delimiter, Dialect, EmptyErrorList, ErrorCode, Event, Expectation, FoundToken, Help, Input,
-    NamePosition, Parse, ParseError, ParseErrorKind, ParseErrors, RelatedKind, RowanSink, TreeSink,
-    build_tree, parse, parse_events, parse_events_with_recovery, parse_with_recovery,
+    Delimiter, Dialect, DialectBuilder, DialectError, EmptyErrorList, ErrorCode, Event,
+    Expectation, FoundToken, Help, Input, KeywordClass, NamePosition, Parse, ParseError,
+    ParseErrorKind, ParseErrors, RelatedKind, RowanSink, TreeSink, UnknownDialect, build_tree,
+    parse, parse_events, parse_events_with_recovery, parse_with_recovery,
 };
 pub use chronicle_source::{
     FileId, LineCol, LineIndex, SourceFile, SourceMap, SourceMapError, Span, Utf16LineCol,
@@ -70,7 +71,7 @@ mod tests {
     #[test]
     fn renders_unexpected_token_with_primary_span() {
         let source = "SELECT FROM t";
-        let error = parse(source, Dialect::STANDARD).unwrap_err();
+        let error = parse(source, &Dialect::standard()).unwrap_err();
         let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(rendered.contains("expected a select item"), "{rendered}");
@@ -85,7 +86,7 @@ mod tests {
     #[test]
     fn renders_zero_width_end_of_input_location() {
         let source = "SELECT x FROM";
-        let error = parse(source, Dialect::STANDARD).unwrap_err();
+        let error = parse(source, &Dialect::standard()).unwrap_err();
         let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(
@@ -102,7 +103,7 @@ mod tests {
     #[test]
     fn renders_invalid_character_location() {
         let source = "SELECT x @ y";
-        let error = parse(source, Dialect::STANDARD).unwrap_err();
+        let error = parse(source, &Dialect::standard()).unwrap_err();
         let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(rendered.contains("unexpected character"), "{rendered}");
@@ -113,7 +114,7 @@ mod tests {
     #[test]
     fn renders_unterminated_string_range() {
         let source = "SELECT 'oops";
-        let error = parse(source, Dialect::STANDARD).unwrap_err();
+        let error = parse(source, &Dialect::standard()).unwrap_err();
         let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(
@@ -130,7 +131,7 @@ mod tests {
     #[test]
     fn renders_unterminated_block_comment_range() {
         let source = "SELECT x /* open";
-        let error = parse(source, Dialect::STANDARD).unwrap_err();
+        let error = parse(source, &Dialect::standard()).unwrap_err();
         let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(
@@ -147,7 +148,7 @@ mod tests {
     #[test]
     fn renders_byte_span_after_non_ascii_sql_text() {
         let source = "SELECT 'é', FROM t";
-        let error = parse(source, Dialect::STANDARD).unwrap_err();
+        let error = parse(source, &Dialect::standard()).unwrap_err();
         let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(rendered.contains("query.sql:1:"), "{rendered}");
@@ -162,7 +163,7 @@ mod short_tests {
     #[test]
     fn short_form_has_file_line_column_code_and_message() {
         let source = "SELECT x\nFROM";
-        let errors = parse(source, Dialect::STANDARD).unwrap_err();
+        let errors = parse(source, &Dialect::standard()).unwrap_err();
         assert_eq!(
             render_short(&errors, "q.sql", source),
             "q.sql:2:5: chronicle::parse::unexpected_eof: expected a table reference, found end of input\n"
@@ -172,7 +173,7 @@ mod short_tests {
     #[test]
     fn short_form_columns_are_utf8_bytes_and_every_error_gets_a_line() {
         let source = "SELECT 'é', FROM t £";
-        let errors = parse(source, Dialect::STANDARD).unwrap_err();
+        let errors = parse(source, &Dialect::standard()).unwrap_err();
         let rendered = render_short(&errors, "q.sql", source);
         let from = source.find("FROM").unwrap() + 1;
         let pound = source.find('£').unwrap() + 1;
@@ -190,7 +191,7 @@ mod short_tests {
         let mut map = SourceMap::new();
         let source = "SELECT x\nFROM t junk";
         let file = map.add("b.sql", source).unwrap();
-        let errors = parse(source, Dialect::STANDARD).unwrap_err();
+        let errors = parse(source, &Dialect::standard()).unwrap_err();
         let span = Span {
             file,
             range: errors.first().span(),

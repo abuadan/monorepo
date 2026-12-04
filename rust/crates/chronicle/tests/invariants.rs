@@ -16,7 +16,9 @@ const ATOMS: &[&str] = &[
     "\u{00a0}",
 ];
 
-const DIALECTS: [Dialect; 2] = [Dialect::STANDARD, Dialect::SNOWFLAKE_POC];
+fn dialects() -> [Dialect; 2] {
+    [Dialect::standard(), Dialect::snowflake_poc()]
+}
 
 fn depth() -> usize {
     std::env::var("CHRONICLE_INVARIANT_DEPTH")
@@ -77,12 +79,12 @@ fn lexer_is_lossless_ordered_and_makes_progress() {
 
 #[test]
 fn parse_with_recovery_is_lossless_and_never_panics() {
-    for dialect in DIALECTS {
+    for dialect in dialects() {
         check_all("parse_with_recovery", |input| {
-            let output = parse_with_recovery(input, dialect);
+            let output = parse_with_recovery(input, &dialect);
             assert_eq!(output.syntax().text().to_string(), input);
             assert_eq!(
-                parse(input, dialect).is_ok(),
+                parse(input, &dialect).is_ok(),
                 output.errors().is_empty(),
                 "parse and parse_with_recovery disagree about success"
             );
@@ -92,9 +94,9 @@ fn parse_with_recovery_is_lossless_and_never_panics() {
 
 #[test]
 fn error_spans_are_in_bounds_and_token_aligned() {
-    for dialect in DIALECTS {
+    for dialect in dialects() {
         check_all("error spans", |input| {
-            let output = parse_with_recovery(input, dialect);
+            let output = parse_with_recovery(input, &dialect);
             let mut edges: HashSet<usize> = HashSet::from([0, input.len()]);
             for token in lex_all(input) {
                 edges.insert(usize::from(token.span.start()));

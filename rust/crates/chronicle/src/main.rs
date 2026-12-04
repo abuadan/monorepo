@@ -1,5 +1,5 @@
 use chronicle::{Dialect, SyntaxElement, SyntaxNode, parse, render_parse_errors};
-use clap::{Parser, ValueEnum};
+use clap::Parser;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -21,23 +21,8 @@ struct Args {
     query: Option<String>,
 
     /// Select the lexical/grammar configuration.
-    #[arg(long, value_enum, default_value_t = DialectArg::Standard)]
-    dialect: DialectArg,
-}
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum DialectArg {
-    Standard,
-    SnowflakePoc,
-}
-
-impl DialectArg {
-    fn dialect(self) -> Dialect {
-        match self {
-            Self::Standard => Dialect::STANDARD,
-            Self::SnowflakePoc => Dialect::SNOWFLAKE_POC,
-        }
-    }
+    #[arg(long, default_value_t = Dialect::default())]
+    dialect: Dialect,
 }
 
 fn main() -> ExitCode {
@@ -51,7 +36,7 @@ fn main() -> ExitCode {
             Ok(files) => {
                 let mut failed = false;
                 for file in files {
-                    failed |= !process_file(&file, args.dialect.dialect());
+                    failed |= !process_file(&file, &args.dialect);
                 }
                 if failed {
                     ExitCode::FAILURE
@@ -65,7 +50,7 @@ fn main() -> ExitCode {
             }
         },
         (None, Some(query)) => {
-            if compile_source("<query>", &query, args.dialect.dialect()) {
+            if compile_source("<query>", &query, &args.dialect) {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE
@@ -78,7 +63,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn process_file(path: &Path, dialect: Dialect) -> bool {
+fn process_file(path: &Path, dialect: &Dialect) -> bool {
     match fs::read_to_string(path) {
         Ok(source) => compile_source(&path.display().to_string(), &source, dialect),
         Err(error) => {
@@ -88,7 +73,7 @@ fn process_file(path: &Path, dialect: Dialect) -> bool {
     }
 }
 
-fn compile_source(source_name: &str, source: &str, dialect: Dialect) -> bool {
+fn compile_source(source_name: &str, source: &str, dialect: &Dialect) -> bool {
     println!("==> {source_name}");
     match parse(source, dialect) {
         Ok(root) => {
@@ -149,7 +134,8 @@ fn collect_sql_files(path: &Path) -> std::io::Result<Vec<PathBuf>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, DialectArg, collect_sql_files};
+    use super::{Args, collect_sql_files};
+    use chronicle::Dialect;
     use clap::Parser;
     use std::{fs, path::Path};
 
@@ -164,7 +150,7 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(args.query.as_deref(), Some("SELECT x"));
-        assert!(matches!(args.dialect, DialectArg::SnowflakePoc));
+        assert_eq!(args.dialect, Dialect::snowflake_poc());
     }
 
     #[test]

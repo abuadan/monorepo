@@ -10,7 +10,11 @@
 mod keyword_macros {
     include!(concat!(env!("OUT_DIR"), "/keywords.rs"));
 }
+mod dialect;
 pub mod keywords;
+
+pub use dialect::{Dialect, DialectBuilder, DialectError, UnknownDialect};
+pub use keywords::{Keyword, KeywordClass};
 
 #[cfg(test)]
 mod tests {

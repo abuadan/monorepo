@@ -34,9 +34,10 @@ simple select items, a simple FROM reference, set-operation sequences, CTEs, and
 parenthesized queries. It does not yet parse SQL expressions, subqueries inside
 expressions, joins, or the full clause grammar.
 
-The lexer accepts a dialect configuration layered over its standard starter
-rules. The Snowflake example adds `@` punctuation, the `QUALIFY` keyword, and a
-small `QUALIFY` extension clause in a separate SELECT grammar module. This is only a wiring demonstration, not a claim
+A dialect is data built with `Dialect::builder` (see `chronicle-dialect`): reserved,
+non-reserved and un-reserved words plus a word prefix such as `@`, validated by `build()`.
+The Snowflake example reserves `QUALIFY`, lets `@` begin a stage reference, and uses a small
+`QUALIFY` clause in the SELECT grammar module. This is only a wiring demonstration, not a claim
 of SQL-standard compliance or complete Snowflake support. Grammar additions
 are explicit parser extension points; arbitrary plugin-defined productions
 remain future work.

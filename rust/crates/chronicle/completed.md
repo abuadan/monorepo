@@ -139,7 +139,7 @@ Branch `chronicle-roadmap`, one commit per item. Design: W18 and W3 in [plan-imp
 - **Deleted:** `TokenSource`, `LexerSource`, `bump_trivia`, `Parser`'s lookahead/`eof` state and generic parameter, `consume_remaining_as_error`'s method form, the lifetime on `Event`.
 - **Tests added:** trivia never at node edges, leading/trailing trivia belong to the root, no empty `Error` node, each lexical error reported exactly once, `Lexer`/`Scanner` fused.
 
-**Verification.** `cargo test --offline --no-fail-fast` over the five `chronicle-*` crates: 92 passed, 0 failed after the open SyntaxKind (including the generator sweeps at the default depth). `cargo build --all-targets` has no warnings. `rustfmt --check --edition 2024` is clean on edited files. Same scratch workspace as M0.
+**Verification.** `cargo test --offline --no-fail-fast` over the five `chronicle-*` crates: 102 passed, 0 failed after the dialect builder (including the generator sweeps at the default depth). `cargo build --all-targets` has no warnings. `rustfmt --check --edition 2024` is clean on edited files. Same scratch workspace as M0.
 
 **Not verified:** `cargo clippy`; Bazel (never run, by decision), so the `chronicle-benchmark` and any new-module BUILD wiring is untested.
 
@@ -164,7 +164,17 @@ Branch `chronicle-roadmap`, one commit per item. Design: W18 and W3 in [plan-imp
 - Decision recorded: CamelCase constants (with a scoped `allow`) rather than renaming about 100 call sites to `UPPER_CASE`. Revisit if the convention matters more than the churn.
 - **Still to do for W9a:** the `KindRegistry` (names for dialect kinds, allocated per dialect), the `chronicle-dialect` crate, `KeywordClass` in the word table, and the builder.
 
-**Next:** the `chronicle-dialect` crate (W9a), still queued before W6 and W7; then M2.
+## W9a steps 2 and 3: `chronicle-dialect` and `Dialect` as data (4 December 2026)
+
+- **New crate `chronicle-dialect`** (what a dialect author depends on; it does not depend on the parser). The keyword baseline (build script, `keywords.txt`, `non_reserved.txt`, updater script, `KEYWORDS.md`, `keywords` module) moved into it with `git mv`; the parser re-exports `keywords`.
+- **`Dialect` is data.** `Dialect(Arc<..>)` is cheap to clone and `Send + Sync` (no `Box::leak`). `Dialect::builder(name)` takes `extends`, `reserve`, `non_reserved`, `unreserve` and `parameter_prefix`, and `build()` returns `Result<Dialect, DialectError>`: an empty name, an invalid word spelling, a word listed twice across the three lists and a bad prefix are all rejected with a message naming the problem. Lookups are ASCII case-insensitive and allocation-free. `keyword_class(word)` and `is_reserved_as_name(word)` replace the old `additional_keywords` slice and the hardcoded name list. `FromStr` (case-insensitive), `Display`, `Default` and `UnknownDialect` ("unknown dialect `oracle`; expected one of: standard, snowflake-poc") give one parsing path for the CLI.
+- **Built-ins use the public builder.** `Dialect::standard()` and `Dialect::snowflake_poc()` (the latter is `standard` extended with `reserve(["QUALIFY"])` and `parameter_prefix("@")`), so the built-ins are the worked examples.
+- **Parser.** `Input` holds a `Dialect` and asks it for keyword class, name reservation and word prefixes; the parser has no dialect list of its own. `parse`, `parse_with_recovery` and `parse_events` take `&Dialect`. A test shows a dialect built at runtime changes what parses: `unreserve(["set"])` makes `SELECT set FROM t` valid, `reserve(["QUALIFY"])` makes the `QUALIFY` clause parse and `qualify` stop being a name, and `parameter_prefix("@")` enables stage references.
+- **CLI.** `--dialect` parses through `FromStr`; the `ValueEnum` wrapper is deleted.
+- **Behaviour is unchanged for the two built-in dialects.** The reserved-as-name baseline is still the small structural list, not the 376-word SQL list (open decision).
+- **Not yet:** the grammar extension API (`Seam`, `Extension`, `ParserApi`), which is next and will be reviewed before it is implemented; the SQLite example waits until the Snowflake POC has proved that API.
+
+**Next:** review and then implement the grammar extension API (W9a), still queued before W6 and W7; then M2.
 
 ## Research references
 

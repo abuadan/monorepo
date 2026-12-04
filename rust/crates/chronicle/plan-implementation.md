@@ -2299,3 +2299,17 @@ Branch `chronicle-roadmap`, one commit per work item. Results are recorded in [c
 | W11 | Done. `chronicle-source` (`FileId`, `Span`, `LineIndex` with UTF-8 and UTF-16 columns, `SourceMap`); `Parse` holds a `GreenNode` so results are `Send + Sync` (`ParseOutput` is gone; `syntax()`, `errors()`, `into_result()`, `IntoIterator`); the facade re-exports the source types and `render_short` prints `file:line:col: code: message` from a `LineIndex`. **Open:** `FileId` is not yet carried by `ParseError` or `parse` (callers pair them through `Span`), and `parse_text` was not added. |
 
 Deviations from the W3 design as written: `Input` takes a `SourceText` rather than `&str`, and has no `IntoIterator` (callers use `nth`/`tokens()`); a token with a lexical error counts as significant even if it is a comment, so an unterminated `/* ...` is reported and kept in the tree; `Parser::error` returns the lexical error when the failing token carries one; and no empty `Error` node is created when nothing remains.
+
+### W9a status (4 December 2026)
+
+Decision: the SQLite example dialect (`examples/dialect-sqlite`) waits until the in-repo Snowflake POC has proved the extension API, and the API is reviewed before it is implemented.
+
+| Step | Status |
+|---|---|
+| Open `SyntaxKind` | Done. |
+| `chronicle-dialect` crate, keyword data moved in | Done (move only). |
+| `Dialect` as data: `Arc`, `Dialect::builder` with `extends`, `reserve`, `non_reserved`, `unreserve`, `parameter_prefix`, `build() -> Result<_, DialectError>`; `keyword_class`, `is_reserved_as_name`; `FromStr`, `Display`, `Default`, `UnknownDialect`; STANDARD and the Snowflake POC built with the public builder | Done. The parser reads dialects only through this crate (`Input` holds a `Dialect`), and the CLI parses `--dialect` through `FromStr` (the `ValueEnum` wrapper is deleted). `Dialect::STANDARD`/`SNOWFLAKE_POC` constants became `Dialect::standard()`/`snowflake_poc()`, and parse functions take `&Dialect`. |
+| Grammar extension API: `Seam`, `Extension`, `ParserApi`, declarative clauses; `QUALIFY` and `@stage` reimplemented through it in the Snowflake POC | **Next, after the API is reviewed.** `QUALIFY` is still hard-coded in `grammar/select.rs` and keyed on the keyword being reserved. |
+| TOML loader, `dialect_cases!` harness, `KindRegistry`, `chronicle-dialect-testing`, SQLite example | Later. |
+
+Known limits of the current builder: a `parameter_prefix` only takes effect for characters the scanner leaves as generic punctuation (W10 removes that caveat); the name-reservation baseline is still the small `NAME_RESERVED` list, not the 376-word list (open decision, W4); `build()` cannot yet check that a grammar feature has its keyword, because features do not exist yet.

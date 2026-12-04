@@ -3,7 +3,6 @@
 // Library code must not panic on caller-controlled input (plan-implementation.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-mod dialect;
 mod error;
 mod event;
 mod grammar;
@@ -14,7 +13,7 @@ mod sink;
 #[cfg(test)]
 mod tests;
 
-pub use dialect::Dialect;
+pub use chronicle_dialect::{Dialect, DialectBuilder, DialectError, KeywordClass, UnknownDialect};
 pub use error::{
     Delimiter, EmptyErrorList, ErrorCode, Expectation, FoundToken, Help, NamePosition, ParseError,
     ParseErrorKind, ParseErrors, RelatedKind,
@@ -85,7 +84,7 @@ impl<'a> IntoIterator for &'a Parse {
 }
 
 /// Parse SQL into a lossless CST, failing with every error found if there is any.
-pub fn parse(source: &str, dialect: Dialect) -> Result<SyntaxNode, ParseErrors> {
+pub fn parse(source: &str, dialect: &Dialect) -> Result<SyntaxNode, ParseErrors> {
     parse_with_recovery(source, dialect).into_result()
 }
 
@@ -93,7 +92,7 @@ pub fn parse(source: &str, dialect: Dialect) -> Result<SyntaxNode, ParseErrors> 
 ///
 /// The tree reproduces the source exactly, with one documented exception: a source longer than
 /// `SourceText::MAX_LEN` cannot be indexed, so it yields an empty `Root` and one error.
-pub fn parse_with_recovery(source: &str, dialect: Dialect) -> Parse {
+pub fn parse_with_recovery(source: &str, dialect: &Dialect) -> Parse {
     let source = match SourceText::try_from(source) {
         Ok(source) => source,
         Err(too_large) => return Parse::source_too_large(too_large),
@@ -108,10 +107,10 @@ pub fn parse_with_recovery(source: &str, dialect: Dialect) -> Parse {
 ///
 /// Events refer to significant tokens of the returned [`Input`], which also holds the trivia a
 /// tree sink needs; pass both to [`build_tree`].
-pub fn parse_events(
-    source: &str,
-    dialect: Dialect,
-) -> Result<(Input<'_>, Vec<Event>), ParseErrors> {
+pub fn parse_events<'src>(
+    source: &'src str,
+    dialect: &Dialect,
+) -> Result<(Input<'src>, Vec<Event>), ParseErrors> {
     let source =
         SourceText::try_from(source).map_err(|error| ParseErrors::from(ParseError::from(error)))?;
     let input = Input::new(source, dialect);
