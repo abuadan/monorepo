@@ -137,7 +137,10 @@ fn parses_dialect_additions_only_when_selected() {
             "Token(Identifier, \"x\")",
         ]
     );
-    let error = parse(source, Dialect::STANDARD).unwrap_err();
+    let error = parse(source, Dialect::STANDARD)
+        .unwrap_err()
+        .first()
+        .clone();
     let offset = source.find('@').unwrap();
     assert_eq!(error.span(), text_range(offset, offset + 1));
     assert_eq!(error.to_string(), "unexpected character");
@@ -180,7 +183,10 @@ fn keyword_enum_uses_the_sql_2023_reserved_word_baseline() {
 
 #[test]
 fn reports_malformed_input_offsets_and_expectations() {
-    let error = parse("SELECT FROM t", Dialect::STANDARD).unwrap_err();
+    let error = parse("SELECT FROM t", Dialect::STANDARD)
+        .unwrap_err()
+        .first()
+        .clone();
     assert_eq!(error.span(), text_range(7, 11));
     assert_eq!(error.expected(), Some(Expectation::SelectItem));
     assert_eq!(error.found(), Some(&FoundToken::Keyword("FROM".into())));
@@ -192,13 +198,19 @@ fn reports_malformed_input_offsets_and_expectations() {
     );
 
     let source = "SELECT x FROM";
-    let error = parse(source, Dialect::STANDARD).unwrap_err();
+    let error = parse(source, Dialect::STANDARD)
+        .unwrap_err()
+        .first()
+        .clone();
     assert_eq!(error.span(), text_range(source.len(), source.len()));
     assert_eq!(error.expected(), Some(Expectation::TableReference));
     assert_eq!(error.found(), None);
 
     let source = "SELECT 'oops";
-    let error = parse(source, Dialect::STANDARD).unwrap_err();
+    let error = parse(source, Dialect::STANDARD)
+        .unwrap_err()
+        .first()
+        .clone();
     assert_eq!(
         error.span(),
         text_range(source.find('\'').unwrap(), source.len())
@@ -209,7 +221,10 @@ fn reports_malformed_input_offsets_and_expectations() {
 #[test]
 fn error_span_and_miette_label_use_utf8_byte_offsets() {
     let source = "SELECT 'é', FROM t";
-    let error = parse(source, Dialect::STANDARD).unwrap_err();
+    let error = parse(source, Dialect::STANDARD)
+        .unwrap_err()
+        .first()
+        .clone();
     let start = source.find("FROM").unwrap();
 
     assert_eq!(error.span(), text_range(start, start + 4));
@@ -226,7 +241,10 @@ fn error_span_and_miette_label_use_utf8_byte_offsets() {
 #[test]
 fn rejects_dialect_grammar_under_standard_mode() {
     let source = "SELECT x FROM t QUALIFY x";
-    let error = parse(source, Dialect::STANDARD).unwrap_err();
+    let error = parse(source, Dialect::STANDARD)
+        .unwrap_err()
+        .first()
+        .clone();
     let offset = source.find("QUALIFY").unwrap();
     assert_eq!(error.span(), text_range(offset, offset + 7));
     assert_eq!(error.expected(), Some(Expectation::EndOfInput));
@@ -353,7 +371,10 @@ fn query_entry_point_rejects_non_query_statement_families() {
         "ALTER TABLE t ADD x INT",
         "UPDATE t SET x = 1",
     ] {
-        let error = parse(source, Dialect::STANDARD).unwrap_err();
+        let error = parse(source, Dialect::STANDARD)
+            .unwrap_err()
+            .first()
+            .clone();
         assert_eq!(
             error.expected(),
             Some(Expectation::QueryStatement),
@@ -374,7 +395,9 @@ fn allows_non_clause_keywords_as_names() {
 fn word_fallback_does_not_make_digit_leading_text_a_name() {
     for source in ["SELECT 1eg3", "SELECT 1e+"] {
         let error = parse(source, Dialect::STANDARD)
-            .expect_err("malformed numeric-looking word is not a name");
+            .expect_err("malformed numeric-looking word is not a name")
+            .first()
+            .clone();
         assert_eq!(
             error.expected(),
             Some(Expectation::SelectItem),
@@ -540,7 +563,10 @@ fn significant_tokens(root: &SyntaxNode) -> Vec<(SyntaxKind, String)> {
 fn a_dialect_keyword_is_only_reserved_as_a_name_in_that_dialect() {
     let source = "SELECT qualify FROM t";
     parse(source, Dialect::STANDARD).expect("QUALIFY is an ordinary name under STANDARD");
-    let error = parse(source, Dialect::SNOWFLAKE_POC).unwrap_err();
+    let error = parse(source, Dialect::SNOWFLAKE_POC)
+        .unwrap_err()
+        .first()
+        .clone();
     assert_eq!(error.expected(), Some(Expectation::SelectItem));
     assert_eq!(error.found(), Some(&FoundToken::Keyword("QUALIFY".into())));
 }
@@ -639,7 +665,10 @@ fn keyword_classes_distinguish_reserved_and_non_reserved_words() {
 #[test]
 fn unexpected_select_item_has_a_typed_kind_and_exact_span() {
     use super::ParseErrorKind;
-    let error = parse("SELECT FROM t", Dialect::STANDARD).unwrap_err();
+    let error = parse("SELECT FROM t", Dialect::STANDARD)
+        .unwrap_err()
+        .first()
+        .clone();
     assert_eq!(
         error.kind(),
         &ParseErrorKind::UnexpectedToken {
@@ -656,9 +685,15 @@ fn unexpected_select_item_has_a_typed_kind_and_exact_span() {
 
 #[test]
 fn a_missing_keyword_names_the_keyword() {
-    let error = parse("SELECT x t", Dialect::STANDARD).unwrap_err();
+    let error = parse("SELECT x t", Dialect::STANDARD)
+        .unwrap_err()
+        .first()
+        .clone();
     assert_eq!(error.expected(), Some(Expectation::EndOfInput));
-    let error = parse("WITH c (SELECT 1) SELECT x", Dialect::STANDARD).unwrap_err();
+    let error = parse("WITH c (SELECT 1) SELECT x", Dialect::STANDARD)
+        .unwrap_err()
+        .first()
+        .clone();
     assert_eq!(
         error.expected(),
         Some(Expectation::Keyword(super::keywords::Keyword::As))
@@ -669,7 +704,10 @@ fn a_missing_keyword_names_the_keyword() {
 #[test]
 fn missing_syntax_is_reported_right_after_the_last_token_not_after_trivia() {
     use super::ParseErrorKind;
-    let error = parse("SELECT x FROM   \n", Dialect::STANDARD).unwrap_err();
+    let error = parse("SELECT x FROM   \n", Dialect::STANDARD)
+        .unwrap_err()
+        .first()
+        .clone();
     assert_eq!(
         error.kind(),
         &ParseErrorKind::UnexpectedEof {
@@ -682,7 +720,10 @@ fn missing_syntax_is_reported_right_after_the_last_token_not_after_trivia() {
 
 #[test]
 fn literal_contents_never_appear_in_errors() {
-    let error = parse("SELECT x FROM 'secret@example.com'", Dialect::STANDARD).unwrap_err();
+    let error = parse("SELECT x FROM 'secret@example.com'", Dialect::STANDARD)
+        .unwrap_err()
+        .first()
+        .clone();
     assert_eq!(error.found(), Some(&FoundToken::String));
     assert_eq!(
         error.to_string(),
@@ -690,7 +731,10 @@ fn literal_contents_never_appear_in_errors() {
     );
     assert!(!format!("{error:?}").contains("secret"));
 
-    let error = parse("SELECT x FROM t WHERE 12345", Dialect::STANDARD).unwrap_err();
+    let error = parse("SELECT x FROM t WHERE 12345", Dialect::STANDARD)
+        .unwrap_err()
+        .first()
+        .clone();
     assert!(!format!("{error:?}").contains("12345"));
 }
 
@@ -698,7 +742,10 @@ fn literal_contents_never_appear_in_errors() {
 fn a_reserved_word_used_as_a_name_gets_a_quoting_hint() {
     use super::ParseErrorKind;
     let source = "WITH select AS (SELECT 1) SELECT x";
-    let error = parse(source, Dialect::STANDARD).unwrap_err();
+    let error = parse(source, Dialect::STANDARD)
+        .unwrap_err()
+        .first()
+        .clone();
     assert_eq!(
         error.kind(),
         &ParseErrorKind::ReservedWordAsName {
@@ -734,7 +781,7 @@ fn every_error_kind_has_a_stable_code_display_and_in_bounds_span() {
     .collect();
     let mut codes = std::collections::BTreeSet::new();
     for (source, dialect) in &samples {
-        let error = parse(source, *dialect).unwrap_err();
+        let error = parse(source, *dialect).unwrap_err().first().clone();
         let code = error.code().as_str();
         assert!(code.starts_with("chronicle::"), "{source:?}: {code}");
         assert!(!error.to_string().is_empty(), "{source:?}");
@@ -767,4 +814,118 @@ fn every_error_kind_has_a_stable_code_display_and_in_bounds_span() {
             .as_str(),
         "chronicle::source::too_large"
     );
+}
+
+#[test]
+fn parse_returns_every_error_as_one_error_value() {
+    use super::{ParseErrorKind, ParseErrors};
+    use chronicle_lexer::LexErrorKind;
+
+    let errors = parse("SELECT FROM t £", Dialect::STANDARD).unwrap_err();
+    assert_eq!(errors.iter().count(), 2);
+    assert_eq!(errors.first().expected(), Some(Expectation::SelectItem));
+    let second = errors.iter().nth(1).unwrap();
+    assert_eq!(
+        second.kind(),
+        &ParseErrorKind::Lexical(LexErrorKind::UnexpectedCharacter)
+    );
+    assert_eq!(
+        errors.to_string(),
+        "expected a select item, found keyword `FROM` (and 1 more)"
+    );
+    let spans: Vec<_> = errors.iter().map(|error| error.span()).collect();
+    let by_value: Vec<_> = errors.into_iter().map(|error| error.span()).collect();
+    assert_eq!(spans, by_value);
+
+    // A single error has no "and N more" suffix, and an empty list is not an error value.
+    let one = parse("SELECT FROM", Dialect::STANDARD).unwrap_err();
+    assert!(!one.to_string().contains("more"));
+    assert!(ParseErrors::try_from(Vec::new()).is_err());
+    fn assert_error<E: std::error::Error + Send + Sync + 'static>() {}
+    assert_error::<ParseErrors>();
+}
+
+#[test]
+fn an_unclosed_parenthesis_points_at_both_places() {
+    use super::{ParseErrorKind, error::Delimiter};
+
+    let source = "SELECT x FROM (SELECT y";
+    let error = parse(source, Dialect::STANDARD)
+        .unwrap_err()
+        .first()
+        .clone();
+    assert_eq!(
+        error.kind(),
+        &ParseErrorKind::UnclosedDelimiter {
+            delimiter: Delimiter::Parenthesis
+        }
+    );
+    // Zero-width right after the last token, with the `(` as a related span.
+    assert_eq!(error.span(), text_range(source.len(), source.len()));
+    let open = source.find('(').unwrap();
+    assert_eq!(
+        error.related_spans().collect::<Vec<_>>(),
+        [text_range(open, open + 1)]
+    );
+    assert_eq!(error.to_string(), "unclosed parenthesis");
+    let labels: Vec<_> = error.labels().unwrap().collect();
+    assert_eq!(labels.len(), 3, "primary, drawn and related labels");
+    assert!(labels[0].primary());
+    assert_eq!(labels[2].offset(), open);
+    assert_eq!(
+        error.code().as_str(),
+        "chronicle::parse::unclosed_delimiter"
+    );
+}
+
+#[test]
+fn a_stray_token_before_the_closing_parenthesis_is_unexpected_and_still_points_at_the_open() {
+    let source = "SELECT x FROM (SELECT y junk";
+    let error = parse(source, Dialect::STANDARD)
+        .unwrap_err()
+        .first()
+        .clone();
+    assert_eq!(error.expected(), Some(Expectation::Token(")")));
+    assert_eq!(error.found(), Some(&FoundToken::Identifier("junk".into())));
+    let open = source.find('(').unwrap();
+    assert_eq!(
+        error.related_spans().collect::<Vec<_>>(),
+        [text_range(open, open + 1)]
+    );
+}
+
+#[test]
+fn missing_syntax_is_drawn_under_the_last_token_but_its_span_stays_zero_width() {
+    // miette draws nothing for a zero-width label, so the label covers the token before the gap.
+    let source = "SELECT x FROM";
+    let error = parse(source, Dialect::STANDARD)
+        .unwrap_err()
+        .first()
+        .clone();
+    assert_eq!(error.span(), text_range(13, 13));
+    let labels: Vec<_> = error.labels().unwrap().collect();
+    assert!(labels[0].primary());
+    assert_eq!((labels[0].offset(), labels[0].len()), (13, 0));
+    let label = &labels[1];
+    assert_eq!((label.offset(), label.len()), (9, 4));
+    assert_eq!(
+        &source[label.offset()..label.offset() + label.len()],
+        "FROM"
+    );
+
+    // Multi-byte text before the gap stays on a character boundary.
+    let source = "SELECT 'é' FROM";
+    let error = parse(source, Dialect::STANDARD)
+        .unwrap_err()
+        .first()
+        .clone();
+    let label = error.labels().unwrap().nth(1).unwrap();
+    assert!(source.is_char_boundary(label.offset()));
+    assert!(source.is_char_boundary(label.offset() + label.len()));
+
+    // Empty input has no token to draw under: the label stays zero-width at 0.
+    let error = parse("", Dialect::STANDARD).unwrap_err().first().clone();
+    assert_eq!(error.span(), text_range(0, 0));
+    assert_eq!(error.labels().unwrap().count(), 1);
+    assert_eq!(error.labels().unwrap().next().unwrap().len(), 0);
 }

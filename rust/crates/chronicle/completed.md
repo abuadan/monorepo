@@ -139,7 +139,7 @@ Branch `chronicle-roadmap`, one commit per item. Design: W18 and W3 in [plan-imp
 - **Deleted:** `TokenSource`, `LexerSource`, `bump_trivia`, `Parser`'s lookahead/`eof` state and generic parameter, `consume_remaining_as_error`'s method form, the lifetime on `Event`.
 - **Tests added:** trivia never at node edges, leading/trailing trivia belong to the root, no empty `Error` node, each lexical error reported exactly once, `Lexer`/`Scanner` fused.
 
-**Verification.** `cargo test --offline --no-fail-fast` over the five `chronicle-*` crates: 65 passed, 0 failed after W5 step 1 (including the generator sweeps at the default depth). `cargo build --all-targets` has no warnings. `rustfmt --check --edition 2024` is clean on edited files. Same scratch workspace as M0.
+**Verification.** `cargo test --offline --no-fail-fast` over the five `chronicle-*` crates: 69 passed, 0 failed after W5 (including the generator sweeps at the default depth). `cargo build --all-targets` has no warnings. `rustfmt --check --edition 2024` is clean on edited files. Same scratch workspace as M0.
 
 **Not verified:** `cargo clippy`; Bazel (never run, by decision), so the `chronicle-benchmark` and any new-module BUILD wiring is untested.
 
@@ -147,7 +147,9 @@ Branch `chronicle-roadmap`, one commit per item. Design: W18 and W3 in [plan-imp
 
 - **W5 step 1 (typed errors).** `ParseError` is now a typed `ParseErrorKind` plus a span and an optional `Help`; fields are private and read through `kind()`, `span()`, `expected()`, `found()`, `help()` and `code()`. Expectations are an enum (`Expectation`, `NamePosition`), so `expect_keyword` takes a `Keyword` and the message says "expected keyword `AS`". `FoundToken` never stores literal contents (strings, numbers, quoted identifiers). Spans come from constructors, and a missing-syntax error is zero-width right after the last significant token, not after trailing trivia. A reserved word where a name is needed is `ReservedWordAsName` with the hint "quote it as \"SELECT\"". Codes are per kind (`chronicle::parse::unexpected_token`, `chronicle::lex::unterminated_string`, ...) and appear in the miette diagnostic. `From<LexError>` and `From<SourceTooLarge>` replace `ParseError::lexical` and `source_too_large`. Open: `ParseErrors` (many errors as one value), `UnclosedDelimiter`.
 
-**Next in M1:** W5 step 2 (`ParseErrors`, `UnclosedDelimiter`), W11 (`Parse`, `FileId`, `LineIndex`), W18 step 4; W9a work (open `SyntaxKind` first) is queued before more grammar (W6, W7).
+- **W5 step 2 (many errors, delimiters).** `parse` and `parse_events` return `ParseErrors`, a never-empty error value with `first()`, `iter()`, by-value and by-reference `IntoIterator`, `TryFrom<Vec<ParseError>>` (error `EmptyErrorList`) and `Display` "{first} (and N more)". `Parser::delimited` parses `( ... )`: input ending early is `UnclosedDelimiter` with the opening `(` as a related span (`related_spans()`, a secondary miette label); a stray token is an unexpected-token error that still points at the `(`. New code `chronicle::parse::unclosed_delimiter`. The CLI renders every error (`render_parse_errors`). **Rendering fix found on the way:** miette draws nothing for a zero-width label, so every end-of-input diagnostic had no caret. A zero-width error keeps its exact position as the primary label (so the reported location is unchanged) and a second label underlines the last token before the gap.
+
+**Next in M1:** W11 (`Parse`, `FileId`, `LineIndex`), W18 step 4; W9a work (open `SyntaxKind` first) is queued before more grammar (W6, W7).
 
 ## Research references
 

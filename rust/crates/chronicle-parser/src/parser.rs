@@ -3,6 +3,7 @@
 //! Grammar productions live in `grammar/` and use only the `pub(crate)` methods here. The cursor
 //! sees significant tokens only; trivia is placed by the tree sink (see `sink.rs`).
 
+use crate::error::Delimiter;
 use crate::keywords::Keyword;
 use crate::{Event, Expectation, Input, NamePosition, ParseError};
 use chronicle_lexer::{LexError, Token, TokenKind};
@@ -75,6 +76,35 @@ impl<'a> Parser<'a> {
         } else {
             Err(self.error(expected))
         }
+    }
+
+    /// Parse `open inner close` for a paired delimiter.
+    ///
+    /// If input ends before the closer the error is `UnclosedDelimiter`; if another token is found it
+    /// is an unexpected-token error. Both point back at the opener as a related span.
+    pub(crate) fn delimited(
+        &mut self,
+        delimiter: Delimiter,
+        inner: impl FnOnce(&mut Self) -> Result<(), ParseError>,
+    ) -> Result<(), ParseError> {
+        let (open_kind, close_kind) = match delimiter {
+            Delimiter::Parenthesis => (SyntaxKind::LParen, SyntaxKind::RParen),
+        };
+        let Some(open) = self.peek().map(|token| token.span) else {
+            return Err(self.error(Expectation::Token(delimiter.open())));
+        };
+        self.expect_kind(open_kind, Expectation::Token(delimiter.open()))?;
+        inner(self)?;
+        if self.at_kind(close_kind) {
+            self.bump();
+            return Ok(());
+        }
+        Err(match self.peek() {
+            None => ParseError::unclosed_delimiter(delimiter, open, self.last_consumed()),
+            Some(_) => self
+                .error(Expectation::Token(delimiter.close()))
+                .with_open_delimiter(open, delimiter),
+        })
     }
 
     pub(crate) fn at_keyword(&self, spelling: &str) -> bool {

@@ -28,6 +28,11 @@ pub enum ParseErrorKind {
     UnexpectedEof {
         expected: Expectation,
     },
+    /// A delimiter was opened and input ended before it was closed. The opening one is a related
+    /// span of the error.
+    UnclosedDelimiter {
+        delimiter: Delimiter,
+    },
     /// A reserved word where a name was needed. `word` is the keyword spelling in upper case.
     ReservedWordAsName {
         word: Box<str>,
@@ -77,6 +82,43 @@ impl fmt::Display for NamePosition {
             Self::Schema => "a schema name",
         })
     }
+}
+
+/// A paired delimiter. More are added as the grammar grows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Delimiter {
+    Parenthesis,
+}
+
+impl Delimiter {
+    pub const fn open(self) -> &'static str {
+        match self {
+            Self::Parenthesis => "(",
+        }
+    }
+
+    pub const fn close(self) -> &'static str {
+        match self {
+            Self::Parenthesis => ")",
+        }
+    }
+}
+
+impl fmt::Display for Delimiter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Parenthesis => "parenthesis",
+        })
+    }
+}
+
+/// Why a second span is attached to an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RelatedKind {
+    /// The opening delimiter that the error is about.
+    OpeningDelimiter(Delimiter),
 }
 
 impl fmt::Display for Expectation {
@@ -160,6 +202,8 @@ pub enum Help {
     QuoteReservedWord(Box<str>),
     /// Syntax is missing at the error position.
     AddMissing,
+    /// Close the delimiter that was opened earlier.
+    CloseDelimiter(Delimiter),
     Static(&'static str),
 }
 
@@ -173,6 +217,7 @@ impl fmt::Display for Help {
                 )
             }
             Self::AddMissing => f.write_str("add the missing syntax here"),
+            Self::CloseDelimiter(delimiter) => write!(f, "close it with `{}`", delimiter.close()),
             Self::Static(text) => f.write_str(text),
         }
     }
@@ -199,6 +244,9 @@ pub struct ParseError {
     kind: ParseErrorKind,
     span: TextRange,
     help: Option<Help>,
+    related: Option<(TextRange, RelatedKind)>,
+    /// What to underline when `span` is zero-width: the last token before the gap. Rendering only.
+    draw: Option<TextRange>,
 }
 
 impl ParseError {
@@ -215,6 +263,8 @@ impl ParseError {
             },
             span: token.span,
             help: None,
+            related: None,
+            draw: None,
         }
     }
 
@@ -227,6 +277,8 @@ impl ParseError {
             kind: ParseErrorKind::UnexpectedEof { expected },
             span: TextRange::empty(at),
             help: Some(Help::AddMissing),
+            related: None,
+            draw: after.map(|token| token.span),
         }
     }
 
@@ -237,12 +289,37 @@ impl ParseError {
             kind: ParseErrorKind::ReservedWordAsName { word: word.clone() },
             span: token.span,
             help: Some(Help::QuoteReservedWord(word)),
+            related: None,
+            draw: None,
         }
     }
 
     pub(crate) fn with_help(mut self, help: &'static str) -> Self {
         self.help = Some(Help::Static(help));
         self
+    }
+
+    /// Attach the opening delimiter that this error is about as a second span.
+    pub(crate) fn with_open_delimiter(mut self, open: TextRange, delimiter: Delimiter) -> Self {
+        self.related = Some((open, RelatedKind::OpeningDelimiter(delimiter)));
+        self
+    }
+
+    /// Input ended while `delimiter`, opened at `open`, was still open. `after` is the last
+    /// significant token consumed; the span is zero-width at its end.
+    pub(crate) fn unclosed_delimiter(
+        delimiter: Delimiter,
+        open: TextRange,
+        after: Option<Token<'_>>,
+    ) -> Self {
+        let at = after.map_or(TextSize::from(0), |token| token.end());
+        Self {
+            kind: ParseErrorKind::UnclosedDelimiter { delimiter },
+            span: TextRange::empty(at),
+            help: Some(Help::CloseDelimiter(delimiter)),
+            related: Some((open, RelatedKind::OpeningDelimiter(delimiter))),
+            draw: after.map(|token| token.span),
+        }
     }
 
     pub fn kind(&self) -> &ParseErrorKind {
@@ -256,6 +333,16 @@ impl ParseError {
 
     pub fn help(&self) -> Option<&Help> {
         self.help.as_ref()
+    }
+
+    /// Other places in the source this error is about, such as the unclosed `(`.
+    pub fn related_spans(&self) -> impl Iterator<Item = TextRange> + '_ {
+        self.related.iter().map(|(span, _)| *span)
+    }
+
+    /// Why the related span is attached, if there is one.
+    pub fn related_kind(&self) -> Option<RelatedKind> {
+        self.related.map(|(_, kind)| kind)
     }
 
     /// What the grammar wanted, if this error is about grammar.
@@ -294,6 +381,7 @@ impl ParseError {
             }
             ParseErrorKind::UnexpectedToken { .. } => "chronicle::parse::unexpected_token",
             ParseErrorKind::UnexpectedEof { .. } => "chronicle::parse::unexpected_eof",
+            ParseErrorKind::UnclosedDelimiter { .. } => "chronicle::parse::unclosed_delimiter",
             ParseErrorKind::ReservedWordAsName { .. } => "chronicle::parse::reserved_word_as_name",
             ParseErrorKind::SourceTooLarge { .. } => "chronicle::source::too_large",
         })
@@ -314,6 +402,9 @@ impl ParseError {
             ParseErrorKind::Lexical(_) => "string starts here but is not closed".to_owned(),
             ParseErrorKind::UnexpectedToken { expected, .. }
             | ParseErrorKind::UnexpectedEof { expected } => format!("expected {expected}"),
+            ParseErrorKind::UnclosedDelimiter { delimiter } => {
+                format!("missing `{}`", delimiter.close())
+            }
             ParseErrorKind::ReservedWordAsName { .. } => "reserved word".to_owned(),
             ParseErrorKind::SourceTooLarge { .. } => "source is too large to index".to_owned(),
         }
@@ -326,6 +417,8 @@ impl From<LexError> for ParseError {
             kind: ParseErrorKind::Lexical(error.kind),
             span: error.span,
             help: None,
+            related: None,
+            draw: None,
         }
     }
 }
@@ -337,6 +430,8 @@ impl From<SourceTooLarge> for ParseError {
             kind: ParseErrorKind::SourceTooLarge { len: error.len },
             span: TextRange::empty(TextSize::from(0)),
             help: None,
+            related: None,
+            draw: None,
         }
     }
 }
@@ -351,6 +446,7 @@ impl fmt::Display for ParseError {
             ParseErrorKind::UnexpectedEof { expected } => {
                 write!(f, "expected {expected}, found end of input")
             }
+            ParseErrorKind::UnclosedDelimiter { delimiter } => write!(f, "unclosed {delimiter}"),
             ParseErrorKind::ReservedWordAsName { word } => {
                 write!(
                     f,
@@ -385,11 +481,116 @@ impl Diagnostic for ParseError {
     }
 
     fn labels(&self) -> Option<Box<dyn Iterator<Item = LabeledSpan> + '_>> {
-        let span = SourceSpan::new(
-            usize::from(self.span.start()).into(),
-            usize::from(self.span.len()),
-        );
-        let label = LabeledSpan::new_primary_with_span(Some(self.label()), span);
-        Some(Box::new(std::iter::once(label)))
+        fn source_span(range: TextRange) -> SourceSpan {
+            SourceSpan::new(usize::from(range.start()).into(), usize::from(range.len()))
+        }
+        let mut labels = Vec::with_capacity(3);
+        match self.draw.filter(|_| self.span.is_empty()) {
+            // miette draws nothing for a zero-width label, but takes the reported location from the
+            // primary one. Keep the exact position there and put the text under the token before it.
+            Some(drawn) => {
+                labels.push(LabeledSpan::new_primary_with_span(
+                    None,
+                    source_span(self.span),
+                ));
+                labels.push(LabeledSpan::new_with_span(
+                    Some(self.label()),
+                    source_span(drawn),
+                ));
+            }
+            None => labels.push(LabeledSpan::new_primary_with_span(
+                Some(self.label()),
+                source_span(self.span),
+            )),
+        }
+        if let Some((span, RelatedKind::OpeningDelimiter(delimiter))) = self.related {
+            labels.push(LabeledSpan::new_with_span(
+                Some(format!("this `{}` is not closed", delimiter.open())),
+                source_span(span),
+            ));
+        }
+        Some(Box::new(labels.into_iter()))
     }
 }
+
+/// One or more parse errors as a single error value. Never empty.
+///
+/// `parse` returns this so a caller that wants only the first error calls [`ParseErrors::first`],
+/// and a caller that wants all of them iterates.
+#[must_use]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseErrors(Vec<ParseError>);
+
+/// A [`ParseErrors`] cannot be built from no errors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EmptyErrorList;
+
+impl fmt::Display for EmptyErrorList {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a list of parse errors cannot be empty")
+    }
+}
+
+impl Error for EmptyErrorList {}
+
+impl ParseErrors {
+    pub fn first(&self) -> &ParseError {
+        // Invariant: the list is never empty (it is only built by `TryFrom` and `From<ParseError>`).
+        &self.0[0]
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, ParseError> {
+        self.0.iter()
+    }
+
+    pub fn into_vec(self) -> Vec<ParseError> {
+        self.0
+    }
+}
+
+impl TryFrom<Vec<ParseError>> for ParseErrors {
+    type Error = EmptyErrorList;
+
+    fn try_from(errors: Vec<ParseError>) -> Result<Self, EmptyErrorList> {
+        if errors.is_empty() {
+            Err(EmptyErrorList)
+        } else {
+            Ok(Self(errors))
+        }
+    }
+}
+
+impl From<ParseError> for ParseErrors {
+    fn from(error: ParseError) -> Self {
+        Self(vec![error])
+    }
+}
+
+impl IntoIterator for ParseErrors {
+    type Item = ParseError;
+    type IntoIter = std::vec::IntoIter<ParseError>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a ParseErrors {
+    type Item = &'a ParseError;
+    type IntoIter = std::slice::Iter<'a, ParseError>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl fmt::Display for ParseErrors {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0.len() - 1 {
+            0 => self.first().fmt(f),
+            more => write!(f, "{} (and {more} more)", self.first()),
+        }
+    }
+}
+
+impl Error for ParseErrors {}

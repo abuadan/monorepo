@@ -20,7 +20,8 @@ mod tests;
 
 pub use dialect::Dialect;
 pub use error::{
-    ErrorCode, Expectation, FoundToken, Help, NamePosition, ParseError, ParseErrorKind,
+    Delimiter, EmptyErrorList, ErrorCode, Expectation, FoundToken, Help, NamePosition, ParseError,
+    ParseErrorKind, ParseErrors, RelatedKind,
 };
 pub use event::Event;
 pub use input::Input;
@@ -35,12 +36,12 @@ pub struct ParseOutput {
     pub errors: Vec<ParseError>,
 }
 
-pub fn parse(source: &str, dialect: Dialect) -> Result<SyntaxNode, ParseError> {
+/// Parse SQL into a lossless CST, failing with every error found if there is any.
+pub fn parse(source: &str, dialect: Dialect) -> Result<SyntaxNode, ParseErrors> {
     let output = parse_with_recovery(source, dialect);
-    if let Some(first_error) = output.errors.into_iter().next() {
-        Err(first_error)
-    } else {
-        Ok(output.syntax)
+    match ParseErrors::try_from(output.errors) {
+        Ok(errors) => Err(errors),
+        Err(EmptyErrorList) => Ok(output.syntax),
     }
 }
 
@@ -72,17 +73,21 @@ impl ParseOutput {
     }
 }
 
-/// Parse SQL into a rust-analyzer-style flat event stream, failing on the first error.
+/// Parse SQL into a rust-analyzer-style flat event stream, failing with every error found if there is any.
 ///
 /// Events refer to significant tokens of the returned [`Input`], which also holds the trivia a
 /// tree sink needs; pass both to [`build_tree`].
-pub fn parse_events(source: &str, dialect: Dialect) -> Result<(Input<'_>, Vec<Event>), ParseError> {
-    let source = SourceText::try_from(source).map_err(ParseError::from)?;
+pub fn parse_events(
+    source: &str,
+    dialect: Dialect,
+) -> Result<(Input<'_>, Vec<Event>), ParseErrors> {
+    let source =
+        SourceText::try_from(source).map_err(|error| ParseErrors::from(ParseError::from(error)))?;
     let input = Input::new(source, dialect);
     let (events, errors) = parse_events_with_recovery(&input);
-    match errors.into_iter().next() {
-        Some(first_error) => Err(first_error),
-        None => Ok((input, events)),
+    match ParseErrors::try_from(errors) {
+        Ok(errors) => Err(errors),
+        Err(EmptyErrorList) => Ok((input, events)),
     }
 }
 

@@ -7,7 +7,7 @@ fn report(name: &str, cases: Vec<Case>, dialect: Dialect) {
     for case in cases {
         match parse(&case.sql, dialect) {
             Ok(_) => accepted.push(case.id),
-            Err(error) => rejected.push((case.id, case.sql, error)),
+            Err(errors) => rejected.push((case.id, case.sql, errors.first().clone())),
         }
     }
 

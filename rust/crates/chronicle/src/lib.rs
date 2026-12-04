@@ -8,11 +8,19 @@ pub use chronicle_lexer::{
     TextSize, Token, TokenClassification, TokenKind,
 };
 pub use chronicle_parser::{
-    Dialect, ErrorCode, Event, Expectation, FoundToken, Help, Input, NamePosition, ParseError,
-    ParseErrorKind, ParseOutput, RowanSink, TreeSink, build_tree, parse, parse_events,
-    parse_events_with_recovery, parse_with_recovery,
+    Delimiter, Dialect, EmptyErrorList, ErrorCode, Event, Expectation, FoundToken, Help, Input,
+    NamePosition, ParseError, ParseErrorKind, ParseErrors, ParseOutput, RelatedKind, RowanSink,
+    TreeSink, build_tree, parse, parse_events, parse_events_with_recovery, parse_with_recovery,
 };
 pub use chronicle_syntax::{GreenNode, Sql, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
+
+/// Render every error in `errors`, one after another, each with its source excerpt.
+pub fn render_parse_errors(errors: &ParseErrors, source_name: &str, source: &str) -> String {
+    errors
+        .iter()
+        .map(|error| render_parse_error(error, source_name, source))
+        .collect()
+}
 
 /// Render a parser diagnostic with its SQL source excerpt and labeled span.
 #[allow(
@@ -37,7 +45,7 @@ mod tests {
     fn renders_unexpected_token_with_primary_span() {
         let source = "SELECT FROM t";
         let error = parse(source, Dialect::STANDARD).unwrap_err();
-        let rendered = render_parse_error(&error, "query.sql", source);
+        let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(rendered.contains("expected a select item"), "{rendered}");
         assert!(
@@ -52,7 +60,7 @@ mod tests {
     fn renders_zero_width_end_of_input_location() {
         let source = "SELECT x FROM";
         let error = parse(source, Dialect::STANDARD).unwrap_err();
-        let rendered = render_parse_error(&error, "query.sql", source);
+        let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(
             rendered.contains("expected a table reference"),
@@ -69,7 +77,7 @@ mod tests {
     fn renders_invalid_character_location() {
         let source = "SELECT x @ y";
         let error = parse(source, Dialect::STANDARD).unwrap_err();
-        let rendered = render_parse_error(&error, "query.sql", source);
+        let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(rendered.contains("unexpected character"), "{rendered}");
         assert!(rendered.contains("@"), "{rendered}");
@@ -80,7 +88,7 @@ mod tests {
     fn renders_unterminated_string_range() {
         let source = "SELECT 'oops";
         let error = parse(source, Dialect::STANDARD).unwrap_err();
-        let rendered = render_parse_error(&error, "query.sql", source);
+        let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(
             rendered.contains("unterminated string literal"),
@@ -97,7 +105,7 @@ mod tests {
     fn renders_unterminated_block_comment_range() {
         let source = "SELECT x /* open";
         let error = parse(source, Dialect::STANDARD).unwrap_err();
-        let rendered = render_parse_error(&error, "query.sql", source);
+        let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(
             rendered.contains("unterminated block comment"),
@@ -114,7 +122,7 @@ mod tests {
     fn renders_byte_span_after_non_ascii_sql_text() {
         let source = "SELECT 'é', FROM t";
         let error = parse(source, Dialect::STANDARD).unwrap_err();
-        let rendered = render_parse_error(&error, "query.sql", source);
+        let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(rendered.contains("query.sql:1:"), "{rendered}");
         assert!(rendered.contains("FROM"), "{rendered}");

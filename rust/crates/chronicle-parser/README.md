@@ -60,8 +60,10 @@ eprintln!("{}", chronicle::render_parse_error(&error, "query.sql", sql));
 ```
 
 An unexpected token is labeled across its full token span. An error at end of
-input uses a zero-width span; unterminated strings and comments are labeled
-from their opening delimiter through EOF. `parse` returns the first error.
+input uses a zero-width span right after the last token (not after trailing whitespace or
+comments), drawn as an underline of that token; unterminated strings and comments are labeled
+from their opening delimiter through EOF. `parse` returns every error as one `ParseErrors` value (call `first()` for just the first); an
+unclosed `(` is an `UnclosedDelimiter` error that also points at the opening parenthesis.
 `parse_with_recovery` returns a lossless partial tree plus every error it
 found: after the first failure the rest of the input is consumed into one
 `Error` node, and a token with a lexical error is kept in that node so no

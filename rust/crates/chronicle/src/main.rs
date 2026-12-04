@@ -1,4 +1,4 @@
-use chronicle::{Dialect, SyntaxElement, SyntaxNode, parse, render_parse_error};
+use chronicle::{Dialect, SyntaxElement, SyntaxNode, parse, render_parse_errors};
 use clap::{Parser, ValueEnum};
 use std::{
     fs,
@@ -95,8 +95,8 @@ fn compile_source(source_name: &str, source: &str, dialect: Dialect) -> bool {
             print_tree(&root, 0);
             true
         }
-        Err(error) => {
-            eprint!("{}", render_parse_error(&error, source_name, source));
+        Err(errors) => {
+            eprint!("{}", render_parse_errors(&errors, source_name, source));
             false
         }
     }

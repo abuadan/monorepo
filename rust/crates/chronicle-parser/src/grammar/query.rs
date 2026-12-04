@@ -70,6 +70,7 @@
 //! function per operator.
 
 use super::select;
+use crate::error::Delimiter;
 use crate::keywords::Keyword;
 use crate::parser::Parser;
 use crate::{Expectation, NamePosition, ParseError};
@@ -158,9 +159,7 @@ fn parse_query_primary(p: &mut Parser<'_>) -> Result<(), ParseError> {
 
 pub(super) fn parse_parenthesized_query(p: &mut Parser<'_>) -> Result<(), ParseError> {
     p.start(SyntaxKind::ParenthesizedQuery);
-    p.expect_kind(SyntaxKind::LParen, Expectation::Token("("))?;
-    parse_query(p, false)?;
-    p.expect_kind(SyntaxKind::RParen, Expectation::Token(")"))?;
+    p.delimited(Delimiter::Parenthesis, |p| parse_query(p, false))?;
     p.finish();
     Ok(())
 }
