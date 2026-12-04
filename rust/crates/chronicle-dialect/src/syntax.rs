@@ -76,9 +76,9 @@ pub(crate) fn standard() -> SyntaxConfig {
                     Some(spec) => spec.rule.dispatch_keys().into_iter().collect(),
                     None => vec![
                         core.words()
-                            .iter()
+                            .into_iter()
                             .take(LOOKAHEAD)
-                            .map(|word| Terminal::Word(Word::other(word)))
+                            .map(Terminal::Word)
                             .collect(),
                     ],
                 };
@@ -232,9 +232,9 @@ pub(crate) fn compile(
     for spec in input.types {
         let valid = !spec.words.is_empty()
             && spec.words.len() <= MAX_FORM_LEN
-            && spec.words.iter().all(|word| is_word_token(word));
+            && spec.words.iter().all(|word| is_word_token(word.text()));
         if !valid {
-            return Err(invalid("type", &spec.words.join(" ")));
+            return Err(invalid("type", &type_words(&spec)));
         }
         if config
             .types
@@ -243,7 +243,7 @@ pub(crate) fn compile(
         {
             return Err(DialectError::DuplicateName {
                 what: "type",
-                name: spec.words.join(" "),
+                name: type_words(&spec),
             });
         }
         config.types.push(spec);
@@ -626,9 +626,9 @@ fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
         .map(|core| {
             let key = core
                 .words()
-                .iter()
+                .into_iter()
                 .take(LOOKAHEAD)
-                .map(|word| Terminal::Word(Word::other(word)))
+                .map(Terminal::Word)
                 .collect();
             (core.name().to_owned(), BTreeSet::from([key]))
         })
@@ -676,4 +676,13 @@ fn symbol_is_valid(symbol: &Symbol) -> bool {
         Symbol::Custom(text) => Symbol::custom(text).is_ok(),
         _ => true,
     }
+}
+
+/// The words of a type spelling, joined by spaces, for messages.
+fn type_words(spec: &crate::type_catalog::TypeSpec) -> String {
+    spec.words
+        .iter()
+        .map(|word| word.text())
+        .collect::<Vec<_>>()
+        .join(" ")
 }

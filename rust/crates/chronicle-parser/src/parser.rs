@@ -140,9 +140,9 @@ impl<'a> Parser<'a> {
             Delimiter::Parenthesis => (SyntaxKind::LParen, SyntaxKind::RParen),
         };
         let Some(open) = self.peek().map(|token| token.span) else {
-            return Err(self.error(Expectation::Token(delimiter.open().into())));
+            return Err(self.error(Expectation::Symbol(delimiter.open())));
         };
-        self.expect_kind(open_kind, Expectation::Token(delimiter.open().into()))?;
+        self.expect_kind(open_kind, Expectation::Symbol(delimiter.open()))?;
         self.parens += 1;
         let result = self.nested(inner);
         self.parens -= 1;
@@ -166,7 +166,7 @@ impl<'a> Parser<'a> {
         match self.peek() {
             None => ParseError::unclosed_delimiter(delimiter, open, self.last_consumed()),
             Some(_) => self
-                .error(Expectation::Token(delimiter.close().into()))
+                .error(Expectation::Symbol(delimiter.close()))
                 .with_open_delimiter(open, delimiter),
         }
     }

@@ -416,7 +416,7 @@ pub(super) fn parse_rule(
                 parser.bump_as(SyntaxKind::Keyword);
                 Ok(())
             } else {
-                Err(parser.error(Expectation::Word(word.text().into())))
+                Err(parser.error(Expectation::Word(word.clone())))
             }
         }
         Rule::Symbol(symbol) => {
@@ -424,7 +424,7 @@ pub(super) fn parse_rule(
                 parser.bump();
                 Ok(())
             } else {
-                Err(parser.error(Expectation::Token(symbol.text().into())))
+                Err(parser.error(Expectation::Symbol(symbol.clone())))
             }
         }
         Rule::Token(name) => {

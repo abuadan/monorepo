@@ -10,6 +10,7 @@
 //! - Messages are built lazily in `Display`; the error stores facts, not text.
 
 use crate::{Input, keywords::Keyword};
+use chronicle_dialect::operator_form::{Symbol, Word};
 pub use chronicle_dialect::spec::{NamePosition, Terminal};
 use chronicle_lexer::{LexError, LexErrorKind, SourceTooLarge, TextRange, TextSize, Token};
 use chronicle_syntax::SyntaxKind;
@@ -78,9 +79,9 @@ pub enum Expectation {
     Name(NamePosition),
     Keyword(Keyword),
     /// A word that only some dialect knows (for example `QUALIFY`), spelled as that dialect spells it.
-    Word(Box<str>),
-    /// A specific punctuation token, spelled as it appears in SQL.
-    Token(Box<str>),
+    Word(Word),
+    /// A specific symbol: punctuation or an operator.
+    Symbol(Symbol),
     /// A literal value: a number or a string.
     Literal,
     /// A size argument of a data type, such as the `10` in `numeric(10)`.
@@ -102,15 +103,15 @@ pub enum Delimiter {
 }
 
 impl Delimiter {
-    pub const fn open(self) -> &'static str {
+    pub const fn open(self) -> Symbol {
         match self {
-            Self::Parenthesis => "(",
+            Self::Parenthesis => Symbol::LParen,
         }
     }
 
-    pub const fn close(self) -> &'static str {
+    pub const fn close(self) -> Symbol {
         match self {
-            Self::Parenthesis => ")",
+            Self::Parenthesis => Symbol::RParen,
         }
     }
 }
@@ -146,8 +147,8 @@ impl fmt::Display for Expectation {
             Self::Expression => f.write_str("an expression"),
             Self::Name(position) => position.fmt(f),
             Self::Keyword(keyword) => write!(f, "keyword `{keyword}`"),
-            Self::Word(word) => write!(f, "keyword `{word}`"),
-            Self::Token(token) => write!(f, "`{token}`"),
+            Self::Word(word) => write!(f, "keyword `{}`", word.text()),
+            Self::Symbol(symbol) => write!(f, "`{}`", symbol.text()),
             Self::Literal => f.write_str("a literal"),
             Self::TypeSize => f.write_str("a size"),
             Self::OneOf(terminals) if terminals.is_empty() => f.write_str("a valid alternative"),
@@ -175,14 +176,16 @@ impl fmt::Display for Expectation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FoundToken {
     /// A keyword in the parse's dialect, in upper case.
-    Keyword(Box<str>),
+    Keyword(Word),
     /// An unquoted name, as written.
     Identifier(Box<str>),
     QuotedIdentifier,
     Number,
     String,
     /// Punctuation or an operator, as written.
-    Symbol(Box<str>),
+    Symbol(Symbol),
+    /// A parameter placeholder such as `$1` or `?`.
+    Parameter,
     /// A dialect-specific token such as `@stage`.
     Custom,
     /// Word-like text that is neither a keyword nor a valid name or number, such as `1eg3`.
@@ -195,7 +198,7 @@ impl FoundToken {
             return Self::Custom;
         }
         match input.syntax_kind(token) {
-            SyntaxKind::Keyword => Self::Keyword(token.text.to_ascii_uppercase().into()),
+            SyntaxKind::Keyword => Self::Keyword(Word::other(token.text)),
             SyntaxKind::Identifier if input.is_identifier(token) => {
                 Self::Identifier(token.text.into())
             }
@@ -209,9 +212,9 @@ impl FoundToken {
             | SyntaxKind::RParen
             | SyntaxKind::LBracket
             | SyntaxKind::RBracket
-            | SyntaxKind::Parameter
             | SyntaxKind::Semicolon
-            | SyntaxKind::Operator => Self::Symbol(token.text.into()),
+            | SyntaxKind::Operator => Self::Symbol(symbol_of(token.text)),
+            SyntaxKind::Parameter => Self::Parameter,
             _ => Self::Unrecognized,
         }
     }
@@ -220,12 +223,13 @@ impl FoundToken {
 impl fmt::Display for FoundToken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Keyword(word) => write!(f, "keyword `{word}`"),
+            Self::Keyword(word) => write!(f, "keyword `{}`", word.text()),
             Self::Identifier(name) => write!(f, "`{name}`"),
             Self::QuotedIdentifier => f.write_str("a quoted identifier"),
             Self::Number => f.write_str("a number"),
             Self::String => f.write_str("a string literal"),
-            Self::Symbol(symbol) => write!(f, "`{symbol}`"),
+            Self::Symbol(symbol) => write!(f, "`{}`", symbol.text()),
+            Self::Parameter => f.write_str("a parameter"),
             Self::Custom => f.write_str("a dialect-specific token"),
             Self::Unrecognized => f.write_str("unrecognized text"),
         }
@@ -751,3 +755,9 @@ impl fmt::Display for ParseErrors {
 }
 
 impl Error for ParseErrors {}
+
+/// The symbol a token is spelled as. The scanner only produces spellings a [`Symbol`] can name,
+/// so the fallback is for a token it could not have made.
+fn symbol_of(text: &str) -> Symbol {
+    Symbol::from_text(text).unwrap_or_else(|| Symbol::Custom(text.into()))
+}

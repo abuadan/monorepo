@@ -251,3 +251,9 @@ mod tests {
         assert!(!Symbol::Arrow.is_scanned_by_default());
     }
 }
+
+impl fmt::Display for Symbol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.text())
+    }
+}

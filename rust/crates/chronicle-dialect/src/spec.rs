@@ -1025,15 +1025,15 @@ pub enum CoreClause {
 
 impl CoreClause {
     /// The words the clause begins with.
-    pub const fn words(self) -> &'static [&'static str] {
+    pub fn words(self) -> Vec<Word> {
         match self {
-            Self::From => &["FROM"],
-            Self::Where => &["WHERE"],
-            Self::GroupBy => &["GROUP", "BY"],
-            Self::Having => &["HAVING"],
-            Self::Window => &["WINDOW"],
-            Self::OrderBy => &["ORDER", "BY"],
-            Self::Limit => &["LIMIT"],
+            Self::From => vec![Keyword::From.into()],
+            Self::Where => vec![Keyword::Where.into()],
+            Self::GroupBy => vec![Keyword::Group.into(), Keyword::By.into()],
+            Self::Having => vec![Keyword::Having.into()],
+            Self::Window => vec![Keyword::Window.into()],
+            Self::OrderBy => vec![Keyword::Order.into(), Keyword::By.into()],
+            Self::Limit => vec![Word::other("LIMIT")],
         }
     }
 

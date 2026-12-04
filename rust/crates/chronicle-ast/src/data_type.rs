@@ -24,10 +24,14 @@ impl DataType {
         {
             return logical::DataType::array_of(element.logical(dialect));
         }
-        let spec = dialect
-            .data_types()
-            .iter()
-            .find(|spec| !words.is_empty() && spec.words == words);
+        let spec = dialect.data_types().iter().find(|spec| {
+            !words.is_empty()
+                && spec
+                    .words
+                    .iter()
+                    .map(|word| word.text())
+                    .eq(words.iter().map(String::as_str))
+        });
         let Some(spec) = spec else {
             return logical::DataType::Other(self.spelling());
         };

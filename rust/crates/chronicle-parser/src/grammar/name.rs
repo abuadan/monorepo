@@ -17,6 +17,7 @@ use crate::error::Delimiter;
 use crate::keywords::Keyword;
 use crate::parser::Parser;
 use crate::{Expectation, NamePosition, ParseError};
+use chronicle_dialect::operator_form::Symbol;
 use chronicle_dialect::spec::{NameRole, NameShape, NameSpec};
 use chronicle_dialect::type_catalog::TypeForm;
 use chronicle_lexer::TokenKind;
@@ -131,7 +132,7 @@ pub(super) fn parse_data_type(parser: &mut Parser<'_>) -> Result<(), ParseError>
             parser.bump();
         }
         if !at_symbol_text(parser, 0, "]") {
-            return Err(parser.error(Expectation::Token("]".into())));
+            return Err(parser.error(Expectation::Symbol(Symbol::RBracket)));
         }
         parser.bump();
         parser.start_at(start, SyntaxKind::DataType);
@@ -187,7 +188,7 @@ fn longest_type_at(parser: &Parser<'_>, offset: usize) -> Option<(TypeForm, usiz
             spec.words
                 .iter()
                 .enumerate()
-                .all(|(index, word)| parser.nth_is_word(offset + index, word))
+                .all(|(index, word)| parser.nth_is_word(offset + index, word.text()))
         })
         .max_by_key(|spec| spec.words.len())
         .map(|spec| (spec.form.clone(), spec.words.len()))
@@ -228,7 +229,7 @@ fn parse_angle(
     parser.bump(); // the `<`
     inner(parser)?;
     if !at_symbol_text(parser, 0, ">") {
-        return Err(parser.error(Expectation::Token(">".into())));
+        return Err(parser.error(Expectation::Symbol(Symbol::Gt)));
     }
     parser.bump();
     Ok(())

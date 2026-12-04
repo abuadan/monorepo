@@ -229,8 +229,8 @@ fn expect_form(parser: &mut Parser<'_>, form: &Form) -> Result<(), ParseError> {
         });
         if !matches {
             return Err(parser.error(match part {
-                Part::Word(word) => Expectation::Word(word.text().into()),
-                Part::Symbol(symbol) => Expectation::Token(symbol.text().into()),
+                Part::Word(word) => Expectation::Word(word.clone()),
+                Part::Symbol(symbol) => Expectation::Symbol(symbol.clone()),
             }));
         }
         parser.bump();

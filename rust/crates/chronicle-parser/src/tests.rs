@@ -196,7 +196,10 @@ fn reports_malformed_input_offsets_and_expectations() {
         .clone();
     assert_eq!(error.span(), text_range(7, 11));
     assert_eq!(error.expected(), Some(&Expectation::SelectItem));
-    assert_eq!(error.found(), Some(&FoundToken::Keyword("FROM".into())));
+    assert_eq!(
+        error.found(),
+        Some(&FoundToken::Keyword(Word::other("FROM")))
+    );
     assert_eq!(
         error.help(),
         Some(&Help::Static(
@@ -579,7 +582,10 @@ fn a_dialect_keyword_is_only_reserved_as_a_name_in_that_dialect() {
         .first()
         .clone();
     assert_eq!(error.expected(), Some(&Expectation::SelectItem));
-    assert_eq!(error.found(), Some(&FoundToken::Keyword("QUALIFY".into())));
+    assert_eq!(
+        error.found(),
+        Some(&FoundToken::Keyword(Word::other("QUALIFY")))
+    );
 }
 
 #[test]
@@ -632,7 +638,7 @@ fn unexpected_select_item_has_a_typed_kind_and_exact_span() {
     assert_eq!(
         error.kind(),
         &ParseErrorKind::UnexpectedToken {
-            found: FoundToken::Keyword("FROM".into()),
+            found: FoundToken::Keyword(Word::other("FROM")),
             expected: Expectation::SelectItem,
         }
     );
@@ -850,7 +856,7 @@ fn a_stray_token_before_the_closing_parenthesis_is_unexpected_and_still_points_a
         .unwrap_err()
         .first()
         .clone();
-    assert_eq!(error.expected(), Some(&Expectation::Token(")".into())));
+    assert_eq!(error.expected(), Some(&Expectation::Symbol(Symbol::RParen)));
     assert_eq!(error.found(), Some(&FoundToken::Identifier("junk".into())));
     let open = source.find('(').unwrap();
     assert_eq!(
@@ -1086,7 +1092,7 @@ fn a_dialect_built_at_runtime_changes_what_parses() {
 fn dialect_words_are_owned_so_a_word_computed_at_runtime_can_be_named_in_errors() {
     // Built from runtime data, not a `&'static str`: a builder may compute its words.
     let word = String::from("qualify").to_uppercase();
-    let expectation = Expectation::Word(word.into_boxed_str());
+    let expectation = Expectation::Word(Word::other(&word));
     assert_eq!(expectation.to_string(), "keyword `QUALIFY`");
     assert_eq!(expectation.clone(), expectation);
     assert_ne!(
@@ -1309,7 +1315,10 @@ fn a_clause_word_missing_from_a_sequence_is_expected_by_name() {
         .build()
         .unwrap();
     let error = first_error("SELECT x FROM t SAMPLE", &dialect);
-    assert_eq!(error.expected(), Some(&Expectation::Word("ROWS".into())));
+    assert_eq!(
+        error.expected(),
+        Some(&Expectation::Word(Word::other("ROWS")))
+    );
     assert!(error.to_string().contains("keyword `ROWS`"));
 }
 
@@ -1607,7 +1616,10 @@ fn incomplete_expressions_report_what_is_missing_where() {
     assert_eq!(error.expected(), Some(&Expectation::Expression));
     let error = first_error("SELECT a + FROM t", &standard);
     assert_eq!(error.expected(), Some(&Expectation::Expression));
-    assert_eq!(error.found(), Some(&FoundToken::Keyword("FROM".into())));
+    assert_eq!(
+        error.found(),
+        Some(&FoundToken::Keyword(Word::other("FROM")))
+    );
     let error = first_error("SELECT (a + b", &standard);
     assert!(matches!(
         error.kind(),
@@ -1854,7 +1866,7 @@ fn an_unclosed_argument_list_points_back_at_the_opening_parenthesis() {
         "chronicle::parse::unclosed_delimiter"
     );
     let error = first_error("SELECT f(a b)", &Dialect::standard());
-    assert_eq!(error.expected(), Some(&Expectation::Token(")".into())));
+    assert_eq!(error.expected(), Some(&Expectation::Symbol(Symbol::RParen)));
 }
 
 #[test]
@@ -1897,9 +1909,15 @@ fn in_accepts_a_list_a_row_or_a_subquery() {
 #[test]
 fn a_between_without_its_and_is_a_typed_error() {
     let error = first_error("SELECT a BETWEEN 1 OR 2", &Dialect::standard());
-    assert_eq!(error.expected(), Some(&Expectation::Word("AND".into())));
+    assert_eq!(
+        error.expected(),
+        Some(&Expectation::Word(Word::other("AND")))
+    );
     let error = first_error("SELECT a BETWEEN 1", &Dialect::standard());
-    assert_eq!(error.expected(), Some(&Expectation::Word("AND".into())));
+    assert_eq!(
+        error.expected(),
+        Some(&Expectation::Word(Word::other("AND")))
+    );
 }
 
 #[test]
@@ -2077,7 +2095,10 @@ fn core_clauses_out_of_order_or_repeated_are_typed_errors() {
     let error = first_error("SELECT a FROM t WHERE a WHERE b", &standard);
     assert_eq!(error.code().as_str(), "chronicle::parse::duplicate_clause");
     let error = first_error("SELECT a FROM t GROUP a", &standard);
-    assert_eq!(error.expected(), Some(&Expectation::Word("BY".into())));
+    assert_eq!(
+        error.expected(),
+        Some(&Expectation::Word(Word::other("BY")))
+    );
     let error = first_error("SELECT a FROM t LIMIT", &standard);
     assert_eq!(error.expected(), Some(&Expectation::Expression));
 }
@@ -2175,7 +2196,7 @@ fn a_form_word_without_its_second_token_is_still_a_name() {
     // Once `(` follows, the form wins over a call of the same name.
     assert_eq!(
         first_error("SELECT extract(a)", &d).expected(),
-        Some(&Expectation::Word("FROM".into()))
+        Some(&Expectation::Word(Word::other("FROM")))
     );
 }
 
@@ -2184,16 +2205,16 @@ fn incomplete_forms_are_typed_errors_that_say_what_was_expected() {
     let d = Dialect::standard();
     assert_eq!(
         first_error("SELECT CAST(a int)", &d).expected(),
-        Some(&Expectation::Word("AS".into()))
+        Some(&Expectation::Word(Word::other("AS")))
     );
     assert_eq!(
         first_error("SELECT CASE WHEN a THEN 1", &d).expected(),
-        Some(&Expectation::Word("END".into()))
+        Some(&Expectation::Word(Word::other("END")))
     );
     assert!(parse("SELECT CASE END", &d).is_err(), "a CASE needs a WHEN");
     assert_eq!(
         first_error("SELECT EXTRACT(year d)", &d).expected(),
-        Some(&Expectation::Word("FROM".into()))
+        Some(&Expectation::Word(Word::other("FROM")))
     );
     // The reserved words of the forms are not names.
     assert_eq!(
@@ -2384,11 +2405,11 @@ fn a_join_word_is_not_taken_as_an_alias_and_a_missing_piece_is_a_typed_error() {
     );
     assert_eq!(
         first_error("SELECT a FROM t JOIN u USING a", &d).expected(),
-        Some(&Expectation::Token("(".into()))
+        Some(&Expectation::Symbol(Symbol::LParen))
     );
     assert_eq!(
         first_error("SELECT a FROM t LEFT u", &d).expected(),
-        Some(&Expectation::Word("JOIN".into()))
+        Some(&Expectation::Word(Word::other("JOIN")))
     );
 }
 
@@ -2479,11 +2500,11 @@ fn a_cte_column_list_reports_what_is_missing() {
     );
     assert_eq!(
         first_error("WITH c (a AS (SELECT 1) SELECT 1", &d).expected(),
-        Some(&Expectation::Token(")".into()))
+        Some(&Expectation::Symbol(Symbol::RParen))
     );
     assert_eq!(
         first_error("WITH c AS NOT (SELECT 1) SELECT 1", &d).expected(),
-        Some(&Expectation::Token("(".into()))
+        Some(&Expectation::Symbol(Symbol::LParen))
     );
 }
 
@@ -2918,7 +2939,7 @@ fn array_and_struct_types_nest() {
 #[test]
 fn an_unclosed_angle_bracket_is_an_error_naming_the_missing_token() {
     let error = first_error("SELECT CAST(a AS ARRAY<INT)", &Dialect::standard());
-    assert_eq!(error.expected(), Some(&Expectation::Token(">".into())));
+    assert_eq!(error.expected(), Some(&Expectation::Symbol(Symbol::Gt)));
 }
 
 #[test]
@@ -2930,7 +2951,7 @@ fn a_type_no_catalog_names_is_still_a_name_and_a_dialect_can_add_spellings() {
     );
     let bigquery = Dialect::builder("bq")
         .data_type(chronicle_dialect::type_catalog::TypeSpec::new(
-            &["INT64"],
+            [Word::other("INT64")],
             chronicle_dialect::type_catalog::TypeForm::Fixed(chronicle_types::DataType::Int(
                 chronicle_types::IntWidth::W64,
             )),
@@ -2941,7 +2962,7 @@ fn a_type_no_catalog_names_is_still_a_name_and_a_dialect_can_add_spellings() {
     assert!(matches!(
         Dialect::builder("dup")
             .data_type(chronicle_dialect::type_catalog::TypeSpec::new(
-                &["int"],
+                [Word::other("int")],
                 chronicle_dialect::type_catalog::TypeForm::Decimal
             ))
             .build(),
@@ -3087,7 +3108,7 @@ fn dml_statements_parse_into_their_own_nodes() {
 fn an_update_without_set_names_what_it_needed() {
     let error = first_error("UPDATE t WHERE a = 1", &Dialect::standard());
     assert!(
-        matches!(error.expected(), Some(Expectation::Word(word)) if &**word == "SET")
+        matches!(error.expected(), Some(Expectation::Word(word)) if word.text() == "SET")
             || matches!(error.expected(), Some(Expectation::Keyword(_))),
         "{:?}",
         error.expected()
@@ -3137,7 +3158,7 @@ fn a_failed_parenthesised_expression_also_reports_the_missing_closer() {
         let parsed = recovered(source);
         let expected: Vec<_> = parsed.errors().iter().map(|e| e.expected()).collect();
         assert!(
-            expected.contains(&Some(&Expectation::Token(")".into()))),
+            expected.contains(&Some(&Expectation::Symbol(Symbol::RParen))),
             "{source}: {expected:?}"
         );
         assert!(parsed.errors().len() >= 2, "{source}: {expected:?}");
@@ -3215,7 +3236,7 @@ fn brackets_are_subscripts_when_the_dialect_says_so() {
         broken
             .errors()
             .iter()
-            .any(|e| e.expected() == Some(&Expectation::Token("]".into())))
+            .any(|e| e.expected() == Some(&Expectation::Symbol(Symbol::RBracket)))
     );
     // The standard dialect keeps `[name]` as a quoted identifier.
     let std = super::parse_with_recovery("SELECT [a] FROM t", &Dialect::standard());
