@@ -164,6 +164,7 @@ impl fmt::Display for Expectation {
                         Terminal::Word(word) => write!(f, "`{}`", word.text())?,
                         Terminal::Symbol(symbol) => write!(f, "`{}`", symbol.text())?,
                         Terminal::Token(name) => write!(f, "a `{name}` token")?,
+                        Terminal::Literal => f.write_str("a literal")?,
                     }
                 }
                 Ok(())

@@ -636,6 +636,7 @@ fn describe_terminal(terminal: &Terminal) -> String {
         Terminal::Word(word) => word.text().to_owned(),
         Terminal::Symbol(symbol) => symbol.text().to_owned(),
         Terminal::Token(name) => format!("<{name}>"),
+        Terminal::Literal => "<literal>".to_owned(),
     }
 }
 

@@ -235,6 +235,10 @@ pub(super) fn node_kind(dialect: &Dialect, node: &NodeRef) -> SyntaxKind {
         NodeRef::Role(Role::Create) => SyntaxKind::CreateStatement,
         NodeRef::Role(Role::SpecialCall) => SyntaxKind::SpecialCallExpr,
         NodeRef::Role(Role::Quantified) => SyntaxKind::QuantifiedExpr,
+        NodeRef::Role(Role::Interval) => SyntaxKind::IntervalExpr,
+        NodeRef::Role(Role::TypedLiteral) => SyntaxKind::TypedLiteralExpr,
+        NodeRef::Role(Role::ArrayLiteral) => SyntaxKind::ArrayExpr,
+        NodeRef::Role(Role::StructLiteral) => SyntaxKind::StructExpr,
         NodeRef::Role(Role::WindowCall) => SyntaxKind::WindowCallExpr,
         NodeRef::Role(Role::WindowSpec) => SyntaxKind::WindowSpec,
         NodeRef::Role(Role::WindowFrame) => SyntaxKind::WindowFrame,
@@ -317,6 +321,7 @@ fn matches_terminal(
         Terminal::Word(word) => at_word(parser, offset, word.text()),
         Terminal::Symbol(symbol) => at_symbol(parser, offset, symbol.text()),
         Terminal::Token(name) => at_token_form(parser, dialect, offset, name.as_str()),
+        Terminal::Literal => clean_token(parser, offset).is_some_and(is_literal),
     }
 }
 

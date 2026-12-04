@@ -1015,6 +1015,11 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
             &Dialect::standard(),
         ),
         ("SELECT x FROM @stage QUALIFY x", &Dialect::snowflake_poc()),
+        (
+            "SELECT INTERVAL '1' DAY, DATE '2024-01-01', STRUCT(1 AS a)",
+            &Dialect::standard(),
+        ),
+        ("SELECT ARRAY[1, 2]", &subscript_dialect()),
         ("SELECT x FROM )", &Dialect::standard()),
     ];
     let mut emitted = BTreeSet::new();
@@ -3282,4 +3287,73 @@ fn bad_lexical_declarations_are_rejected_when_the_dialect_is_built() {
     let bad_prefix = chronicle_dialect::StringPrefix::new("U&");
     assert!(bad_prefix.is_err());
     assert!(chronicle_dialect::operator_form::Symbol::custom("a>").is_err());
+}
+
+fn subscript_dialect() -> Dialect {
+    Dialect::builder("subscript")
+        .brackets(chronicle_lexer::BracketMode::Subscript)
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn arrays_parse_where_brackets_are_punctuation() {
+    for source in [
+        "SELECT ARRAY[1, 2, 3]",
+        "SELECT ARRAY[]",
+        "SELECT ARRAY[ARRAY[1], ARRAY[2]]",
+    ] {
+        let output = super::parse_with_recovery(source, &subscript_dialect());
+        assert!(
+            output.errors().is_empty(),
+            "{source}: {:?}",
+            output.errors()
+        );
+        assert_eq!(output.syntax().to_string(), source);
+    }
+}
+
+#[test]
+fn interval_typed_literals_and_structs_parse_as_one_expression_each() {
+    let dialect = Dialect::standard();
+    for source in [
+        "SELECT INTERVAL '1' DAY",
+        "SELECT INTERVAL '1-2' YEAR TO MONTH",
+        "SELECT INTERVAL 3 HOUR + x FROM t",
+        "SELECT INTERVAL '1 day'",
+        "SELECT DATE '2024-01-01', TIMESTAMP '2024-01-01 00:00:00' - x FROM t",
+        "SELECT STRUCT(1 AS a, 2, 'x' AS c)",
+        "SELECT x FROM t WHERE d > DATE '2024-01-01' + INTERVAL '1' DAY",
+    ] {
+        let output = super::parse_with_recovery(source, &dialect);
+        assert!(
+            output.errors().is_empty(),
+            "{source}: {:?}",
+            output.errors()
+        );
+        assert_eq!(output.syntax().to_string(), source);
+    }
+}
+
+#[test]
+fn a_column_named_like_a_literal_word_is_still_a_column() {
+    let dialect = Dialect::standard();
+    for source in [
+        "SELECT date FROM t",
+        "SELECT interval, array, struct, time FROM t",
+        "SELECT date + 1 FROM t",
+    ] {
+        let output = super::parse_with_recovery(source, &dialect);
+        assert!(
+            output.errors().is_empty(),
+            "{source}: {:?}",
+            output.errors()
+        );
+    }
+}
+
+#[test]
+fn a_malformed_interval_is_reported() {
+    let error = parse("SELECT INTERVAL '1' DAY TO", &Dialect::standard()).unwrap_err();
+    assert!(!error.first().to_string().is_empty());
 }

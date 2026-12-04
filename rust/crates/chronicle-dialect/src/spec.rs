@@ -90,6 +90,14 @@ pub enum Role {
     SpecialCall => "special_call",
     /// `ANY (...)`, `ALL (...)`, `SOME (...)`. Valid as an expression form.
     Quantified => "quantified",
+    /// `INTERVAL '1' DAY`. Valid as an expression form.
+    Interval => "interval",
+    /// A typed literal such as `DATE '2024-01-01'`. Valid as an expression form.
+    TypedLiteral => "typed_literal",
+    /// `ARRAY[1, 2]`. Valid as an expression form.
+    ArrayLiteral => "array_literal",
+    /// `STRUCT(1 AS a, 2)`. Valid as an expression form.
+    StructLiteral => "struct_literal",
     /// A function call with a window: `f(x) OVER (...)`. Valid as an operator node.
     WindowCall => "window_call",
     /// The parenthesised definition of a window. Valid inside a rule.
@@ -155,9 +163,15 @@ impl Role {
             | Self::Merge
             | Self::Alter
             | Self::Drop => place == Place::Statement,
-            Self::Cast | Self::Case | Self::Extract | Self::SpecialCall | Self::Quantified => {
-                place == Place::Expression
-            }
+            Self::Cast
+            | Self::Case
+            | Self::Extract
+            | Self::SpecialCall
+            | Self::Quantified
+            | Self::Interval
+            | Self::TypedLiteral
+            | Self::ArrayLiteral
+            | Self::StructLiteral => place == Place::Expression,
             Self::WindowCall => place == Place::Operator,
             Self::WindowSpec
             | Self::WindowFrame
@@ -578,7 +592,65 @@ pub(crate) fn core_forms() -> Vec<FormSpec> {
                 symbol(Symbol::RParen),
             ]),
         ),
+        FormSpec::new(
+            name!("interval"),
+            role(Role::Interval),
+            seq([
+                word(Word::other("INTERVAL")),
+                literal(),
+                opt(seq([
+                    interval_unit(),
+                    opt(seq([word(Word::other("TO")), interval_unit()])),
+                ])),
+            ]),
+        ),
+        FormSpec::new(
+            name!("typed_literal"),
+            role(Role::TypedLiteral),
+            seq([
+                one_of([
+                    word(Word::other("DATE")),
+                    word(Word::other("TIME")),
+                    word(Word::other("TIMESTAMP")),
+                    word(Word::other("DATETIME")),
+                ]),
+                literal(),
+            ]),
+        ),
+        FormSpec::new(
+            name!("array_literal"),
+            role(Role::ArrayLiteral),
+            seq([
+                word(Word::other("ARRAY")),
+                symbol(Symbol::LBracket),
+                opt(list(expr(), Symbol::Comma)),
+                symbol(Symbol::RBracket),
+            ]),
+        ),
+        FormSpec::new(
+            name!("struct_literal"),
+            role(Role::StructLiteral),
+            seq([
+                word(Word::other("STRUCT")),
+                symbol(Symbol::LParen),
+                opt(list(
+                    seq([expr(), opt(seq([word(Keyword::As), name()]))]),
+                    Symbol::Comma,
+                )),
+                symbol(Symbol::RParen),
+            ]),
+        ),
     ]
+}
+
+/// One unit of an interval: `YEAR`, `DAY`, and so on.
+fn interval_unit() -> Rule {
+    one_of(
+        [
+            "YEAR", "QUARTER", "MONTH", "WEEK", "DAY", "HOUR", "MINUTE", "SECOND",
+        ]
+        .map(|unit| word(Word::other(unit))),
+    )
 }
 
 /// The statements of standard SQL besides a query: `CREATE`, `DROP`, `ALTER TABLE`, `INSERT`,
@@ -1160,6 +1232,8 @@ pub enum Terminal {
     Word(Word),
     Symbol(Symbol),
     Token(Name),
+    /// A literal: a number, a string or a parameter.
+    Literal,
 }
 
 /// The most terminals the engine looks at to choose between forms.
@@ -1192,6 +1266,7 @@ pub(crate) fn dispatch_keys_of(rule: &Rule) -> BTreeSet<Vec<Terminal>> {
             Rule::Word(w) => extend(prefixes, Terminal::Word(w.clone())),
             Rule::Symbol(s) => extend(prefixes, Terminal::Symbol(s.clone())),
             Rule::Token(t) => extend(prefixes, Terminal::Token(t.clone())),
+            Rule::Core(Primitive::Literal) => extend(prefixes, Terminal::Literal),
             Rule::Core(_) | Rule::Name(_) | Rule::Extension(_) => stop(prefixes),
             Rule::Seq(rules) => rules.iter().fold(prefixes, |acc, rule| go(rule, acc)),
             Rule::Opt(inner) | Rule::Many(inner) => {
@@ -1225,6 +1300,7 @@ mod tests {
                         Terminal::Word(w) => w.text().to_owned(),
                         Terminal::Symbol(s) => format!("sym:{}", s.text()),
                         Terminal::Token(t) => format!("tok:{t}"),
+                        Terminal::Literal => "literal".to_owned(),
                     })
                     .collect()
             })

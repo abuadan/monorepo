@@ -129,6 +129,10 @@ core_kinds! {
     LBracket = 81,
     RBracket = 82,
     Parameter = 83,
+    IntervalExpr = 84,
+    TypedLiteralExpr = 85,
+    ArrayExpr = 86,
+    StructExpr = 87,
 }
 
 impl SyntaxKind {
@@ -207,7 +211,7 @@ mod tests {
             })
             .collect();
         assert_eq!(names.len(), SyntaxKind::CORE.len());
-        assert_eq!(SyntaxKind::CORE.len(), 84);
+        assert_eq!(SyntaxKind::CORE.len(), 88);
     }
 
     #[test]

@@ -177,6 +177,22 @@ node!(
     QuantifiedExpr = QuantifiedExpr
 );
 node!(
+    /// `INTERVAL '1' DAY`.
+    IntervalExpr = IntervalExpr
+);
+node!(
+    /// `DATE '2024-01-01'`, `TIMESTAMP '...'`.
+    TypedLiteralExpr = TypedLiteralExpr
+);
+node!(
+    /// `ARRAY[1, 2]`.
+    ArrayExpr = ArrayExpr
+);
+node!(
+    /// `STRUCT(1 AS a, 2)`.
+    StructExpr = StructExpr
+);
+node!(
     /// `f(x) OVER window`.
     WindowCallExpr = WindowCallExpr
 );
@@ -221,6 +237,10 @@ node_enum!(
         Extract(ExtractExpr),
         SpecialCall(SpecialCallExpr),
         Quantified(QuantifiedExpr),
+        Interval(IntervalExpr),
+        TypedLiteral(TypedLiteralExpr),
+        Array(ArrayExpr),
+        Struct(StructExpr),
         WindowCall(WindowCallExpr),
     }
     other: is_dialect_kind
