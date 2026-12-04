@@ -193,3 +193,5 @@ Branch `chronicle-roadmap`, one commit per item. Design: W18 and W3 in [plan-imp
 - W9a-B step 3: clause engine in the parser; `QUALIFY` now comes from the dialect spec (role `WindowFilter`), reserving a word no longer implies a clause, `DuplicateClause` and `ClauseOutOfOrder` errors.
 
 - W9a-B step 4: table sources and token forms through the spec; `StageReference` and `CustomToken` removed from the core kinds; `Parse` carries its dialect and names private kinds; `parameter_prefix` replaced by `token_form`.
+
+- `parse()` returns `Result<Parse, ParseErrors>` so a successful parse keeps its dialect.

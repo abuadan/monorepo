@@ -2540,4 +2540,8 @@ Done. The Snowflake POC no longer has any privileged access: `QUALIFY` (role) an
 - **`Parse` carries its dialect:** `Parse::dialect()` and `Parse::kind_name(kind)` name private kinds; `SyntaxKind`'s own `Debug` still prints `Ext(n)`. `parse()` returns a bare `SyntaxNode`, which cannot know the dialect, so callers that want names use `parse_with_recovery`.
 - Private kind numbers for the POC: `StageToken` 1024, `StageReference` 1025 (token forms are allocated first).
 - The ownership test now ignores private kinds (they belong to the dialect) and has a fixture for the `TableSource` role.
-- Open: whether `parse()` should return `Parse` (or a `(SyntaxNode, Dialect)`) so the common entry point can name kinds; decide with W12, when the typed AST needs the dialect anyway.
+- Resolved afterwards: `parse()` now returns `Result<Parse, ParseErrors>`, so the `Ok` value keeps its dialect (see the `parse()` note below).
+
+### `parse()` returns `Parse` (4 December 2026)
+
+`parse(source, dialect)` is now `Result<Parse, ParseErrors>` and `Parse::into_result` likewise: success still means no errors, but the tree stays paired with the dialect that names its private kinds. Callers take `.syntax()` for the Rowan tree. `Parse` is `#[must_use]`, so discarding a successful parse is a warning; use `let _ =` or `is_ok()`.

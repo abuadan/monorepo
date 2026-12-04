@@ -58,7 +58,7 @@ mod tests {
                 .iter()
                 .find(|case| case.id == id)
                 .expect("smoke case exists");
-            parse(&case.sql, &Dialect::standard())
+            let _ = parse(&case.sql, &Dialect::standard())
                 .unwrap_or_else(|error| panic!("smoke case {id} failed: {error:?}"));
         }
     }
@@ -69,7 +69,8 @@ mod tests {
             .into_iter()
             .find(|case| case.id == "snowflake_qualify")
             .expect("Snowflake POC smoke case exists");
-        parse(&case.sql, &Dialect::snowflake_poc()).expect("Snowflake POC example should parse");
+        let _ = parse(&case.sql, &Dialect::snowflake_poc())
+            .expect("Snowflake POC example should parse");
     }
 
     #[test]

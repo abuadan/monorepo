@@ -72,12 +72,12 @@ impl Parse {
         &self.errors
     }
 
-    /// The tree if there were no errors, otherwise all of the errors.
-    pub fn into_result(self) -> Result<SyntaxNode, ParseErrors> {
-        let syntax = self.syntax();
-        match ParseErrors::try_from(self.errors) {
+    /// This parse if there were no errors, otherwise all of the errors. The `Ok` value still
+    /// carries the dialect, so it can name private kinds.
+    pub fn into_result(self) -> Result<Parse, ParseErrors> {
+        match ParseErrors::try_from(self.errors.clone()) {
             Ok(errors) => Err(errors),
-            Err(EmptyErrorList) => Ok(syntax),
+            Err(EmptyErrorList) => Ok(self),
         }
     }
 
@@ -101,7 +101,10 @@ impl<'a> IntoIterator for &'a Parse {
 }
 
 /// Parse SQL into a lossless CST, failing with every error found if there is any.
-pub fn parse(source: &str, dialect: &Dialect) -> Result<SyntaxNode, ParseErrors> {
+///
+/// The `Ok` value is a [`Parse`] (with no errors), so the tree stays paired with the dialect that
+/// names its private kinds. Use [`parse_with_recovery`] to get the partial tree alongside errors.
+pub fn parse(source: &str, dialect: &Dialect) -> Result<Parse, ParseErrors> {
     parse_with_recovery(source, dialect).into_result()
 }
 

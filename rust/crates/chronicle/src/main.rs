@@ -76,8 +76,8 @@ fn process_file(path: &Path, dialect: &Dialect) -> bool {
 fn compile_source(source_name: &str, source: &str, dialect: &Dialect) -> bool {
     println!("==> {source_name}");
     match parse(source, dialect) {
-        Ok(root) => {
-            print_tree(&root, 0);
+        Ok(parsed) => {
+            print_tree(&parsed.syntax(), 0);
             true
         }
         Err(errors) => {
