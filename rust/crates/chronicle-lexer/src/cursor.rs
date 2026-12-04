@@ -30,7 +30,10 @@ impl<'src> Cursor<'src> {
     }
 
     pub(super) fn eat_while(&mut self, predicate: impl Fn(u8) -> bool) {
-        while self.peek().is_some_and(&predicate) {
+        while let Some(byte) = self.peek() {
+            if !predicate(byte) {
+                break;
+            }
             self.advance_by(1);
         }
     }

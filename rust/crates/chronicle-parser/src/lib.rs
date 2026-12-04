@@ -128,7 +128,7 @@ impl Error for ParseError {}
 
 impl Diagnostic for ParseError {
     fn code<'a>(&'a self) -> Option<Box<dyn fmt::Display + 'a>> {
-        Some(Box::new("chronicle::parse::syntax"))
+        Some(Box::new(String::from("chronicle::parse::syntax")))
     }
 
     fn severity(&self) -> Option<Severity> {
@@ -136,9 +136,10 @@ impl Diagnostic for ParseError {
     }
 
     fn help<'a>(&'a self) -> Option<Box<dyn fmt::Display + 'a>> {
-        self.help
-            .as_deref()
-            .map(|help| Box::new(help) as Box<dyn fmt::Display>)
+        self.help.as_ref().map(|help| {
+            let help: Box<dyn fmt::Display + 'a> = Box::new(help.clone());
+            help
+        })
     }
 
     fn labels(&self) -> Option<Box<dyn Iterator<Item = LabeledSpan> + '_>> {
@@ -147,7 +148,8 @@ impl Diagnostic for ParseError {
             usize::from(self.span.len()),
         );
         let label = LabeledSpan::new_primary_with_span(Some(self.label.clone()), span);
-        Some(Box::new(std::iter::once(label)))
+        let labels: Box<dyn Iterator<Item = LabeledSpan> + '_> = Box::new(vec![label].into_iter());
+        Some(labels)
     }
 }
 
@@ -282,9 +284,7 @@ impl<'src> TokenSource<'src> for LexerSource<'src> {
             TokenKind::LineComment => SyntaxKind::LineComment,
             TokenKind::BlockComment => SyntaxKind::BlockComment,
             TokenKind::Custom => SyntaxKind::CustomToken,
-            TokenKind::Punctuation | TokenKind::Unknown => {
-                unreachable!("punctuation is dialect-interpreted; unknown tokens are errors")
-            }
+            TokenKind::Punctuation | TokenKind::Unknown => SyntaxKind::Error,
         }
     }
 }
