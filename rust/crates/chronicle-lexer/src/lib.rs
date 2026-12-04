@@ -6,6 +6,9 @@
 
 mod cursor;
 mod scanner;
+mod symbol;
+
+pub use symbol::{InvalidSymbol, Symbol};
 
 use std::fmt;
 
@@ -266,7 +269,7 @@ pub struct LexicalConfig {
     pub string_prefixes: Vec<String>,
     pub parameters: ParameterStyles,
     /// Operators beyond the standard ones, such as `->` or `|>`. The longest match wins.
-    pub extra_operators: Vec<String>,
+    pub extra_operators: Vec<Symbol>,
 }
 
 pub struct Scanner<'src> {
@@ -946,7 +949,7 @@ mod lexical_config_tests {
     #[test]
     fn extra_operators_match_longest_first() {
         let config = LexicalConfig {
-            extra_operators: vec!["->".into(), "->>".into(), "|>".into()],
+            extra_operators: vec![Symbol::Arrow, Symbol::LongArrow, Symbol::PipeForward],
             ..Default::default()
         };
         let tokens = lex("a ->> b -> c |> d - e", config);

@@ -1,7 +1,7 @@
 //! Raw token dispatch and token-family scanners.
 
 use super::cursor::Cursor;
-use crate::{BracketMode, LexErrorKind, LexicalConfig, RawKind, RawToken};
+use crate::{BracketMode, LexErrorKind, LexicalConfig, RawKind, RawToken, Symbol};
 
 pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Option<RawToken> {
     let start = cursor.offset();
@@ -266,7 +266,7 @@ fn scan_punctuation(
     let longest = OPERATORS
         .iter()
         .copied()
-        .chain(config.extra_operators.iter().map(String::as_str))
+        .chain(config.extra_operators.iter().map(Symbol::text))
         .filter(|operator| cursor.starts_with(operator))
         .max_by_key(|operator| operator.len());
     if let Some(operator) = longest {

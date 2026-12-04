@@ -310,12 +310,9 @@ pub(crate) fn compile(
                         .lexical
                         .extra_operators
                         .iter()
-                        .any(|existing| existing == symbol.text())
+                        .any(|existing| existing == symbol)
                 {
-                    config
-                        .lexical
-                        .extra_operators
-                        .push(symbol.text().to_owned());
+                    config.lexical.extra_operators.push(symbol.clone());
                 }
             }
             if let Some(NodeRef::Private(name)) = &operator.node {
