@@ -7,6 +7,7 @@ rust_library(
     srcs = ["src/lib.rs"],
     edition = "2024",
     deps = [
+        "//rust/crates/chronicle-ast",
         "//rust/crates/chronicle-lexer",
         "//rust/crates/chronicle-parser",
         "//rust/crates/chronicle-source",

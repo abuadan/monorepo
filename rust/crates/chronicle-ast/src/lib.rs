@@ -1,0 +1,576 @@
+//! A typed view of the syntax tree.
+//!
+//! The tree ([`SyntaxNode`]) is uniform and lossless: every node is a kind and a range. This crate
+//! puts Rust types on it, so code asks for a [`Select`] and its [`Select::where_clause`] instead of
+//! searching children by kind. A typed node holds only the untyped node it came from; building one
+//! costs nothing, and the tree is the single source of truth.
+//!
+//! Each node type implements [`AstNode`]: `cast` succeeds when the node has the right kind. Where a
+//! position holds one of several kinds the type is an enum ([`Expr`], [`QueryBody`],
+//! [`Statement`]). Dialects add node kinds this crate does not know, so those enums end in an
+//! `Other` variant holding the plain node; code that must handle every case can match it
+//! exhaustively and decide what to do with a kind it does not know.
+
+use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
+
+/// A typed view of one kind (or one family of kinds) of syntax node.
+pub trait AstNode: Sized {
+    /// Whether a node of `kind` can be viewed as this type.
+    fn can_cast(kind: SyntaxKind) -> bool;
+    /// The typed view of `node`, if its kind fits.
+    fn cast(node: SyntaxNode) -> Option<Self>;
+    /// The node underneath.
+    fn syntax(&self) -> &SyntaxNode;
+}
+
+/// The children of `node` that view as `T`, in order.
+pub fn children<T: AstNode>(node: &SyntaxNode) -> impl Iterator<Item = T> + use<T> {
+    node.children().filter_map(T::cast)
+}
+
+fn child<T: AstNode>(node: &SyntaxNode) -> Option<T> {
+    children(node).next()
+}
+
+/// A token child of `node` of the given kind.
+fn token(node: &SyntaxNode, kind: SyntaxKind) -> Option<SyntaxToken> {
+    node.children_with_tokens()
+        .filter_map(SyntaxElement::into_token)
+        .find(|token| token.kind() == kind)
+}
+
+/// Declares a struct viewing nodes of one kind.
+macro_rules! node {
+    ($(#[$meta:meta])* $name:ident = $kind:ident) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+        pub struct $name(SyntaxNode);
+
+        impl AstNode for $name {
+            fn can_cast(kind: SyntaxKind) -> bool {
+                kind == SyntaxKind::$kind
+            }
+            fn cast(node: SyntaxNode) -> Option<Self> {
+                Self::can_cast(node.kind()).then_some(Self(node))
+            }
+            fn syntax(&self) -> &SyntaxNode {
+                &self.0
+            }
+        }
+    };
+}
+
+/// Declares an enum over several node types, with an `Other` variant for kinds it does not know.
+macro_rules! node_enum {
+    (
+        $(#[$meta:meta])*
+        $name:ident { $($variant:ident($ty:ident)),+ $(,)? }
+        other: $other:expr
+    ) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+        pub enum $name {
+            $($variant($ty),)+
+            /// A node of a kind this crate has no type for, such as a dialect's own.
+            Other(SyntaxNode),
+        }
+
+        impl AstNode for $name {
+            fn can_cast(kind: SyntaxKind) -> bool {
+                $($ty::can_cast(kind) ||)+ $other(kind)
+            }
+            fn cast(node: SyntaxNode) -> Option<Self> {
+                $(if $ty::can_cast(node.kind()) {
+                    return $ty::cast(node).map(Self::$variant);
+                })+
+                $other(node.kind()).then_some(Self::Other(node))
+            }
+            fn syntax(&self) -> &SyntaxNode {
+                match self {
+                    $(Self::$variant(inner) => inner.syntax(),)+
+                    Self::Other(node) => node,
+                }
+            }
+        }
+    };
+}
+
+/// A kind a dialect allocated, not one the core owns.
+fn is_dialect_kind(kind: SyntaxKind) -> bool {
+    !kind.is_core()
+}
+
+node!(
+    /// The whole file: a list of statements and the semicolons between them.
+    Root = Root
+);
+node!(
+    /// A query: an optional `WITH` clause and a body.
+    Query = Query
+);
+node!(WithClause = WithClause);
+node!(CommonTableExpression = CommonTableExpression);
+node!(CteColumnList = CteColumnList);
+node!(
+    /// `left UNION right`, and the other set operations.
+    SetOperation = SetOperation
+);
+node!(Select = Select);
+node!(ParenthesizedQuery = ParenthesizedQuery);
+node!(SelectList = SelectList);
+node!(SelectItem = SelectItem);
+node!(QualifiedStar = QualifiedStar);
+node!(FromClause = FromClause);
+node!(TableReference = TableReference);
+node!(JoinClause = JoinClause);
+node!(WhereClause = WhereClause);
+node!(GroupByClause = GroupByClause);
+node!(HavingClause = HavingClause);
+node!(OrderByClause = OrderByClause);
+node!(LimitClause = LimitClause);
+node!(
+    /// A name that defines something: an alias, a CTE, a column of a new table.
+    Name = Name
+);
+node!(
+    /// A name that refers to something.
+    NameRef = NameRef
+);
+node!(
+    /// Names joined by dots: `schema.table`.
+    Path = Path
+);
+node!(Alias = Alias);
+node!(DataType = DataType);
+node!(CreateStatement = CreateStatement);
+node!(BinaryExpr = BinaryExpression);
+node!(PrefixExpr = PrefixExpression);
+node!(PostfixExpr = PostfixExpression);
+node!(TernaryExpr = TernaryExpression);
+node!(ParenExpr = ParenthesizedExpression);
+node!(ColumnRef = ColumnRef);
+node!(CallExpr = CallExpr);
+node!(ArgList = ArgList);
+node!(CastExpr = CastExpr);
+node!(CaseExpr = CaseExpr);
+node!(ExtractExpr = ExtractExpr);
+
+node_enum!(
+    /// A statement of a file.
+    Statement { Query(Query), Create(CreateStatement) }
+    other: is_dialect_kind
+);
+
+node_enum!(
+    /// What a query is made of.
+    QueryBody { Select(Select), Parenthesized(ParenthesizedQuery), Set(SetOperation) }
+    other: |_| false
+);
+
+node_enum!(
+    /// A node that stands as an expression. A literal is a token, not a node; see [`Operand`].
+    Expr {
+        Binary(BinaryExpr),
+        Prefix(PrefixExpr),
+        Postfix(PostfixExpr),
+        Ternary(TernaryExpr),
+        Paren(ParenExpr),
+        Column(ColumnRef),
+        Call(CallExpr),
+        Cast(CastExpr),
+        Case(CaseExpr),
+        Extract(ExtractExpr),
+    }
+    other: is_dialect_kind
+);
+
+/// An operand of an expression: an expression node, or a literal written directly.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Operand {
+    Expr(Expr),
+    /// A number or string token.
+    Literal(SyntaxToken),
+}
+
+impl Operand {
+    fn cast(element: SyntaxElement) -> Option<Self> {
+        match element {
+            SyntaxElement::Node(node) => Expr::cast(node).map(Self::Expr),
+            SyntaxElement::Token(token)
+                if matches!(token.kind(), SyntaxKind::Number | SyntaxKind::String) =>
+            {
+                Some(Self::Literal(token))
+            }
+            SyntaxElement::Token(_) => None,
+        }
+    }
+}
+
+fn operands(node: &SyntaxNode) -> impl Iterator<Item = Operand> + use<> {
+    node.children_with_tokens().filter_map(Operand::cast)
+}
+
+impl Root {
+    pub fn statements(&self) -> impl Iterator<Item = Statement> + use<> {
+        children(&self.0)
+    }
+}
+
+impl Query {
+    pub fn with_clause(&self) -> Option<WithClause> {
+        child(&self.0)
+    }
+    pub fn body(&self) -> Option<QueryBody> {
+        child(&self.0)
+    }
+}
+
+impl WithClause {
+    pub fn ctes(&self) -> impl Iterator<Item = CommonTableExpression> + use<> {
+        children(&self.0)
+    }
+}
+
+impl CommonTableExpression {
+    pub fn name(&self) -> Option<Name> {
+        child(&self.0)
+    }
+    pub fn columns(&self) -> Option<CteColumnList> {
+        child(&self.0)
+    }
+    pub fn query(&self) -> Option<ParenthesizedQuery> {
+        child(&self.0)
+    }
+}
+
+impl CteColumnList {
+    pub fn names(&self) -> impl Iterator<Item = Name> + use<> {
+        children(&self.0)
+    }
+}
+
+impl ParenthesizedQuery {
+    pub fn query(&self) -> Option<Query> {
+        child(&self.0)
+    }
+}
+
+impl SetOperation {
+    pub fn left(&self) -> Option<QueryBody> {
+        child(&self.0)
+    }
+    pub fn right(&self) -> Option<QueryBody> {
+        children::<QueryBody>(&self.0).nth(1)
+    }
+    /// The operator word, such as `UNION`.
+    pub fn operator(&self) -> Option<SyntaxToken> {
+        token(&self.0, SyntaxKind::SetOperator)
+    }
+}
+
+impl Select {
+    pub fn select_list(&self) -> Option<SelectList> {
+        child(&self.0)
+    }
+    pub fn from_clause(&self) -> Option<FromClause> {
+        child(&self.0)
+    }
+    pub fn where_clause(&self) -> Option<WhereClause> {
+        child(&self.0)
+    }
+    pub fn group_by_clause(&self) -> Option<GroupByClause> {
+        child(&self.0)
+    }
+    pub fn having_clause(&self) -> Option<HavingClause> {
+        child(&self.0)
+    }
+    pub fn order_by_clause(&self) -> Option<OrderByClause> {
+        child(&self.0)
+    }
+    pub fn limit_clause(&self) -> Option<LimitClause> {
+        child(&self.0)
+    }
+}
+
+impl SelectList {
+    pub fn items(&self) -> impl Iterator<Item = SelectItem> + use<> {
+        children(&self.0)
+    }
+}
+
+impl SelectItem {
+    /// The expression, or `None` for `*` and `t.*`.
+    pub fn expr(&self) -> Option<Operand> {
+        operands(&self.0).next()
+    }
+    pub fn alias(&self) -> Option<Alias> {
+        child(&self.0)
+    }
+    pub fn qualified_star(&self) -> Option<QualifiedStar> {
+        child(&self.0)
+    }
+}
+
+impl QualifiedStar {
+    pub fn path(&self) -> Option<Path> {
+        child(&self.0)
+    }
+}
+
+impl FromClause {
+    pub fn tables(&self) -> impl Iterator<Item = TableReference> + use<> {
+        children(&self.0)
+    }
+    pub fn joins(&self) -> impl Iterator<Item = JoinClause> + use<> {
+        children(&self.0)
+    }
+}
+
+impl TableReference {
+    pub fn path(&self) -> Option<Path> {
+        child(&self.0)
+    }
+    pub fn alias(&self) -> Option<Alias> {
+        child(&self.0)
+    }
+    pub fn subquery(&self) -> Option<ParenthesizedQuery> {
+        child(&self.0)
+    }
+}
+
+impl JoinClause {
+    pub fn table(&self) -> Option<TableReference> {
+        child(&self.0)
+    }
+}
+
+impl WhereClause {
+    pub fn condition(&self) -> Option<Operand> {
+        operands(&self.0).next()
+    }
+}
+
+impl Name {
+    /// The name as written, quotes included.
+    pub fn text(&self) -> Option<String> {
+        name_text(&self.0)
+    }
+}
+
+impl NameRef {
+    /// The name as written, quotes included.
+    pub fn text(&self) -> Option<String> {
+        name_text(&self.0)
+    }
+}
+
+fn name_text(node: &SyntaxNode) -> Option<String> {
+    node.children_with_tokens()
+        .filter_map(SyntaxElement::into_token)
+        .find(|token| {
+            matches!(
+                token.kind(),
+                SyntaxKind::Identifier | SyntaxKind::QuotedIdentifier
+            )
+        })
+        .map(|token| token.text().to_owned())
+}
+
+impl Path {
+    pub fn segments(&self) -> impl Iterator<Item = NameRef> + use<> {
+        children(&self.0)
+    }
+    /// The segments of a path that defines something.
+    pub fn defined_segments(&self) -> impl Iterator<Item = Name> + use<> {
+        children(&self.0)
+    }
+}
+
+impl Alias {
+    pub fn name(&self) -> Option<Name> {
+        child(&self.0)
+    }
+}
+
+impl CreateStatement {
+    /// The table or view the statement defines.
+    pub fn path(&self) -> Option<Path> {
+        child(&self.0)
+    }
+    pub fn query(&self) -> Option<Query> {
+        child(&self.0)
+    }
+}
+
+impl BinaryExpr {
+    pub fn lhs(&self) -> Option<Operand> {
+        operands(&self.0).next()
+    }
+    pub fn rhs(&self) -> Option<Operand> {
+        operands(&self.0).nth(1)
+    }
+    /// The first operator token, such as `+` or `AND`.
+    pub fn operator(&self) -> Option<SyntaxToken> {
+        operator_token(&self.0)
+    }
+}
+
+impl PrefixExpr {
+    pub fn operand(&self) -> Option<Operand> {
+        operands(&self.0).next()
+    }
+    pub fn operator(&self) -> Option<SyntaxToken> {
+        operator_token(&self.0)
+    }
+}
+
+impl PostfixExpr {
+    pub fn operand(&self) -> Option<Operand> {
+        operands(&self.0).next()
+    }
+}
+
+impl TernaryExpr {
+    pub fn operands(&self) -> impl Iterator<Item = Operand> + use<> {
+        operands(&self.0)
+    }
+}
+
+impl ParenExpr {
+    pub fn inner(&self) -> Option<Operand> {
+        operands(&self.0).next()
+    }
+}
+
+impl ColumnRef {
+    pub fn path(&self) -> Option<Path> {
+        child(&self.0)
+    }
+}
+
+impl CallExpr {
+    pub fn name(&self) -> Option<Path> {
+        child(&self.0)
+    }
+    pub fn args(&self) -> Option<ArgList> {
+        child(&self.0)
+    }
+}
+
+impl ArgList {
+    pub fn args(&self) -> impl Iterator<Item = Operand> + use<> {
+        operands(&self.0)
+    }
+}
+
+fn operator_token(node: &SyntaxNode) -> Option<SyntaxToken> {
+    node.children_with_tokens()
+        .filter_map(SyntaxElement::into_token)
+        .find(|token| matches!(token.kind(), SyntaxKind::Operator | SyntaxKind::Keyword))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chronicle_dialect::Dialect;
+
+    fn root(sql: &str) -> Root {
+        let parse = chronicle_parser::parse(sql, &Dialect::standard()).unwrap();
+        Root::cast(parse.syntax()).unwrap()
+    }
+
+    fn only_select(root: &Root) -> Select {
+        let Some(Statement::Query(query)) = root.statements().next() else {
+            panic!("expected a query statement");
+        };
+        let Some(QueryBody::Select(select)) = query.body() else {
+            panic!("expected a select");
+        };
+        select
+    }
+
+    #[test]
+    fn a_select_is_walked_by_type() {
+        let root = root("SELECT a, b + 1 AS c FROM s.t AS x WHERE a > 2");
+        let select = only_select(&root);
+        let items: Vec<_> = select.select_list().unwrap().items().collect();
+        assert_eq!(items.len(), 2);
+        assert_eq!(
+            items[1]
+                .alias()
+                .and_then(|a| a.name())
+                .and_then(|n| n.text()),
+            Some("c".to_owned())
+        );
+        let Some(Operand::Expr(Expr::Binary(sum))) = items[1].expr() else {
+            panic!("expected a binary expression");
+        };
+        assert_eq!(
+            sum.operator().map(|t| t.text().to_owned()),
+            Some("+".into())
+        );
+        assert!(matches!(sum.lhs(), Some(Operand::Expr(Expr::Column(_)))));
+        assert!(matches!(sum.rhs(), Some(Operand::Literal(_))));
+
+        let table = select.from_clause().unwrap().tables().next().unwrap();
+        let segments: Vec<_> = table
+            .path()
+            .unwrap()
+            .segments()
+            .filter_map(|s| s.text())
+            .collect();
+        assert_eq!(segments, ["s", "t"]);
+        assert!(select.where_clause().is_some());
+        assert!(select.limit_clause().is_none());
+    }
+
+    #[test]
+    fn set_operations_and_ctes_are_typed() {
+        let root = root("WITH c(x) AS (SELECT 1) SELECT x FROM c UNION SELECT 2");
+        let Some(Statement::Query(query)) = root.statements().next() else {
+            panic!()
+        };
+        let cte = query.with_clause().unwrap().ctes().next().unwrap();
+        assert_eq!(cte.name().and_then(|n| n.text()), Some("c".to_owned()));
+        assert_eq!(cte.columns().unwrap().names().count(), 1);
+        let Some(QueryBody::Set(set)) = query.body() else {
+            panic!("expected a set operation");
+        };
+        assert_eq!(
+            set.operator().map(|t| t.text().to_owned()),
+            Some("UNION".into())
+        );
+        assert!(matches!(set.left(), Some(QueryBody::Select(_))));
+        assert!(matches!(set.right(), Some(QueryBody::Select(_))));
+    }
+
+    #[test]
+    fn statements_include_the_ones_a_dialect_declares_and_other_kinds_are_kept() {
+        let root = root("CREATE TABLE t AS SELECT 1; SELECT 2");
+        let statements: Vec<_> = root.statements().collect();
+        assert!(matches!(statements[0], Statement::Create(_)));
+        assert!(matches!(statements[1], Statement::Query(_)));
+        let Statement::Create(create) = &statements[0] else {
+            unreachable!()
+        };
+        let defined: Vec<_> = create
+            .path()
+            .unwrap()
+            .defined_segments()
+            .filter_map(|n| n.text())
+            .collect();
+        assert_eq!(defined, ["t"]);
+        // A node of a kind this crate has no type for is kept, not dropped.
+        assert!(Statement::can_cast(SyntaxKind::from_raw(
+            SyntaxKind::CORE_END
+        )));
+        assert!(!Statement::can_cast(SyntaxKind::Select));
+    }
+
+    #[test]
+    fn a_node_of_the_wrong_kind_does_not_cast() {
+        let root = root("SELECT 1");
+        assert!(Select::cast(root.syntax().clone()).is_none());
+        assert!(Root::cast(root.syntax().clone()).is_some());
+    }
+}

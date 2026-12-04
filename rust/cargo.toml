@@ -95,6 +95,7 @@ members = ["crates/*", "bindings/*"]
 # On Ubuntu, that means installing libfuse-dev. On OSX, that means installing OSXFUSE.
 default-members = [
   "crates/chronicle",
+  "crates/chronicle-ast",
   "crates/chronicle-dialect",
   "crates/chronicle-lexer",
   "crates/chronicle-parser",

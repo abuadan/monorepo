@@ -48,6 +48,7 @@ pub use chronicle_parser::{
 };
 /// The vocabulary for describing a dialect's syntax: [`spec`] (rules, clauses, sources, roles) and
 /// [`operators`] (levels and operators). See [`Dialect::builder`].
+pub use chronicle_ast as ast;
 pub use chronicle_parser::{operators, spec};
 pub use chronicle_source::{
     FileId, LineCol, LineIndex, SourceFile, SourceMap, SourceMapError, Span, Utf16LineCol,

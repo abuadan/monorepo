@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 clap = { workspace = true, features = ["derive"] }
+chronicle-ast = { path = "../chronicle-ast" }
 chronicle-lexer = { path = "../chronicle-lexer" }
 chronicle-parser = { path = "../chronicle-parser" }
 chronicle-source = { path = "../chronicle-source" }

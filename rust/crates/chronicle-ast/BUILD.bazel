@@ -1,0 +1,21 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+rust_library(
+    name = "chronicle-ast",
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2024",
+    deps = [
+        "//rust/crates/chronicle-syntax",
+    ],
+)
+
+rust_test(
+    name = "chronicle_ast_test",
+    crate = ":chronicle-ast",
+    deps = [
+        "//rust/crates/chronicle-dialect",
+        "//rust/crates/chronicle-parser",
+    ],
+)
