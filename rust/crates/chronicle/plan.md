@@ -70,7 +70,7 @@ A review of all `chronicle-*` crates against the project goals (Rust-style diagn
 | M7 Auth and connectors | `chronicle-auth`, one connector crate per source | Credentials and authorisation in one crate; connectors collect DDL, coarse column statistics and lineage into the manifest |
 | M8 Tooling | W17 | Lint rules, then LSP |
 
-**Status (4 December 2026):** M0, M1, M2, M2.5 and M2.6 are complete, and the M2 grammar limits are closed except the `T[]` suffix (it needs W10; see [completed.md](completed.md)). Next is M3 with M4; M5 to M8 are not started.
+**Status (4 December 2026):** M0, M1, M2, M2.5 and M2.6 are complete, and the M2 grammar limits are closed. M3 has started with W10 brackets (see [completed.md](completed.md)); M4 and M5 to M8 are not started.
 
 Start with M0. M2 and M3 can interleave. Do W3 before grammar growth in M2, because it touches nearly every grammar function.
 

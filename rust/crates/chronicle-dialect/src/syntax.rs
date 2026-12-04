@@ -22,6 +22,7 @@ pub const PRIVATE_KIND_BASE: u16 = 1024;
 pub(crate) struct SyntaxConfig {
     pub(crate) operators: OperatorTable,
     pub(crate) set_operators: SetOperators,
+    pub(crate) lexical: chronicle_lexer::LexicalConfig,
     pub(crate) types: Vec<TypeSpec>,
     pub(crate) clauses: Vec<ClauseSlot>,
     pub(crate) sources: Vec<SourceSlot>,
@@ -40,6 +41,7 @@ pub(crate) struct SyntaxInput {
     pub(crate) level_inserts: Vec<(Level, LevelPlacement)>,
     pub(crate) operator_adds: Vec<(String, Operator)>,
     pub(crate) set_operator_adds: Vec<(String, SetPlacement)>,
+    pub(crate) brackets: Option<chronicle_lexer::BracketMode>,
     pub(crate) types: Vec<TypeSpec>,
     pub(crate) clauses: Vec<ClauseSpec>,
     pub(crate) sources: Vec<SourceSpec>,
@@ -52,6 +54,7 @@ pub(crate) fn standard() -> SyntaxConfig {
     SyntaxConfig {
         operators: OperatorTable::new(crate::operators::standard_levels()),
         set_operators: SetOperators::standard(),
+        lexical: chronicle_lexer::LexicalConfig::default(),
         types: standard_types(),
         clauses: CoreClause::ALL
             .iter()
@@ -144,6 +147,9 @@ pub(crate) fn compile(
     declared: &dyn Fn(&str) -> bool,
 ) -> Result<SyntaxConfig, DialectError> {
     let mut config = base.clone();
+    if let Some(brackets) = input.brackets {
+        config.lexical.brackets = brackets;
+    }
     let mut private_nodes = base
         .private_kinds
         .iter()

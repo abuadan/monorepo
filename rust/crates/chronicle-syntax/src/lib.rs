@@ -126,6 +126,8 @@ core_kinds! {
     AlterStatement = 78,
     AlterAction = 79,
     DropStatement = 80,
+    LBracket = 81,
+    RBracket = 82,
 }
 
 impl SyntaxKind {
@@ -204,7 +206,7 @@ mod tests {
             })
             .collect();
         assert_eq!(names.len(), SyntaxKind::CORE.len());
-        assert_eq!(SyntaxKind::CORE.len(), 81);
+        assert_eq!(SyntaxKind::CORE.len(), 83);
     }
 
     #[test]

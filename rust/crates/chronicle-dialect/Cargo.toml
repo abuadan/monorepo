@@ -5,3 +5,4 @@ edition = "2024"
 
 [dependencies]
 chronicle-types = { path = "../chronicle-types" }
+chronicle-lexer = { path = "../chronicle-lexer" }

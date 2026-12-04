@@ -902,3 +902,25 @@ mod dml_tests {
         assert_eq!(drop.targets().count(), 1);
     }
 }
+
+#[cfg(test)]
+mod array_suffix_tests {
+    use super::*;
+    use chronicle_dialect::{BracketMode, Dialect};
+    use chronicle_types::{DataType as Logical, IntWidth};
+
+    #[test]
+    fn a_bracket_suffix_is_an_array_of_the_type_before_it() {
+        let dialect = Dialect::builder("pg")
+            .extends(Dialect::standard())
+            .brackets(BracketMode::Subscript)
+            .build()
+            .unwrap();
+        let tree = chronicle_parser::parse("SELECT CAST(a AS bigint[][])", &dialect)
+            .unwrap()
+            .syntax();
+        let ty = tree.descendants().find_map(DataType::cast).unwrap();
+        let once = Logical::array_of(Logical::Int(IntWidth::W64));
+        assert_eq!(ty.logical(&dialect), Logical::array_of(once));
+    }
+}

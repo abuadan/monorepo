@@ -19,6 +19,7 @@ rust_library(
     edition = "2024",
     deps = [
         ":build_script",
+        "//rust/crates/chronicle-lexer",
         "//rust/crates/chronicle-types",
     ],
 )

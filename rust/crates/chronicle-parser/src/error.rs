@@ -206,6 +206,8 @@ impl FoundToken {
             | SyntaxKind::Star
             | SyntaxKind::LParen
             | SyntaxKind::RParen
+            | SyntaxKind::LBracket
+            | SyntaxKind::RBracket
             | SyntaxKind::Semicolon
             | SyntaxKind::Operator => Self::Symbol(token.text.into()),
             _ => Self::Unrecognized,

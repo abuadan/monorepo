@@ -1,15 +1,16 @@
 //! Raw token dispatch and token-family scanners.
 
 use super::cursor::Cursor;
-use crate::{LexErrorKind, RawKind, RawToken};
+use crate::{BracketMode, LexErrorKind, LexicalConfig, RawKind, RawToken};
 
-pub(super) fn next_token(cursor: &mut Cursor<'_>) -> Option<RawToken> {
+pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Option<RawToken> {
     let start = cursor.offset();
     let byte = cursor.peek()?;
     let (kind, error) = match byte {
         b if b.is_ascii_whitespace() => scan_whitespace(cursor),
         b'-' if cursor.starts_with("--") => scan_line_comment(cursor),
         b'/' if cursor.starts_with("/*") => scan_block_comment(cursor),
+        b'[' if config.brackets == BracketMode::Subscript => scan_punctuation(cursor),
         b'\'' | b'"' | b'`' | b'[' => scan_quoted_candidate(cursor),
         b'0'..=b'9' => scan_number_candidate(cursor),
         b'$' if has_dollar_quote_delimiter(cursor) => scan_dollar_quoted_candidate(cursor),
@@ -164,6 +165,8 @@ fn scan_punctuation(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) 
         (".", RawKind::Dot),
         ("*", RawKind::Star),
         ("(", RawKind::LParen),
+        ("[", RawKind::LBracket),
+        ("]", RawKind::RBracket),
         (")", RawKind::RParen),
         (";", RawKind::Semicolon),
     ];
@@ -203,13 +206,13 @@ fn scan_punctuation(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) 
 #[cfg(test)]
 mod tests {
     use super::next_token;
-    use crate::{RawKind, cursor::Cursor};
+    use crate::{LexicalConfig, RawKind, cursor::Cursor};
 
     #[test]
     fn scanner_returns_whole_unclassified_candidates() {
         for source in ["1eg3", "1e+", "$ign", "'open", "\"two words\""] {
             let mut cursor = Cursor::new(source);
-            let raw = next_token(&mut cursor).unwrap();
+            let raw = next_token(&mut cursor, &LexicalConfig::default()).unwrap();
             assert_eq!(raw.kind, RawKind::Candidate, "source: {source}");
             assert_eq!(raw.len, source.len(), "source: {source}");
             assert_eq!(cursor.offset(), source.len(), "source: {source}");
@@ -220,7 +223,7 @@ mod tests {
     fn scanner_keeps_dollar_quoted_candidate_as_one_span() {
         let source = "$tag$hello world$tag$";
         let mut cursor = Cursor::new(source);
-        let raw = next_token(&mut cursor).unwrap();
+        let raw = next_token(&mut cursor, &LexicalConfig::default()).unwrap();
         assert_eq!(raw.kind, RawKind::Candidate);
         assert_eq!(raw.len, source.len());
     }

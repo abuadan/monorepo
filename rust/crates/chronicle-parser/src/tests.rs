@@ -3145,3 +3145,42 @@ fn the_grammar_limits_of_m2_are_closed() {
     assert_eq!(nodes(&parsed, SyntaxKind::Constraint).len(), 1);
     assert!(nodes(&parsed, SyntaxKind::DataType).is_empty());
 }
+
+#[test]
+fn brackets_are_subscripts_when_the_dialect_says_so() {
+    let pg = Dialect::builder("pg")
+        .extends(Dialect::standard())
+        .brackets(chronicle_dialect::BracketMode::Subscript)
+        .build()
+        .unwrap();
+    let parsed = super::parse_with_recovery(
+        "SELECT x::int[], y::text[][], z::numeric(10, 2)[3] FROM t",
+        &pg,
+    );
+    assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
+    assert_eq!(
+        parsed.syntax().text().to_string(),
+        "SELECT x::int[], y::text[][], z::numeric(10, 2)[3] FROM t"
+    );
+    let types: Vec<String> = parsed
+        .syntax()
+        .descendants()
+        .filter(|n| n.kind() == SyntaxKind::DataType)
+        .map(|n| n.text().to_string())
+        .collect();
+    assert!(
+        types.contains(&"int[]".to_owned()) && types.contains(&"text[][]".to_owned()),
+        "{types:?}"
+    );
+    // An unclosed bracket names what is missing.
+    let broken = super::parse_with_recovery("SELECT x::int[ FROM t", &pg);
+    assert!(
+        broken
+            .errors()
+            .iter()
+            .any(|e| e.expected() == Some(&Expectation::Token("]".into())))
+    );
+    // The standard dialect keeps `[name]` as a quoted identifier.
+    let std = super::parse_with_recovery("SELECT [a] FROM t", &Dialect::standard());
+    assert!(std.errors().is_empty());
+}

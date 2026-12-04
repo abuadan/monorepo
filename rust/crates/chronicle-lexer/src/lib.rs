@@ -141,6 +141,8 @@ pub enum RawKind {
     Star,
     LParen,
     RParen,
+    LBracket,
+    RBracket,
     Semicolon,
     Operator,
     Punctuation,
@@ -162,6 +164,8 @@ pub enum TokenKind {
     Star,
     LParen,
     RParen,
+    LBracket,
+    RBracket,
     Semicolon,
     Operator,
     Whitespace,
@@ -224,19 +228,43 @@ impl Token<'_> {
     }
 }
 
+/// What `[` means to the scanner. Dialects differ: T-SQL quotes identifiers with brackets, while
+/// PostgreSQL, Snowflake and BigQuery use them for array subscripts and types (`int[]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum BracketMode {
+    /// `[name]` is a quoted identifier.
+    #[default]
+    QuotedIdentifier,
+    /// `[` and `]` are punctuation.
+    Subscript,
+}
+
+/// The lexical choices a dialect makes: which forms exist, not what they mean. The default is the
+/// scanner's behaviour before dialects could choose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct LexicalConfig {
+    pub brackets: BracketMode,
+}
+
 pub struct Scanner<'src> {
     cursor: cursor::Cursor<'src>,
+    config: LexicalConfig,
 }
 
 impl<'src> Scanner<'src> {
     pub fn new(source: &'src str) -> Self {
+        Self::with_config(source, LexicalConfig::default())
+    }
+
+    pub fn with_config(source: &'src str, config: LexicalConfig) -> Self {
         Self {
             cursor: cursor::Cursor::new(source),
+            config,
         }
     }
 
     pub fn next_token(&mut self) -> Option<RawToken> {
-        scanner::next_token(&mut self.cursor)
+        scanner::next_token(&mut self.cursor, &self.config)
     }
 }
 
@@ -249,10 +277,14 @@ pub struct Lexer<'src> {
 
 impl<'src> Lexer<'src> {
     pub fn new(source: SourceText<'src>) -> Self {
+        Self::with_config(source, LexicalConfig::default())
+    }
+
+    pub fn with_config(source: SourceText<'src>, config: LexicalConfig) -> Self {
         let source = source.as_str();
         Self {
             source,
-            scanner: Scanner::new(source),
+            scanner: Scanner::with_config(source, config),
         }
     }
 
@@ -356,6 +388,8 @@ fn classify_raw_kind(kind: RawKind) -> TokenKind {
         RawKind::Star => TokenKind::Star,
         RawKind::LParen => TokenKind::LParen,
         RawKind::RParen => TokenKind::RParen,
+        RawKind::LBracket => TokenKind::LBracket,
+        RawKind::RBracket => TokenKind::RBracket,
         RawKind::Semicolon => TokenKind::Semicolon,
         RawKind::Operator => TokenKind::Operator,
         RawKind::Punctuation => TokenKind::Punctuation,

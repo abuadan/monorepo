@@ -152,6 +152,11 @@ impl Dialect {
         &self.0.syntax.types
     }
 
+    /// The lexical choices this dialect makes (what `[` means, ...).
+    pub fn lexical(&self) -> chronicle_lexer::LexicalConfig {
+        self.0.syntax.lexical
+    }
+
     pub fn set_operators(&self) -> &SetOperators {
         &self.0.syntax.set_operators
     }
@@ -559,6 +564,13 @@ impl DialectBuilder {
     /// Add a type spelling, such as BigQuery's `INT64`.
     pub fn data_type(mut self, spec: TypeSpec) -> Self {
         self.input.types.push(spec);
+        self
+    }
+
+    /// Choose what `[` means: a quoted identifier (T-SQL, the default) or punctuation for array
+    /// subscripts and types (`int[]`) as in PostgreSQL, Snowflake and BigQuery.
+    pub fn brackets(mut self, mode: chronicle_lexer::BracketMode) -> Self {
+        self.input.brackets = Some(mode);
         self
     }
 
