@@ -63,6 +63,7 @@ const NAME_RESERVED: &[&str] = &[
     "ON",
     "ORDER",
     "RECURSIVE",
+    "RETURNING",
     "SELECT",
     "SET",
     "THEN",

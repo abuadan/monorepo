@@ -14,8 +14,8 @@ mod dialect;
 pub mod keywords;
 pub mod operators;
 pub mod spec;
-pub mod type_catalog;
 mod syntax;
+pub mod type_catalog;
 
 pub use dialect::{Dialect, DialectBuilder, DialectError, UnknownDialect};
 pub use keywords::{Keyword, KeywordClass};

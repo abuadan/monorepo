@@ -514,6 +514,16 @@ fn operator_token(node: &SyntaxNode) -> Option<SyntaxToken> {
         .find(|token| matches!(token.kind(), SyntaxKind::Operator | SyntaxKind::Keyword))
 }
 
+mod clauses;
+pub use clauses::{
+    JoinOn, JoinUsing, NullsPlacement, SortDirection, SortItem, TableSource, WhenBranch,
+    WindowFilterClause,
+};
+
+fn token_text_is(token: &SyntaxToken, word: &str) -> bool {
+    token.text().eq_ignore_ascii_case(word)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2720,3 +2720,5 @@ Runs after M2.5, because M2.5 changes how constructs are declared and most of th
 Moved to M3 because they need W10 lexer capabilities: `INTERVAL` and typed literals, dialect operators such as `->` and `|>`, `STRUCT` literals.
 
 **Status (4 December 2026): complete.** Items 1 to 6 are in `completed.md`. Item 7: `Parser::delimited` now reports the failed contents and then the missing closer when recovery will not stop at one (`SELECT (1 + FROM t` gives two errors). Item 8 decision: the default stays the small `NAME_RESERVED` list, so `date`, `user` and `value` are accepted as names; a dialect that wants strictness calls `reserve`, and a check against the full SQL reserved list is a lint rule in M8. Reason: a parser that rejects `SELECT date FROM t` fails valid input on engines that allow it, and the strict list is advice, not syntax.
+
+**Grammar limits (4 December 2026, before M3):** closed except the `T[]` suffix, which waits for W10 (bracket quoting as a dialect option). See `completed.md`.

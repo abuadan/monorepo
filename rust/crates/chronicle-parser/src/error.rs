@@ -53,6 +53,10 @@ pub enum ParseErrorKind {
     NonAssociativeOperator {
         operator: Box<str>,
     },
+    /// An operator that applies only to a function call followed something else (`1 OVER w`).
+    OperatorNeedsCall {
+        operator: Box<str>,
+    },
     /// Constructs are nested more deeply than the parser will follow, which protects its stack.
     NestingTooDeep {
         limit: usize,
@@ -378,6 +382,19 @@ impl ParseError {
         }
     }
 
+    /// `operator`, at `span`, needs a function call on its left.
+    pub(crate) fn needs_call(operator: &str, span: TextRange) -> Self {
+        Self {
+            kind: ParseErrorKind::OperatorNeedsCall {
+                operator: operator.into(),
+            },
+            span,
+            help: Some(Help::Static("write a function call before this operator")),
+            related: None,
+            draw: None,
+        }
+    }
+
     /// Nesting passed `limit` at `span`.
     pub(crate) fn nesting_too_deep(limit: usize, span: TextRange) -> Self {
         Self {
@@ -480,6 +497,7 @@ impl ParseError {
             ParseErrorKind::NonAssociativeOperator { .. } => {
                 "chronicle::parse::non_associative_operator"
             }
+            ParseErrorKind::OperatorNeedsCall { .. } => "chronicle::parse::operator_needs_call",
             ParseErrorKind::NestingTooDeep { .. } => "chronicle::parse::nesting_too_deep",
             ParseErrorKind::SourceTooLarge { .. } => "chronicle::source::too_large",
         })
@@ -512,6 +530,9 @@ impl ParseError {
             }
             ParseErrorKind::ClauseOutOfOrder { must_precede, .. } => {
                 format!("this clause must come before `{must_precede}`")
+            }
+            ParseErrorKind::OperatorNeedsCall { .. } => {
+                "needs a function call before it".to_owned()
             }
             ParseErrorKind::NestingTooDeep { .. } => "nested too deeply".to_owned(),
             ParseErrorKind::SourceTooLarge { .. } => "source is too large to index".to_owned(),
@@ -569,6 +590,9 @@ impl fmt::Display for ParseError {
                     f,
                     "`{operator}` cannot be chained with another operator of its kind"
                 )
+            }
+            ParseErrorKind::OperatorNeedsCall { operator } => {
+                write!(f, "`{operator}` applies only to a function call")
             }
             ParseErrorKind::ClauseOutOfOrder {
                 clause,

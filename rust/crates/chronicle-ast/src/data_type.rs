@@ -18,6 +18,12 @@ impl DataType {
             .filter(|token| token.kind() == SyntaxKind::Keyword)
             .map(|token| token.text().to_ascii_uppercase())
             .collect();
+        // `T[]` is a type wrapping `T`: no words of its own, an inner type and a bracket.
+        if words.is_empty()
+            && let Some(element) = children::<DataType>(&self.0).next()
+        {
+            return logical::DataType::array_of(element.logical(dialect));
+        }
         let spec = dialect
             .data_types()
             .iter()

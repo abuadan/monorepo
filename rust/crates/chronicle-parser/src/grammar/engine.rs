@@ -362,7 +362,9 @@ fn starts(parser: &Parser<'_>, dialect: &Dialect, rule: &Rule) -> bool {
         Rule::Name(_) => parser.peek().is_some_and(|token| parser.is_name(token)),
         Rule::Core(primitive) => parser.peek().is_some_and(|token| match primitive {
             Primitive::Expr => expr::at_expr_start(parser),
-            Primitive::DataType => parser.is_name(token),
+            // A type is a catalog spelling or a name a clause would not claim: `a PRIMARY KEY`
+            // has no type, because `PRIMARY` is reserved.
+            Primitive::DataType => name::at_catalog_type(parser) || parser.is_bare_alias(token),
             Primitive::Literal => is_literal(token),
             Primitive::Query => {
                 token.kind() == TokenKind::LParen
@@ -373,8 +375,16 @@ fn starts(parser: &Parser<'_>, dialect: &Dialect, rule: &Rule) -> bool {
         }),
         Rule::Extension(_) => false,
         Rule::Seq(rules) => {
-            for rule in rules {
+            for (index, rule) in rules.iter().enumerate() {
                 if starts(parser, dialect, rule) {
+                    // `( name` is a column list but `( SELECT` is a query: when a punctuation
+                    // symbol is followed by a required name, the token after it must be one too.
+                    if matches!(rule, Rule::Symbol(_))
+                        && let Some(Rule::List { item, .. }) = rules.get(index + 1)
+                        && matches!(**item, Rule::Name(_))
+                    {
+                        return parser.nth(1).is_some_and(|token| parser.is_name(token));
+                    }
                     return true;
                 }
                 if !matches!(rule, Rule::Opt(_) | Rule::Many(_)) {

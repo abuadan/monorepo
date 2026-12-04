@@ -27,6 +27,14 @@ pub enum OpKind {
     Postfix,
 }
 
+/// What an operator needs on its left. `OVER` applies to a call, not to any expression.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftOperand {
+    Any,
+    /// A function call (`f(x)`, `count(*)`).
+    Call,
+}
+
 /// What follows an infix operator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Operand {
@@ -63,6 +71,8 @@ pub struct Operator {
     pub form: Vec<String>,
     /// A private node for the expression this builds; `None` uses the core binary/unary node.
     pub node: Option<NodeRef>,
+    /// What the left operand must be for this operator to apply.
+    pub left: LeftOperand,
 }
 
 fn owned(form: &[&str]) -> Vec<String> {
@@ -75,6 +85,7 @@ impl Operator {
             position,
             form: owned(form),
             node: None,
+            left: LeftOperand::Any,
         }
     }
 
@@ -119,6 +130,12 @@ impl Operator {
     /// An infix operator whose right operand is described by `rule` (`OVER` takes a window).
     pub fn with_rule(form: &[&str], rule: Rule) -> Self {
         Self::new(Position::Infix(Operand::Rule(Box::new(rule))), form)
+    }
+
+    /// Apply only when the left operand is a function call.
+    pub fn after_call(mut self) -> Self {
+        self.left = LeftOperand::Call;
+        self
     }
 
     /// Build a node of a core role instead of the core expression node.
@@ -267,6 +284,7 @@ pub(crate) fn standard_levels() -> Vec<Level> {
             [
                 Operator::typed(&["::"], Primitive::DataType),
                 Operator::with_rule(&["OVER"], crate::spec::window_spec_rule())
+                    .after_call()
                     .role_node(Role::WindowCall),
             ],
         ),

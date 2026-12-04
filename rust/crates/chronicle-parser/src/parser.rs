@@ -274,6 +274,14 @@ impl<'a> Parser<'a> {
         self.events.len()
     }
 
+    /// The kind of the node that begins at `checkpoint`, or `None` if a token does (a bare literal).
+    pub(crate) fn node_kind_at(&self, checkpoint: usize) -> Option<SyntaxKind> {
+        match self.events.get(checkpoint) {
+            Some(Event::Start(kind)) => Some(*kind),
+            _ => None,
+        }
+    }
+
     /// Start a node of `kind` at an earlier `checkpoint` and finish it here, so it wraps everything
     /// emitted since.
     ///

@@ -21,7 +21,9 @@ use crate::keywords::Keyword;
 use crate::parser::{Parser, is_literal, is_quoted_or_literal};
 use crate::{Expectation, NamePosition, ParseError};
 use chronicle_dialect::Dialect;
-use chronicle_dialect::operators::{Binding, MAX_FORM_LEN, OpKind, Operand, Operator, Position};
+use chronicle_dialect::operators::{
+    Binding, LeftOperand, MAX_FORM_LEN, OpKind, Operand, Operator, Position,
+};
 use chronicle_dialect::spec::NodeRef;
 use chronicle_lexer::{TextRange, TokenKind};
 use chronicle_syntax::SyntaxKind;
@@ -157,6 +159,14 @@ fn expr_bp_at_depth(
                 &found.operator.form.join(" "),
                 found.span,
                 before_span,
+            ));
+        }
+        if found.operator.left == LeftOperand::Call
+            && parser.node_kind_at(start) != Some(SyntaxKind::CallExpr)
+        {
+            return Err(ParseError::needs_call(
+                &found.operator.form.join(" "),
+                found.span,
             ));
         }
         bump_tokens(parser, found.len);

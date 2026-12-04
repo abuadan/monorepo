@@ -122,6 +122,24 @@ pub(super) fn parse_opt_alias(parser: &mut Parser<'_>) -> Result<(), ParseError>
 /// field = [ name ] data_type
 /// ```
 pub(super) fn parse_data_type(parser: &mut Parser<'_>) -> Result<(), ParseError> {
+    let start = parser.checkpoint();
+    parse_base_type(parser)?;
+    // `T[]` and `T[3]` wrap the type before them, once per pair of brackets.
+    while at_symbol_text(parser, 0, "[") {
+        parser.bump();
+        if parser.at_kind(SyntaxKind::Number) {
+            parser.bump();
+        }
+        if !at_symbol_text(parser, 0, "]") {
+            return Err(parser.error(Expectation::Token("]".into())));
+        }
+        parser.bump();
+        parser.start_at(start, SyntaxKind::DataType);
+    }
+    Ok(())
+}
+
+fn parse_base_type(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     parser.nested(|parser| {
         parser.start(SyntaxKind::DataType);
         match longest_type_at(parser, 0) {
@@ -156,6 +174,10 @@ pub(super) fn parse_data_type(parser: &mut Parser<'_>) -> Result<(), ParseError>
 }
 
 /// The form and word count of the longest catalog spelling at token `offset`.
+pub(super) fn at_catalog_type(parser: &Parser<'_>) -> bool {
+    longest_type_at(parser, 0).is_some()
+}
+
 fn longest_type_at(parser: &Parser<'_>, offset: usize) -> Option<(TypeForm, usize)> {
     parser
         .dialect()

@@ -3109,3 +3109,39 @@ fn a_failed_parenthesised_expression_also_reports_the_missing_closer() {
     let parsed = recovered("SELECT (1 + ) FROM t");
     assert_eq!(parsed.errors().len(), 1);
 }
+
+#[test]
+fn the_grammar_limits_of_m2_are_closed() {
+    let d = Dialect::standard();
+    for source in [
+        "CREATE TABLE t (a PRIMARY KEY, b date NOT NULL, c UNIQUE, d int DEFAULT 1)",
+        "UPDATE t x SET a = 1 WHERE x.a = 2 RETURNING a",
+        "UPDATE t SET a = DEFAULT",
+        "DELETE FROM t x USING u WHERE 1 = 1",
+        "DELETE FROM t RETURNING a",
+        "INSERT INTO t (SELECT 1)",
+        "INSERT INTO t (a, b) SELECT 1, 2",
+        "INSERT INTO t VALUES (1, DEFAULT)",
+        "MERGE INTO t USING u ON t.a = u.a WHEN NOT MATCHED THEN INSERT DEFAULT VALUES",
+        "SELECT f(x) OVER w, sum(a) OVER (PARTITION BY b) FROM t",
+    ] {
+        let parsed = super::parse_with_recovery(source, &d);
+        assert!(
+            parsed.errors().is_empty(),
+            "{source}: {:?}",
+            parsed.errors()
+        );
+    }
+    // `OVER` needs a call on its left.
+    let error = first_error("SELECT 1 OVER w", &d);
+    assert_eq!(error.to_string(), "`OVER` applies only to a function call");
+    assert!(
+        !super::parse_with_recovery("SELECT a + 1 OVER w FROM t", &d)
+            .errors()
+            .is_empty()
+    );
+    // A column def reads a constraint word as a constraint, not a type.
+    let parsed = recovered("CREATE TABLE t (a PRIMARY KEY)");
+    assert_eq!(nodes(&parsed, SyntaxKind::Constraint).len(), 1);
+    assert!(nodes(&parsed, SyntaxKind::DataType).is_empty());
+}

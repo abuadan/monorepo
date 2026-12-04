@@ -587,7 +587,8 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
             seq([word("RETURNING"), list(expr(), ",")]),
         ))
     };
-    let alias = || opt(seq([word("AS"), defined_name()]));
+    let default_or_expr = || one_of([word("DEFAULT"), expr()]);
+    let alias = || opt(seq([opt(word("AS")), defined_name()]));
     let tables = || list(table_reference(), ",");
     let assignments = || {
         node(
@@ -597,7 +598,7 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
                 list(
                     node(
                         role(Role::Assignment),
-                        seq([column_path(), symbol("="), expr()]),
+                        seq([column_path(), symbol("="), default_or_expr()]),
                     ),
                     ",",
                 ),
@@ -612,7 +613,7 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
                 list(
                     node(
                         role(Role::ValuesRow),
-                        seq([symbol("("), list(expr(), ","), symbol(")")]),
+                        seq([symbol("("), list(default_or_expr(), ","), symbol(")")]),
                     ),
                     ",",
                 ),
@@ -693,7 +694,11 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
             seq([
                 word("INSERT"),
                 opt(column_names()),
-                one_of([values(), word("ROW")]),
+                one_of([
+                    values(),
+                    word("ROW"),
+                    seq([word("DEFAULT"), word("VALUES")]),
+                ]),
             ]),
         ])
     };
