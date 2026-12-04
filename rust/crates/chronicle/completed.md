@@ -199,3 +199,4 @@ Branch `chronicle-roadmap`, one commit per item. Design: W18 and W3 in [plan-imp
 - Tidy before W7; nesting depth limit (`NestingTooDeep`); dialect authoring API re-exported from the facade.
 - W7 slice 1: `Path`, `NameRef`, `Name`, `ColumnRef`, `Alias`, `QualifiedStar`; aliases on select items and tables; core clauses carry dispatch keys. **Next:** function calls, multi-word predicates, data types, core clauses from the spec, joins.
 - W7 slice 2: function calls, rows, standard predicates (`IS NULL`, `IN`, `LIKE`, `BETWEEN`) as operator-table entries, three-operand operators, data types for `::`. **Next:** core clauses from the spec, joins, CTE column list.
+- Plan files refreshed: `plan-precedence.md` now documents the operator table, the level order and why it differs from the first plan; `plan-implementation.md` lists the W7 deferred items with reasons and the order from here.

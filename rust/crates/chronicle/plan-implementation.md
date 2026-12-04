@@ -2585,3 +2585,20 @@ Done (all driven by the dialect spec, nothing hard-coded in `expr.rs`):
 - New core kinds `TernaryExpression`, `CallExpr`, `ArgList`, `DataType` (42 to 45). 157 tests pass, no warnings.
 
 Not done: `CAST(x AS t)`, `CASE`, `EXTRACT`/`SUBSTRING ... FROM` and other functions with special argument syntax, `IS TRUE/FALSE/UNKNOWN`, `ESCAPE` on `LIKE`, `SIMILAR TO`, `ANY/ALL (...)`, interval and typed-literal forms, window functions (`OVER`), multi-word and array data types (`double precision`, `int[]`). Next slices: `WHERE`/`GROUP BY`/`HAVING`/`ORDER BY`/`LIMIT` from the spec, joins and comma-separated tables, the CTE column list, `DISTINCT` on `SELECT`.
+
+
+### W7 deferred items and why (4 December 2026)
+
+Left out of slices 1 and 2, with the reason, so the next slices are chosen on purpose:
+
+| Item | Why deferred | What it needs |
+|---|---|---|
+| `CAST(x AS t)`, `EXTRACT(f FROM x)`, `SUBSTRING(x FROM a FOR b)`, `TRIM(BOTH x FROM y)`, `CASE ... END`, `INTERVAL`, `ANY/ALL (...)` | Each has its own argument grammar. Hard-coding them in `expr.rs` would break the rule that the parser holds no SQL words | **Rule-described expression forms:** a dialect declares an expression or function form with the `Rule` vocabulary (`seq`, `word`, `expr`, `data_type`), chosen by the same dispatch keys as clauses. Build it once, then express all of these through it |
+| `IS TRUE/FALSE/UNKNOWN`, `SIMILAR TO` | Cheap table entries; left to keep the standard set small | Add to the `is` and `predicate` levels |
+| `LIKE ... ESCAPE` | `Operator::then` is mandatory | An optional third operand |
+| `OVER (...)`, window frames | Needs `WINDOW` and frame clauses | After the core clauses, as a rule-described form |
+| Multi-word and array types (`double precision`, `int[]`) | Which words continue a type name is dialect-specific | A type catalog in the dialect spec |
+| Typed literals (`DATE '2024-01-01'`) | Literals are single tokens until the lexer options (W10) | W10, or a rule-described form |
+| Set-operator precedence (`INTERSECT` tighter than `UNION`) | Flat loop kept from the first version | Table-driven or two-level loop; add a test |
+
+**Order from here:** (1) core clauses from the spec: `WHERE`, `GROUP BY`, `HAVING`, `WINDOW`, `ORDER BY`, `LIMIT`, and `DISTINCT` on SELECT; (2) rule-described expression forms; (3) joins and comma-separated tables; (4) CTE column list and `MATERIALIZED`; (5) set-operator precedence; then W8.

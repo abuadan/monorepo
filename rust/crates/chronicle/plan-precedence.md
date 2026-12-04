@@ -1,6 +1,6 @@
 # Chronicle Plan: Keywords & Precedence
 
-> Reviewed 4 December 2026. Phase 1 (keywords) is implemented as work item **W4** in [plan-implementation.md](plan-implementation.md), which adds name-position handling (`NamePosition`, always-`Identifier` name tokens) and replaces `is_clause_reserved`. Phase 2.3 (expressions) is **W6**, which adds the event markers (`precede`) the Pratt loop needs and uses the binding-power table below. Phase 2.2 (set-operator and clause ordering) is folded into **W7** and **W8**. This file remains the source for the precedence tables.
+> Updated 4 December 2026. Phase 1 (keywords) is implemented as **W4**. Phase 2.3 (expressions) is implemented (W6 / W9a-B step 5, and W7 slice 2): the precedence table below now lives in the dialect's **operator table** (`chronicle-dialect/src/operators.rs`), not in the parser, so a dialect adds a level or an operator without touching `grammar/expr.rs`. Phase 2.2: clause order is enforced by the dialect's ordered clause slots (done for dialect clauses and `FROM`; the core `WHERE`/`GROUP BY`/`HAVING`/`ORDER BY`/`LIMIT` clauses are the next W7 slice); set-operator precedence is still open (see 2.2). This file remains the reference for *why* the levels are ordered as they are.
 
 ## Guiding Principles
 
@@ -33,24 +33,38 @@
   2. Multi-character operators (`<=`, `<>`, `>=`, `!=`, `||`, `::`) before single-character operators.
   3. Numbers with exponents (`1.5e-3`) before `.`, `-`, or `+` operators.
 
-### 2.2 Query & Clause Precedence (`grammar/query.rs`, `grammar/select.rs`)
-- **Set operators**: Replace the flat loop in `parse_query_expression` with:
-  - `parse_query_expression`: `UNION` / `EXCEPT` (left-associative, looser)
-  - `parse_query_term`: `INTERSECT` (left-associative, tighter)
-  - `parse_query_primary`: `SELECT` or parenthesized `(query)`
-- **Clause order**: Enforce standard order (`WITH` -> `SELECT` -> `FROM` -> `WHERE` -> `GROUP BY` -> `HAVING` -> `QUALIFY` -> `ORDER BY` -> `LIMIT`) via ordered clause steps, rejecting out-of-order clauses.
+### 2.2 Query & Clause Precedence (`grammar/query.rs`, `grammar/select.rs`, `grammar/engine.rs`)
+- **Set operators (open).** `parse_query_expression` is still a flat left-to-right loop, so `a UNION b INTERSECT c` groups as `(a UNION b) INTERSECT c`. Standard SQL makes `INTERSECT` bind tighter than `UNION` and `EXCEPT`. Fix when set operators move into a table like expression operators (or as a two-level loop); add a test for `a UNION b INTERSECT c`.
+- **Clause order (done for dialect clauses and FROM; core clauses next).** The ordered clause slots in the dialect spec (`from`, `where`, `group_by`, `having`, `window`, `order_by`, `limit`, with dialect clauses such as `QUALIFY` placed relative to them) reject a repeated clause (`DuplicateClause`) and an out-of-order one (`ClauseOutOfOrder`). All seven core slots carry dispatch keys; their grammar arrives in the next W7 slice.
 
-### 2.3 Expression Precedence (`grammar/expr.rs`)
-- Implement a Pratt parser with a pure `infix_binding_power(op) -> Option<(u8, u8)>` `match` table (tightest to loosest):
-  1. **Atoms**: literals, identifiers, qualified names (`a.b`), function calls (`f(x)`), `(expr)`, `(SELECT ...)`
-  2. **Postfix**: `::` (type cast)
-  3. **Unary prefix**: `+`, `-`, `NOT`
-  4. **Multiplicative**: `*`, `/`, `%`
-  5. **Additive / Concatenation**: `+`, `-`, `||`
-  6. **Comparison**: `=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`, `IS [NOT] NULL`, `[NOT] IN`, `[NOT] LIKE`, `[NOT] BETWEEN`
-  7. **Logical `AND`**
-  8. **Logical `OR`**
-- Add Rowan CST snapshot tests verifying precedence and associativity (e.g. `a OR b AND c = 1 + 2 * 3`).
+### 2.3 Expression Precedence (`grammar/expr.rs`, table in `chronicle-dialect/src/operators.rs`)
+
+A Pratt parser reads binding powers from the dialect's `OperatorTable`; no operator, word or number is in the parser. Levels, **loosest first** (as `standard_levels()` declares them):
+
+| Level | Assoc | Operators |
+|---|---|---|
+| `or` | left | `OR` |
+| `and` | left | `AND` |
+| `not` | right | prefix `NOT` |
+| `is` | left | postfix `IS NULL`, `IS NOT NULL`; infix `IS [NOT] DISTINCT FROM` |
+| `comparison` | non-associative | `=` `<>` `!=` `<` `<=` `>` `>=` |
+| `predicate` | non-associative | `[NOT] IN`, `[NOT] LIKE`, `[NOT] BETWEEN ... AND ...` (three operands) |
+| `additive` | left | `+` `-` `\|\|` |
+| `multiplicative` | left | `*` `/` `%` |
+| `unary` | right | prefix `+` `-` |
+| `cast` | left | infix `::` (right operand is a data type) |
+
+Atoms: literals, names and qualified names (`ColumnRef`), function calls (`CallExpr`), `( expr )`, rows `( expr, expr )`, `( query )`.
+
+Differences from the first version of this plan, and why:
+- **`NOT` is its own level, looser than comparison**, so `NOT a = b` is `NOT (a = b)`. The first plan listed it as a tight unary operator, which would make it `(NOT a) = b`.
+- **`IS` predicates bind looser than comparison** and **`IN`/`LIKE`/`BETWEEN` tighter than comparison but looser than arithmetic**, following common SQL practice (`a = b IS NULL` is `(a = b) IS NULL`; `a + 1 IN (2)` is `(a + 1) IN (2)`). The first plan put them all on the comparison level.
+- **`::` is an infix operator at the tightest level**, not a postfix one, because its right side is a type.
+- **Non-associative levels** (`comparison`, `predicate`) make `a < b < c` a `NonAssociativeOperator` error naming both operators.
+- **Relative placement.** A dialect adds a level with `TighterThan("additive")` or `LooserThan(..)`, never a number; the table compiles levels to binding powers.
+- Tests: grouping assertions in `chronicle-parser/src/tests.rs` (`a OR b AND c = 1 + 2 * 3`, `NOT a = b`, `1 - 2 - 3`, predicate grouping, dialect-added levels).
+
+Not yet in the table: `IS TRUE/FALSE/UNKNOWN`, `LIKE ... ESCAPE`, `SIMILAR TO`, `ANY/ALL (...)`, `CAST`, `CASE`, `EXTRACT`, `INTERVAL` forms. Most need rule-described expression forms (see plan-implementation.md, W7 deferred items).
 
 ---
 
