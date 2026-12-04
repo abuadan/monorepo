@@ -59,7 +59,7 @@ core_kinds! {
     SelectItem = 11,
     FromClause = 12,
     TableReference = 13,
-    StageReference = 14,
+    TableSource = 14,
     WindowFilterClause = 15,
     Identifier = 16,
     QuotedIdentifier = 17,
@@ -76,8 +76,7 @@ core_kinds! {
     Whitespace = 28,
     LineComment = 29,
     BlockComment = 30,
-    CustomToken = 31,
-    Error = 32,
+    Error = 31,
 }
 
 impl SyntaxKind {
@@ -138,7 +137,7 @@ mod tests {
     #[test]
     fn core_kinds_keep_their_numbers_names_and_order() {
         assert_eq!(SyntaxKind::Root.raw(), 0);
-        assert_eq!(SyntaxKind::Error.raw(), 32);
+        assert_eq!(SyntaxKind::Error.raw(), 31);
         assert_eq!(format!("{:?}", SyntaxKind::Root), "Root");
         assert_eq!(
             format!("{:?}", SyntaxKind::WindowFilterClause),
@@ -155,7 +154,7 @@ mod tests {
             })
             .collect();
         assert_eq!(names.len(), SyntaxKind::CORE.len());
-        assert_eq!(SyntaxKind::CORE.len(), 33);
+        assert_eq!(SyntaxKind::CORE.len(), 32);
     }
 
     #[test]

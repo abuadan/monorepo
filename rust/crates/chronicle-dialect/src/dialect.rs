@@ -11,7 +11,7 @@
 //!     .extends(Dialect::standard())
 //!     .reserve(["QUALIFY"])       // a new reserved word
 //!     .unreserve(["USER"])        // a standard word this dialect allows as a name
-//!     .parameter_prefix("@")      // `@stage` is one token
+//!     .token_form("stage", "@")   // `@stage` is one token
 //!     .build()?;
 //!
 //! assert_eq!(acme.keyword_class("qualify"), Some(KeywordClass::Reserved));
@@ -75,8 +75,6 @@ struct DialectConfig {
     name: Box<str>,
     /// Overrides of the standard baseline, keyed by upper-case spelling.
     words: BTreeMap<Box<str>, WordRule>,
-    /// Punctuation that glues to an immediately following word into one token, such as `@`.
-    word_prefixes: Vec<Box<str>>,
     syntax: SyntaxConfig,
 }
 
@@ -92,7 +90,6 @@ impl Dialect {
             reserve: Vec::new(),
             non_reserved: Vec::new(),
             unreserve: Vec::new(),
-            prefixes: Vec::new(),
             input: SyntaxInput::default(),
         }
     }
@@ -103,7 +100,6 @@ impl Dialect {
             Dialect(Arc::new(DialectConfig {
                 name: "standard".into(),
                 words: BTreeMap::new(),
-                word_prefixes: Vec::new(),
                 syntax: syntax::standard(),
             }))
         });
@@ -228,14 +224,31 @@ impl Dialect {
     /// Whether `text` is a punctuation prefix that glues to a following word (such as `@`).
     pub fn is_word_prefix(&self, text: &str) -> bool {
         self.0
-            .word_prefixes
+            .syntax
+            .token_forms
             .iter()
-            .any(|prefix| prefix.as_ref() == text)
+            .any(|form| form.prefix == text)
     }
 
     /// The prefixes that glue to a following word.
     pub fn word_prefixes(&self) -> impl Iterator<Item = &str> {
-        self.0.word_prefixes.iter().map(AsRef::as_ref)
+        self.0
+            .syntax
+            .token_forms
+            .iter()
+            .map(|form| form.prefix.as_str())
+    }
+
+    /// The node kind number of the token that `text` forms, if it is a token form of this dialect
+    /// (a declared prefix glued to a word, such as `@stage`).
+    pub fn token_kind(&self, text: &str) -> Option<u16> {
+        let form = self
+            .0
+            .syntax
+            .token_forms
+            .iter()
+            .find(|form| text.starts_with(form.prefix.as_str()))?;
+        self.private_kind(&form.kind_name())
     }
 }
 
@@ -451,7 +464,6 @@ pub struct DialectBuilder {
     reserve: Vec<String>,
     non_reserved: Vec<String>,
     unreserve: Vec<String>,
-    prefixes: Vec<String>,
     input: SyntaxInput,
 }
 
@@ -495,17 +507,11 @@ impl DialectBuilder {
         self
     }
 
-    /// One ASCII punctuation character that glues to an immediately following word into a single
-    /// token, such as `@` in `@stage`. Only characters the scanner leaves as generic punctuation
-    /// take effect until the lexical options of plan W10 exist.
-    pub fn parameter_prefix(mut self, prefix: &str) -> Self {
-        self.prefixes.push(prefix.to_owned());
-        self
-    }
-
-    /// Declare a token form: `prefix` glued to a following word is one token that rules can refer
-    /// to by `name` (`token_form("stage", "@")` makes `@stage` a token). It also acts as
-    /// [`parameter_prefix`](Self::parameter_prefix).
+    /// Declare a token form: `prefix` (one ASCII punctuation character) glued to a following word
+    /// is one token that rules can refer to by `name` (`token_form("stage", "@")` makes `@stage` a
+    /// token). The token gets its own node kind, named after the form (`StageToken`). Only
+    /// characters the scanner leaves as generic punctuation take effect until the lexical options
+    /// of plan W10 exist.
     pub fn token_form(mut self, name: &str, prefix: &str) -> Self {
         self.input.token_forms.push(TokenForm {
             name: name.to_owned(),
@@ -566,7 +572,6 @@ impl DialectBuilder {
 
         let base = self.base.unwrap_or_else(Dialect::standard);
         let mut words = base.0.words.clone();
-        let mut word_prefixes = base.0.word_prefixes.clone();
 
         for word in reserve {
             words.insert(
@@ -600,35 +605,14 @@ impl DialectBuilder {
                 },
             );
         }
-        for prefix in self.prefixes {
-            let mut chars = prefix.chars();
-            let valid = matches!((chars.next(), chars.next()), (Some(ch), None) if ch.is_ascii_punctuation());
-            if !valid {
-                return Err(DialectError::InvalidPrefix { prefix });
-            }
-            if !word_prefixes.iter().any(|existing| **existing == *prefix) {
-                word_prefixes.push(prefix.into_boxed_str());
-            }
-        }
-
         let declared = |word: &str| match words.get(word) {
             Some(rule) => rule.class.is_some(),
             None => keywords::classify(word).is_some(),
         };
         let syntax = syntax::compile(&base.0.syntax, self.input, &declared)?;
-        for form in &syntax.token_forms {
-            if !word_prefixes
-                .iter()
-                .any(|existing| **existing == *form.prefix)
-            {
-                word_prefixes.push(form.prefix.clone().into_boxed_str());
-            }
-        }
-
         Ok(Dialect(Arc::new(DialectConfig {
             name: self.name.into_boxed_str(),
             words,
-            word_prefixes,
             syntax,
         })))
     }
@@ -687,7 +671,7 @@ mod tests {
             .reserve(["sample"])
             .non_reserved(["Vector"])
             .unreserve(["set", "user"])
-            .parameter_prefix("@")
+            .token_form("at", "@")
             .build()
             .unwrap();
         assert_eq!(acme.keyword_class("SAMPLE"), Some(KeywordClass::Reserved));
@@ -712,13 +696,13 @@ mod tests {
     fn extends_inherits_a_base_and_later_layers_win() {
         let base = Dialect::builder("base")
             .reserve(["QUALIFY"])
-            .parameter_prefix("@")
+            .token_form("at", "@")
             .build()
             .unwrap();
         let derived = Dialect::builder("derived")
             .extends(base.clone())
             .unreserve(["qualify"])
-            .parameter_prefix("#")
+            .token_form("hash", "#")
             .build()
             .unwrap();
         assert!(base.is_reserved_as_name("qualify"));
@@ -760,7 +744,7 @@ mod tests {
         );
         for bad in ["", "@@", "a", " ", "é"] {
             assert_eq!(
-                err(Dialect::builder("x").parameter_prefix(bad)),
+                err(Dialect::builder("x").token_form("x", bad)),
                 DialectError::InvalidPrefix { prefix: bad.into() },
                 "{bad:?}"
             );
@@ -840,15 +824,22 @@ mod tests {
         assert_eq!(qualify.node, NodeRef::Role(Role::WindowFilter));
         assert_eq!(poc.table_sources().len(), 1);
         assert_eq!(poc.token_forms()[0].prefix, "@");
-        // A role needs no private kind; the stage reference gets the first one.
+        // A role needs no private kind. The `@` token form gets one, then the stage reference.
         assert_eq!(
             poc.private_kinds().collect::<Vec<_>>(),
-            [(PRIVATE_KIND_BASE, "StageReference")]
+            [
+                (PRIVATE_KIND_BASE, "StageToken"),
+                (PRIVATE_KIND_BASE + 1, "StageReference")
+            ]
         );
-        assert_eq!(poc.private_kind("StageReference"), Some(1024));
-        assert_eq!(poc.private_kind_name(1024), Some("StageReference"));
+        assert_eq!(poc.private_kind("StageReference"), Some(1025));
+        assert_eq!(poc.private_kind_name(1025), Some("StageReference"));
+        // A glued token's kind is found from its text.
+        assert_eq!(poc.token_kind("@stage"), Some(1024));
+        assert_eq!(poc.token_kind("stage"), None);
+        assert_eq!(Dialect::standard().token_kind("@stage"), None);
         assert_eq!(poc.private_kind("Nope"), None);
-        assert_eq!(poc.private_kind_name(1025), None);
+        assert_eq!(poc.private_kind_name(1026), None);
         assert_eq!(poc.private_kind_name(3), None);
         // The standard dialect is untouched.
         assert!(!names(&Dialect::standard()).contains(&"qualify"));

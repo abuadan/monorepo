@@ -2529,3 +2529,15 @@ Done: the clause engine (`chronicle-parser/src/grammar/clauses.rs`). `select.rs`
 - **Behaviour change, deliberate:** reserving `QUALIFY` no longer gives a dialect a QUALIFY clause. It has to declare one. This was the implicit coupling noted at the start of W9a-B, and the old runtime-dialect test asserted it; the test now asserts the new rule.
 - Not done in this step: recovery stop-sets from the spec (W8), which clause words feed into; `@stage` is still hard-coded in `from.rs` (step 4).
 - Tooling note: the repo is formatted with rustfmt `--edition 2024`. `cargo fmt` in the scratch workspace uses another edition and reorders imports across unrelated files, so format changed files with `rustfmt --edition 2024` instead.
+
+### W9a-B step 4 status (4 December 2026)
+
+Done. The Snowflake POC no longer has any privileged access: `QUALIFY` (role) and `@stage` (private kind) both come from its spec, and nothing in `grammar/` names either.
+
+- **Table sources:** `from.rs` asks the engine (`grammar/engine.rs`, renamed from `clauses.rs`) for a dialect form before falling back to a name or subquery. Only a form that matches in full is chosen, so a table called `unnest` is still a name when the dialect declares `UNNEST(...)`; clauses still fall back to the first-word match for a better error.
+- **Token forms:** `DialectBuilder::token_form(name, prefix)` replaces `parameter_prefix`, which is removed. Each form gets a private token kind named after it (`stage` gives `StageToken`), found from the token text by `Dialect::token_kind`. A prefix declared without a rule that uses it parses as a token but not as a table.
+- **Kinds:** core `StageReference` and `CustomToken` are gone; `TableSource` (the role for a table source) takes slot 14 and `Error` is now 31. Core kinds are 32.
+- **`Parse` carries its dialect:** `Parse::dialect()` and `Parse::kind_name(kind)` name private kinds; `SyntaxKind`'s own `Debug` still prints `Ext(n)`. `parse()` returns a bare `SyntaxNode`, which cannot know the dialect, so callers that want names use `parse_with_recovery`.
+- Private kind numbers for the POC: `StageToken` 1024, `StageReference` 1025 (token forms are allocated first).
+- The ownership test now ignores private kinds (they belong to the dialect) and has a fixture for the `TableSource` role.
+- Open: whether `parse()` should return `Parse` (or a `(SyntaxNode, Dialect)`) so the common entry point can name kinds; decide with W12, when the typed AST needs the dialect anyway.

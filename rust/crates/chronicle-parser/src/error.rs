@@ -179,6 +179,9 @@ pub enum FoundToken {
 
 impl FoundToken {
     pub(crate) fn describe<'a>(token: Token<'a>, input: &Input<'a>) -> Self {
+        if token.kind() == chronicle_lexer::TokenKind::Custom && token.error().is_none() {
+            return Self::Custom;
+        }
         match input.syntax_kind(token) {
             SyntaxKind::Keyword => Self::Keyword(token.text.to_ascii_uppercase().into()),
             SyntaxKind::Identifier if input.is_identifier(token) => {
@@ -194,7 +197,6 @@ impl FoundToken {
             | SyntaxKind::RParen
             | SyntaxKind::Semicolon
             | SyntaxKind::Operator => Self::Symbol(token.text.into()),
-            SyntaxKind::CustomToken => Self::Custom,
             _ => Self::Unrecognized,
         }
     }

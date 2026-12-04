@@ -243,6 +243,25 @@ pub struct TokenForm {
     pub prefix: String,
 }
 
+impl TokenForm {
+    /// The name of the node kind a token of this form has: the form's name in CamelCase plus
+    /// `Token` (`stage` becomes `StageToken`).
+    pub fn kind_name(&self) -> String {
+        let mut name: String = self
+            .name
+            .split('_')
+            .map(|part| {
+                let mut chars = part.chars();
+                chars.next().map_or_else(String::new, |first| {
+                    first.to_ascii_uppercase().to_string() + chars.as_str()
+                })
+            })
+            .collect();
+        name.push_str("Token");
+        name
+    }
+}
+
 /// One slot in a select's ordered clause list: a core clause, or one a dialect added.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClauseSlot {

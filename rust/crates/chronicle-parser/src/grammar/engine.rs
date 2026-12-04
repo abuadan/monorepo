@@ -1,13 +1,15 @@
-//! The clause engine: parses the select clauses a dialect declares, by interpreting its rules.
+//! The engine: parses the constructs a dialect declares, by interpreting its rules.
 //!
 //! ```text
 //! dialect_clauses = { clause_from_the_dialect }      each at most once, in the dialect's slot order
+//! table_source    = a form the dialect declares for a table in FROM
 //! ```
 //!
 //! Nothing here knows a dialect's words. The dialect's ordered clause slots (`Dialect::select_clauses`)
-//! say what can follow the core SELECT; this module chooses a clause by up to two tokens of
-//! lookahead (the longest matching form wins), checks order and repetition, and interprets the
-//! clause's [`Rule`]. It always consumes at least one token for an accepted clause, because every
+//! say what can follow the core SELECT, and its table sources (`Dialect::table_sources`) say what
+//! else a table can be. This module chooses a construct by up to two tokens of lookahead (the
+//! longest matching form wins), checks order and repetition for clauses, and interprets the
+//! construct's [`Rule`]. It always consumes at least one token for an accepted clause, because every
 //! rule begins with a terminal (checked when the dialect is built).
 //!
 //! Not yet interpreted: `Extension` rules (named Rust extensions, W9a-B step 6) and the `DataType`
@@ -37,7 +39,12 @@ pub(super) fn parse_select_clauses(
         }
     }
     while let Some(token) = parser.peek() {
-        let Some(index) = choose(parser, &dialect) else {
+        let Some(index) = choose(
+            parser,
+            &dialect,
+            slots.iter().map(|slot| slot.dispatch.as_slice()),
+            Partial::Choose,
+        ) else {
             break;
         };
         let slot = &slots[index];
@@ -61,26 +68,66 @@ pub(super) fn parse_select_clauses(
     Ok(())
 }
 
+/// A table in `FROM` that a dialect declares a form for, if the next tokens begin one. Returns
+/// whether one was parsed. Only a form that matches in full is chosen, so a table that merely
+/// shares a first word with a form (a table named `unnest`) is still an ordinary name.
+pub(super) fn parse_table_source(parser: &mut Parser<'_>) -> Result<bool, ParseError> {
+    let dialect = parser.dialect().clone();
+    let sources = dialect.table_sources();
+    let keys: Vec<Vec<Vec<Terminal>>> = sources
+        .iter()
+        .map(|source| source.rule.dispatch_keys().into_iter().collect())
+        .collect();
+    let Some(index) = choose(
+        parser,
+        &dialect,
+        keys.iter().map(Vec::as_slice),
+        Partial::Reject,
+    ) else {
+        return Ok(false);
+    };
+    let source = &sources[index];
+    parser.start(node_kind(&dialect, &source.node));
+    parse_rule(parser, &dialect, &source.rule)?;
+    parser.finish();
+    Ok(true)
+}
+
 /// The kind of node a construct produces.
 fn node_kind(dialect: &Dialect, node: &NodeRef) -> SyntaxKind {
     match node {
         NodeRef::Role(Role::WindowFilter) => SyntaxKind::WindowFilterClause,
+        NodeRef::Role(Role::TableSource) => SyntaxKind::TableSource,
         NodeRef::Private(name) => dialect
             .private_kind(name)
             .map_or(SyntaxKind::Error, SyntaxKind::from_raw),
-        // `build()` rejects a role that does not fit a clause, so this is not reachable.
+        // A role this engine does not know; `Role` is non-exhaustive.
         NodeRef::Role(_) => SyntaxKind::Error,
     }
 }
 
-/// The index of the slot whose clause begins at the next token. The longest form that matches in
-/// full wins; if none does, a form whose first terminal matches is still chosen, so the error says
-/// what that clause wanted next (`expected BY`) instead of a generic "end of input".
-fn choose(parser: &Parser<'_>, dialect: &Dialect) -> Option<usize> {
+/// Whether a form whose first terminal matches, but not the rest, is still chosen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Partial {
+    /// Yes: the error then says what that form wanted next (`expected BY`) instead of a generic
+    /// "end of input".
+    Choose,
+    /// No: the tokens are something else, such as an ordinary name.
+    Reject,
+}
+
+/// The index of the candidate whose form begins at the next token. The longest form that matches
+/// in full wins; failing that, with [`Partial::Choose`], the first whose first terminal matches.
+fn choose<'k>(
+    parser: &Parser<'_>,
+    dialect: &Dialect,
+    candidates: impl Iterator<Item = &'k [Vec<Terminal>]>,
+    partial_rule: Partial,
+) -> Option<usize> {
     let mut full: Option<(usize, usize)> = None;
     let mut partial: Option<usize> = None;
-    for (index, slot) in dialect.select_clauses().iter().enumerate() {
-        for key in &slot.dispatch {
+    for (index, keys) in candidates.enumerate() {
+        for key in keys {
             let Some((first, rest)) = key.split_first() else {
                 continue;
             };
@@ -97,6 +144,11 @@ fn choose(parser: &Parser<'_>, dialect: &Dialect) -> Option<usize> {
             }
         }
     }
+    let partial = if partial_rule == Partial::Choose {
+        partial
+    } else {
+        None
+    };
     full.map(|(index, _)| index).or(partial)
 }
 

@@ -14,30 +14,39 @@ fn text_range(start: usize, end: usize) -> TextRange {
     )
 }
 use super::ParseErrorKind;
-use chronicle_dialect::spec::{self, Anchor, ClauseSpec, NodeRef, Role, Rule};
+use chronicle_dialect::spec::{self, Anchor, ClauseSpec, NodeRef, Role, Rule, SourceSpec};
 use chronicle_lexer::TokenKind;
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
 use miette::Diagnostic as _;
 
 fn syntax_snapshot(root: &SyntaxNode) -> Vec<String> {
-    fn visit(element: SyntaxElement, snapshot: &mut Vec<String>) {
+    syntax_snapshot_in(root, &Dialect::standard())
+}
+
+/// The tree as text, naming a dialect's private kinds through the dialect.
+fn syntax_snapshot_in(root: &SyntaxNode, dialect: &Dialect) -> Vec<String> {
+    fn visit(element: SyntaxElement, dialect: &Dialect, snapshot: &mut Vec<String>) {
+        let name = |kind: SyntaxKind| match dialect.private_kind_name(kind.raw()) {
+            Some(name) => name.to_owned(),
+            None => format!("{kind:?}"),
+        };
         match element {
             SyntaxElement::Node(node) => {
-                snapshot.push(format!("Node({:?})", node.kind()));
+                snapshot.push(format!("Node({})", name(node.kind())));
                 for child in node.children_with_tokens() {
-                    visit(child, snapshot);
+                    visit(child, dialect, snapshot);
                 }
             }
             SyntaxElement::Token(token) => snapshot.push(format!(
-                "Token({:?}, {:?})",
-                token.kind(),
+                "Token({}, {:?})",
+                name(token.kind()),
                 token.text().to_string()
             )),
         }
     }
 
     let mut snapshot = Vec::new();
-    visit(SyntaxElement::Node(root.clone()), &mut snapshot);
+    visit(SyntaxElement::Node(root.clone()), dialect, &mut snapshot);
     snapshot
 }
 
@@ -112,7 +121,7 @@ fn parses_dialect_additions_only_when_selected() {
     let root = parse(source, &Dialect::snowflake_poc()).expect("Snowflake subset");
     assert_eq!(root.text().to_string(), source);
     assert_eq!(
-        syntax_snapshot(&root),
+        syntax_snapshot_in(&root, &Dialect::snowflake_poc()),
         [
             "Node(Root)",
             "Node(QueryStatement)",
@@ -131,7 +140,7 @@ fn parses_dialect_additions_only_when_selected() {
             "Token(Whitespace, \" \")",
             "Node(TableReference)",
             "Node(StageReference)",
-            "Token(CustomToken, \"@stage\")",
+            "Token(StageToken, \"@stage\")",
             "Token(Whitespace, \" \")",
             "Node(WindowFilterClause)",
             "Token(Keyword, \"QUALIFY\")",
@@ -406,8 +415,10 @@ fn parse_with_recovery_preserves_partial_cst_and_records_errors() {
 #[test]
 fn oversized_source_yields_an_empty_root_and_one_error_instead_of_panicking() {
     // A real 4 GiB string is never allocated: the output builder is exercised directly.
-    let output =
-        super::Parse::source_too_large(chronicle_lexer::SourceTooLarge { len: 5_000_000_000 });
+    let output = super::Parse::source_too_large(
+        chronicle_lexer::SourceTooLarge { len: 5_000_000_000 },
+        &Dialect::standard(),
+    );
     assert_eq!(output.syntax().text().to_string(), "");
     assert_eq!(output.errors().len(), 1);
     assert!(output.errors()[0].to_string().contains("5000000000 bytes"));
@@ -909,7 +920,18 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
 
     // Fixtures that between them exercise every production, including a dialect clause and
     // recovery. A node kind that appears here but is not in the table (or the reverse) fails.
+    // A dialect whose table source uses the core `TableSource` role.
+    let role_source = Dialect::builder("role-source")
+        .token_form("stage", "@")
+        .table_source(SourceSpec {
+            name: "stage".into(),
+            node: NodeRef::Role(Role::TableSource),
+            rule: spec::token("stage"),
+        })
+        .build()
+        .unwrap();
     let fixtures = [
+        ("SELECT x FROM @stage", &role_source),
         (
             "WITH c AS (SELECT x) SELECT * FROM (SELECT x) UNION ALL SELECT y FROM t",
             &Dialect::standard(),
@@ -922,7 +944,10 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
         let input = Input::new(src(sql), dialect);
         let (events, _) = super::parse_events_with_recovery(&input);
         for event in events {
-            if let Event::Start(kind) = event {
+            // A dialect's private kinds belong to the dialect, not to a grammar module.
+            if let Event::Start(kind) = event
+                && kind.is_core()
+            {
                 emitted.insert(kind);
             }
         }
@@ -968,10 +993,11 @@ fn a_dialect_built_at_runtime_changes_what_parses() {
 
     // A prefix declared on the dialect glues to the following word.
     let staged = Dialect::builder("staged")
-        .parameter_prefix("@")
+        .token_form("stage", "@")
         .build()
         .unwrap();
-    parse("SELECT x FROM @stage", &staged).expect("stage reference");
+    // ...but a token with no rule that uses it is not a table.
+    assert!(parse("SELECT x FROM @stage", &staged).is_err());
     assert!(parse("SELECT x FROM @stage", &Dialect::standard()).is_err());
 }
 
@@ -1198,4 +1224,84 @@ fn a_clause_word_missing_from_a_sequence_is_expected_by_name() {
 fn a_dialect_without_clauses_still_rejects_trailing_words() {
     let error = first_error("SELECT x FROM t QUALIFY x", &Dialect::standard());
     assert_eq!(error.expected(), Some(&Expectation::EndOfInput));
+}
+
+// Table sources and token forms (W9a-B step 4).
+
+fn stage_dialect(node: NodeRef) -> Dialect {
+    Dialect::builder("stages")
+        .token_form("stage", "@")
+        .table_source(SourceSpec {
+            name: "stage".into(),
+            node,
+            rule: spec::token("stage"),
+        })
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn a_declared_table_source_with_a_private_kind_names_its_node_and_token_through_the_dialect() {
+    let dialect = stage_dialect(private("StageRef"));
+    let output = super::parse_with_recovery("SELECT x FROM @stage", &dialect);
+    assert!(output.errors().is_empty());
+    let root = output.syntax();
+    let reference = SyntaxKind::from_raw(dialect.private_kind("StageRef").unwrap());
+    let token = SyntaxKind::from_raw(dialect.private_kind("StageToken").unwrap());
+    let node = root.descendants().find(|n| n.kind() == reference).unwrap();
+    assert_eq!(node.parent().unwrap().kind(), SyntaxKind::TableReference);
+    assert_eq!(node.first_token().unwrap().kind(), token);
+    assert_eq!(node.text().to_string(), "@stage");
+    // Plain Debug cannot name them; the parse can.
+    assert_eq!(format!("{reference:?}"), "Ext(1025)");
+    assert_eq!(output.kind_name(reference), "StageRef");
+    assert_eq!(output.kind_name(token), "StageToken");
+    assert_eq!(output.kind_name(SyntaxKind::Root), "Root");
+    assert_eq!(output.dialect(), &dialect);
+}
+
+#[test]
+fn the_table_source_role_is_a_core_kind() {
+    let dialect = stage_dialect(NodeRef::Role(Role::TableSource));
+    let root = parse("SELECT x FROM @stage", &dialect).unwrap();
+    assert!(
+        root.descendants()
+            .any(|node| node.kind() == SyntaxKind::TableSource)
+    );
+}
+
+#[test]
+fn a_table_named_like_a_source_form_is_still_a_name() {
+    // `unnest(` begins a source form, but a table called `unnest` is just a name.
+    let dialect = Dialect::builder("unnesting")
+        .non_reserved(["UNNEST"])
+        .table_source(SourceSpec {
+            name: "unnest".into(),
+            node: private("Unnest"),
+            rule: spec::seq([
+                spec::word("UNNEST"),
+                spec::symbol("("),
+                spec::name(),
+                spec::symbol(")"),
+            ]),
+        })
+        .build()
+        .unwrap();
+    let unnest = SyntaxKind::from_raw(dialect.private_kind("Unnest").unwrap());
+    let kinds = kinds_in(&parse("SELECT x FROM unnest(arr)", &dialect).unwrap());
+    assert!(kinds.contains(&unnest));
+    let kinds = kinds_in(&parse("SELECT x FROM unnest", &dialect).unwrap());
+    assert!(!kinds.contains(&unnest));
+}
+
+#[test]
+fn a_token_form_needs_a_declared_prefix_and_a_clean_word() {
+    let dialect = stage_dialect(private("StageRef"));
+    // No word after the prefix: not a token, an unexpected character.
+    assert!(parse("SELECT x FROM @", &dialect).is_err());
+    // A different punctuation character is not declared.
+    assert!(parse("SELECT x FROM #stage", &dialect).is_err());
+    // A found token that is a token form is reported as dialect-specific, with no contents.
+    let error = first_error("SELECT @stage", &dialect);
+    assert_eq!(error.found(), Some(&FoundToken::Custom));
 }

@@ -109,6 +109,7 @@ pub(crate) fn compile(
                 name: form.name,
             });
         }
+        register_node(&mut private_nodes, &form.kind_name())?;
         config.token_forms.push(form);
     }
 

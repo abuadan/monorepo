@@ -7,7 +7,7 @@
 //! select_item      = "*" | name | number | string
 //! ```
 //!
-//! `from_clause` is owned by `from.rs` and `dialect_clauses` by `clauses.rs`, which interprets the
+//! `from_clause` is owned by `from.rs` and `dialect_clauses` by `engine.rs`, which interprets the
 //! clauses a dialect declares (for example `QUALIFY`). Expressions replace the `select_item`
 //! operand with W6.
 
@@ -20,7 +20,7 @@ use chronicle_syntax::SyntaxKind;
 pub(super) fn parse_select_statement(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     parser.start(SyntaxKind::SelectStatement);
     let from = parse_core(parser)?;
-    super::clauses::parse_select_clauses(parser, from)?;
+    super::engine::parse_select_clauses(parser, from)?;
     parser.finish();
     Ok(())
 }

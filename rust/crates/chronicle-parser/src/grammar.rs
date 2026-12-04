@@ -17,13 +17,13 @@
 //! | `grammar.rs` | `Root`, `Error` |
 //! | `query.rs` | `QueryStatement`, `WithClause`, `CommonTableExpression`, `QueryExpression`, `QueryPrimary`, `ParenthesizedQuery` |
 //! | `select.rs` | `SelectStatement`, `SelectCore`, `SelectList`, `SelectItem` |
-//! | `clauses.rs` | the node of each clause a dialect declares (`WindowFilterClause` for the `WindowFilter` role, or a dialect's private kind) |
-//! | `from.rs` | `FromClause`, `TableReference`, `StageReference` |
+//! | `engine.rs` | the node of each clause a dialect declares (`WindowFilterClause` and `TableSource` for the two roles, or a dialect's private kind) |
+//! | `from.rs` | `FromClause`, `TableReference` |
 //!
 //! Rule of thumb: add a module for a new production family, not for symmetry; split one when it
 //! passes roughly 300 lines or mixes two families.
 
-mod clauses;
+mod engine;
 mod from;
 mod query;
 mod select;
@@ -57,14 +57,13 @@ pub(crate) const NODE_KIND_OWNERS: &[(&str, &[SyntaxKind])] = &[
         ],
     ),
     // Emitted for the clauses a dialect declares: the kind comes from the dialect's spec.
-    ("clauses.rs", &[SyntaxKind::WindowFilterClause]),
+    (
+        "engine.rs",
+        &[SyntaxKind::WindowFilterClause, SyntaxKind::TableSource],
+    ),
     (
         "from.rs",
-        &[
-            SyntaxKind::FromClause,
-            SyntaxKind::TableReference,
-            SyntaxKind::StageReference,
-        ],
+        &[SyntaxKind::FromClause, SyntaxKind::TableReference],
     ),
 ];
 

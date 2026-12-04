@@ -35,13 +35,30 @@ use chronicle_syntax::{GreenNode, SyntaxKind, SyntaxNode};
 pub struct Parse {
     green: GreenNode,
     errors: Vec<ParseError>,
+    /// The dialect that produced the tree: it names the dialect's private node kinds.
+    dialect: Dialect,
 }
 
 impl Parse {
-    fn new(syntax: &SyntaxNode, errors: Vec<ParseError>) -> Self {
+    fn new(syntax: &SyntaxNode, errors: Vec<ParseError>, dialect: &Dialect) -> Self {
         Self {
             green: syntax.green().to_owned(),
             errors,
+            dialect: dialect.clone(),
+        }
+    }
+
+    /// The dialect this was parsed with.
+    pub fn dialect(&self) -> &Dialect {
+        &self.dialect
+    }
+
+    /// The name of a node or token kind in this tree: a core kind's own name, or the name its
+    /// dialect gave a private kind (`SyntaxKind`'s own `Debug` can only print `Ext(1024)`).
+    pub fn kind_name(&self, kind: SyntaxKind) -> String {
+        match self.dialect.private_kind_name(kind.raw()) {
+            Some(name) => name.to_owned(),
+            None => format!("{kind:?}"),
         }
     }
 
@@ -65,11 +82,11 @@ impl Parse {
     }
 
     /// An empty `Root` plus the one error explaining why nothing was parsed.
-    fn source_too_large(error: SourceTooLarge) -> Self {
+    fn source_too_large(error: SourceTooLarge, dialect: &Dialect) -> Self {
         let mut sink = RowanSink::default();
         sink.start_node(SyntaxKind::Root);
         sink.finish_node();
-        Self::new(&sink.finish(), vec![ParseError::from(error)])
+        Self::new(&sink.finish(), vec![ParseError::from(error)], dialect)
     }
 }
 
@@ -95,12 +112,12 @@ pub fn parse(source: &str, dialect: &Dialect) -> Result<SyntaxNode, ParseErrors>
 pub fn parse_with_recovery(source: &str, dialect: &Dialect) -> Parse {
     let source = match SourceText::try_from(source) {
         Ok(source) => source,
-        Err(too_large) => return Parse::source_too_large(too_large),
+        Err(too_large) => return Parse::source_too_large(too_large, dialect),
     };
     let input = Input::new(source, dialect);
     let (events, errors) = parse_events_with_recovery(&input);
     let syntax = build_tree(events, &input, RowanSink::default());
-    Parse::new(&syntax, errors)
+    Parse::new(&syntax, errors, dialect)
 }
 
 /// Parse SQL into a rust-analyzer-style flat event stream, failing with every error found if there is any.

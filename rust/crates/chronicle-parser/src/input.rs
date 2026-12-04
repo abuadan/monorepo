@@ -117,7 +117,11 @@ impl<'src> Input<'src> {
             TokenKind::Whitespace => SyntaxKind::Whitespace,
             TokenKind::LineComment => SyntaxKind::LineComment,
             TokenKind::BlockComment => SyntaxKind::BlockComment,
-            TokenKind::Custom => SyntaxKind::CustomToken,
+            // A glued token form has its own kind, allocated by the dialect.
+            TokenKind::Custom => self
+                .dialect
+                .token_kind(token.text)
+                .map_or(SyntaxKind::Error, SyntaxKind::from_raw),
             TokenKind::Punctuation | TokenKind::Unknown => SyntaxKind::Error,
         }
     }
