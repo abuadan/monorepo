@@ -46,3 +46,30 @@ LakeSail's 2025 parser article describes its `TreeParser` procedural macro and
 per-keyword grammar types, not the keyword-enum generator. The implementation
 pattern described above is verified from Sail's current `build.rs`,
 `data/keywords.txt`, `src/lib.rs`, and `src/token.rs`.
+
+## Non-reserved words
+
+`data/non_reserved.txt` lists SQL **non-reserved** words (330): words a dialect may use as names
+without quoting, most of which are contextual keywords. `build.rs` generates `keywords::NON_RESERVED`
+from it and rejects a file that is unsorted, malformed, or overlaps `keywords.txt`;
+`keywords::classify` returns `Reserved`, `NonReserved` or `None` for a spelling.
+
+**Provenance, and why it is a union.** ISO's text is not available here, so the list is seeded from
+two public sources and has not been verified against ISO/IEC 9075-2:2023 clause 5.2:
+
+- PostgreSQL documentation, [Appendix C, SQL Key Words](https://www.postgresql.org/docs/current/sql-keywords-appendix.html),
+  column SQL:2023 = non-reserved (298 words; downloaded and parsed on 4 December 2026). PostgreSQL
+  omits words for features it does not implement, such as the polymorphic table function words
+  `DESCRIBE_*`, `START_*`, `FULFILL_*`.
+- The `<non-reserved word>` production of the SQL:2016 foundation grammar in
+  [JakeWheat/sql-overview](https://github.com/JakeWheat/sql-overview) (280 words). It lacks words
+  added after 2016 and words from other parts of ISO 9075.
+
+The file is their union (331 words) minus any word either source lists as reserved in SQL:2023.
+Exactly one word was removed: `JSON`, non-reserved in 2016 and reserved in 2023, which is already in
+`keywords.txt`. The same PostgreSQL table lists 409 words as reserved in SQL:2023, against our 376.
+The 33 extra are `DATALINK`, `DL*`, `IMPORT` and `XML*`; they are probably reserved by other parts
+of ISO 9075 (SQL/MED, SQL/XML) rather than part 2, but this has not been checked.
+
+To refresh, repeat the extraction and review the diff; there is no updater script yet. Dialects do
+not edit this file: they add, reserve or un-reserve words through the dialect (W9a).

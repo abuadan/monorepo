@@ -91,3 +91,33 @@ impl Keyword {
         Self::ALL.iter().copied()
     }
 }
+
+include!(concat!(env!("OUT_DIR"), "/non_reserved.rs"));
+
+/// How the SQL standard treats a keyword spelling.
+///
+/// Reserved words cannot be names without quoting; non-reserved words are keywords only in a
+/// grammar position that expects them and are ordinary names elsewhere. Dialect keywords are not
+/// classified here: they belong to the dialect.
+// SCAFFOLD(W9a): the per-dialect word table will answer this question per dialect; until then this
+// is the standard baseline it will be built from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KeywordClass {
+    Reserved,
+    NonReserved,
+}
+
+/// The standard class of `word` (ASCII case-insensitive), or `None` if it is not a standard keyword.
+pub fn classify(word: &str) -> Option<KeywordClass> {
+    if Keyword::from_word(word).is_some() {
+        return Some(KeywordClass::Reserved);
+    }
+    NON_RESERVED
+        .binary_search_by(|candidate| {
+            candidate
+                .bytes()
+                .cmp(word.bytes().map(|byte| byte.to_ascii_uppercase()))
+        })
+        .is_ok()
+        .then_some(KeywordClass::NonReserved)
+}

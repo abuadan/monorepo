@@ -13,9 +13,34 @@ fn keyword_identifier(word: &str) -> String {
         .collect()
 }
 
+/// Read a word list: one word per line, `#` comments, sorted in byte order, unique, well-formed.
+fn read_word_list(path: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let data = fs::read_to_string(path)?;
+    let words: Vec<String> = data
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect();
+    let well_formed = |word: &String| {
+        word.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
+            && word
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+    };
+    if let Some(word) = words.iter().find(|word| !well_formed(word)) {
+        return Err(format!("{path}: malformed word {word:?}").into());
+    }
+    if words.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(format!("{path} must be sorted and contain no duplicates").into());
+    }
+    Ok(words)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=data/keywords.txt");
+    println!("cargo:rerun-if-changed=data/non_reserved.txt");
 
     let data = fs::read_to_string("data/keywords.txt")?;
     let words = data
@@ -54,7 +79,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 "#
     );
 
+    let non_reserved = read_word_list("data/non_reserved.txt")?;
+    if let Some(word) = non_reserved
+        .iter()
+        .find(|word| words.iter().any(|reserved| *reserved == word.as_str()))
+    {
+        return Err(format!("{word} is in both keywords.txt and non_reserved.txt").into());
+    }
+    let non_reserved_entries = non_reserved
+        .iter()
+        .map(|word| format!("\"{word}\","))
+        .collect::<Vec<_>>()
+        .join("\n    ");
+    let generated_non_reserved = format!(
+        "/// SQL non-reserved words (sorted), generated from `data/non_reserved.txt`.\npub(crate) const NON_RESERVED: &[&str] = &[\n    {non_reserved_entries}\n];\n"
+    );
+
     let output = PathBuf::from(env::var_os("OUT_DIR").ok_or("OUT_DIR is not set")?);
     fs::write(output.join("keywords.rs"), generated)?;
+    fs::write(output.join("non_reserved.rs"), generated_non_reserved)?;
     Ok(())
 }

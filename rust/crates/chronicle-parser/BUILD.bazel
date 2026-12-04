@@ -6,7 +6,10 @@ package(default_visibility = ["//visibility:public"])
 cargo_build_script(
     name = "build_script",
     srcs = ["build.rs"],
-    data = ["data/keywords.txt"],
+    data = [
+        "data/keywords.txt",
+        "data/non_reserved.txt",
+    ],
     edition = "2024",
 )
 
