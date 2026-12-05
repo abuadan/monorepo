@@ -5,7 +5,7 @@
 //! this crate. Converting a raw number to a kind never fails, so a tree built by one dialect cannot
 //! make another panic.
 
-// Library code must not panic on caller-controlled input (plan-implementation.md R4).
+// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 use rowan::SyntaxKind as RowanSyntaxKind;

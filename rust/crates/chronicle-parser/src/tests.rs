@@ -1115,7 +1115,7 @@ fn private_kind_numbers_start_where_the_core_kinds_end() {
     );
 }
 
-// Clause engine (W9a-B step 3): clauses come from the dialect's spec, not from the grammar.
+// Clause engine: clauses come from the dialect's spec, not from the grammar.
 
 fn clause(name: &str, anchor: Anchor, node: NodeRef, rule: Rule) -> ClauseSpec {
     ClauseSpec::new(Name::new(name).unwrap(), anchor, node, rule)
@@ -1334,7 +1334,7 @@ fn a_dialect_without_clauses_still_rejects_trailing_words() {
     assert_eq!(error.expected(), Some(&Expectation::StatementEnd));
 }
 
-// Table sources and token forms (W9a-B step 4).
+// Table sources and token forms.
 
 fn stage_dialect(node: NodeRef) -> Dialect {
     Dialect::builder("stages")
@@ -1427,7 +1427,7 @@ fn a_successful_parse_keeps_its_dialect_so_private_kinds_can_be_named() {
     assert!(names.contains(&"StageRef".to_owned()));
 }
 
-// Expressions (W6): the Pratt parser reads precedence from the dialect's operator table.
+// Expressions: the Pratt parser reads precedence from the dialect's operator table.
 
 /// An expression as a parenthesised prefix-notation string, showing exactly how it grouped.
 /// A `(...)` in the source prints as `[...]`.
@@ -1723,7 +1723,7 @@ fn the_nesting_error_has_its_own_code_and_help() {
     assert!(error.help().is_some());
 }
 
-// Names, paths and aliases (W7 slice 1).
+// Names, paths and aliases.
 
 /// The tree as `Kind(text)` for nodes that matter to name resolution, in source order.
 fn names_in(source: &str, dialect: &Dialect) -> Vec<String> {
@@ -1828,7 +1828,7 @@ fn a_duplicate_core_clause_is_reported_now_that_core_clauses_have_dispatch() {
     );
 }
 
-// Function calls, predicates and data types (W7 slice 2).
+// Function calls, predicates and data types.
 
 #[test]
 fn function_calls_are_call_exprs_with_a_path_and_an_arg_list() {
@@ -2009,7 +2009,7 @@ fn a_dialect_can_declare_a_three_operand_operator_and_a_typed_right_operand() {
     ));
 }
 
-// Core clauses from the spec (W7 slice 3).
+// Core clauses from the spec.
 
 /// The clause nodes directly under the select statement, in order, with their text.
 fn clauses_of(source: &str) -> Vec<(SyntaxKind, String)> {
@@ -2149,7 +2149,7 @@ fn a_dialect_clause_sits_among_the_core_clauses_and_where_still_parses_in_a_subq
     );
 }
 
-// Rule-described expression forms (W7 slice 4).
+// Rule-described expression forms.
 
 fn kinds_of(source: &str, dialect: &Dialect, wanted: &[SyntaxKind]) -> Vec<(SyntaxKind, String)> {
     parse(source, dialect)
@@ -2319,7 +2319,7 @@ fn like_takes_an_optional_escape_and_is_predicates_cover_true_false_unknown() {
     );
 }
 
-// Joins and comma-separated tables (W7 slice 5).
+// Joins and comma-separated tables.
 
 fn from_items(source: &str, dialect: &Dialect) -> Vec<(SyntaxKind, String)> {
     let root = parse(source, dialect)
@@ -2449,7 +2449,7 @@ fn a_dialect_adds_a_join_form_and_its_word_is_not_an_alias() {
     assert!(parse(source, &Dialect::standard()).is_err());
 }
 
-// CTE column lists and materialization hints (W7 slice 6).
+// CTE column lists and materialization hints.
 
 #[test]
 fn a_cte_may_name_its_columns_and_carry_a_materialization_hint() {
@@ -2512,7 +2512,7 @@ fn a_cte_column_list_reports_what_is_missing() {
     );
 }
 
-// Statements, CST shape and recovery (W8, W19 groups B and C).
+// Statements, CST shape and recovery.
 
 fn recovered(source: &str) -> super::Parse {
     let parsed = super::parse_with_recovery(source, &Dialect::standard());

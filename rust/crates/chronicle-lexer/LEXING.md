@@ -4,7 +4,7 @@ This document specifies Chronicle's current two-stage lexical interface. It is
 an implementation contract for source preservation and stage ownership; it is
 not yet a claim that every rule matches a selected SQL-standard edition. The
 authoritative SQL lexical reference and conformance method remain open in
-`../chronicle/plan.md`.
+`../chronicle/roadmap.md` (known gaps).
 
 ## Stage ownership
 
@@ -44,7 +44,7 @@ These describe the current code, not verified SQL conformance:
   matches Chronicle's current number form.
 - A letter, Unicode alphanumeric character, `_`, or `$` starts a word-like
   candidate; continuation accepts Unicode alphanumeric characters, `_`, and
-  `$`. This intentionally lets the classifier see complete forms such as
+  `$`. This intentionally lets the `Lexer` see complete forms such as
   `1eg3` and `$ign`, but the exact SQL identifier grammar still needs a
   standard-backed decision.
 - Known punctuation/operators use the scanner's punctuation table, with

@@ -5,8 +5,8 @@ currently parses. Each case has exactly two fields: `id` and `sql`.
 
 ## Corpus layout
 
-- `corpus/standard.jsonl`: examples parsed with `Dialect::STANDARD`.
-- `corpus/snowflake_poc.jsonl`: examples parsed with the current Snowflake POC
+- `corpus/standard.jsonl`: examples parsed with `Dialect::standard()`.
+- `corpus/snowflake_poc.jsonl`: examples parsed with `Dialect::snowflake_poc()`, the Snowflake POC
   configuration.
 - `corpus/{bigquery,databricks,hive,postgres,snowflake}.jsonl`: examples for
   dialects that do not yet have Chronicle configurations. These stay as

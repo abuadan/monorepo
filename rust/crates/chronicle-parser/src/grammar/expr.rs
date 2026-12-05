@@ -12,8 +12,8 @@
 //!
 //! The tree: an operator wraps its operands in `BinaryExpression`, `PrefixExpression` or
 //! `PostfixExpression` (or a private kind the operator names), and a parenthesised expression is a
-//! `ParenthesizedExpression`. Names and literals stay single tokens. Function calls and qualified
-//! names arrive with W7, and symbolic operators beyond the scanner's inventory with W10.
+//! `ParenthesizedExpression`. Names and literals stay single tokens. Symbolic operators beyond the
+//! scanner's built-in set come from the dialect's `LexicalConfig::extra_operators`.
 
 use super::{engine, name, query};
 use crate::error::Delimiter;

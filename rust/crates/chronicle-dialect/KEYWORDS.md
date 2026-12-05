@@ -16,16 +16,16 @@ the source and diff against the applicable ISO edition and corrigenda before
 accepting an update; the updater is a convenience for refreshing the source
 list, not a conformance authority.
 
-Refresh the newest edition listed by Modern SQL with:
+Refresh the newest edition listed by Modern SQL, from the repository root, with:
 
 ```sh
-python3 crates/chronicle-dialect/scripts/update_keywords.py
+python3 rust/crates/chronicle-dialect/scripts/update_keywords.py
 ```
 
-Check whether the checked-in source list is current without changing it:
+Check whether the checked-in source list is current without changing it (also from the repository root):
 
 ```sh
-python3 crates/chronicle-dialect/scripts/update_keywords.py --check
+python3 rust/crates/chronicle-dialect/scripts/update_keywords.py --check
 ```
 
 The updater discovers the newest SQL edition on Modern SQL's standards index,
@@ -40,7 +40,7 @@ macro → enum pattern in [LakeSail's SQL parser build script](https://github.co
 which reads its [`data/keywords.txt`](https://github.com/lakehq/sail/blob/main/crates/sail-sql-parser/data/keywords.txt)
 and emits macros used by [`token.rs`](https://github.com/lakehq/sail/blob/main/crates/sail-sql-parser/src/token.rs).
 Chronicle keeps its baseline list standards-only; dialect additions such as
-Snowflake's `QUALIFY` stay in parser dialect configuration.
+Snowflake's `QUALIFY` belong to the dialect definition (`chronicle-dialect` today, one file per dialect in `chronicle-dialects` from M6).
 
 LakeSail's 2025 parser article describes its `TreeParser` procedural macro and
 per-keyword grammar types, not the keyword-enum generator. The implementation
@@ -72,4 +72,4 @@ The 33 extra are `DATALINK`, `DL*`, `IMPORT` and `XML*`; they are probably reser
 of ISO 9075 (SQL/MED, SQL/XML) rather than part 2, but this has not been checked.
 
 To refresh, repeat the extraction and review the diff; there is no updater script yet. Dialects do
-not edit this file: they add, reserve or un-reserve words through the dialect (W9a).
+not edit this file: they add, reserve or un-reserve words through the dialect ([design.md, dialect model](../chronicle/design.md#dialect-model)).

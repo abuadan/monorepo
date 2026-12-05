@@ -1,0 +1,300 @@
+# Chronicle design
+
+Updated 5 December 2026. What Chronicle is for is in [README.md](README.md); the order of work is in [roadmap.md](roadmap.md). This file explains how the layers fit and why, proposes the dialect model, and answers the design questions raised in review.
+
+## Contents
+
+- [Layers](#layers)
+- [Glossary](#glossary)
+- [What we take from sqlparser-rs and dbt Fusion](#what-we-take-from-sqlparser-rs-and-dbt-fusion)
+- [Dialect model](#dialect-model) (hybrid, decided)
+- [Building a planner on Chronicle](#building-a-planner-on-chronicle)
+- [Operator precedence](#operator-precedence)
+- [Design questions](#design-questions)
+
+## Layers
+
+```text
+source ─► lexer ─► parser ─► CST ─► lowering ─► owned AST ─► binder + types ─► semantic model ─► relational summary
+                              │                                    ▲                │                        │
+                              └► format, lint, editor              │                └► validation, go-to-def └► lineage, statistics checks
+                                                               catalog ◄── SchemaChange ◄── chronicle-migrate     (a third-party planner may start here)
+                                                         (snapshot, migrations, project, connectors)
+```
+
+| Layer | Holds | Used for | Why it is separate |
+|---|---|---|---|
+| CST (`chronicle-syntax`, `chronicle-parser`) | every byte, comments, exact spans; a homogeneous tree of kinds | formatting, lint autofix, editor positions, error recovery | layout must survive; it must exist for broken input |
+| Typed CST views (`chronicle-ast`) | read-only typed accessors over the CST | lints and editor features that need both meaning and position | cheap; no copy |
+| Owned AST (M7) | Rust enums per construct with spans beside them; equality ignores spans | everything that reasons about meaning | needs equality, hashing, visitors and rewrites, which a CST cannot offer |
+| Semantic model (M8, M9) | definitions and references as an arena with typed ids; a type for every expression; output schema of every query | compile-time correctness, go-to-definition, hover | relationships form a graph; the tree stays a tree |
+| Relational summary (M10) | per query, read-only: sources, joins and their keys, filters and the table each applies to, output columns and what they depend on, aggregates | column lineage, statistics checks (join skew, partition filters, scan estimates) | lineage and statistics checks are written once against a few relational facts instead of every syntax form of every dialect |
+| Catalog (`chronicle-catalog`, M8, M14) | tables, columns, types, statistics (row counts, null fractions, distinct counts, key skew); `SchemaChange` history; sources compared side by side (snapshot, replayed migrations, project definitions, connectors) and drift between them | binding, typing, statistics checks | metadata outlives a query and comes from many sources; checking, lineage and migrations all use it and none owns it |
+| Lineage (`chronicle-lineage`, M11) | column-level lineage graph; broken edges from `SchemaChange` history | CLI, LSP lineage view | one graph type for every consumer |
+| Migrations (`chronicle-migrate`, M15) | nothing kept: validates migrations in version order against a temporary state and outputs `SchemaChange` values | checking migrations; feeding the catalog and lineage | migrations are ordered, models are not; keeping them apart keeps model checking order-free |
+| Lint (`chronicle-lint`, M13) | lint rules over the CST, AST and semantic model, including rerun-safety lints | CLI, LSP | rules are opinions, not correctness |
+| CLI (`chronicle-cli`) | the `chronicle` binary and `chronicle_cli::run(registry)` | the one entry point: parsing, checking, catalog, lineage, migrations, linting | it depends on every crate, so nothing may depend on it |
+
+Crate dependencies run one way: `chronicle-migrate` → `chronicle-catalog` → `chronicle-ast`; `chronicle-lineage` → `chronicle-catalog`; `chronicle-cli` → everything; nothing depends on `chronicle-cli`. The `chronicle` crate is a library facade only.
+
+**Chronicle does not implement a logical planner or optimiser.** The relational summary is a read-only relational decomposition: logical-plan-shaped facts (sources, joins, filters, outputs and their dependencies). What Chronicle does not build is the planner's part: rewrite rules, optimisation, cost and physical choices. The summary and the semantic model are complete and public, so a third-party planner may start from them. See [Building a planner on Chronicle](#building-a-planner-on-chronicle).
+
+Two rules hold across layers: **unknown is not wrong** (missing metadata or types make a result `Partial`, never an error) and **every result points back to source** (a span on every value, so any diagnostic or lineage edge can be shown in the editor).
+
+## Glossary
+
+- **Token**: a piece of source text with a kind (`Identifier`, `Number`, `Operator`, ...) and a byte span.
+- **Trivia**: tokens with no grammar meaning that must be kept so the tree reproduces the source: whitespace, line comments and block comments. The grammar never sees them; the tree builder puts them back.
+- **CST (concrete syntax tree)**: a tree that keeps every byte of the source. Chronicle's is a Rowan tree.
+- **AST (abstract syntax tree)**: a tree that keeps only meaning (`Add(a, b)`), not layout.
+- **Green tree / red tree (Rowan)**: the green tree is the immutable data (kind, text, children; no parents, no positions; shareable across threads). The red tree (`SyntaxNode`) is a cursor over it with parent pointers and offsets, built on demand.
+- **Event**: one instruction from the grammar to the tree builder: start a node of kind K, take the next significant token as kind K, finish the node.
+- **Lowering**: converting the CST into the owned AST.
+- **Binding**: resolving each name to what it refers to (a table, column, CTE, alias).
+- **Role**: a construct whose meaning the core knows (`Where`, `Join`, `WindowFilter`); a dialect supplies the words, the core owns the node kind, so one lint or lowering covers it in every dialect.
+- **Private kind**: a node kind a dialect invents (`Pragma`); the core treats it as opaque unless the dialect lowers it.
+
+## What we take from sqlparser-rs and dbt Fusion
+
+**sqlparser-rs** (Apache DataFusion's SQL parser): one owned AST (`Statement`, `Expr`, ... enums) with `Visit`/`VisitMut` for rewrites, `Display` that prints SQL back, spans on nodes (since 0.53), and a `Dialect` trait of `supports_*` flags plus hooks (`parse_statement`, `parse_prefix`, `parse_infix`) where a dialect can take over parsing.
+
+| Take | Leave |
+|---|---|
+| owned AST with equality, visitors and printing back to SQL (M7) | lossy parsing: no comments or whitespace, so no formatter or exact autofix |
+| dialect grammar differences as Rust hooks, not an interpreted rule language (M6) | the AST as the union of every dialect, and `if dialect.supports_x()` scattered through the parser |
+| `supports_*` style switches for small differences, as validated data | stopping at the AST: no binder or types |
+
+**DataFusion** (the planner usually paired with sqlparser-rs): a `ContextProvider`-style catalog interface, which M8's `Catalog` trait follows. DataFusion is also the model for what a **third-party** planner on Chronicle would look like (it plans from sqlparser-rs's AST plus a catalog); Chronicle does not copy its planner.
+
+**dbt Fusion** (dbt's Rust engine, built from SDF): parses each warehouse dialect with a full grammar plus **data type and function definitions per dialect**, uses DataFusion's logical plan internally, derives **column-level lineage at compile time**, analyses a whole project statically without querying the warehouse, and ships one binary with an integrated **language server**. Take: function and type catalogs per dialect (M9), compile-time column lineage (M11), whole-project static analysis (M12), one binary for CLI and LSP (M13). Leave: generated ANTLR grammars per warehouse (heavy, not lossless, hard for a third party to extend) and a full logical planner (Chronicle gets lineage from its relational summary instead).
+
+## Dialect model
+
+**Status: hybrid approach decided (5 December 2026). Not started.** The points at the end are all settled.
+
+### Requirements
+
+1. A person building a **new SQL dialect** can define it on Chronicle without forking it: words and lexing, extra syntax, what the syntax means, and the types and functions it has. Planning is out of scope, but a dialect author can build a planner on the result.
+2. Easy: a small dialect is tens of lines; nothing is linked by strings; mistakes are compile errors where possible and build-time errors otherwise.
+3. One model for built-in dialects and third-party ones (built-ins use only the public API).
+4. Chronicle works as a library (register dialects in code) and as an application (the CLI ships the built-in dialects; a custom binary can add more).
+
+### What changes from today
+
+Today a dialect is **data interpreted by the parser**: lexical options, words and the operator table (good), but also clauses, statements and expression forms written as nested `spec::seq([...])` rule values, with Rust extensions linked by name strings. The interpreter is large (`spec.rs`, `dialect.rs`, `syntax.rs`, `grammar/engine.rs`, about 150 KB), and the main reason for data, loading dialects from files, has been dropped.
+
+### Proposal: a dialect is data for tables, typed hooks for behaviour
+
+```rust
+pub struct Dialect {
+    tables: DialectTables,            // data: lexing, words, operators, set operators, types, clause order
+    syntax: Vec<Arc<dyn SyntaxHook>>, // grammar additions (M6)
+    lower: Vec<Arc<dyn LowerHook>>,   // private CST nodes → owned AST (M7)
+    functions: FunctionCatalog,       // signatures and return-type rules (M9)
+}
+
+let flux = Dialect::builder("flux")
+    .extends(Dialect::standard())
+    .lexical(|l| l.parameters(ParameterStyles::COLON_NAME))
+    .reserve([kw!("PRAGMA")])
+    .operator(StandardLevel::Additive, Operator::infix(Symbol::Arrow))
+    .statement(PragmaStatement)        // impl SyntaxHook: typed, no name string
+    .lower(PragmaStatement)            // the same type lowers its own node
+    .function(fn_sig!("json_extract(json, string) -> json"))
+    .build()?;
+```
+
+| Part | Form | Why |
+|---|---|---|
+| lexical options, words, operator levels, set operators, data types, clause order | data on the builder (as today) | they are tables; validated once; already work |
+| statements, clauses at a slot, prefix and infix forms, table factors | `SyntaxHook` trait: `fn first_words(&self) -> &[Word]` for dispatch and `fn parse(&self, p: &mut ParserApi) -> Result<NodeKind, ParseError>` | code is easier to write and debug than a rule language; this is sqlparser-rs's model, but it emits lossless CST events |
+| private node kinds | `p.node::<PragmaStatement>()`: the kind is allocated for the hook's type | no name strings |
+| meaning of new syntax | `LowerHook`: to existing AST variants (desugar) or an `Extension` variant | the semantic layers see roles and core variants only |
+| functions | signatures as data | needed for typing; per dialect, as in dbt Fusion |
+
+The engine keeps the guarantees it gives today, for hooks too: a hook that accepted its first words must consume at least one token, events must balance, errors carry exact spans, clause order and duplicates are checked by the slot engine, and recovery synchronises on every hook's first words.
+
+### Where dialects live: one file per dialect
+
+Built-in dialects live in a new crate, `chronicle-dialects`, one file each:
+
+```text
+chronicle-dialects/src/
+  lib.rs          registry of the built-ins: name → fn() -> Dialect
+  standard.rs
+  bigquery.rs
+  duckdb.rs
+  postgres.rs
+  snowflake.rs    (replaces the Snowflake POC)
+  sqlite.rs       (moved from chronicle-sqlite)
+```
+
+Every dialect file has the same shape and uses only Chronicle's public API:
+
+```rust
+// bigquery.rs, or a user's own acme.rs anywhere on disk
+use chronicle::dialect::prelude::*;
+
+pub fn dialect() -> Dialect {
+    Dialect::builder("bigquery").extends(standard()) /* ... */ .build()
+}
+```
+
+That rule is the point: a built-in dialect and a user's dialect are the same kind of file, so the built-ins are the worked examples and nothing a built-in does is closed to a user. `chronicle-dialects` depends on the facade, not the reverse, so the parser never knows about any particular dialect.
+
+### Using your own dialect without waiting for a release
+
+Rust is compiled, so "point Chronicle at a `.rs` file" needs a build step. The options:
+
+| Option | How | Cost |
+|---|---|---|
+| A. Build on demand (later) | `chronicle --custom ./acme.rs --project models/` generates a small cached cargo project (Chronicle at the CLI's exact version + the user's file + a `main` that registers `acme::dialect()`), builds it once, and runs it. Later runs reuse the cached binary until the file changes. | needs a Rust toolchain on the machine; Chronicle's crates either published or from a local checkout given by path; network access or a warm cargo cache the first time; a full first compile. If any is missing, `--custom` says which and points at option B |
+| **B. Custom binary (first)** | the user writes a three-line `main` calling `chronicle_cli::run(Registry::builtin().with(acme::dialect()))` | they manage the build; no magic |
+| C. Library | the user's program depends on `chronicle` and passes the dialect directly | for tools, not for the CLI |
+| D. Dynamic loading (`.so`/`.dll`) or a WebAssembly plugin | load compiled dialects at run time | Rust has no stable ABI, so a `.so` must be built with the same compiler and Chronicle version; WebAssembly needs a runtime dependency and makes every parser hook cross a sandbox boundary. Not recommended now |
+
+Order (decided 5 December 2026): B and C in M6; A (`--custom FILE.rs`) after several built-in dialects exist and the authoring workflow has been used, since A only writes B for you. No PR or release is needed for any of them; a dialect can be upstreamed later by copying the file into `chronicle-dialects`.
+
+### Settled and open points
+
+1. **Decided:** hooks replace the `Rule` interpreter entirely; one mechanism. Accepted loss: rules are data, so a tool could read them to list every keyword that may come next (editor completion); a hook is code, so only its declared first words are visible.
+2. **Decided:** "dialect" is the one name (no separate "flavour"); its tabular data part is `DialectTables`.
+3. **Decided:** build-on-demand (option A) comes after options B and C, once dialects and the workflow are proven.
+4. **Decided:** the convention is one `.rs` file per dialect, and that should be enough. A user who wants more (several files, a dependency such as `regex`, tests, publishing) may make a crate: it builds its own binary through `chronicle_cli::run` (option B), and `--custom` accepts that binary as well as a `.rs` file (`chronicle --custom ./acme/target/release/acme --project ..` runs it with the same arguments). Chronicle never builds a user's crate itself.
+
+## Building a planner on Chronicle
+
+**Decided 5 December 2026:** Chronicle does not implement a logical planner or optimiser, and does not need one for its aims (compile-time correctness, CST and AST for linters and the LSP, a catalog with statistics, lineage). A logical planner is a **future goal for others**: someone building a new SQL dialect or engine should be able to write their planner using Chronicle as the base. The architecture must keep that door open.
+
+What a planner author would do: take Chronicle's semantic model for a query (every name resolved, every expression typed, every query's output schema known), and the relational summary if it helps, and turn them into their own plan nodes, the way DataFusion plans from sqlparser-rs's AST plus a catalog.
+
+**Constraints on Chronicle's design so that is possible** (each layer is checked against these):
+
+1. **Nothing meaningful is lost in lowering.** The owned AST keeps everything that changes a result: join type and condition, set quantifier (`ALL`/`DISTINCT`), null ordering, window frames, `LIMIT`/`OFFSET`, `DISTINCT ON`, collation, casts written by the user. A planner must never have to go back to the CST.
+2. **The semantic model is complete, not only diagnostics.** Binding produces ids for every definition and reference, a `DataType` for every expression, the output schema of every query and subquery, the scope each name came from, and implicit casts the type checker inserted. It is a public data structure, not internal state of a checker.
+3. **Function and operator identity is resolved.** Each call and operator in the model points at a signature in the dialect's function catalog (`json_extract(json, string) -> json`), so a planner maps it to an implementation without parsing names again.
+4. **Dialect constructs are reachable.** A dialect's own syntax lowers either to core AST variants or to a typed `Extension` variant the same dialect defines, so the dialect's planner can handle it; core code passes it through untouched.
+5. **Public, stable, versioned.** The owned AST, semantic model, relational summary, catalog trait and function catalog are public with semver; equality and hashing ignore spans; visitors exist for every type.
+6. **A read-only relational summary, public and complete enough to plan from.** The M10 summary is a relational decomposition built for lineage and statistics. It has no rewrite rules, optimiser, cost or physical choices. A planner may start from it or ignore it; Chronicle never requires a planner to use it.
+7. **No planner types in Chronicle.** No `LogicalPlan`, `Rule` or planner hook in any Chronicle crate; a planner is a downstream crate.
+
+**Done when (checked at M10):** a test-only crate outside Chronicle turns the relational summary and semantic model of `SELECT a + b FROM t WHERE c > 1` into a toy plan (`Project(Filter(Scan))`) using only public API and without reading the CST.
+
+## Operator precedence
+
+The standard operator table, loosest first, as declared by `standard_levels()` in `chronicle-dialect/src/operators.rs`. The Pratt parser reads binding powers from the dialect; no operator is written in the parser. A dialect adds a level relative to another (`TighterThan(additive)`), never by number.
+
+| Level | Assoc | Operators |
+|---|---|---|
+| `or` | left | `OR` |
+| `and` | left | `AND` |
+| `not` | right | prefix `NOT` |
+| `is` | left | postfix `IS [NOT] NULL`, `IS [NOT] TRUE/FALSE/UNKNOWN`; infix `IS [NOT] DISTINCT FROM` |
+| `comparison` | none | `=` `<>` `!=` `<` `<=` `>` `>=` |
+| `predicate` | none | `[NOT] IN`, `[NOT] SIMILAR TO`, `[NOT] LIKE [ESCAPE ..]`, `[NOT] BETWEEN .. AND ..` |
+| `additive` | left | `+` `-` `\|\|` |
+| `multiplicative` | left | `*` `/` `%` |
+| `unary` | right | prefix `+` `-` |
+| `cast` | left | infix `::` (right side is a type) |
+
+Why: `NOT a = b` is `NOT (a = b)`; `a = b IS NULL` is `(a = b) IS NULL`; `a + 1 IN (2)` is `(a + 1) IN (2)`; `a < b < c` is an error (`NonAssociativeOperator`). For set operators, `INTERSECT` binds tighter than `UNION` and `EXCEPT`, all left-associative. Lexical precedence: comments before `-` and `/`; longest operator first; exponents before `+`/`-`.
+
+## Design questions
+
+Answers to the review notes of 5 December 2026, from reading the code at `26b178e`. Running example: `SELECT t.a + b FROM t` parses to
+
+```text
+Root
+  Query
+    Select
+      Keyword "SELECT"
+      Whitespace " "
+      SelectList
+        SelectItem
+          BinaryExpression
+            ColumnRef > Path > NameRef > Identifier "t"
+                             Dot "."
+                             NameRef > Identifier "a"
+            Whitespace " "
+            Operator "+"
+            Whitespace " "
+            ColumnRef > Path > NameRef > Identifier "b"
+      Whitespace " "
+      FromClause
+        Keyword "FROM"
+        Whitespace " "
+        TableReference > Path > NameRef > Identifier "t"
+```
+
+### Lexing
+
+**Why is there no separation between the lexer and the tokenizer?** There is, but it is drawn in three places across two crates, which is confusing:
+
+| Stage | Where | Answers |
+|---|---|---|
+| `Scanner` | `chronicle-lexer/src/scanner.rs` | where does the next token end? |
+| `Lexer` | `chronicle-lexer/src/lib.rs` | what kind of token is that slice? (`Number`, `Word`, `String`) |
+| `Input` | `chronicle-parser/src/input.rs` | what does this dialect make of it? (keyword or identifier; glued `@stage` forms; `SyntaxKind`) |
+
+The scanner/lexer split came from the `1eg3` and `$ign` bugs, where *where a token ends* and *what it is* were tangled. Action (M5): make `Scanner` private and document one pipeline with these names: `Scanner` (extents) → `Lexer` (token kinds) → parser `Input` (dialect classification) → grammar.
+
+**What is the relationship between core kinds, keywords and roles; why does the SQLite example redefine syntax kinds?** Three vocabularies:
+
+| Vocabulary | Type | Names |
+|---|---|---|
+| Keywords | `Keyword` enum (376, generated from `data/keywords.txt`) | **words** (`SELECT`, `DATE`) |
+| Syntax kinds | `SyntaxKind` (`u16`; 88 core kinds, dialect kinds from 1024) | **tree shapes** (`Select`, `BinaryExpression`, token kinds) |
+| Roles | `Role` enum (~30) | **constructs with known meaning** (`Where`, `Join`); each maps to one core kind |
+
+They meet in one place: a keyword in the tree is a `SyntaxKind::Keyword` token with its text; which `Keyword` it was is not stored. SQLite does not redefine `SyntaxKind`: `NodeRef::Private(node_name!("Pragma"))` asks the builder to allocate a new kind number named `Pragma`. It reads like a redefinition because the link is a string. The dialect model proposal replaces the string with a typed hook.
+
+**How is a core kind's number decided?** By hand, in order of addition, in the `core_kinds!` macro; `1024` is an arbitrary boundary repeated as `PRIVATE_KIND_BASE`. Numbers were kept stable for a serialised tree that is no longer planned, so they can be generated (M5).
+
+### Parsing pipeline
+
+**What is trivia?** Whitespace and comments (see the glossary). The sink's rule: trivia before a node belongs to the enclosing node, a node never ends in trivia, file-leading and trailing trivia belong to `Root`. That is why the space before `+` is a child of `BinaryExpression`.
+
+**Why does `event.rs` exist instead of going straight to the tree?** Events let the grammar talk only about significant tokens while the sink inserts trivia by one rule (before this, 27 call sites inserted trivia by hand, with bugs). They also keep productions from building unbalanced trees and make the parse easy to test. They are not needed for wrapping (Rowan checkpoints do that) or for keeping Rowan out of the parser (it is a dependency anyway). Verdict: keep, and document why.
+
+**Why do we need a tree sink?** We do not need the `TreeSink` *trait*: it has one implementation. M5 removes it and keeps the function that replays events.
+
+**The tree uses nodes but isn't really a tree.** It is a tree, but a homogeneous one: every node is a kind plus ordered children, not a typed struct. `BinaryExpression` has five children (two are whitespace), not `lhs`/`op`/`rhs` fields. That is what makes it lossless and dialect-extensible, and what makes it a poor model of meaning, which is why M7 adds the owned AST.
+
+**`ColumnRef > Path > NameRef > Identifier` is a lot of steps.** Each says something the resolver needs: `ColumnRef` (this expression is a column, not a function or table), `Path` (dotted parts belong together), `NameRef` (a use, to be looked up) versus `Name` (a definition), token (spelling and quoting). rust-analyzer uses the same shape. It is right in a CST, where every part needs a span; in the owned AST `t.a` becomes one value, `ColumnRef { qualifier: [t], name: a }`.
+
+**Data moves back and forth between similar structures. On purpose?** Partly. Justified boundaries: raw token → token (extent versus category), token → event (trivia), green → red (Rowan), builder → compiled dialect (validate once), parse error → diagnostic (one model for all stages). Not justified: `TreeSink`, four parse entry points, `Name` versus `NodeName`, the duplicated 1024, `Symbol` re-exports. M5 step 5 audits the whole path.
+
+**Why are there `parse` and `parse_with_recovery`?** `parse_with_recovery` always returns a tree plus errors (what an editor needs); `parse` is the same call plus `into_result()`. M5 keeps one: `parse(..) -> Parse`.
+
+### Meaning
+
+**Chronicle types are not ADTs.** `chronicle-types::DataType` is one. The syntax model is not: `chronicle-ast` nodes are newtypes around `SyntaxNode` with `Option` accessors, operators are tokens, and enums have `Other(SyntaxNode)` catch-alls. M7 adds the owned AST.
+
+**Nothing knows what `a + b` means.** Correct. The parser uses the operator table to group `a + b` but the tree keeps only the token `+`; `BinaryExpr::operator()` returns that token. Nothing resolves `a` and `b`, nothing knows their types, and nothing knows what `+` does for those types. Needed: `BinaryOp::Add` in the owned AST (M7), binding (M8), types with operator signatures per dialect (M9). Typing was missing from the earlier plan.
+
+**How would someone write predicate pushdown or other optimisation rules?** Not on today's structures, and not inside Chronicle: optimisation needs a logical plan, which Chronicle deliberately does not implement. Chronicle's job is to make one buildable on top: a complete, typed, public semantic model (see [Building a planner on Chronicle](#building-a-planner-on-chronicle)). Pushdown rules then live in the third party's planner.
+
+**Why not a graph for nodes and relationships?** Syntax is a tree by nature (one parent per token, children in source order), and losslessness depends on that. Relationships are a graph and live in the semantic model: references → definitions, relations → the relations they read, output columns → input columns (lineage). The graph points into the tree by span.
+
+**There is no equality. How would the compiler know two kinds or two expressions are the same, or partly the same?**
+
+| Thing | `==` means today | Problem |
+|---|---|---|
+| `SyntaxKind` | same number | a dialect kind's number is per dialect |
+| `GreenNode` | same kinds and text, including whitespace | `a+b` != `a + b` |
+| AST views | same node in the same tree | two separate `a + b` are never equal |
+| `DataType`, `Role` | structural / same variant | fine |
+
+The owned AST (M7) gives equality and hashing over meaning, ignoring spans; lowering different dialects to the same variants gives cross-dialect sameness. "Partly the same" (same shape, different constants) can be built on top as a normalising visitor when a rule needs it.
+
+### Dialects
+
+**Rethink dialect-as-data; what can we learn from sqlparser-rs?** Decided: the hybrid model. See [Dialect model](#dialect-model) and [What we take](#what-we-take-from-sqlparser-rs-and-dbt-fusion).
+
+**"From a config file entry through the same `FromStr`": what config file?** `"sqlite".parse::<Dialect>()` works through `FromStr`, and a wrong name lists the valid ones. The config file was a planned `chronicle.toml`; it never existed and TOML is dropped, so the wording is removed. `FromStr` also only knows built-in dialects (known gap). Project analysis is configured by the command line and the library API (roadmap M12).
+
+**Dialect extensions use a lot of free strings.** Yes: `Word::other("PRAGMA")`, extension names linked by `name!("pragma_value")` at two ends, private kinds by `node_name!("Pragma")`, and expectations as prose (`cx.expected("a number after the sign")`). The macros check spelling, not that both ends of a link match. The dialect model proposal removes all of them except custom words, which become `kw!` values checked once.
+
+**TOML and JSON.** Dropped (not parked): no dialect files, no `chronicle.toml`, no rule notation, no `--format json`, no serialised tree. See [decisions.md](decisions.md).
+
+**Revisit `Parse`/`LineIndex` and the typed CST views.** `Parse` storing the green tree, `FileId` and `LineIndex` are right and stay. The typed views over the CST are right for editors and lints but not enough for meaning; decided: keep them and add the owned AST (M7).

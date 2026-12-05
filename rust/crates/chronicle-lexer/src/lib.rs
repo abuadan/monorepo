@@ -1,6 +1,6 @@
 //! Shared SQL scanner and context-free lexer classification.
 
-// Library code must not panic on caller-controlled input (plan-implementation.md R4). The few
+// Library code must not panic on caller-controlled input (chronicle/conventions.md R4). The few
 // `expect`s that remain guard invariants in this crate's own code and carry an `allow` with the reason.
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 

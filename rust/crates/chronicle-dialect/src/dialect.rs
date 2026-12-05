@@ -46,7 +46,7 @@ use std::{collections::BTreeMap, error::Error, fmt, str::FromStr, sync::Arc, syn
 ///
 /// This is deliberately smaller than the 376-word SQL reserved list: `date`, `user` and `value` are
 /// reserved there but are accepted as names here. This is the decided policy: a dialect that wants more
-/// calls `reserve`, and checking the full list is a lint rule (M8). See plan-implementation.md M2.6.
+/// calls `reserve`, and checking the full list is a lint rule (M13). See chronicle/decisions.md.
 const NAME_RESERVED: &[&str] = &[
     "ALL",
     "ALTER",
@@ -600,8 +600,7 @@ impl DialectBuilder {
     /// Declare a token form: `prefix` (one ASCII punctuation character) glued to a following word
     /// is one token that rules can refer to by `name` (`token_form("stage", "@")` makes `@stage` a
     /// token). The token gets its own node kind, named after the form (`StageToken`). Only
-    /// characters the scanner leaves as generic punctuation take effect until the lexical options
-    /// of plan W10 exist.
+    /// characters the scanner leaves as generic punctuation take effect.
     pub fn token_form(mut self, name: Name, prefix: char) -> Self {
         self.input.token_forms.push(TokenForm { name, prefix });
         self

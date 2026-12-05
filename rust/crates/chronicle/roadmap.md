@@ -1,0 +1,249 @@
+# Chronicle roadmap
+
+Updated 5 December 2026. The aim is in [README.md](README.md); the reasoning behind each layer is in [design.md](design.md). Every milestone follows [conventions.md](conventions.md): tests first, delete what is replaced, cargo only.
+
+## Overview
+
+| Milestone | Outcome | State |
+|---|---|---|
+| M0 Safety | no known panics; lossless over generated input | done |
+| M1 Foundations | parser layout, trivia in the sink, typed errors, `Send` parse results, `LineIndex` | done |
+| M2 Grammar | expressions (Pratt), names, joins, statements, recovery, DML, DDL, windows | done |
+| M3 Dialects | dialects defined outside the parser; lexical options; extensions; conformance harness; SQLite example | done |
+| M4 Diagnostics | one diagnostic model, Rust-style renderer, suggestions, `chronicle --check` | done |
+| **M5 Simplify** | remove what the design review found unneeded; one parse entry point; binary moves to `chronicle-cli` | next |
+| **M6 Dialect model v2** | data plus typed hooks; `chronicle-dialects`, one file per dialect; user dialects without a release | decided |
+| **M7 Owned AST** | CST lowered to Rust enums with meaning, equality and visitors | planned |
+| **M8 Catalog and binder** | `chronicle-catalog` (sources compared side by side, `SchemaChange`, drift); names resolved against it; semantic model of definitions and references | planned |
+| **M9 Types** | every expression typed; operator and function signatures per dialect | planned |
+| **M10 Relational summary and statistics** | read-only per-query summary (sources, joins, filters, column dependencies); statistics checks | planned |
+| **M11 Lineage** | `chronicle-lineage`: column-level lineage from the relational summary; broken edges from `SchemaChange` history | planned |
+| **M12 Project analysis** | models checked against the catalog in any file order; schema changes belong to migrations | planned |
+| **M13 Editor and lint** | language server; `chronicle-lint`, including rerun-safety lints | planned |
+| **M14 Connectors** | catalogs filled from real databases (schemas and statistics); credentials in one crate | planned |
+| **M15 Migrations** | `chronicle-migrate`: migrations ordered by version, each step checked, output as `SchemaChange` values | planned |
+
+M5 and M6 come first because every later layer is built against the dialect model and the parse API. M7 to M9 are the critical path to compile-time correctness. M10 to M15 build on them and can be reordered by need; M15 needs M7 to M9, not M12.
+
+**Not on the roadmap: a logical planner or optimiser.** Chronicle does not implement one. Every milestone from M7 on must keep the constraints in [design.md, building a planner on Chronicle](design.md#building-a-planner-on-chronicle), so a third party can write one on top.
+
+## Done (M0 to M4)
+
+The parser half: a lossless Rowan CST with exact UTF-8 byte spans; a two-stage lexer configured by `LexicalConfig` (quote forms, escapes, string prefixes, parameters, nested comments, extra operators, subscripts); a recursive-descent grammar with a Pratt expression parser reading a dialect operator table; queries, set operations with precedence, CTEs, joins, windows, `INSERT`/`UPDATE`/`DELETE`/`MERGE`, `CREATE`/`ALTER`/`DROP`; multi-statement files with recovery at statement, clause and list boundaries; dialects built with `Dialect::builder` and validated once; the typed CST views in `chronicle-ast`; logical `DataType`; one diagnostic model with suggestions; `chronicle --check`. Details and dates: [decisions.md](decisions.md).
+
+**Verification state:** 28 test targets pass in a scratch workspace that symlinks the Chronicle crates. Not yet done: `cargo clippy` (the installed clippy is too old), a run in the real repository workspace (`rust/Cargo.lock` is not regenerated for the new crates), and Bazel (never run here, by decision). M5 step 6 closes this; see [conventions.md, current state](conventions.md#current-state).
+
+## M5 Simplify
+
+Act on the design review ([design.md, questions](design.md#design-questions)). Each step deletes code; no behaviour change except the public parse API.
+
+1. **One parse entry point.** `parse(source, &dialect) -> Parse`; callers use `.into_result()`. `parse_events*` become crate-private.
+2. **Remove the `TreeSink` trait** (one implementation). `build_tree` returns a `GreenNode`. Keep events: they place trivia in one place.
+3. **Generated core kind numbers.** Replace hand-written numbers with an enum-derived list; define the dialect-kind boundary once (delete `PRIVATE_KIND_BASE` or `CORE_END`).
+4. **Lexer surface.** `Scanner` becomes private to `chronicle-lexer`; `LEXING.md` gets one diagram of `Scanner` (extents) → `Lexer` (token kinds) → parser `Input` (dialect classification) → grammar.
+5. **Type audit.** List every type on the path source → token → event → tree → view and dialect builder → compiled config, with the reason it exists; delete those without one (candidates: `Name` versus `NodeName`, `Symbol` re-exports).
+6. **Verification in the real workspace.** This is the step that meets the verification rule in [conventions.md](conventions.md#working-rules); until it is done, every report names the workspace it used ([conventions.md, current state](conventions.md#current-state)). Regenerate `rust/Cargo.lock` in the real workspace; run `cargo test` there; run clippy once a current toolchain is approved; update hand-written `BUILD.bazel` files (reported as untested).
+7. **Docs.** Glossary in the parser README; module docs say why events exist.
+8. **CLI crate.** Move the `chronicle` binary into a new `chronicle-cli` crate; `chronicle` becomes a library facade only. The CLI will depend on catalog, lineage, migrate and lint, so nothing may depend on it.
+
+**Done when:** the public parser API is `parse`, `Parse`, the error types and the dialect re-exports; `TreeSink` is gone; `cargo run -p chronicle-cli -- --check ...` behaves as `chronicle --check` does today; all tests pass unchanged apart from call sites.
+
+## M6 Dialect model v2
+
+**Goal:** defining a new SQL dialect is easy and typed: words and lexing, syntax, lowering to the AST, types and functions. Hybrid model decided; design in [design.md, dialect model](design.md#dialect-model).
+
+1. Keep as data what is a table: lexical options, words, operator precedence, set operators, data types, clause order.
+2. Replace the `Rule` interpreter **entirely** with typed Rust hooks against a public parser API (the sqlparser-rs model, but emitting lossless CST); the interpreter is deleted (R14).
+3. Remove string links: hooks and private kinds are typed values; expectations use `Expectation`, not prose.
+4. One `Dialect` bundle carries the dialect plus its syntax hooks, lowering and function catalog (filled in by M7 to M9).
+5. New crate `chronicle-dialects`, one file per dialect: `standard.rs`, `snowflake.rs` (replaces the POC), `sqlite.rs` (moved from `chronicle-sqlite`), then `bigquery.rs`, `duckdb.rs`, `postgres.rs`. Each exports `pub fn dialect() -> Dialect` using only the public API. `--dialect NAME` reads this registry, so `sqlite` becomes selectable from the CLI.
+6. User dialects without a Chronicle release: `chronicle_cli::run(registry)`, so anyone can build their own binary with their dialect registered.
+
+**Done when:** the SQLite dialect uses no string names; a new statement, clause and operator are each added with one typed hook; the conformance harness passes for every built-in dialect; a test binary outside the repository registers its own dialect through `chronicle_cli::run`.
+
+**Later step (after several built-in dialects exist and the authoring workflow has been used):** `chronicle --custom ./acme.rs --project ...`, which builds a cached binary from the file on demand; `--custom` also accepts the path of a binary a user built from their own dialect crate, and runs it with the same arguments ([design.md](design.md#using-your-own-dialect-without-waiting-for-a-release)). Building from a `.rs` file needs:
+
+- a Rust toolchain on the machine;
+- Chronicle's crates, either published or from a local checkout given by path;
+- network access or a warm cargo cache the first time, and a full first compile (later runs reuse the cached binary).
+
+How the user names a local checkout (a flag or an environment variable) is not specified yet; it is decided when this step is designed, and must work offline. Until Chronicle is published, a local checkout is the only source.
+
+If any is missing, `--custom` stops with an error that says which, and points at the prebuilt-binary route.
+
+## M7 Owned AST
+
+**Goal:** a model of what the SQL means, not how it was written. New crate (`chronicle-ast` gains an `owned` module or a new `chronicle-hir` crate; decide in the first PR).
+
+- One Rust enum or struct per construct: `Statement`, `Query`, `SetExpr`, `Select`, `TableFactor`, `Join`, `Expr::Binary { op: BinaryOp, lhs, rhs }`, `ObjectName`, `Ident { value, quoted }`, `DataType` (reuse `chronicle-types`).
+- Every value carries a `Span` (file and range) but **equality and hashing ignore spans**, so two `a + b` are equal.
+- `Visit` and `VisitMut` (visitor traversal and in-place rewrite), as in sqlparser-rs.
+- Lowering from the CST never fails: a broken part becomes `Expr::Error(span)` / `Statement::Error(span)`, so editors keep working on bad input.
+- Keyword and operator identity are recorded: `BinaryOp::Add`, not the token `+`.
+- Dialect private constructs lower through the dialect's lowering hook, either to existing variants (desugaring) or to an `Extension` variant.
+- Nothing that changes a result is dropped (join type, `ALL`/`DISTINCT`, null ordering, frames, user casts), so a future planner never needs the CST.
+- `Display` prints the AST back as SQL for a target dialect (for autofixes and rewrites).
+
+**Done when:** every core CST construct lowers; `SELECT a + b ... GROUP BY a + b` finds the two expressions equal; a round-trip test lowers every corpus case without panicking; a visitor rewrites every column name in a query.
+
+## M8 Catalog and binder
+
+**Goal:** every name resolved. Design carried from the earlier semantic-analysis plan (in git history).
+
+- `Catalog` trait: `relation(name) -> Lookup<RelationInfo>` with `Found`, `NotFound` and `Unknown(reason)`. Unknown metadata is never an error, only a definite miss against complete metadata is.
+- `chronicle-catalog`, its own crate, used by checking, lineage and `chronicle-migrate` and owned by none of them. Data model (no I/O): relations, columns, `DataType`s, and statistics (row count, null fraction, distinct-count estimate, value-frequency skew of likely join keys); schema and aggregates only, never row values.
+- **`SchemaChange`**: create, replace, alter, drop or rename, with file, span and sequence position. The catalog turns owned-AST DDL into `SchemaChange` values; `chronicle-migrate` (M15) produces them for migrations; lineage (M11) reads the history.
+- **Sources, compared side by side:** a schema snapshot (`pg_dump` output, `structure.sql`), the schema from replaying migrations from empty (M15), project definitions (M12) and connectors (M14). No source is assumed to be the truth, and nothing is applied on top of a snapshot. An object in one source only is taken from it.
+- **Drift:** where sources disagree about an object, report it as its own finding naming the sources; disagreeing columns become unknown, so queries using them are `Partial`, not errors.
+- **Snapshot reader** (per dialect):
+  - skips client meta-commands (`\connect`, `\restrict`) and `COPY ... FROM stdin` data;
+  - honours `SET` and `set_config('search_path', ...)`;
+  - applies `ALTER TABLE ... ADD CONSTRAINT`, `CREATE SEQUENCE ... OWNED BY` and defaults;
+  - reads ownership, `GRANT`, `COMMENT ON` and extensions without changing the schema or reporting findings.
+
+  **Done when** a real schema-only `pg_dump` loads with no findings. Using a snapshot as a migration baseline is an [open question](#q1-can-a-schema-snapshot-be-a-migration-baseline).
+- Scopes for queries, CTEs (visibility, `RECURSIVE`, shadowing), `FROM` bindings, correlated subqueries, select-list aliases (where the dialect allows them, including BigQuery's left-to-right alias reuse).
+- Name normalisation per dialect (`Fold::Upper | Lower | None`, quoted names case-sensitive).
+- The **semantic model**: an arena of definitions (tables, columns, CTEs, aliases) and references with typed ids; references point at definitions; the output schema of every query and subquery. This is the graph that lineage and go-to-definition walk, and the public input a third-party planner would start from.
+- Results are `Complete`, `Partial(reasons)` or `Unresolved(reasons)`.
+- Errors: `UnknownTable`, `UnknownColumn`, `AmbiguousColumn`, `DuplicateCte`, `CteColumnArity`, `DuplicateAlias`, `UnknownQualifier`, `SetOperationArity`, each with secondary labels and suggestions from in-scope names only.
+
+**Done when:** the CTE rules pass on single files with no catalog; table and column resolution passes with an in-memory catalog; `SELECT *` over incomplete metadata is `Partial`, never an error.
+
+## M9 Types
+
+**Goal:** the type of every expression, so `a + b` is known to be, for example, `int64 + int64 -> int64`.
+
+- A function and operator registry per dialect: signatures, return-type rules, implicit casts (coercion), aggregates and window functions. Built-ins declared as data in the dialect; a dialect adds its own.
+- Type checking over the bound model; errors such as `NoMatchingSignature`, `CannotCompare`, `NotAnAggregate`.
+- Each call and operator in the model points at the signature it resolved to, and implicit casts are recorded, so a later consumer never re-resolves names.
+- Unknown types propagate as `Unknown`, never as an error (same rule as metadata).
+
+**Done when:** the standard dialect types a corpus of expressions with known expected types; a dialect adds a function with a signature in one call.
+
+## M10 Relational summary and statistics
+
+**Goal:** the relational facts of each query, written once for every dialect, so lineage and statistics checks do not deal with every syntax form. It is a read-only relational decomposition: logical-plan-shaped facts. What Chronicle does not build is the planner's part: rewrite rules, optimisation, cost, physical choices. The summary is public, so a third-party planner may start from it plus the semantic model ([design.md](design.md#building-a-planner-on-chronicle)).
+
+- Per query (and subquery or CTE): sources read, joins with type and key columns, filters and the source each applies to, output columns with the input columns and expressions each depends on, grouping and aggregates.
+- Statistics checks against the catalog: join on a skewed key, filter missing a partition or clustering column, scan-size estimate, cross join on large tables. Reported as warnings with spans; unknown statistics mean no warning, never an error.
+
+**Done when:** the summary is the same for a query written with a CTE, a subquery or a join in `USING` form; a skewed-key join in a fixture produces one warning pointing at the join condition.
+
+**Planner door check:** a test-only crate outside Chronicle turns the summary and semantic model of `SELECT a + b FROM t WHERE c > 1` into a toy `Project(Filter(Scan))` using only public API (see [design.md](design.md#building-a-planner-on-chronicle)).
+
+## M11 Lineage
+
+New crate `chronicle-lineage`. Column-level lineage from the relational summary (each output column → the input columns and expressions it depends on; direct flow separate from columns that only filter or join), then statement- and file-level lineage over a project. Edges to a dropped or renamed column are shown as **broken**, pointing at the statement that dropped or renamed it, when `SchemaChange` history is available (from `chronicle-migrate`, M15): "`orders.amount` dropped in `2025/007.sql`". Without history the edge is broken with "unknown column" only. Exposed as a graph type the CLI and LSP both use.
+
+## M12 Project analysis
+
+Configured by the command line and the library API only (decided 5 December 2026; no config file). See [README, using it](README.md#using-it).
+
+- `chronicle --dialect NAME --project PATH|"SQL"` and `chronicle --custom FILE.rs --project ...`. `PATH` is a folder or repository (every `.sql` file, recursively), or a single file. `--migrations PATH` (M15) can be given alongside.
+- An unknown `--dialect` is an error, not a panic (conventions R4): non-zero exit, the list of built-in dialects, and a pointer to the example dialect file to copy for `--custom`.
+- The CLI (`chronicle-cli`) dispatches dialect names through the `chronicle-dialects` registry; the same entry point is public (`chronicle_cli::run(registry)`) for people building their own binary.
+
+**Models are not ordered** (decided 5 December 2026). A project holds models and queries; migrations are checked by `chronicle-migrate` (M15). Checking runs in three passes:
+
+1. **Syntax.** Parse every file in parallel; report syntax errors per file. A file with errors still contributes what parsed. Inside one file, statements are read top to bottom: `CREATE TEMP TABLE x ...; SELECT ... FROM x; DROP TABLE x;` works, and `SET search_path` / `USE db` affect the statements after them. This per-file context is tracked in **passes 2 and 3**, not only when references are checked, so `SET search_path = analytics; CREATE VIEW v ...` registers `analytics.v` before other files look it up; it needs no order between files. Unqualified names before any `SET`/`USE` take the dialect's default schema. Temporary tables are local to their file and shadow a permanent table of the same name; Snowflake `TRANSIENT` is not temporary.
+2. **Catalog.** Add every definition from every file (`CREATE TABLE/VIEW`, `CREATE ... AS`, functions) to the catalog (M8), alongside the snapshot and replayed migrations when present (compared, not stacked). The columns of a view or `CREATE ... AS` table come from binding its query against the same catalog; a view read by another view is resolved on demand, and a cycle is an error.
+   - The same object created in two files (including `CREATE OR REPLACE`) is a "defined twice" error pointing at both.
+   - **Schema changes belong to migrations.** Migrations are what the user passes with `--migrations`; nothing is guessed from contents, and a file of plain `CREATE`s is fine in either set. A project file with `ALTER`, `DROP` or `RENAME` on an object it does not define (including one known only from a snapshot or connector) is reported as "schema change in a project file: move it into the migrations set", and those changes are not applied, so schema state stays traceable. Changes to an object the same file defines, anywhere in the file, are allowed and applied top to bottom: temporary tables, and `DROP TABLE IF EXISTS x; CREATE TABLE x ...`. In a project, `CREATE OR REPLACE` is a definition, not a change (in migrations it is a change; see M15).
+   - Where the snapshot, migrations and project definitions disagree, drift is reported (M8).
+3. **References.** Bind and type every query against the catalog (M8, M9):
+   - an unknown table or column is an error, with a second label at the definition, or "no file defines `orders`";
+   - when `SchemaChange` history is available, a dropped column tells the whole story: "`orders.amount` does not exist: created in `2024/001.sql`, dropped in `2025/007.sql`", with labels at the select, the create and the drop; a renamed column names its new name as the fix;
+   - a type mismatch (`SUM(amount)` where `amount` is `TEXT`) is an error naming both the use and the column's definition;
+   - unknown metadata and drifted columns stay `Partial`, never an error.
+
+**Done when:** two model files (`orders.sql`, `revenue.sql`) give the same result whatever order they are listed in; a model reading a column absent from the catalog gets one error with labels at the use and the definition; a project file with `ALTER TABLE orders ...` gets the "move it into migrations" finding; a file with `DROP TABLE IF EXISTS s; CREATE TABLE s ...` does not.
+
+## M13 Editor and lint
+
+Language server: diagnostics, hover (types from M9), go-to-definition (semantic model), completion (scopes and catalog), lineage view. Lint framework in a new crate `chronicle-lint`, over the CST and the semantic model; the full SQL:2023 reserved-word list becomes a lint, not a parse rule.
+
+**Rerun-safety lints** (warnings, on by default for every script, not only migrations). Even one-off scripts should be idiomatic and safe to rerun after a partial failure. This is rerun safety, not rollback. They need only the owned AST, so they can ship as soon as M7 lands, before the rest of M13. Each warns about a statement that fails when the script runs a second time:
+
+- `DROP TABLE/VIEW/INDEX/SCHEMA` without `IF EXISTS`;
+- `CREATE TABLE/VIEW/INDEX/SCHEMA` without `IF NOT EXISTS` (or `OR REPLACE` where the dialect has it);
+- `ALTER TABLE ... ADD COLUMN` without `IF NOT EXISTS`, and `DROP COLUMN` without `IF EXISTS`.
+
+A lint fires only where the dialect supports the guard (each dialect declares which `IF [NOT] EXISTS` forms it has), and each carries a fix that inserts the guard. The parser already accepts `DROP TABLE IF EXISTS`, `CREATE TABLE IF NOT EXISTS` and `DROP COLUMN IF EXISTS`. A later idea: a lint for statements that cannot run inside a transaction (Postgres `CREATE INDEX CONCURRENTLY`).
+
+## M14 Connectors
+
+`chronicle-auth` (the only crate that handles credentials, read from the user's environment) and one connector crate per source (Postgres, BigQuery, Athena, Iceberg, Bigtable) behind one trait, filling the catalog with schemas and statistics (including join-key skew), never row values. Each new dependency and any credential use needs approval.
+
+## M15 Migrations
+
+New crate and binary `chronicle-migrate`, built on Chronicle's public crates and concerned with migrations only. Needs M6 (`chronicle-dialects`, for `--dialect`), M7 to M9 and the catalog crate; it does not need M12. The `chronicle-migrate` binary accepts built-in dialects only and has no `--custom`; custom dialects run migrations through `chronicle --custom ... --migrations ...` or their own `chronicle_cli::run` binary. It keeps no schema afterwards: it validates against a temporary running state built from catalog types and outputs an ordered list of `SchemaChange` values for the catalog (M8) and lineage (M11). The CLI calls it for `--migrations`. Its own binary does only what the crate does (validate migrations), for repositories with nothing else to check; `chronicle` stays the one entry point that combines everything.
+
+- **Order by version, not by spelling:** `V2` before `V10`, `2024/` before `2025/`, then top to bottom within a file.
+- **Each statement is checked against the state at its step**, so a migration that reads a column before a later one drops it is valid.
+- **A drop that breaks an earlier migration's view** is flagged at the drop.
+- **File kinds:** Flyway `V` (versioned), `R` (repeatable, applied after versioned) and `U` (undo); golang-migrate `.up.sql`/`.down.sql`; dbmate `-- migrate:up` / `-- migrate:down` sections. Down and undo files are outside the forward sequence.
+- **`CREATE OR REPLACE` is a change here:** on an existing object it produces `SchemaChange::Replace` and updates the running state, so `V1` creating a view and `V2` or an `R__` file replacing it do not conflict. A plain `CREATE` of an existing object is an error. Repeatable (`R__`) migrations run after all versioned ones, in name order, against the state the versioned ones leave.
+- Migrations replay from an empty schema. If they start from an existing database (a Flyway baseline), tables no migration created are `Partial`, not errors. Starting the replay from a snapshot instead is an [open question](#open-questions), not part of M15 until it is decided.
+
+**Done when:** the fixture `2024/001.sql` (create `orders` with `amount`), `2024/002.sql` (a view reading `orders.amount`), `2025/007.sql` (drop `amount`) gives no error on `002`, flags the drop in `007` as breaking `002`'s view, and a model selecting `orders.amount` gets one error naming the create and the drop.
+
+## SQL that needs special handling
+
+| Case | Rule | Where |
+|---|---|---|
+| Placeholders (Flyway `${x}`, psql `:var`) | Opaque tokens. The style is chosen by a CLI option and passed to the lexer settings for that run (it belongs to the tool, not the dialect; psql `:var` collides with `:name` parameters). A placeholder where SQL syntax is expected is reported as "can't check here". `--placeholder name=value` supplies values. Jinja control flow is out of scope. | lexer options, CLI |
+| Function bodies | `LANGUAGE sql` and `BEGIN ATOMIC` bodies are checked as SQL. Procedural bodies (`plpgsql` and similar) are consumed as one unchecked unit; checking the SQL inside them comes later. Non-SQL languages are opaque. Top-level scripting (BigQuery, Snowflake, T-SQL) is part of those dialects' grammars. | M6 hooks, M8 |
+| Dynamic SQL | Three tiers. A constant `EXECUTE` string is fully checked: a dialect hook marks SQL-holding strings; the string is unescaped with the dialect's rules, keeping a map back to source bytes; it is parsed as a separate tree attached to the string token (the file's CST is untouched), with a depth limit; errors are mapped back into the quotes; it is checked against the catalog with `?`/`$n` matched to `USING` arguments; DDL inside it is a schema change. Constants joined with run-time parts are checked with the run-time parts as placeholders. A bare variable is reported as unchecked. Snowflake and BigQuery top-level `EXECUTE IMMEDIATE` first; Postgres `EXECUTE` lives in PL/pgSQL bodies, so it waits for procedural-body checking. Diagnostics may show SQL inside the string, but literals inside it stay hidden (conventions R10). | M6 hooks, M8 |
+| Schema snapshots (`pg_dump`, `structure.sql`) | Compared with migrations and project definitions, never stacked under them; disagreements are drift. A per-dialect reader skips meta-commands and `COPY` data, honours `SET`/`search_path`, applies constraints and sequences, and ignores ownership, grants and comments. | M8 |
+| Temporary tables | Scoped to their file; shadow a permanent table of the same name. Snowflake `TRANSIENT` is not temporary. | M12 |
+
+## Open questions
+
+Not decided. Each needs further investigation and a decision with the project owner before any milestone builds it. Until then the current rule stands.
+
+### Q1. Can a schema snapshot be a migration baseline?
+
+**Status: open, needs investigation and clarification.** Current rule meanwhile: migrations replay from an empty schema, and a snapshot is only compared with the result (drift), never used as a starting point.
+
+**The question.** Many projects do not start their migrations from an empty database. Flyway's `baseline` marks an existing database as "version N"; teams squash old migrations into a dump; Rails apps load `structure.sql` instead of replaying years of migrations. In these cases the replay needs a starting schema, and a snapshot is the obvious source. The difficulty is that a dump does not say *when* it was taken, so Chronicle cannot tell whether a migration is already in it. Applying a migration that is already in the dump would apply it twice: `CREATE TABLE` fails, `DROP COLUMN` finds nothing.
+
+**Usage examples to work towards.** These are candidates to evaluate, not decided syntax. Every flag name here (`--baseline`, `--baseline-version`, `--snapshot`) is a placeholder; how a snapshot is passed at all is not settled either.
+
+```sh
+# 1. Flyway baseline: the database was adopted at version 5; migrations V6 onwards exist.
+#    The dump was taken at version 5, so replay starts from it and applies V6+.
+chronicle-migrate --dialect postgres --migrations db/migration \
+  --baseline schema_v5.sql --baseline-version 5
+
+# 2. Squashed history: old migrations were replaced by one dump; new ones continue in 2025/.
+#    Everything in 2025/ is newer than the dump.
+chronicle-migrate --dialect postgres --migrations migrations/2025 --baseline squashed_2024.sql
+
+# 3. Rails: structure.sql ends with INSERT INTO schema_migrations (version) VALUES (...),
+#    which lists the migrations already applied. Chronicle could read the version list
+#    and skip those migrations, with no extra option.
+chronicle-migrate --dialect postgres --migrations db/migrate --baseline db/structure.sql
+
+# 4. Today's behaviour, for comparison: the snapshot is the current database and is
+#    only compared with the replay. No baseline.
+chronicle --dialect postgres --migrations migrations --snapshot prod_schema.sql --project models
+```
+
+**To investigate before deciding:**
+
+- Which tools record the applied version inside the dump? Rails `schema_migrations` does. What about Flyway's `flyway_schema_history` in a `pg_dump`, Django, Alembic's `alembic_version`, and golang-migrate's `schema_migrations`? If the version is usually there, example 3 could work for all of them without `--baseline-version`.
+- Is `--baseline` (a starting point) clearly different from `--snapshot` (a comparison) to users, or are two flags for "a dump file" confusing? Could one flag infer the role from whether a version is known?
+- What happens when a migration at or below the baseline version is edited later? Is it ignored, or flagged?
+- Does a baseline change drift reporting? Should the replayed result still be compared with a separate current snapshot?
+- Is this needed for dialects without a dump format (BigQuery, Snowflake), or only Postgres and MySQL?
+
+**Done when (for the decision):** each example above has an agreed behaviour or is rejected with a reason, and the result is recorded in [decisions.md](decisions.md).
+
+## Known gaps carried forward
+
+- A dialect cannot remove a standard expression form (`STRUCT(..)`, `DATE '..'`).
+- SQLite example lacks `INSERT OR REPLACE`, `ON CONFLICT`, `WITHOUT ROWID`, `@name`/`$name` parameters.
+- `Dialect::from_str` knows only built-in dialects; the CLI cannot select `sqlite` by name.
+- The lexical reference for standard SQL (number, identifier, quote and comment rules) is not chosen; current rules are provisional (`LEXING.md`).
+- Corpus acceptance counts are stale; rerun the report before quoting them.

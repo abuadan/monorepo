@@ -1,6 +1,6 @@
 //! Event-stream recursive-descent SQL parser prototype.
 
-// Library code must not panic on caller-controlled input (plan-implementation.md R4).
+// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 mod error;

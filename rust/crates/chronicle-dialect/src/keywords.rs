@@ -99,7 +99,7 @@ include!(concat!(env!("OUT_DIR"), "/non_reserved.rs"));
 /// Reserved words cannot be names without quoting; non-reserved words are keywords only in a
 /// grammar position that expects them and are ordinary names elsewhere. Dialect keywords are not
 /// classified here: they belong to the dialect.
-// SCAFFOLD(W9a): the per-dialect word table will answer this question per dialect; until then this
+// SCAFFOLD(M6): the per-dialect word table will answer this question per dialect; until then this
 // is the standard baseline it will be built from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeywordClass {

@@ -3,7 +3,7 @@
 //! This crate is what a dialect author depends on. It does not depend on the parser, so a dialect
 //! crate and the parser meet only through this crate's types.
 
-// Library code must not panic on caller-controlled input (plan-implementation.md R4).
+// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 #[macro_use]

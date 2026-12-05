@@ -12,7 +12,7 @@
 //! A line ends at `\n`; `\r\n` is one terminator because the `\r` simply belongs to the line it ends.
 //! A lone `\r` does not end a line.
 
-// Library code must not panic on caller-controlled input (plan-implementation.md R4).
+// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 use chronicle_lexer::{SourceText, SourceTooLarge, TextRange, TextSize};

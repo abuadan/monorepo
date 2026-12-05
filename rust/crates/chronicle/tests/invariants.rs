@@ -1,4 +1,4 @@
-//! Invariants checked over generated inputs (plan-implementation.md, W2).
+//! Invariants checked over generated inputs (chronicle/conventions.md, code style: tests).
 //!
 //! The generator is dependency-free: it enumerates every concatenation of up to
 //! `depth` atoms from a small alphabet chosen to hit the awkward lexical edges

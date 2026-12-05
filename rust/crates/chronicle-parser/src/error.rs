@@ -1,6 +1,6 @@
 //! Parse errors: a typed kind plus an exact span, and their conversion to a diagnostic.
 //!
-//! Rules this module follows (plan-implementation.md R1 to R11):
+//! Rules this module follows (chronicle/conventions.md R1 to R11):
 //!
 //! - Fields are private. The span is derived from a token by the constructors, so a diagnostic can
 //!   not point somewhere other than the thing it describes.
