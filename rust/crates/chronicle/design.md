@@ -27,11 +27,11 @@ source ─► lexer ─► parser ─► CST ─► lowering ─► owned AST �
 | CST (`chronicle-syntax`, `chronicle-parser`) | every byte, comments, exact spans; a homogeneous tree of kinds | formatting, lint autofix, editor positions, error recovery | layout must survive; it must exist for broken input |
 | Typed CST views (`chronicle-ast`) | read-only typed accessors over the CST | lints and editor features that need both meaning and position | cheap; no copy |
 | Owned AST (M7) | Rust enums per construct with spans beside them; equality ignores spans | everything that reasons about meaning | needs equality, hashing, visitors and rewrites, which a CST cannot offer |
-| Semantic model (M8, M9) | definitions and references as an arena with typed ids; a type for every expression; output schema of every query | compile-time correctness, go-to-definition, hover | relationships form a graph; the tree stays a tree |
+| Semantic model (M7, M8) | definitions and references as an arena with typed ids; a type for every expression; output schema of every query | compile-time correctness, go-to-definition, hover | relationships form a graph; the tree stays a tree |
 | Relational summary (M10) | per query, read-only: sources, joins and their keys, filters and the table each applies to, output columns and what they depend on, aggregates | column lineage, statistics checks (join skew, partition filters, scan estimates) | lineage and statistics checks are written once against a few relational facts instead of every syntax form of every dialect |
-| Catalog (`chronicle-catalog`, M8, M14) | tables, columns, types, statistics (row counts, null fractions, distinct counts, key skew); `SchemaChange` history; sources compared side by side (snapshot, replayed migrations, project definitions, connectors) and drift between them | binding, typing, statistics checks | metadata outlives a query and comes from many sources; checking, lineage and migrations all use it and none owns it |
-| Lineage (`chronicle-lineage`, M11) | column-level lineage graph; broken edges from `SchemaChange` history | CLI, LSP lineage view | one graph type for every consumer |
-| Migrations (`chronicle-migrate`, M15) | nothing kept: validates migrations in version order against a temporary state and outputs `SchemaChange` values | checking migrations; feeding the catalog and lineage | migrations are ordered, models are not; keeping them apart keeps model checking order-free |
+| Catalog (`chronicle-catalog`, M7, M11, M12, M15) | tables, columns, types, statistics (row counts, null fractions, distinct counts, key skew); `SchemaChange` history; sources compared side by side (snapshot, replayed migrations, project definitions, connectors) and drift between them | binding, typing, statistics checks | metadata outlives a query and comes from many sources; checking, lineage and migrations all use it and none owns it |
+| Lineage (`chronicle-lineage`, M10) | column-level lineage graph; broken edges from `SchemaChange` history | CLI, LSP lineage view | one graph type for every consumer |
+| Migrations (`chronicle-migrate`, M9) | nothing kept: validates migrations in version order against a temporary state and outputs `SchemaChange` values | checking migrations; feeding the catalog and lineage | migrations are ordered, models are not; keeping them apart keeps model checking order-free |
 | Lint (`chronicle-lint`, M13) | lint rules over the CST, AST and semantic model, including rerun-safety lints | CLI, LSP | rules are opinions, not correctness |
 | CLI (`chronicle-cli`) | the `chronicle` binary and `chronicle_cli::run(registry)` | the one entry point: parsing, checking, catalog, lineage, migrations, linting | it depends on every crate, so nothing may depend on it |
 
@@ -64,9 +64,9 @@ Two rules hold across layers: **unknown is not wrong** (missing metadata or type
 | dialect grammar differences as Rust hooks, not an interpreted rule language (M6) | the AST as the union of every dialect, and `if dialect.supports_x()` scattered through the parser |
 | `supports_*` style switches for small differences, as validated data | stopping at the AST: no binder or types |
 
-**DataFusion** (the planner usually paired with sqlparser-rs): a `ContextProvider`-style catalog interface, which M8's `Catalog` trait follows. DataFusion is also the model for what a **third-party** planner on Chronicle would look like (it plans from sqlparser-rs's AST plus a catalog); Chronicle does not copy its planner.
+**DataFusion** (the planner usually paired with sqlparser-rs): a `ContextProvider`-style catalog interface, which M7's `Catalog` trait follows. DataFusion is also the model for what a **third-party** planner on Chronicle would look like (it plans from sqlparser-rs's AST plus a catalog); Chronicle does not copy its planner.
 
-**dbt Fusion** (dbt's Rust engine, built from SDF): parses each warehouse dialect with a full grammar plus **data type and function definitions per dialect**, uses DataFusion's logical plan internally, derives **column-level lineage at compile time**, analyses a whole project statically without querying the warehouse, and ships one binary with an integrated **language server**. Take: function and type catalogs per dialect (M9), compile-time column lineage (M11), whole-project static analysis (M12), one binary for CLI and LSP (M13). Leave: generated ANTLR grammars per warehouse (heavy, not lossless, hard for a third party to extend) and a full logical planner (Chronicle gets lineage from its relational summary instead).
+**dbt Fusion** (dbt's Rust engine, built from SDF): parses each warehouse dialect with a full grammar plus **data type and function definitions per dialect**, uses DataFusion's logical plan internally, derives **column-level lineage at compile time**, analyses a whole project statically without querying the warehouse, and ships one binary with an integrated **language server**. Take: function and type catalogs per dialect (M8), compile-time column lineage (M10), whole-project static analysis (M7), one binary for CLI and LSP (M14). Leave: generated ANTLR grammars per warehouse (heavy, not lossless, hard for a third party to extend) and a full logical planner (Chronicle gets lineage from its relational summary instead).
 
 ## Dialect model
 
@@ -90,7 +90,7 @@ pub struct Dialect {
     tables: DialectTables,            // data: lexing, words, operators, set operators, types, clause order
     syntax: Vec<Arc<dyn SyntaxHook>>, // grammar additions (M6)
     lower: Vec<Arc<dyn LowerHook>>,   // private CST nodes → owned AST (M7)
-    functions: FunctionCatalog,       // signatures and return-type rules (M9)
+    functions: FunctionCatalog,       // signatures and return-type rules (M8)
 }
 
 let flux = Dialect::builder("flux")
@@ -178,7 +178,7 @@ What a planner author would do: take Chronicle's semantic model for a query (eve
 6. **A read-only relational summary, public and complete enough to plan from.** The M10 summary is a relational decomposition built for lineage and statistics. It has no rewrite rules, optimiser, cost or physical choices. A planner may start from it or ignore it; Chronicle never requires a planner to use it.
 7. **No planner types in Chronicle.** No `LogicalPlan`, `Rule` or planner hook in any Chronicle crate; a planner is a downstream crate.
 
-**Done when (checked at M10):** a test-only crate outside Chronicle turns the relational summary and semantic model of `SELECT a + b FROM t WHERE c > 1` into a toy plan (`Project(Filter(Scan))`) using only public API and without reading the CST.
+**Done when (checked at M10, ticket M10-06):** a test-only crate outside Chronicle turns the relational summary and semantic model of `SELECT a + b FROM t WHERE c > 1` into a toy plan (`Project(Filter(Scan))`) using only public API and without reading the CST.
 
 ## Operator precedence
 
@@ -270,7 +270,7 @@ They meet in one place: a keyword in the tree is a `SyntaxKind::Keyword` token w
 
 **Chronicle types are not ADTs.** `chronicle-types::DataType` is one. The syntax model is not: `chronicle-ast` nodes are newtypes around `SyntaxNode` with `Option` accessors, operators are tokens, and enums have `Other(SyntaxNode)` catch-alls. M7 adds the owned AST.
 
-**Nothing knows what `a + b` means.** Correct. The parser uses the operator table to group `a + b` but the tree keeps only the token `+`; `BinaryExpr::operator()` returns that token. Nothing resolves `a` and `b`, nothing knows their types, and nothing knows what `+` does for those types. Needed: `BinaryOp::Add` in the owned AST (M7), binding (M8), types with operator signatures per dialect (M9). Typing was missing from the earlier plan.
+**Nothing knows what `a + b` means.** Correct. The parser uses the operator table to group `a + b` but the tree keeps only the token `+`; `BinaryExpr::operator()` returns that token. Nothing resolves `a` and `b`, nothing knows their types, and nothing knows what `+` does for those types. Needed: `BinaryOp::Add` in the owned AST (M7), binding (M7), types with operator signatures per dialect (M8). Typing was missing from the earlier plan.
 
 **How would someone write predicate pushdown or other optimisation rules?** Not on today's structures, and not inside Chronicle: optimisation needs a logical plan, which Chronicle deliberately does not implement. Chronicle's job is to make one buildable on top: a complete, typed, public semantic model (see [Building a planner on Chronicle](#building-a-planner-on-chronicle)). Pushdown rules then live in the third party's planner.
 
@@ -291,7 +291,7 @@ The owned AST (M7) gives equality and hashing over meaning, ignoring spans; lowe
 
 **Rethink dialect-as-data; what can we learn from sqlparser-rs?** Decided: the hybrid model. See [Dialect model](#dialect-model) and [What we take](#what-we-take-from-sqlparser-rs-and-dbt-fusion).
 
-**"From a config file entry through the same `FromStr`": what config file?** `"sqlite".parse::<Dialect>()` works through `FromStr`, and a wrong name lists the valid ones. The config file was a planned `chronicle.toml`; it never existed and TOML is dropped, so the wording is removed. `FromStr` also only knows built-in dialects (known gap). Project analysis is configured by the command line and the library API (roadmap M12).
+**"From a config file entry through the same `FromStr`": what config file?** `"sqlite".parse::<Dialect>()` works through `FromStr`, and a wrong name lists the valid ones. The config file was a planned `chronicle.toml`; it never existed and TOML is dropped, so the wording is removed. `FromStr` also only knows built-in dialects (known gap). Project analysis is configured by the command line and the library API (roadmap M7).
 
 **Dialect extensions use a lot of free strings.** Yes: `Word::other("PRAGMA")`, extension names linked by `name!("pragma_value")` at two ends, private kinds by `node_name!("Pragma")`, and expectations as prose (`cx.expected("a number after the sign")`). The macros check spelling, not that both ends of a link match. The dialect model proposal removes all of them except custom words, which become `kw!` values checked once.
 

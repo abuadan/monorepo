@@ -103,10 +103,10 @@ Each layer is its own crate and each is useful alone. See [design.md](design.md)
 | `chronicle-dialect-testing` | fixture-based conformance harness for dialect authors | done |
 | `chronicle-sqlite` | example dialect built outside the parser | done (partial SQLite); moves to `chronicle-dialects/src/sqlite.rs` in M6 |
 | `chronicle-dialects` | built-in dialects, one file each (`bigquery.rs`, `duckdb.rs`, ...) | planned (M6) |
-| `chronicle-catalog` | tables, columns, types, statistics; `SchemaChange`; sources compared side by side; drift | planned (M8) |
-| `chronicle-lineage` | column-level lineage graph | planned (M11) |
+| `chronicle-catalog` | tables, columns, types, statistics; `SchemaChange`; sources compared side by side; drift | planned (M7) |
+| `chronicle-lineage` | column-level lineage graph | planned (M10) |
 | `chronicle-lint` | lint rules, including rerun-safety lints | planned (M13) |
-| `chronicle-migrate` | crate and binary: migrations in version order, output as `SchemaChange` values | planned (M15) |
+| `chronicle-migrate` | crate and binary: migrations in version order, output as `SchemaChange` values | planned (M9) |
 | `chronicle-benchmark` | corpus, reports and Criterion benchmarks | done |
 
 ## Status (5 December 2026)

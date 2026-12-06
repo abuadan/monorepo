@@ -1,0 +1,36 @@
+# M7-02 Projects across files, in any order
+
+Type: task
+Status: open
+Blocked by: chronicle-m07-names/01
+
+## Goal
+
+A file can be correct on its own and broken in context. Models are unordered (decided): check them in three passes, syntax, catalog, references.
+
+## Slice
+
+`chronicle --dialect postgres --project models/` with `orders.sql` and `revenue.sql`; removing `orders.sql` makes `revenue.sql` report "no file defines `orders`"; the same object created in two files is "defined twice" pointing at both.
+
+## Touches
+
+- `chronicle-cli` folder and repository walking (every `.sql`, recursively)
+- parse every file in parallel with `rayon` (approved, decisions.md 6 December 2026; add it to the workspace dependencies in this ticket) (roadmap.md project analysis, pass 1); a file with errors still contributes what parsed
+- catalog fed by every file's definitions; second labels in another file via `SourceMap`
+
+## Done when
+
+Tests first (conventions.md).
+
+- test: the same diagnostics for file lists in both orders
+- test: "defined twice" with labels in both files, including `CREATE OR REPLACE`
+- test: an `UnknownTable` diagnostic has a second label pointing into the defining file
+
+## Out of scope
+
+- per-file `SET search_path` and temp tables (07)
+- migrations (M9)
+
+## Docs
+
+- roadmap.md project analysis

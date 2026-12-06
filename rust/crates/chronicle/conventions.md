@@ -6,7 +6,7 @@ Rules every change follows. Code comments cite them as `conventions.md R4` and s
 
 - **Tests first.** Every item starts with a failing test and ends with a stated "done when".
 - **Cargo only. Never run Bazel** (`bazel build`, `bazel test` or any Bazel command). `BUILD.bazel` files may be edited by hand when a change needs them; such edits are reported as untested.
-- **Verify** from the repository root with `cargo test` and `cargo clippy -- -D warnings` over every `chronicle-*` crate, and say exactly what ran. Passing checks do not imply broad SQL support.
+- **Verify** from the Cargo workspace root (`rust/`) with `cargo test` and `cargo clippy -- -D warnings` over the `chronicle` facade crate and every `chronicle-*` crate, and say exactly what ran. Passing checks do not imply broad SQL support.
 - **Dependencies need approval.** Do not add a third-party crate without explicit approval.
 - **Scope.** Keep changes inside `rust/crates/chronicle*` and the workspace metadata they need, unless the task says otherwise.
 - **Claims match the code.** A keyword list is not a conformance claim; unsupported analysis is reported as partial or unresolved.
@@ -21,7 +21,7 @@ The verification rule above is not met yet (5 December 2026):
 - `cargo clippy` has not run (the installed toolchain is too old);
 - the `BUILD.bazel` files are hand-edited and untested.
 
-Roadmap M5 step 6 closes this. Until then, every report says which workspace it used and what did not run.
+Roadmap M5 step 6 (ticket `.scratch/chronicle-m05-simplify/issues/01-verify-in-real-workspace.md`) closes this. Until then, every report says which workspace it used and what did not run.
 
 ## API and error rules
 

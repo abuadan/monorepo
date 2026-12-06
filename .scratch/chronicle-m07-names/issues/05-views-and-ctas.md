@@ -1,0 +1,34 @@
+# M7-05 Views and CREATE ... AS
+
+Type: task
+Status: open
+Blocked by: chronicle-m07-names/04
+
+## Goal
+
+Models define views and `CREATE TABLE ... AS`; their columns come from binding their query, so downstream models can be checked against them.
+
+## Slice
+
+`revenue.sql` reads `v_orders.total` where `v_orders` is a view in another file; renaming the column in the view breaks `revenue.sql` with labels at both.
+
+## Touches
+
+- catalog: relation columns derived from a bound query
+- binder: on-demand resolution of a view read by another view; cycle detection
+
+## Done when
+
+Tests first (conventions.md).
+
+- test: view columns derived, including aliases and `*` expansion
+- test: views read in either file order
+- test: a view cycle is one error naming the cycle
+
+## Out of scope
+
+- materialised view refresh semantics
+
+## Docs
+
+- roadmap.md

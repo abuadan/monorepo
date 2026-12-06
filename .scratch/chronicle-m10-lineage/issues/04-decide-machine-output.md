@@ -1,0 +1,29 @@
+# M10-04 Research: manifest format for Chronicle's outputs
+
+Type: research
+Status: open
+
+## Goal
+
+Chronicle's outputs (catalog, statistics, lineage, and diagnostics if useful) are stored in one manifest that other tools can query (decisions.md, 6 December 2026, "Outputs go in a queryable manifest"). JSON and TOML are ruled out because they become hard to handle for very large projects. Find the format.
+
+## Questions
+
+- Candidates: Parquet files (one per table: relations, columns, statistics, lineage edges), tables in an embedded database (SQLite, DuckDB), others found along the way.
+- For each: size and read speed on a large project, how other tools query it (DuckDB, Python, BI tools, orchestrators), schema evolution and a stability promise, incremental updates, the Rust crates needed and their size and build cost.
+- What other tools in this space store and why (for example dbt's `manifest.json` and its known scaling problems).
+- How the manifest is laid out: which tables, which keys, how lineage edges and `SchemaChange` history are represented.
+
+## Done when
+
+- a short write-up in this ticket under `## Answer`, with a recommendation and the rejected options with reasons
+- a dated decisions.md entry records the format and any dependency the project owner approves
+
+## Out of scope
+
+- writing the manifest (05)
+- graph renderings such as DOT or Mermaid; these can be produced from the manifest later
+
+## Docs
+
+- decisions.md

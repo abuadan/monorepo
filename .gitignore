@@ -210,3 +210,5 @@ lib/*
 # Node
 node_modules/**
 **/node_modules/**
+
+.claude.local.md
