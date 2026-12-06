@@ -27,6 +27,6 @@ Detailed design: `roadmap.md (relational summary and lineage sections)`.
 - [M10-01 Relational summary per query](issues/01-relational-summary.md)
 - [M10-02 Column lineage for a project](issues/02-project-column-lineage.md)
 - [M10-03 Broken edges from SchemaChange history](issues/03-broken-edges-from-history.md)
-- [M10-04 Research: manifest format for Chronicle's outputs](issues/04-decide-machine-output.md)
-- [M10-05 Write lineage and catalog to the manifest](issues/05-lineage-catalog-export.md)
+- [M10-04 Research: manifest format for Chronicle's outputs](issues/04-research-manifest-format.md)
+- [M10-05 Write lineage and catalog to the manifest](issues/05-write-manifest.md)
 - [M10-06 Planner door check](issues/06-planner-door-check.md)
