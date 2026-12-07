@@ -39,6 +39,9 @@ build --symlink_prefix=build/bazel-
 
 test --test_output=errors
 
+# Remind developers to enable githooks/ (formatting and lint on commit).
+build --workspace_status_command=githooks/check-config.sh
+
 # rustfmt aspect
 build:rustfmt --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect
 build:rustfmt --output_groups=+rustfmt_checks
@@ -52,7 +55,17 @@ build:check --config=rustfmt
 # always run clippy
 build --config=clippy
 
-build:ci --keep_going --experimental_scale_timeouts=3 --config=check
+build:ci --keep_going --experimental_scale_timeouts=3 --config=check --config=lint
+
+# Lint aspects (bazel/tools/lint/linters.bzl). Off by default to keep builds
+# fast; run with `bazel build --config=lint //...`, and always on in CI.
+build:lint --aspects=//bazel/tools/lint:linters.bzl%buildifier,//bazel/tools/lint:linters.bzl%ktlint,//bazel/tools/lint:linters.bzl%pmd,//bazel/tools/lint:linters.bzl%ruff,//bazel/tools/lint:linters.bzl%shellcheck
+build:lint --output_groups=+rules_lint_human
+build:lint --@aspect_rules_lint//lint:fail_on_violation
+build:lint --keep_going
+# PMD 7 rejects symlinked inputs ("Not a regular file"), and the sandbox stages
+# every input as a symlink; run PMD actions in the execroot instead.
+build:lint --strategy=AspectRulesLintPMD=local
 
 
 ###############################################################################

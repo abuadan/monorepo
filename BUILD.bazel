@@ -50,6 +50,7 @@ filegroup(
 exports_files(
     [
         ".clang-tidy",
+        ".editorconfig",
         ".ruff.toml",
         ".scalafmt.conf",
         ".shellcheckrc",

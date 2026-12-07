@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<!-- PMD rules for Java; used by the pmd lint aspect (bazel/tools/lint/linters.bzl) and githooks/pre-commit. -->
+<ruleset name="monorepo"
+    xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.io/ruleset_2_0_0.xsd">
+  <description>PMD's quickstart rules.</description>
+  <rule ref="rulesets/java/quickstart.xml"/>
+</ruleset>

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# commit-msg hook: placeholder, does nothing yet.
+#
+# Carried over from the old pre-commit config's (commented-out) `prepend-jira`
+# hook, which ran .git_hook_scripts/prepend_jira_id_to_commit_message.sh (that
+# script was never committed). To enable, uncomment the body below.
+#
+# Git passes the path of the commit message file as $1. Example: take a Jira
+# key such as ABC-123 from the branch name (e.g. feature/ABC-123-add-thing)
+# and prepend it to the message unless it is already there.
+set -euo pipefail
+
+# msg_file=$1
+# branch=$(git symbolic-ref --short HEAD 2>/dev/null || true)
+# if [[ "$branch" =~ ([A-Z][A-Z0-9]+-[0-9]+) ]]; then
+#   key=${BASH_REMATCH[1]}
+#   if ! grep -q "$key" "$msg_file"; then
+#     printf '%s %s\n' "$key" "$(cat "$msg_file")" >"$msg_file"
+#   fi
+# fi
+
+exit 0

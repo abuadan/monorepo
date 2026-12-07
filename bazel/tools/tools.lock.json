@@ -1,1 +1,135 @@
-{}
+{
+  "$schema": "https://raw.githubusercontent.com/theoremlp/rules_multitool/main/lockfile.schema.json",
+  "buildifier": {
+    "binaries": [
+      {
+        "kind": "file",
+        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v10.2.0/buildifier-darwin-amd64",
+        "sha256": "9e78881e91266e3567ed6d590f6c19bb5cd8cfa7aa80c7e1b6e479264d1051b8",
+        "os": "macos",
+        "cpu": "x86_64"
+      },
+      {
+        "kind": "file",
+        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v10.2.0/buildifier-darwin-arm64",
+        "sha256": "d9c9c3a2826d1d8f592a9d463e62aed7f4dcacc5ab48e8de6be53c420b34b971",
+        "os": "macos",
+        "cpu": "arm64"
+      },
+      {
+        "kind": "file",
+        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v10.2.0/buildifier-linux-amd64",
+        "sha256": "470844069d710d0b7740e55007071c63e4d00be89a833dce5d1a91790e84dc28",
+        "os": "linux",
+        "cpu": "x86_64"
+      },
+      {
+        "kind": "file",
+        "url": "https://github.com/bazel-contrib/buildtools/releases/download/v10.2.0/buildifier-linux-arm64",
+        "sha256": "e33b41bdb36eca5dfa69647333f4f148272654b98cddcea12f38fac5ec0a00ff",
+        "os": "linux",
+        "cpu": "arm64"
+      }
+    ]
+  },
+  "hadolint": {
+    "binaries": [
+      {
+        "kind": "file",
+        "url": "https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-linux-arm64",
+        "sha256": "1456de767eff1cdd566a4a2f73d600f98d9f7af7e010212de98b40a02e02802e",
+        "os": "linux",
+        "cpu": "arm64"
+      },
+      {
+        "kind": "file",
+        "url": "https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-linux-x86_64",
+        "sha256": "a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244",
+        "os": "linux",
+        "cpu": "x86_64"
+      },
+      {
+        "kind": "file",
+        "url": "https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-macos-arm64",
+        "sha256": "9c04539bd0eb6306b07bb42431013ddc2099f3d3e2363449df11709008d61712",
+        "os": "macos",
+        "cpu": "arm64"
+      },
+      {
+        "kind": "file",
+        "url": "https://github.com/hadolint/hadolint/releases/download/v2.16.1/hadolint-macos-x86_64",
+        "sha256": "a92fe0bfefe1d4aa5082c54ad051f1e9c8b5b21f0a9cfa475867ee1cd5882672",
+        "os": "macos",
+        "cpu": "x86_64"
+      }
+    ]
+  },
+  "helm": {
+    "binaries": [
+      {
+        "kind": "archive",
+        "url": "https://get.helm.sh/helm-v4.3.3-darwin-arm64.tar.gz",
+        "file": "darwin-arm64/helm",
+        "sha256": "f9159afca8952e25e7fd4f9b74b07cb402b11a6c38c5366f930cfd2ef27f5462",
+        "os": "macos",
+        "cpu": "arm64"
+      },
+      {
+        "kind": "archive",
+        "url": "https://get.helm.sh/helm-v4.3.3-darwin-amd64.tar.gz",
+        "file": "darwin-amd64/helm",
+        "sha256": "5507653dc84c6df03802241446486777b421737ea15cf16f5bc59db8b31244fe",
+        "os": "macos",
+        "cpu": "x86_64"
+      },
+      {
+        "kind": "archive",
+        "url": "https://get.helm.sh/helm-v4.3.3-linux-arm64.tar.gz",
+        "file": "linux-arm64/helm",
+        "sha256": "4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637",
+        "os": "linux",
+        "cpu": "arm64"
+      },
+      {
+        "kind": "archive",
+        "url": "https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz",
+        "file": "linux-amd64/helm",
+        "sha256": "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656",
+        "os": "linux",
+        "cpu": "x86_64"
+      }
+    ]
+  },
+  "ktlint": {
+    "binaries": [
+      {
+        "kind": "file",
+        "url": "https://github.com/ktlint/ktlint/releases/download/1.8.0/ktlint",
+        "sha256": "a3fd620207d5c40da6ca789b95e7f823c54e854b7fade7f613e91096a3706d75",
+        "os": "linux",
+        "cpu": "arm64"
+      },
+      {
+        "kind": "file",
+        "url": "https://github.com/ktlint/ktlint/releases/download/1.8.0/ktlint",
+        "sha256": "a3fd620207d5c40da6ca789b95e7f823c54e854b7fade7f613e91096a3706d75",
+        "os": "linux",
+        "cpu": "x86_64"
+      },
+      {
+        "kind": "file",
+        "url": "https://github.com/ktlint/ktlint/releases/download/1.8.0/ktlint",
+        "sha256": "a3fd620207d5c40da6ca789b95e7f823c54e854b7fade7f613e91096a3706d75",
+        "os": "macos",
+        "cpu": "arm64"
+      },
+      {
+        "kind": "file",
+        "url": "https://github.com/ktlint/ktlint/releases/download/1.8.0/ktlint",
+        "sha256": "a3fd620207d5c40da6ca789b95e7f823c54e854b7fade7f613e91096a3706d75",
+        "os": "macos",
+        "cpu": "x86_64"
+      }
+    ]
+  }
+}

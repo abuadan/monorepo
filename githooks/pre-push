@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Build Rust with clippy (`build --config=clippy` in .bazelrc) before pushing
+# commits that touch rust/. Skip once with `git push --no-verify`.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+zero=0000000000000000000000000000000000000000
+touches_rust=false
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+  [[ "$local_sha" == "$zero" ]] && continue # deleting a remote branch
+  if [[ "$remote_sha" == "$zero" ]]; then
+    # New remote branch: check commits that no remote has yet.
+    changed=$(git rev-list "$local_sha" --not --remotes | while read -r commit; do
+      git diff-tree --no-commit-id --name-only -r "$commit"
+    done)
+  else
+    changed=$(git diff --name-only "$remote_sha" "$local_sha" 2>/dev/null || echo rust/)
+  fi
+  if grep -q '^rust/' <<<"$changed"; then touches_rust=true; fi
+done
+
+if $touches_rust; then
+  echo "pre-push: bazel build //rust/... (rustc + clippy)" >&2
+  bazel build --ui_event_filters=-info,-debug --noshow_progress --show_result=0 //rust/...
+fi

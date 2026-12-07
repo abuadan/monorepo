@@ -5,6 +5,8 @@ we don't want to trigger eager fetches of these for builds that don't want to ru
 """
 
 load("@aspect_rules_lint//format:defs.bzl", "format_multirun", "format_test")
+load("@rules_java//java:java_binary.bzl", "java_binary")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 
 package(default_visibility = ["//:__subpackages__"])
 
@@ -32,24 +34,34 @@ package(default_visibility = ["//:__subpackages__"])
 #     ],
 # )
 #
-# java_binary(
-#     name = "java-format",
-#     jvm_flags = [
-#         "--add-exports jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED",
-#         "--add-exports jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED",
-#         "--add-exports jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED",
-#         "--add-exports jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED",
-#         "--add-exports jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED",
-#     ],
-#     main_class = "com.google.googlejavaformat.java.Main",
-#     runtime_deps = ["@google-java-format//jar"],
-# )
-#
-# java_binary(
-#     name = "ktfmt",
-#     main_class = "com.facebook.ktfmt.cli.Main",
-#     runtime_deps = ["@ktfmt//jar"],
-# )
+java_binary(
+    name = "java-format",
+    jvm_flags = [
+        "--add-exports jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED",
+        "--add-exports jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED",
+        "--add-exports jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED",
+        "--add-exports jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED",
+        "--add-exports jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED",
+        "--add-exports jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED",
+    ],
+    main_class = "com.google.googlejavaformat.java.Main",
+    runtime_deps = ["@jvm_tools//:com_google_googlejavaformat_google_java_format"],
+)
+
+java_binary(
+    name = "ktfmt_bin",
+    main_class = "com.facebook.ktfmt.cli.Main",
+    runtime_deps = ["@jvm_tools//:com_facebook_ktfmt"],
+)
+
+# format_multirun passes no style flag to ktfmt; this wrapper selects the
+# Kotlin coding conventions style, which ktlint (githooks/) also checks.
+sh_binary(
+    name = "ktfmt",
+    srcs = ["ktfmt.sh"],
+    data = [":ktfmt_bin"],
+    deps = ["@bazel_tools//tools/bash/runfiles"],
+)
 
 # alias(
 #     name = "swiftformat",
@@ -99,10 +111,10 @@ format_multirun(
     # graphql = ":prettier",
     # html = ":prettier",
     # html_jinja = ":djlint",
-    # java = ":java-format",
+    java = ":java-format",
     # javascript = ":prettier",
     jsonnet = "@aspect_rules_lint//format:jsonnetfmt",
-    # kotlin = ":ktfmt",
+    kotlin = ":ktfmt",
     # markdown = ":prettier",
     # protocol_buffer = "//tools/lint:buf",
     python = "@aspect_rules_lint//format:ruff",

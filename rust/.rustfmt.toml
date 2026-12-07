@@ -4,3 +4,7 @@
 # generated source files. Without this formatting will
 # fail with: `failed to resolve mod ${MOD}`.
 skip_children = true
+
+# Bazel's rustfmt (//bazel/tools/format) does not read Cargo.toml, so the
+# edition must be set here. Keep in sync with the crates' `edition`.
+edition = "2024"

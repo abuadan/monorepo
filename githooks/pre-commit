@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# Format and lint staged files with tools pinned in Bazel; nothing is installed
+# on the machine. Enable once per clone with:
+#
+#   git config core.hooksPath githooks
+#
+# Skip once with `git commit --no-verify`.
+#
+# Formatters: //bazel/tools/format (Python, Rust, shell, Go, Starlark, Java,
+# Kotlin, C/C++) and `swift format` from the Swift toolchain.
+# Linters: //bazel/tools/lint (ruff, shellcheck, buildifier, PMD, ktlint,
+# hadolint, helm) and `swift format lint`.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+# Byte-exact test inputs; never reformat or whitespace-check them.
+fixture='^rust/crates/[^/]+/(tests|data)/|\.patch$'
+
+files=()
+while IFS= read -r -d '' file; do
+  [[ -f "$file" ]] && files+=("$file")
+done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+[[ ${#files[@]} -eq 0 ]] && exit 0
+
+status=0
+fail() {
+  echo "pre-commit: $*" >&2
+  status=1
+}
+
+# Quiet `bazel run`: only the tool's own output is shown. Tools are built first
+# with normal output so build errors stay visible.
+bazel_quiet=('--ui_event_filters=-info,-debug,-warning,-stdout,-stderr' --noshow_progress --show_result=0)
+
+################################################################################
+# Hygiene
+################################################################################
+if ! git diff --cached --check -- . ':(exclude)rust/crates/*/tests/**' \
+  ':(exclude)rust/crates/*/data/**' ':(exclude)*.patch'; then
+  fail "whitespace errors or conflict markers in staged changes (see above)"
+fi
+
+max_kb=1024
+for file in "${files[@]}"; do
+  size=$(git cat-file -s ":$file")
+  if ((size > max_kb * 1024)); then
+    fail "$file is $((size / 1024)) KB (limit ${max_kb} KB)"
+  fi
+done
+
+################################################################################
+# Bazel: keep `--deleted_packages` in .bazelrc in step with nested workspaces
+# (rules_bazel_integration_test). Stops the commit if it rewrote .bazelrc.
+################################################################################
+for file in "${files[@]}"; do
+  if [[ "$file" =~ ^((examples|tests)/.*/(MODULE\.bazel|WORKSPACE|WORKSPACE\.bzlmod|BUILD\.bazel)|\.bazelrc)$ ]]; then
+    before=$(git hash-object .bazelrc)
+    bazel run --ui_event_filters=-info,-debug,-warning --noshow_progress --show_result=0 \
+      @rules_bazel_integration_test//tools:update_deleted_packages ||
+      fail "update_deleted_packages failed"
+    if [[ "$(git hash-object .bazelrc)" != "$before" ]]; then
+      fail "update_deleted_packages changed .bazelrc; review and stage it, then commit again"
+    fi
+    break
+  fi
+done
+
+################################################################################
+# Sort staged files by language
+################################################################################
+format_files=() swift=() python=() shell=() bazel=() java=() kotlin=() docker=()
+charts=()
+for file in "${files[@]}"; do
+  [[ "$file" =~ $fixture ]] && continue
+  format_files+=("$file")
+  base=${file##*/}
+  case "$base" in
+    *.py | *.pyi) python+=("$PWD/$file") ;;
+    *.sh | *.bash) shell+=("$PWD/$file") ;;
+    *.swift) swift+=("$file") ;;
+    *.java) java+=("$PWD/$file") ;;
+    *.kt | *.kts) kotlin+=("$PWD/$file") ;;
+    BUILD | WORKSPACE | *.bazel | *.bzl) bazel+=("$PWD/$file") ;;
+    Dockerfile | Dockerfile.* | *.Dockerfile | *.dockerfile | Containerfile) docker+=("$PWD/$file") ;;
+    *.*) ;;
+    *) if head -n1 "$file" | grep -qE '^#!.*[/ ](ba)?sh([[:space:]]|$)'; then shell+=("$PWD/$file"); fi ;;
+  esac
+
+  # Helm: lint the chart that contains this file, if any.
+  dir=$(dirname "$file")
+  while [[ "$dir" != "." && ! -f "$dir/Chart.yaml" ]]; do dir=$(dirname "$dir"); done
+  [[ -f "$dir/Chart.yaml" ]] && charts+=("$PWD/$dir")
+done
+if [[ ${#charts[@]} -gt 0 ]]; then
+  sorted=()
+  while IFS= read -r chart; do sorted+=("$chart"); done < <(printf '%s\n' "${charts[@]}" | sort -u)
+  charts=("${sorted[@]}")
+fi
+[[ ${#format_files[@]} -eq 0 ]] && exit "$status"
+
+################################################################################
+# Build the tools this commit needs
+################################################################################
+targets=(//bazel/tools/format)
+[[ ${#python[@]} -gt 0 ]] && targets+=(//bazel/tools/lint:ruff)
+[[ ${#shell[@]} -gt 0 ]] && targets+=(//bazel/tools/lint:shellcheck)
+[[ ${#bazel[@]} -gt 0 ]] && targets+=(//bazel/tools/lint:buildifier)
+[[ ${#java[@]} -gt 0 ]] && targets+=(//bazel/tools/lint:pmd)
+[[ ${#kotlin[@]} -gt 0 ]] && targets+=(//bazel/tools/lint:ktlint)
+[[ ${#docker[@]} -gt 0 ]] && targets+=(//bazel/tools/lint:hadolint)
+[[ ${#charts[@]} -gt 0 ]] && targets+=(//bazel/tools/lint:helm)
+if ! bazel build --ui_event_filters=-info,-debug,-warning --noshow_progress --show_result=0 "${targets[@]}"; then
+  echo "pre-commit: failed to build hook tools" >&2
+  exit 1
+fi
+
+tool() {
+  local target=$1
+  shift
+  bazel run "${bazel_quiet[@]}" "//bazel/tools/lint:$target" -- "$@"
+}
+
+################################################################################
+# Format. Formatters rewrite the working tree; if anything changed, the commit
+# stops so the result can be reviewed and staged.
+################################################################################
+before=$(git diff -- "${format_files[@]}" | git hash-object --stdin)
+
+bazel run "${bazel_quiet[@]}" //bazel/tools/format -- "${format_files[@]}" >/dev/null ||
+  fail "formatter failed (see above)"
+if [[ ${#swift[@]} -gt 0 ]]; then
+  if command -v swift >/dev/null; then
+    swift format format --in-place -- "${swift[@]}" || fail "swift format failed"
+  else
+    echo "pre-commit: swift not on PATH; skipping Swift formatting and lint" >&2
+    swift=()
+  fi
+fi
+
+after=$(git diff -- "${format_files[@]}" | git hash-object --stdin)
+if [[ "$before" != "$after" ]]; then
+  fail "formatters changed these files; review and stage them, then commit again:"
+  git diff --stat -- "${format_files[@]}" >&2
+fi
+
+################################################################################
+# Lint
+################################################################################
+if [[ ${#python[@]} -gt 0 ]]; then
+  tool ruff check --force-exclude "${python[@]}" || fail "ruff found problems"
+fi
+if [[ ${#shell[@]} -gt 0 ]]; then
+  tool shellcheck "${shell[@]}" || fail "shellcheck found problems"
+fi
+if [[ ${#bazel[@]} -gt 0 ]]; then
+  tool buildifier -mode=check -lint=warn "${bazel[@]}" || fail "buildifier found problems"
+fi
+if [[ ${#java[@]} -gt 0 ]]; then
+  tool pmd check --no-cache --no-progress --format=text \
+    --rulesets="$PWD/pmd.xml" --dir="$(
+      IFS=,
+      echo "${java[*]}"
+    )" ||
+    fail "PMD found problems"
+fi
+if [[ ${#kotlin[@]} -gt 0 ]]; then
+  tool ktlint --baseline="$PWD/bazel/tools/lint/ktlint-baseline.xml" "${kotlin[@]}" || fail "ktlint found problems"
+fi
+if [[ ${#swift[@]} -gt 0 ]]; then
+  swift format lint --strict -- "${swift[@]}" || fail "swift format lint found problems"
+fi
+if [[ ${#docker[@]} -gt 0 ]]; then
+  tool hadolint "${docker[@]}" || fail "hadolint found problems"
+fi
+for chart in ${charts[@]+"${charts[@]}"}; do
+  tool helm lint --strict "$chart" || fail "helm lint found problems in ${chart#"$PWD"/}"
+done
+
+exit "$status"

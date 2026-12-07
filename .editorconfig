@@ -1,0 +1,17 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+
+# shfmt (bazel/tools/format) reads these.
+[{*.sh,*.bash,githooks/*}]
+indent_style = space
+indent_size = 2
+switch_case_indent = true
+
+# ktfmt (bazel/tools/format) formats Kotlin in Kotlin coding conventions
+# style; make ktlint check the same style instead of ktlint_official.
+[*.{kt,kts}]
+ktlint_code_style = intellij_idea

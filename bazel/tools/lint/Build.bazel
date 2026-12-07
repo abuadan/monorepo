@@ -5,8 +5,56 @@ we don't want to trigger eager fetches of these for builds that don't want to ru
 """
 
 load("@bazel_skylib//rules:native_binary.bzl", "native_binary")
+load("@rules_java//java:java_binary.bzl", "java_binary")
 
 package(default_visibility = ["//:__subpackages__"])
+
+exports_files(["ktlint-baseline.xml"])
+
+# Linters run by githooks/pre-commit on staged files, e.g.
+#   bazel run //bazel/tools/lint:hadolint -- "$PWD/Dockerfile"
+# Native tools are pinned in //bazel/tools:tools.lock.json (rules_multitool),
+# JVM tools in //bazel/tools:jvm_tools_install.json (rules_jvm_external).
+
+alias(
+    name = "buildifier",
+    actual = "@buildifier_prebuilt//:buildifier",
+)
+
+alias(
+    name = "hadolint",
+    actual = "@multitool//tools/hadolint",
+)
+
+alias(
+    name = "helm",
+    actual = "@multitool//tools/helm",
+)
+
+java_binary(
+    name = "ktlint",
+    main_class = "com.pinterest.ktlint.Main",
+    runtime_deps = ["@jvm_tools//:com_pinterest_ktlint_ktlint_cli"],
+)
+
+java_binary(
+    name = "pmd",
+    main_class = "net.sourceforge.pmd.cli.PmdCli",
+    runtime_deps = [
+        "@jvm_tools//:net_sourceforge_pmd_pmd_cli",
+        "@jvm_tools//:net_sourceforge_pmd_pmd_java",
+    ],
+)
+
+alias(
+    name = "ruff",
+    actual = "@aspect_rules_lint//lint:ruff_bin",
+)
+
+alias(
+    name = "shellcheck",
+    actual = "@aspect_rules_lint//lint:shellcheck_bin",
+)
 
 alias(
     name = "buf",
@@ -34,16 +82,6 @@ alias(
 
 # stylelint_bin.stylelint_binary(name = "stylelint")
 #
-# java_binary(
-#     name = "pmd",
-#     # In PMD 6.x, this was the main class:
-#     # main_class = "net.sourceforge.pmd.PMD",
-#     # It changed in version 7.0
-#     # https://docs.pmd-code.org/pmd-doc-7.0.0/pmd_userdocs_migrating_to_pmd7.html
-#     main_class = "net.sourceforge.pmd.cli.PmdCli",
-#     runtime_deps = ["@net_sourceforge_pmd"],
-# )
-
 # java_binary(
 #     name = "checkstyle",
 #     main_class = "com.puppycrawl.tools.checkstyle.Main",

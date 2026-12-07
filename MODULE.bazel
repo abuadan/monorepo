@@ -201,6 +201,25 @@ maven.install(
 )
 use_repo(maven, "maven")
 
+# JVM formatters and linters for //bazel/tools/format and githooks/. Kept apart
+# from @maven so tool dependencies never take part in application version
+# resolution. Repin after changing: `REPIN=1 bazel run @jvm_tools//:pin`.
+maven.install(
+    name = "jvm_tools",
+    artifacts = [
+        "com.facebook:ktfmt:0.64",
+        "com.google.googlejavaformat:google-java-format:2.0.0",
+        "com.pinterest.ktlint:ktlint-cli:1.8.0",
+        "net.sourceforge.pmd:pmd-cli:7.30.0",
+        "net.sourceforge.pmd:pmd-java:7.30.0",
+        # ktlint's logback raises slf4j-api to 2.x; PMD's 1.7 bindings must follow.
+        "org.slf4j:jul-to-slf4j:2.0.7",
+        "org.slf4j:slf4j-simple:2.0.7",
+    ],
+    lock_file = "//bazel/tools:jvm_tools_install.json",
+)
+use_repo(maven, "jvm_tools")
+
 ################################################################################
 # rules_js
 ################################################################################
