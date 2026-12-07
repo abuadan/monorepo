@@ -36,13 +36,12 @@ pub(super) fn parse_select_clauses(parser: &mut Parser<'_>, from: Option<TextRan
     let slots = dialect.select_clauses();
     // Slots seen so far in this SELECT, with where each began.
     let mut seen: Vec<(usize, TextRange)> = Vec::new();
-    if let Some(span) = from {
-        if let Some(index) = slots
+    if let Some(span) = from
+        && let Some(index) = slots
             .iter()
             .position(|slot| slot.core() == Some(CoreClause::From))
-        {
-            seen.push((index, span));
-        }
+    {
+        seen.push((index, span));
     }
     while parser.peek().is_some() {
         let Some(index) = choose(

@@ -116,6 +116,7 @@ A dated record of settled decisions, newest first. Each says what was decided an
 - **Spans are half-open UTF-8 byte ranges**; token text is borrowed from the source.
 - **Keyword baseline:** `data/keywords.txt` holds the 376 SQL:2023 reserved words (ISO/IEC 9075-2:2023 clause 5.2, transcribed from Modern SQL; Corrigendum 1:2026 checked, no change); `data/non_reserved.txt` holds 330 non-reserved words. A build script generates the `Keyword` enum, the pattern LakeSail's parser uses. See `chronicle-dialect/KEYWORDS.md`.
 - **The corpus is a baseline, not a parity target**: entries have only `id` and `sql`, one file per dialect.
+- **The sqlparser-rs corpus is a ratchet** (December 2026): its cases live in `chronicle-benchmark/corpus/upstream/` in the same `id` + `sql` form, with IDs `<dialect>_<line>`. A generated `accepted.txt`, kept apart from the cases, lists what Chronicle accepts, and a test fails if that set changes in either direction. A regression fails outright; a gain fails until the list is refreshed. This guards progress without making upstream parity the goal.
 - Rust-specific lexer behaviour (rustc's literal suffixes) is not adopted for SQL; only the lesson of keeping lexical facts and letting the parser diagnose.
 - Short SQL-local names (`Sql`, `SyntaxKind`), no redundant `Sql` prefixes.
 

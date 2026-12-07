@@ -13,7 +13,7 @@ From the Cargo workspace root (`rust/`): `cargo test` and `cargo clippy -- -D wa
 
 ## Touches
 
-- `rust/cargo.toml` workspace members
+- `rust/Cargo.toml` workspace members
 - `rust/Cargo.lock`
 - hand-edited `BUILD.bazel` files (reported as untested; never run Bazel)
 

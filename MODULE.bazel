@@ -9,35 +9,38 @@ module(
     version = "0.0.0",
 )
 
-bazel_dep(name = "bazel_features", version = "1.38.0")
-bazel_dep(name = "bazel_skylib", version = "1.8.2")
-bazel_dep(name = "platforms", version = "1.0.0")
-bazel_dep(name = "rules_python", version = "1.7.0")
-bazel_dep(name = "aspect_rules_py", version = "1.6.6")
-bazel_dep(name = "rules_uv", version = "0.88.0")
-bazel_dep(name = "aspect_rules_js", version = "2.8.3")
-bazel_dep(name = "rules_nodejs", version = "6.6.2")
-bazel_dep(name = "aspect_rules_ts", version = "3.7.1")
-bazel_dep(name = "aspect_rules_swc", version = "2.5.0")
+bazel_dep(name = "bazel_features", version = "1.57.0")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_python", version = "2.5.2")
+bazel_dep(name = "aspect_rules_py", version = "1.13.0")
+bazel_dep(name = "rules_uv", version = "0.89.2")
+bazel_dep(name = "aspect_rules_js", version = "3.6.1")
+bazel_dep(name = "rules_nodejs", version = "6.7.7")
+bazel_dep(name = "aspect_rules_ts", version = "3.10.1")
+bazel_dep(name = "aspect_rules_swc", version = "2.7.6")
 
-# bazel_dep(name = "rules_go", version = "0.59.0", repo_name = "io_bazel_rules_go")
-bazel_dep(name = "rules_go", version = "0.59.0")
+# bazel_dep(name = "rules_go", version = "0.65.0", repo_name = "io_bazel_rules_go")
+bazel_dep(name = "rules_go", version = "0.65.0")
 
 # bazel_dep(name = "rules_proto", version = "7.1.0")
-bazel_dep(name = "protobuf", version = "34.0.bcr.1")
-bazel_dep(name = "rules_buf", version = "0.5.2")
+bazel_dep(name = "protobuf", version = "36.2")
+bazel_dep(name = "rules_buf", version = "0.6.1")
 
 # bazel_dep(name = "protobuf", version = "33.1")
+# Held at 0.70.0: protobuf 36 loads crate_universe:extension.bzl without a lockfile,
+# which 0.71.0 cannot load and 0.71.1+ rejects. Bump together with protobuf 37.
 bazel_dep(name = "rules_rust", version = "0.70.0")
-bazel_dep(name = "rules_shell", version = "0.6.1")
-bazel_dep(name = "rules_swift", version = "3.4.0")
-bazel_dep(name = "rules_swift_package_manager", version = "1.11.0")
-bazel_dep(name = "rules_oci", version = "2.2.7")
+bazel_dep(name = "rules_shell", version = "0.10.0")
+bazel_dep(name = "apple_support", version = "2.13.0")
+bazel_dep(name = "rules_swift", version = "4.3.0")
+bazel_dep(name = "rules_swift_package_manager", version = "1.26.0")
+bazel_dep(name = "rules_oci", version = "2.3.5")
 
 oci = use_extension("@rules_oci//oci:extensions.bzl", "oci")
 oci.pull(
     name = "renovate_base",
-    digest = "sha256:7dba1a3b916a2cf302ba0df458ddcc8fcbac3c92d0fe9882ac13ba0363de656b",
+    digest = "sha256:8c90c1ab6e1026a6f5565c0f06dc802c956315e336ae79b2a8fc286a553fac64",
     image = "ghcr.io/renovatebot/renovate",
     platforms = [
         "linux/amd64",
@@ -51,100 +54,43 @@ use_repo(
     "renovate_base_linux_arm64",
 )
 
-bazel_dep(name = "rules_cc", version = "0.2.14")
-bazel_dep(name = "rules_foreign_cc", version = "0.15.0")
-bazel_dep(name = "rules_kotlin", version = "2.2.0")
-bazel_dep(name = "rules_java", version = "9.6.1")
-bazel_dep(name = "contrib_rules_jvm", version = "0.32.0")
-bazel_dep(name = "rules_android", version = "0.7.1")
-bazel_dep(name = "rules_jvm_external", version = "6.10")
-bazel_dep(name = "rules_pkg", version = "1.1.0")
-bazel_dep(name = "googletest", version = "1.15.2")
-bazel_dep(name = "toolchains_llvm", version = "1.13.0")
-bazel_dep(name = "rules_multitool", version = "1.9.0")
-bazel_dep(name = "aspect_rules_lint", version = "1.10.2")
-bazel_dep(name = "aspect_bazel_lib", version = "2.21.2")
+bazel_dep(name = "rules_cc", version = "0.2.29")
+bazel_dep(name = "rules_foreign_cc", version = "0.17.0")
+bazel_dep(name = "rules_kotlin", version = "2.4.21")
 
-# Graphviz Dependencies from BCR
-bazel_dep(name = "zlib", version = "1.3.1.bcr.3")
-bazel_dep(name = "libpng", version = "1.6.53")
-bazel_dep(name = "freetype", version = "2.13.3")
-bazel_dep(name = "libexpat", version = "2.7.1", repo_name = "expat")
-bazel_dep(name = "libjpeg_turbo", version = "3.1.3")
-bazel_dep(name = "libffi", version = "3.4.7.bcr.3")
-bazel_dep(name = "glib", version = "2.82.2.bcr.6")
-bazel_dep(name = "harfbuzz", version = "11.0.1")
-bazel_dep(name = "pkg-config", version = "0.29.2")
+# Held on 9.x: rules_jvm_external 7.2 needs compatibility_proxy, which rules_java 10 removed.
+bazel_dep(name = "rules_java", version = "9.9.0")
+bazel_dep(name = "contrib_rules_jvm", version = "0.35.0")
+bazel_dep(name = "rules_android", version = "0.8.2")
+bazel_dep(name = "rules_jvm_external", version = "7.2")
+bazel_dep(name = "rules_pkg", version = "1.3.0")
+bazel_dep(name = "googletest", version = "1.18.0.bcr.1")
+bazel_dep(name = "toolchains_llvm", version = "1.13.0")
+bazel_dep(name = "rules_multitool", version = "1.11.1")
+bazel_dep(name = "aspect_rules_lint", version = "2.9.1")
+bazel_dep(name = "aspect_bazel_lib", version = "2.22.5")
 
 # Gazelle for auto BUILD generation. See
 # https://github.com/bazelbuild/rules_python/blob/main/gazelle/README.md
 # First install ruleset specifc to python, then gazelle itself.
 # bazel_dep(name = "rules_python_gazelle_plugin", version = "1.7.0")  # same version as rules_python
-bazel_dep(name = "rules_python_gazelle_plugin", version = "1.7.0-rc4")
+bazel_dep(name = "rules_python_gazelle_plugin", version = "2.5.2")
 
-# bazel_dep(name = "gazelle", version = "0.47.0", repo_name = "bazel_gazelle")
-bazel_dep(name = "gazelle", version = "0.47.0")
+# bazel_dep(name = "gazelle", version = "0.54.0", repo_name = "bazel_gazelle")
+bazel_dep(name = "gazelle", version = "0.54.0")
 bazel_dep(name = "gazelle_rust", version = "0.1.0")
 
-bazel_dep(name = "stardoc", version = "0.8.0", dev_dependency = True, repo_name = "io_bazel_stardoc")
-bazel_dep(name = "rules_bazel_integration_test", version = "0.34.0", dev_dependency = True)
+bazel_dep(name = "stardoc", version = "0.8.1", dev_dependency = True, repo_name = "io_bazel_stardoc")
+bazel_dep(name = "rules_bazel_integration_test", version = "0.37.1", dev_dependency = True)
 bazel_dep(
     name = "buildifier_prebuilt",
-    version = "8.0.0",
+    version = "10.2.0",
     dev_dependency = True,
 )
 
-bazel_dep(name = "bazel_skylib_gazelle_plugin", version = "1.8.2")
+bazel_dep(name = "bazel_skylib_gazelle_plugin", version = "1.9.2")
 
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
-
-bazel_dep(name = "pixman", version = "0.46.4")
-bazel_dep(name = "cairo", version = "1.18.4")
-
-# Graphviz Source Dependencies (Legacy versions for Autotools support)
-# We are migrating these to native builds or BCR
-http_archive(
-    name = "gd",
-    build_file = "//bazel/third_party/gd:gd.BUILD",
-    sha256 = "3fe822ece20796060af63b7c60acb151e5844204d289da0ce08f8fdf131e5a61",
-    strip_prefix = "libgd-2.3.3",
-    url = "https://github.com/libgd/libgd/releases/download/gd-2.3.3/libgd-2.3.3.tar.xz",
-)
-
-# Cairo and Pixman are now from BCR
-
-# http_archive(
-#     name = "pango",
-#     build_file = "//bazel/third_party/pango:pango.BUILD",
-#     sha256 = "1d2b74cd63e8bd41961f2f8d952355aa0f9be6002b52c8aa7699d9f5da597c9d",
-#     strip_prefix = "pango-1.42.4",
-#     url = "https://download.gnome.org/sources/pango/1.42/pango-1.42.4.tar.xz",
-# )
-
-http_archive(
-    name = "fontconfig",
-    build_file = "//bazel/third_party/fontconfig:fontconfig.BUILD",
-    sha256 = "dba695b57bce15023d2ceedef82062c2b925e51f5d4cc4aef736cf13f60a468b",
-    strip_prefix = "fontconfig-2.14.2",
-    url = "https://www.freedesktop.org/software/fontconfig/release/fontconfig-2.14.2.tar.xz",
-)
-
-# http_archive(
-#     name = "fribidi",
-#     build_file = "//bazel/third_party/fribidi:fribidi.BUILD",
-#     sha256 = "0cd233f97fc8c67bb3ac27ce8440def5d3ffacf516765b91c2cc654498293495",
-#     strip_prefix = "fribidi-1.0.12",
-#     url = "https://github.com/fribidi/fribidi/releases/download/v1.0.12/fribidi-1.0.12.tar.xz",
-# )
-
-# Replace hermetic bottle Graphviz with source build again
-http_archive(
-    name = "graphviz",
-    build_file = "//bazel/third_party/graphviz:graphviz.BUILD",
-    sha256 = "85e34b5c982777c30f01dfab9ea7c713b4335a2f584e62c0abb9868413eb915b",
-    strip_prefix = "graphviz-12.2.1",
-    url = "https://gitlab.com/api/v4/projects/4207231/packages/generic/graphviz-releases/12.2.1/graphviz-12.2.1.tar.xz",
-)
 
 ################################################################################
 # Fetch tools
@@ -175,6 +121,12 @@ buf = use_extension("@rules_buf//buf:extensions.bzl", "buf")
 buf.toolchains(version = "v1.34.0")  #see https://github.com/bufbuild/buf/releases
 use_repo(buf, "rules_buf_toolchains")
 
+# Apple CC toolchain (host Xcode clang). Deliberately NOT registered here, so default builds
+# stay hermetic on llvm. Only `--config=swift` adds it (see .bazelrc), because Swift for Apple
+# platforms needs the host Xcode SDK and cannot be hermetic.
+apple_cc_configure = use_extension("@apple_support//crosstool:setup.bzl", "apple_cc_configure_extension")
+use_repo(apple_cc_configure, "local_config_apple_cc_toolchains")
+
 register_toolchains("@llvm_toolchain//:all")
 
 register_toolchains("//bazel/toolchains:all")
@@ -185,26 +137,13 @@ register_toolchains("//bazel/toolchains:all")
 go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk")
 go_sdk.download(
     name = "go_sdk",
-    version = "1.25.5",
+    version = "1.27.4",
 )
 use_repo(go_sdk, "go_sdk")
 
 go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
 go_deps.from_file(go_mod = "//:go.mod")
 
-non_module_deps = use_extension("@rules_swift//swift:extensions.bzl", "non_module_deps")
-use_repo(
-    non_module_deps,
-    "build_bazel_rules_swift_index_import_5_8",
-    "build_bazel_rules_swift_local_config",
-    "com_github_apple_swift_log",
-    "com_github_apple_swift_nio",
-    "com_github_apple_swift_nio_extras",
-    "com_github_apple_swift_nio_http2",
-    "com_github_apple_swift_nio_transport_services",
-    "com_github_apple_swift_protobuf",
-    "com_github_grpc_grpc_swift",
-)
 ################################################################################
 # rules_proto
 ################################################################################
@@ -229,48 +168,16 @@ pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
 
 # Configure how we fetch python dependencies via pip
 pip.parse(
-    environment = {
-        "CFLAGS": "${CFLAGS:-}",
-        "LDFLAGS": "${LDFLAGS:-}",
-    },
     # Use the bazel downloader for pulling pypi packages.
     # experimental_index_url = "https://pypi.org/simple",
     # This name is what gets used in other BUILD files with `load()`.
     hub_name = "pip",
     python_version = "3.13",
     requirements_lock = "//python:requirements.lock",
-    whl_modifications = {
-        "@pip_whl_mods//:pygraphviz.json": "pygraphviz",
-    },
-)
-pip.whl_mods(
-    additive_build_content = """
-load("@rules_cc//cc:defs.bzl", "cc_binary")
-
-cc_binary(
-    name = "_graphviz_so",
-    srcs = ["site-packages/pygraphviz/graphviz_wrap.c"],
-    copts = ["-Wno-error", "-Isite-packages/pygraphviz"],
-    linkopts = ["-undefined", "dynamic_lookup"],
-    linkshared = True,
-    deps = [
-        "@@+http_archive+graphviz//:graphviz",
-        "@@+http_archive+graphviz//:graphviz_public_headers",
-        "@rules_python//python/cc:current_py_cc_headers",
-    ],
-)
-""",
-    copy_files = {
-        ":_graphviz_so": "site-packages/pygraphviz/_graphviz.cpython-313-darwin.so",
-    },
-    data = [":_graphviz_so"],
-    data_exclude_glob = ["site-packages/pygraphviz/_graphviz*.so"],
-    hub_name = "pip_whl_mods",
-    whl_name = "pygraphviz",
 )
 
 # Same as WORKSPACE install_deps() - actually install the python deps.
-use_repo(pip, "pip", "pip_whl_mods")
+use_repo(pip, "pip")
 
 ################################################################################
 # rules_jvm
@@ -304,7 +211,7 @@ node = use_extension(
 )
 node.toolchain(
     include_headers = True,
-    node_version = "20.18.0",
+    node_version = "26.14.0",
 )
 use_repo(node, "nodejs_toolchains")
 
@@ -348,28 +255,31 @@ use_repo(rules_ts_ext, "npm_typescript")
 # )
 
 rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
+
+# Keep in sync with rust/rust-toolchain.toml.
 rust.toolchain(
     edition = "2024",
-    versions = ["1.85.0"],
+    versions = ["1.100.1"],
 )
 use_repo(rust, "rust_toolchains")
 
 register_toolchains("@rust_toolchains//:all")
 
-crate = use_extension("@rules_rust//crate_universe:extension.bzl", "crate")
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
 
-# crate = use_extension(
-#     "@rules_rust//crate_universe:extension.bzl",
-#     "crate",
-# )
+# Dependencies (protobuf, rules_python) declare their own crate universes named
+# `crates`, so ours has a unique name and is mapped back to `@crates` for BUILD files.
 crate.from_cargo(
-    name = "crates",
+    name = "monorepo_crates",
     cargo_lockfile = "//rust:Cargo.lock",
     manifests = [
         "//rust:Cargo.toml",
     ],
 )
-use_repo(crate, "crates")
+use_repo(
+    crate,
+    crates = "monorepo_crates",
+)
 
 # # Example of using crate_universe. For gazelle_rust to work correctly with crate_universe
 # # dependencies, this must be paired with two gazelle directives; see BUILD.bazel.
@@ -436,16 +346,19 @@ use_repo(dev_pip, "dev_pip")
 ################################################################################
 # Swift
 ################################################################################
+# External Swift packages come from Package.swift / Package.resolved; each becomes
+# `@swiftpkg_<name>`. After `swift package resolve`, list new repos in use_repo below.
 swift_deps = use_extension(
     "@rules_swift_package_manager//:extensions.bzl",
     "swift_deps",
 )
-swift_deps.from_file(
-    deps_index = "//:swift_deps_index.json",
+swift_deps.from_package(
+    resolved = "//:Package.resolved",
+    swift = "//:Package.swift",
 )
 use_repo(
     swift_deps,
-    "swiftpkg_swifterswift",
+    "swiftpkg_swift_log",
 )
 
 ################################################################################
@@ -516,13 +429,5 @@ single_version_override(
     patch_strip = 1,
     patches = [
         "//bazel/patches:rules_cc-publicize_unix_cc_toolchain_config.patch",
-    ],
-)
-
-single_version_override(
-    module_name = "libexpat",
-    patch_strip = 0,
-    patches = [
-        "//bazel/patches:libexpat-rules_cc.patch",
     ],
 )

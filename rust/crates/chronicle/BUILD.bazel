@@ -8,11 +8,11 @@ rust_library(
     edition = "2024",
     deps = [
         "//rust/crates/chronicle-ast",
+        "//rust/crates/chronicle-diagnostics",
         "//rust/crates/chronicle-lexer",
         "//rust/crates/chronicle-parser",
         "//rust/crates/chronicle-source",
         "//rust/crates/chronicle-syntax",
-        "//rust/crates/chronicle-diagnostics",
     ],
 )
 

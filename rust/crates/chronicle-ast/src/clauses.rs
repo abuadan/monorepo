@@ -122,6 +122,13 @@ fn has_word(node: &SyntaxNode, word: &str) -> bool {
         .any(|token| token.kind() == SyntaxKind::Keyword && token_text_is(&token, word))
 }
 
+impl crate::OrderByClause {
+    /// The sort items, in order.
+    pub fn items(&self) -> impl Iterator<Item = SortItem> + use<> {
+        children(&self.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,12 +185,5 @@ mod tests {
         let on: Vec<JoinOn> = syntax.descendants().filter_map(JoinOn::cast).collect();
         assert_eq!(on.len(), 1);
         assert!(on[0].condition().is_some());
-    }
-}
-
-impl crate::OrderByClause {
-    /// The sort items, in order.
-    pub fn items(&self) -> impl Iterator<Item = SortItem> + use<> {
-        children(&self.0)
     }
 }

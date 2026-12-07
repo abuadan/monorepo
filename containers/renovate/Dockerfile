@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.4
+# syntax=docker/dockerfile:1.29
 
 # ==============================================================================
 # Stage 1: Toolchain Builder Stage
@@ -9,7 +9,7 @@
 # - Rust & Cargo (minimal stable toolchain)
 # - Go SDK
 # ==============================================================================
-FROM ubuntu:24.04 AS toolchain-builder
+FROM ubuntu:26.04 AS toolchain-builder
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
@@ -69,7 +69,7 @@ RUN case "${TARGETARCH:-amd64}" in \
 # Stage 2: Final Runtime Stage
 # Based on the official Renovate image with all monorepo toolchains integrated
 # ==============================================================================
-FROM renovate/renovate:44.263.6 AS runtime
+FROM renovate/renovate:45.20.1 AS runtime
 
 USER root
 

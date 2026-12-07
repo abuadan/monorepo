@@ -1,9 +1,13 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended"],
+  "extends": [
+    "config:recommended"
+  ],
   "bazel-module": {
     "enabled": true,
-    "fileMatch": ["(^|/)MODULE\\.bazel$"]
+    "managerFilePatterns": [
+      "/(^|/)MODULE\\.bazel$/"
+    ]
   },
   "semanticCommits": "enabled",
   "semanticCommitType": "chore",
@@ -12,7 +16,9 @@
     {
       "customType": "regex",
       "description": "Update Go SDK version in MODULE.bazel",
-      "fileMatch": ["(^|/)MODULE\\.bazel$"],
+      "managerFilePatterns": [
+        "/(^|/)MODULE\\.bazel$/"
+      ],
       "matchStrings": [
         "go_sdk\\.download\\(\\s*name\\s*=\\s*\"go_sdk\",\\s*version\\s*=\\s*\"(?<currentValue>[^\"]+)\""
       ],
@@ -22,49 +28,71 @@
     {
       "customType": "regex",
       "description": "Update NodeJS toolchain version in MODULE.bazel",
-      "fileMatch": ["(^|/)MODULE\\.bazel$"],
+      "managerFilePatterns": [
+        "/(^|/)MODULE\\.bazel$/"
+      ],
       "matchStrings": [
         "node\\.toolchain\\([\\s\\S]*?node_version\\s*=\\s*\"(?<currentValue>[^\"]+)\""
       ],
       "datasourceTemplate": "node-version",
       "depNameTemplate": "node"
+    },
+    {
+      "customType": "regex",
+      "description": "Update the Rust toolchain pinned for Bazel (MODULE.bazel) and Cargo (rust-toolchain.toml)",
+      "managerFilePatterns": [
+        "/(^|/)MODULE\\.bazel$/",
+        "/(^|/)rust-toolchain\\.toml$/"
+      ],
+      "matchStrings": [
+        "rust\\.toolchain\\([\\s\\S]*?versions\\s*=\\s*\\[\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\"",
+        "channel\\s*=\\s*\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "datasourceTemplate": "rust-version",
+      "depNameTemplate": "rust"
     }
   ],
   "packageRules": [
     {
       "description": "Group Bazel rulesets from BCR",
-      "matchManagers": ["bazel-module"],
-      "matchPackagePatterns": ["^rules_", "^aspect_rules_"],
+      "matchManagers": [
+        "bazel-module"
+      ],
+      "matchPackageNames": [
+        "/^rules_/",
+        "/^aspect_rules_/"
+      ],
       "groupName": "bazel-rules"
     },
     {
-      "description": "Group C/C++ libraries from BCR",
-      "matchManagers": ["bazel-module"],
-      "matchPackagePatterns": [
-        "^zlib$",
-        "^libpng$",
-        "^freetype$",
-        "^libexpat$",
-        "^libjpeg_turbo$",
-        "^libffi$",
-        "^glib$",
-        "^harfbuzz$",
-        "^pixman$",
-        "^cairo$"
-      ],
-      "groupName": "bcr-c-cpp-libraries"
-    },
-    {
       "description": "Group Rust crates",
-      "matchManagers": ["cargo"],
+      "matchManagers": [
+        "cargo"
+      ],
       "groupName": "rust-crates"
     },
     {
+      "description": "Keep the Bazel and Cargo Rust toolchain pins in one branch",
+      "matchDepNames": [
+        "rust"
+      ],
+      "matchDatasources": [
+        "rust-version"
+      ],
+      "groupName": "rust-toolchain"
+    },
+    {
       "description": "Auto-format MODULE.bazel with Buildifier after BCR updates",
-      "matchManagers": ["bazel-module"],
+      "matchManagers": [
+        "bazel-module"
+      ],
       "postUpgradeTasks": {
-        "commands": ["buildifier -mode=fix MODULE.bazel"],
-        "fileFilters": ["MODULE.bazel"],
+        "commands": [
+          "buildifier -mode=fix MODULE.bazel"
+        ],
+        "fileFilters": [
+          "MODULE.bazel"
+        ],
         "executionMode": "update"
       }
     }

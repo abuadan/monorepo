@@ -212,3 +212,7 @@ node_modules/**
 **/node_modules/**
 
 .claude.local.md
+
+# SwiftPM checkouts from `swift package resolve`
+.build/
+.swiftpm/

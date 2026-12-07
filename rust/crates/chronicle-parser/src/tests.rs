@@ -1858,7 +1858,7 @@ fn function_calls_are_call_exprs_with_a_path_and_an_arg_list() {
         assert!(
             !root
                 .descendants()
-                .any(|node| node.kind() == SyntaxKind::ColumnRef && node.text().to_string() == "f"),
+                .any(|node| node.kind() == SyntaxKind::ColumnRef && node.text() == "f"),
             "a function name is not a column: {source}"
         );
     }

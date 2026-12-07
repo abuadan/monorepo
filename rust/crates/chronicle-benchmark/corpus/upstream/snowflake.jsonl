@@ -1,0 +1,278 @@
+{"id": "snowflake_39", "sql": "SELECT CONNECT_BY_ROOT FROM Tbl2"}
+{"id": "snowflake_110", "sql": "SELECT CONNECT_BY_ROOT FROM Tbl2"}
+{"id": "snowflake_210", "sql": "CREATE TABLE my_table (a number) WITH AGGREGATION POLICY policy_name"}
+{"id": "snowflake_249", "sql": "CREATE TABLE my_table (a number, b number) WITH ROW ACCESS POLICY policy_name ON (a)"}
+{"id": "snowflake_292", "sql": "CREATE TABLE IF NOT EXISTS my_table (a NUMBER(38, 0), b VARIANT) WITH STORAGE LIFECYCLE POLICY dba.global_settings.my_policy ON (a)"}
+{"id": "snowflake_309", "sql": "CREATE TABLE my_table (a NUMBER(38, 0)) STORAGE LIFECYCLE POLICY my_policy ON (a, b)"}
+{"id": "snowflake_318", "sql": "CREATE TABLE my_table (a number) WITH TAG (A='TAG A', B='TAG B')"}
+{"id": "snowflake_411", "sql": "CREATE LOCAL TEMPORARY TABLE \"AAA\".\"foo\" (\"bar\" INTEGER) ON COMMIT PRESERVE ROWS"}
+{"id": "snowflake_414", "sql": "CREATE TABLE \"AAA\".\"foo\" (\"bar\" INTEGER) ON COMMIT DELETE ROWS"}
+{"id": "snowflake_415", "sql": "CREATE TABLE \"AAA\".\"foo\" (\"bar\" INTEGER) ON COMMIT DROP"}
+{"id": "snowflake_420", "sql": "CREATE TABLE my_table (a INT)"}
+{"id": "snowflake_428", "sql": "CREATE LOCAL TABLE my_table (a INT)"}
+{"id": "snowflake_439", "sql": "CREATE GLOBAL TABLE my_table (a INT)"}
+{"id": "snowflake_491", "sql": "CREATE TABLE IF NOT EXISTS my_table (a INT)"}
+{"id": "snowflake_527", "sql": "CREATE TABLE my_table (a INT) CLUSTER BY (a, b, my_func(c))"}
+{"id": "snowflake_562", "sql": "CREATE TABLE my_table (a INT) COMMENT = 'some comment'"}
+{"id": "snowflake_714", "sql": "CREATE TABLE my_table (a TEXT COLLATE 'de_DE')"}
+{"id": "snowflake_961", "sql": "CREATE ICEBERG TABLE my_table (a INT, b INT)     CLUSTER BY (a, b) EXTERNAL_VOLUME='volume' CATALOG='SNOWFLAKE' BASE_LOCATION='relative/path' CATALOG_SYNC='OPEN_CATALOG'     STORAGE_SERIALIZATION_POLICY=COMPATIBLE COPY GRANTS CHANGE_TRACKING=TRUE DATA_RETENTION_TIME_IN_DAYS=5 MAX_DATA_EXTENSION_TIME_IN_DAYS=10     WITH AGGREGATION POLICY policy_name WITH ROW ACCESS POLICY policy_name ON (a) WITH TAG (A='TAG A', B='TAG B')"}
+{"id": "snowflake_1011", "sql": "CREATE ICEBERG TABLE my_table (a INT) BASE_LOCATION='relative_path'"}
+{"id": "snowflake_1039", "sql": "CREATE TEMPORARY TABLE dst ON COMMIT PRESERVE ROWS AS (SELECT * FROM src)"}
+{"id": "snowflake_1047", "sql": "CREATE TEMPORARY TABLE dst LIKE src ON COMMIT PRESERVE ROWS"}
+{"id": "snowflake_1052", "sql": "CREATE TEMPORARY TABLE dst CLONE src ON COMMIT PRESERVE ROWS"}
+{"id": "snowflake_1111", "sql": "CREATE OR REPLACE TEMPORARY VIEW foo.bar.baz (\"COL_1\" COMMENT $$comment 1$$) COMMENT = $$view comment$$ AS (SELECT 1)"}
+{"id": "snowflake_1116", "sql": "CREATE TABLE my_table (a STRING COMMENT $$comment 1$$) COMMENT = $$table comment$$"}
+{"id": "snowflake_1124", "sql": "CREATE OR REPLACE DYNAMIC TABLE my_dynamic_table TARGET_LAG='20 minutes' WAREHOUSE=mywh AS SELECT product_id, product_name FROM staging_table"}
+{"id": "snowflake_1125", "sql": "CREATE DYNAMIC ICEBERG TABLE my_dynamic_table (date TIMESTAMP_NTZ, id NUMBER, content STRING) EXTERNAL_VOLUME='my_external_volume' CATALOG='SNOWFLAKE' BASE_LOCATION='my_iceberg_table' TARGET_LAG='20 minutes' WAREHOUSE=mywh AS SELECT product_id, product_name FROM staging_table"}
+{"id": "snowflake_1135", "sql": "CREATE DYNAMIC TABLE my_dynamic_table (date TIMESTAMP_NTZ, id NUMBER, content VARIANT) CLUSTER BY (date, id) TARGET_LAG='20 minutes' WAREHOUSE=mywh AS SELECT product_id, product_name FROM staging_table"}
+{"id": "snowflake_1143", "sql": "CREATE DYNAMIC TABLE my_cloned_dynamic_table CLONE my_dynamic_table AT(TIMESTAMP => TO_TIMESTAMP_TZ('04/05/2013 01:02:03', 'mm/dd/yyyy hh24:mi:ss'))"}
+{"id": "snowflake_1149", "sql": "CREATE DYNAMIC TABLE my_cloned_dynamic_table CLONE my_dynamic_table BEFORE(OFFSET => TO_TIMESTAMP_TZ('04/05/2013 01:02:03', 'mm/dd/yyyy hh24:mi:ss'))"}
+{"id": "snowflake_1155", "sql": "CREATE DYNAMIC TABLE my_dynamic_table TARGET_LAG='DOWNSTREAM' WAREHOUSE=mywh INITIALIZE=ON_SCHEDULE REQUIRE USER AS SELECT product_id, product_name FROM staging_table"}
+{"id": "snowflake_1164", "sql": "CREATE DYNAMIC TABLE my_dynamic_table TARGET_LAG='DOWNSTREAM' WAREHOUSE=mywh REFRESH_MODE=AUTO INITIALIZE=ON_SCHEDULE REQUIRE USER AS SELECT product_id, product_name FROM staging_table"}
+{"id": "snowflake_1174", "sql": "CREATE DYNAMIC TABLE my_dynamic_table TARGET_LAG='DOWNSTREAM' WAREHOUSE=mywh REFRESH_MODE=FULL INITIALIZE=ON_SCHEDULE REQUIRE USER AS SELECT product_id, product_name FROM staging_table"}
+{"id": "snowflake_1184", "sql": "CREATE DYNAMIC TABLE my_dynamic_table TARGET_LAG='DOWNSTREAM' WAREHOUSE=mywh REFRESH_MODE=INCREMENTAL INITIALIZE=ON_SCHEDULE REQUIRE USER AS SELECT product_id, product_name FROM staging_table"}
+{"id": "snowflake_1199", "sql": "SELECT * FROM ((SELECT 1) AS t)"}
+{"id": "snowflake_1200", "sql": "SELECT * FROM (SELECT 1) AS t"}
+{"id": "snowflake_1203", "sql": "SELECT * FROM (((SELECT 1) AS t))"}
+{"id": "snowflake_1212", "sql": "SELECT * FROM (a NATURAL JOIN (b))"}
+{"id": "snowflake_1216", "sql": "SELECT * FROM (a NATURAL JOIN ((b)))"}
+{"id": "snowflake_1224", "sql": "SELECT * FROM (a NATURAL JOIN (b) c )"}
+{"id": "snowflake_1229", "sql": "SELECT * FROM (a NATURAL JOIN ((b)) c )"}
+{"id": "snowflake_1234", "sql": "SELECT * FROM (a NATURAL JOIN ( (b) c ) )"}
+{"id": "snowflake_1239", "sql": "SELECT * FROM (a NATURAL JOIN ( (b) as c ) )"}
+{"id": "snowflake_1244", "sql": "SELECT * FROM (a as alias1 NATURAL JOIN ( (b) c ) )"}
+{"id": "snowflake_1248", "sql": "SELECT * FROM (a alias1 NATURAL JOIN ( (b) c ) )"}
+{"id": "snowflake_1253", "sql": "SELECT * FROM (a as alias1 NATURAL JOIN ( (b) as c ) )"}
+{"id": "snowflake_1258", "sql": "SELECT * FROM (a NATURAL JOIN b) AS c"}
+{"id": "snowflake_1273", "sql": "SELECT CONNECT_BY_ROOT FROM Tbl2"}
+{"id": "snowflake_1289", "sql": "SELECT emp.employee_ID, emp.last_name, index, value AS project_name FROM employees AS emp, LATERAL FLATTEN(INPUT => emp.project_names) AS proj_names"}
+{"id": "snowflake_1404", "sql": "SELECT \"alias\".\"bar baz\", \"myfun\"(), \"simple id\" AS \"column alias\" FROM \"a table\" AS \"alias\""}
+{"id": "snowflake_1462", "sql": "CREATE TABLE \"foo\" (\"bar\" \"int\")"}
+{"id": "snowflake_1463", "sql": "ALTER TABLE foo ADD CONSTRAINT \"bar\" PRIMARY KEY (baz)"}
+{"id": "snowflake_1501", "sql": "SELECT * EXCLUDE (col_a) FROM data"}
+{"id": "snowflake_1511", "sql": "SELECT name.* EXCLUDE department_id FROM employee_table"}
+{"id": "snowflake_1524", "sql": "SELECT * EXCLUDE (department_id, employee_id) FROM employee_table"}
+{"id": "snowflake_1538", "sql": "SELECT * RENAME col_a AS col_b FROM data"}
+{"id": "snowflake_1548", "sql": "SELECT name.* RENAME (department_id AS new_dep, employee_id AS new_emp) FROM employee_table"}
+{"id": "snowflake_1572", "sql": "SELECT * REPLACE (col_z || col_z AS col_z) RENAME (col_z AS col_zz) FROM data"}
+{"id": "snowflake_1611", "sql": "SELECT * EXCLUDE col_z RENAME col_a AS col_b FROM data"}
+{"id": "snowflake_1678", "sql": "ALTER TABLE tbl DROP CLUSTERING KEY"}
+{"id": "snowflake_1679", "sql": "ALTER TABLE tbl SUSPEND RECLUSTER"}
+{"id": "snowflake_1680", "sql": "ALTER TABLE tbl RESUME RECLUSTER"}
+{"id": "snowflake_1685", "sql": "ALTER ICEBERG TABLE tbl DROP CLUSTERING KEY"}
+{"id": "snowflake_1686", "sql": "ALTER ICEBERG TABLE tbl SUSPEND RECLUSTER"}
+{"id": "snowflake_1687", "sql": "ALTER ICEBERG TABLE tbl RESUME RECLUSTER"}
+{"id": "snowflake_1692", "sql": "DROP STAGE s1"}
+{"id": "snowflake_1701", "sql": "DROP STAGE IF EXISTS s1"}
+{"id": "snowflake_1711", "sql": "DROP STAGE s1"}
+{"id": "snowflake_1714", "sql": "DROP STAGE IF EXISTS s1"}
+{"id": "snowflake_1917", "sql": "DECLARE profit;"}
+{"id": "snowflake_1999", "sql": "CREATE OR REPLACE TEMPORARY STAGE IF NOT EXISTS s1.s2 COMMENT='some-comment'"}
+{"id": "snowflake_2684", "sql": "SELECT * FROM @stage/day=18/23.parquet"}
+{"id": "snowflake_2687", "sql": "SELECT * FROM @stage/0:18:23/23.parquet"}
+{"id": "snowflake_2690", "sql": "COPY INTO my_table FROM @stage/day=18/file.parquet"}
+{"id": "snowflake_2693", "sql": "COPY INTO my_table FROM @stage/0:18:23/file.parquet"}
+{"id": "snowflake_2699", "sql": "SELECT customer_id, TRIM(sub_items.value:item_price_id, '\"', \"a\") AS item_price_id FROM models_staging.subscriptions"}
+{"id": "snowflake_2702", "sql": "SELECT :1"}
+{"id": "snowflake_2742", "sql": "SELECT position FROM tbl1 WHERE position NOT IN ('first', 'last')"}
+{"id": "snowflake_2757", "sql": "SELECT func(SELECT 1, 2)"}
+{"id": "snowflake_2762", "sql": "SELECT field/1000 FROM tbl1"}
+{"id": "snowflake_2767", "sql": "SELECT tbl1.field/tbl2.field FROM tbl1 JOIN tbl2 ON tbl1.id = tbl2.entity_id"}
+{"id": "snowflake_2775", "sql": "SELECT * FROM (SELECT place_id, weekday, open FROM times AS p) PIVOT(max(open) FOR weekday IN (0, 1, 2, 3, 4, 5, 6)) AS p (place_id, open_sun, open_mon, open_tue, open_wed, open_thu, open_fri, open_sat)"}
+{"id": "snowflake_2782", "sql": "SELECT TOP 4 c1 FROM testtable"}
+{"id": "snowflake_2834", "sql": "SELECT t1.c1, t2.c2 FROM t1, t2 WHERE t1.c1 = t2.c2 (+)"}
+{"id": "snowflake_2852", "sql": "SELECT t1.c1, t2.c2 FROM t1, t2 WHERE c1 = c2 (+)"}
+{"id": "snowflake_2866", "sql": "SELECT t1.c1, t2.c2 FROM t1, t2 WHERE c1 = myudf(+42)"}
+{"id": "snowflake_2896", "sql": "SELECT * ILIKE '%id%' FROM tbl"}
+{"id": "snowflake_2935", "sql": "SELECT FIRST_VALUE(column2 IGNORE NULLS) OVER (PARTITION BY column1 ORDER BY column2) FROM some_table"}
+{"id": "snowflake_3079", "sql": "SELECT position('an', 'banana', 1)"}
+{"id": "snowflake_3080", "sql": "SELECT n, h, POSITION(n IN h) FROM pos"}
+{"id": "snowflake_3085", "sql": "DESCRIBE test.table"}
+{"id": "snowflake_3086", "sql": "DESCRIBE TABLE test.table"}
+{"id": "snowflake_3091", "sql": "DESC test.table"}
+{"id": "snowflake_3092", "sql": "DESC TABLE test.table"}
+{"id": "snowflake_3097", "sql": "EXPLAIN TABLE test_identifier"}
+{"id": "snowflake_3151", "sql": "USE mydb.my_schema"}
+{"id": "snowflake_3208", "sql": "USE SECONDARY ROLES ALL"}
+{"id": "snowflake_3209", "sql": "USE SECONDARY ROLES NONE"}
+{"id": "snowflake_3210", "sql": "USE SECONDARY ROLES r1, r2, r3"}
+{"id": "snowflake_3213", "sql": "USE SECONDARY ROLE ALL"}
+{"id": "snowflake_3214", "sql": "USE SECONDARY ROLE NONE"}
+{"id": "snowflake_3215", "sql": "USE SECONDARY ROLE r1, r2, r3"}
+{"id": "snowflake_3290", "sql": "SHOW DATABASES"}
+{"id": "snowflake_3291", "sql": "SHOW TERSE DATABASES"}
+{"id": "snowflake_3292", "sql": "SHOW DATABASES HISTORY"}
+{"id": "snowflake_3293", "sql": "SHOW DATABASES LIKE '%abc%'"}
+{"id": "snowflake_3294", "sql": "SHOW DATABASES STARTS WITH 'demo_db'"}
+{"id": "snowflake_3295", "sql": "SHOW DATABASES LIMIT 12"}
+{"id": "snowflake_3297", "sql": "SHOW DATABASES HISTORY LIKE '%aa' STARTS WITH 'demo' LIMIT 20 FROM 'abc'"}
+{"id": "snowflake_3298", "sql": "SHOW DATABASES IN ACCOUNT abc"}
+{"id": "snowflake_3303", "sql": "SHOW SCHEMAS"}
+{"id": "snowflake_3304", "sql": "SHOW TERSE SCHEMAS"}
+{"id": "snowflake_3305", "sql": "SHOW SCHEMAS IN ACCOUNT"}
+{"id": "snowflake_3306", "sql": "SHOW SCHEMAS IN ACCOUNT abc"}
+{"id": "snowflake_3307", "sql": "SHOW SCHEMAS IN DATABASE"}
+{"id": "snowflake_3308", "sql": "SHOW SCHEMAS IN DATABASE xyz"}
+{"id": "snowflake_3309", "sql": "SHOW SCHEMAS HISTORY LIKE '%xa%'"}
+{"id": "snowflake_3310", "sql": "SHOW SCHEMAS STARTS WITH 'abc' LIMIT 20"}
+{"id": "snowflake_3311", "sql": "SHOW SCHEMAS IN DATABASE STARTS WITH 'abc' LIMIT 20 FROM 'xyz'"}
+{"id": "snowflake_3316", "sql": "SHOW OBJECTS"}
+{"id": "snowflake_3317", "sql": "SHOW OBJECTS IN abc"}
+{"id": "snowflake_3318", "sql": "SHOW OBJECTS LIKE '%test%' IN abc"}
+{"id": "snowflake_3319", "sql": "SHOW OBJECTS IN ACCOUNT"}
+{"id": "snowflake_3320", "sql": "SHOW OBJECTS IN DATABASE"}
+{"id": "snowflake_3321", "sql": "SHOW OBJECTS IN DATABASE abc"}
+{"id": "snowflake_3322", "sql": "SHOW OBJECTS IN SCHEMA"}
+{"id": "snowflake_3323", "sql": "SHOW OBJECTS IN SCHEMA abc"}
+{"id": "snowflake_3324", "sql": "SHOW TERSE OBJECTS"}
+{"id": "snowflake_3325", "sql": "SHOW TERSE OBJECTS IN abc"}
+{"id": "snowflake_3326", "sql": "SHOW TERSE OBJECTS LIKE '%test%' IN abc"}
+{"id": "snowflake_3327", "sql": "SHOW TERSE OBJECTS LIKE '%test%' IN abc STARTS WITH 'b'"}
+{"id": "snowflake_3328", "sql": "SHOW TERSE OBJECTS LIKE '%test%' IN abc STARTS WITH 'b' LIMIT 10"}
+{"id": "snowflake_3330", "sql": "SHOW TERSE OBJECTS LIKE '%test%' IN abc STARTS WITH 'b' LIMIT 10 FROM 'x'"}
+{"id": "snowflake_3357", "sql": "SHOW TABLES"}
+{"id": "snowflake_3358", "sql": "SHOW TERSE TABLES"}
+{"id": "snowflake_3359", "sql": "SHOW TABLES IN ACCOUNT"}
+{"id": "snowflake_3360", "sql": "SHOW TABLES IN DATABASE"}
+{"id": "snowflake_3361", "sql": "SHOW TABLES IN DATABASE xyz"}
+{"id": "snowflake_3362", "sql": "SHOW TABLES IN SCHEMA"}
+{"id": "snowflake_3363", "sql": "SHOW TABLES IN SCHEMA xyz"}
+{"id": "snowflake_3364", "sql": "SHOW TABLES HISTORY LIKE '%xa%'"}
+{"id": "snowflake_3365", "sql": "SHOW TABLES STARTS WITH 'abc' LIMIT 20"}
+{"id": "snowflake_3366", "sql": "SHOW TABLES IN SCHEMA STARTS WITH 'abc' LIMIT 20 FROM 'xyz'"}
+{"id": "snowflake_3367", "sql": "SHOW EXTERNAL TABLES"}
+{"id": "snowflake_3368", "sql": "SHOW EXTERNAL TABLES IN ACCOUNT"}
+{"id": "snowflake_3369", "sql": "SHOW EXTERNAL TABLES IN DATABASE"}
+{"id": "snowflake_3370", "sql": "SHOW EXTERNAL TABLES IN DATABASE xyz"}
+{"id": "snowflake_3371", "sql": "SHOW EXTERNAL TABLES IN SCHEMA"}
+{"id": "snowflake_3372", "sql": "SHOW EXTERNAL TABLES IN SCHEMA xyz"}
+{"id": "snowflake_3373", "sql": "SHOW EXTERNAL TABLES STARTS WITH 'abc' LIMIT 20"}
+{"id": "snowflake_3375", "sql": "SHOW EXTERNAL TABLES IN SCHEMA STARTS WITH 'abc' LIMIT 20 FROM 'xyz'"}
+{"id": "snowflake_3380", "sql": "SHOW VIEWS"}
+{"id": "snowflake_3381", "sql": "SHOW TERSE VIEWS"}
+{"id": "snowflake_3382", "sql": "SHOW VIEWS IN ACCOUNT"}
+{"id": "snowflake_3383", "sql": "SHOW VIEWS IN DATABASE"}
+{"id": "snowflake_3384", "sql": "SHOW VIEWS IN DATABASE xyz"}
+{"id": "snowflake_3385", "sql": "SHOW VIEWS IN SCHEMA"}
+{"id": "snowflake_3386", "sql": "SHOW VIEWS IN SCHEMA xyz"}
+{"id": "snowflake_3387", "sql": "SHOW VIEWS STARTS WITH 'abc' LIMIT 20"}
+{"id": "snowflake_3388", "sql": "SHOW VIEWS IN SCHEMA STARTS WITH 'abc' LIMIT 20 FROM 'xyz'"}
+{"id": "snowflake_3393", "sql": "SHOW COLUMNS IN TABLE"}
+{"id": "snowflake_3394", "sql": "SHOW COLUMNS IN TABLE abc"}
+{"id": "snowflake_3395", "sql": "SHOW COLUMNS LIKE '%xyz%' IN TABLE abc"}
+{"id": "snowflake_3417", "sql": "SELECT * FROM db_name..table_name"}
+{"id": "snowflake_3418", "sql": "SELECT * FROM x, y..z JOIN a..b AS b ON x.id = b.id"}
+{"id": "snowflake_3450", "sql": "INSERT OVERWRITE INTO schema.table SELECT a FROM b"}
+{"id": "snowflake_3455", "sql": "SELECT * FROM testtable SAMPLE (10)"}
+{"id": "snowflake_3456", "sql": "SELECT * FROM testtable TABLESAMPLE (10)"}
+{"id": "snowflake_3458", "sql": "SELECT * FROM testtable AS t TABLESAMPLE BERNOULLI (10)"}
+{"id": "snowflake_3459", "sql": "SELECT * FROM testtable AS t TABLESAMPLE ROW (10)"}
+{"id": "snowflake_3460", "sql": "SELECT * FROM testtable AS t TABLESAMPLE ROW (10 ROWS)"}
+{"id": "snowflake_3462", "sql": "SELECT * FROM testtable TABLESAMPLE BLOCK (3) SEED (82)"}
+{"id": "snowflake_3464", "sql": "SELECT * FROM testtable TABLESAMPLE SYSTEM (3) REPEATABLE (82)"}
+{"id": "snowflake_3465", "sql": "SELECT id FROM mytable TABLESAMPLE (10) REPEATABLE (1)"}
+{"id": "snowflake_3466", "sql": "SELECT id FROM mytable TABLESAMPLE (10) SEED (1)"}
+{"id": "snowflake_3472", "sql": "SELECT * FROM (SELECT * FROM mytable) SAMPLE (10)"}
+{"id": "snowflake_3474", "sql": "SELECT * FROM (SELECT * FROM mytable) SAMPLE (10000 ROWS)"}
+{"id": "snowflake_3476", "sql": "SELECT * FROM (SELECT * FROM mytable) AS t SAMPLE (50 PERCENT)"}
+{"id": "snowflake_3478", "sql": "SELECT * FROM (SELECT * FROM (SELECT report_from FROM mytable) SAMPLE (10000 ROWS)) AS anon_1"}
+{"id": "snowflake_3483", "sql": "SELECT * FROM (SELECT * FROM mytable) SAMPLE (10) SEED (42)"}
+{"id": "snowflake_3490", "sql": "INSERT ALL INTO t1 SELECT n1, n2, n3 FROM src"}
+{"id": "snowflake_3493", "sql": "INSERT ALL INTO t1 INTO t2 SELECT n1, n2, n3 FROM src"}
+{"id": "snowflake_3496", "sql": "INSERT ALL INTO t1 (c1, c2, c3) SELECT n1, n2, n3 FROM src"}
+{"id": "snowflake_3499", "sql": "INSERT ALL INTO t1 (c1, c2, c3) VALUES (n2, n1, DEFAULT) SELECT n1, n2, n3 FROM src"}
+{"id": "snowflake_3504", "sql": "INSERT ALL INTO t1 INTO t1 (c1, c2, c3) VALUES (n2, n1, DEFAULT) INTO t2 (c1, c2, c3) INTO t2 VALUES (n3, n2, n1) SELECT n1, n2, n3 FROM src"}
+{"id": "snowflake_3509", "sql": "INSERT OVERWRITE ALL INTO t1 INTO t2 SELECT n1, n2, n3 FROM src"}
+{"id": "snowflake_3516", "sql": "INSERT ALL WHEN n1 > 100 THEN INTO t1 SELECT n1 FROM src"}
+{"id": "snowflake_3519", "sql": "INSERT ALL WHEN n1 > 100 THEN INTO t1 WHEN n1 > 10 THEN INTO t2 SELECT n1 FROM src"}
+{"id": "snowflake_3524", "sql": "INSERT ALL WHEN n1 > 10 THEN INTO t1 INTO t2 SELECT n1 FROM src"}
+{"id": "snowflake_3528", "sql": "INSERT ALL WHEN n1 > 100 THEN INTO t1 ELSE INTO t2 SELECT n1 FROM src"}
+{"id": "snowflake_3531", "sql": "INSERT ALL WHEN n1 > 100 THEN INTO t1 WHEN n1 > 10 THEN INTO t1 INTO t2 ELSE INTO t2 SELECT n1 FROM src"}
+{"id": "snowflake_3536", "sql": "INSERT FIRST WHEN n1 > 100 THEN INTO t1 WHEN n1 > 10 THEN INTO t1 INTO t2 ELSE INTO t2 SELECT n1 FROM src"}
+{"id": "snowflake_3541", "sql": "INSERT OVERWRITE ALL WHEN n1 > 100 THEN INTO t1 ELSE INTO t2 SELECT n1 FROM src"}
+{"id": "snowflake_3546", "sql": "INSERT ALL WHEN 1 = 1 THEN INTO t1 SELECT n1 FROM src"}
+{"id": "snowflake_3552", "sql": "INSERT ALL INTO t1 VALUES (n1, n2) SELECT n1, n2 FROM src"}
+{"id": "snowflake_3555", "sql": "INSERT ALL INTO t1 (c1, c2, c3) VALUES (n1, n2, DEFAULT) SELECT n1, n2 FROM src"}
+{"id": "snowflake_3560", "sql": "INSERT ALL INTO t1 (c1, c2, c3) VALUES (n1, NULL, n2) SELECT n1, n2 FROM src"}
+{"id": "snowflake_3565", "sql": "INSERT ALL INTO t1 VALUES ($1, $2) SELECT 1, 50 AS an_alias"}
+{"id": "snowflake_3809", "sql": "LS @~"}
+{"id": "snowflake_3810", "sql": "RM @~"}
+{"id": "snowflake_3813", "sql": "LIST @SNOWFLAKE_KAFKA_CONNECTOR_externalDataLakeSnowflakeConnector_STAGE_call_tracker_stream/"}
+{"id": "snowflake_3823", "sql": "REMOVE @my_csv_stage/analysis/ PATTERN='.*data_0.*'"}
+{"id": "snowflake_3835", "sql": "LIST @\"STAGE_WITH_QUOTES\""}
+{"id": "snowflake_3899", "sql": "SELECT 1 LIMIT"}
+{"id": "snowflake_3901", "sql": "SELECT 1 LIMIT 1"}
+{"id": "snowflake_3902", "sql": "SELECT 1 LIMIT $1"}
+{"id": "snowflake_3903", "sql": "SELECT 1 LIMIT ''"}
+{"id": "snowflake_3904", "sql": "SELECT 1 LIMIT NULL"}
+{"id": "snowflake_3905", "sql": "SELECT 1 LIMIT $$$$"}
+{"id": "snowflake_3987", "sql": "SELECT * FROM tbl LIMIT"}
+{"id": "snowflake_3992", "sql": "SELECT * FROM tbl LIMIT 1"}
+{"id": "snowflake_3993", "sql": "SELECT * FROM tbl LIMIT $1"}
+{"id": "snowflake_3994", "sql": "SELECT * FROM tbl LIMIT ''"}
+{"id": "snowflake_3995", "sql": "SELECT * FROM tbl LIMIT NULL"}
+{"id": "snowflake_3996", "sql": "SELECT * FROM tbl LIMIT $$$$"}
+{"id": "snowflake_4002", "sql": "SELECT * FROM tbl, LIMIT"}
+{"id": "snowflake_4004", "sql": "SELECT * FROM tbl, LIMIT 1"}
+{"id": "snowflake_4007", "sql": "SELECT 1 FROM TABLE(GENERATOR(ROWCOUNT => 10)) AS a, TABLE(GENERATOR(ROWCOUNT => 10)) AS b"}
+{"id": "snowflake_4017", "sql": "SELECT * FROM tbl AT(TIMESTAMP => '2024-12-15 00:00:00')"}
+{"id": "snowflake_4019", "sql": "SELECT * FROM tbl BEFORE(TIMESTAMP => '2024-12-15 00:00:00')"}
+{"id": "snowflake_4025", "sql": "SELECT a FROM \"PCH_ODS_FIDELIO\".\"SRC_VW_SYS_ACC_MASTER\" CHANGES(INFORMATION => DEFAULT) AT(TIMESTAMP => TO_TIMESTAMP_TZ('2026-02-18 11:23:19.660000000')) END(TIMESTAMP => TO_TIMESTAMP_TZ('2026-02-18 11:38:30.211000000'))"}
+{"id": "snowflake_4030", "sql": "SELECT a FROM t CHANGES(INFORMATION => DEFAULT) AT(TIMESTAMP => TO_TIMESTAMP_TZ('2026-02-18 11:23:19.660000000'))"}
+{"id": "snowflake_4035", "sql": "SELECT a FROM t CHANGES(INFORMATION => APPEND_ONLY) AT(TIMESTAMP => TO_TIMESTAMP_TZ('2026-01-01 00:00:00'))"}
+{"id": "snowflake_4040", "sql": "SELECT a FROM t CHANGES(INFORMATION => DEFAULT) AT(OFFSET => -60)"}
+{"id": "snowflake_4043", "sql": "SELECT a FROM t CHANGES(INFORMATION => DEFAULT) AT(STATEMENT => '8e5d0ca9-005e-44e6-b858-a8f5b37c5726')"}
+{"id": "snowflake_4193", "sql": "GRANT ROLE r1 TO ROLE r2"}
+{"id": "snowflake_4194", "sql": "GRANT ROLE r1 TO USER u1"}
+{"id": "snowflake_4199", "sql": "GRANT DATABASE ROLE r1 TO ROLE r2"}
+{"id": "snowflake_4200", "sql": "GRANT DATABASE ROLE db1.sc1.r1 TO ROLE db1.sc1.r2"}
+{"id": "snowflake_4220", "sql": "ALTER SESSION SET AUTOCOMMIT=TRUE"}
+{"id": "snowflake_4224", "sql": "ALTER SESSION SET AUTOCOMMIT=false QUERY_TAG='tag'"}
+{"id": "snowflake_4225", "sql": "ALTER SESSION UNSET AUTOCOMMIT"}
+{"id": "snowflake_4226", "sql": "ALTER SESSION UNSET AUTOCOMMIT, QUERY_TAG"}
+{"id": "snowflake_4227", "sql": "ALTER SESSION SET A=false, B='tag';"}
+{"id": "snowflake_4231", "sql": "ALTER SESSION SET A=true \nB='tag'"}
+{"id": "snowflake_4235", "sql": "ALTER SESSION UNSET a\nB"}
+{"id": "snowflake_4697", "sql": "BEGIN TRANSACTION"}
+{"id": "snowflake_4698", "sql": "BEGIN WORK"}
+{"id": "snowflake_4713", "sql": "BEGIN"}
+{"id": "snowflake_4739", "sql": "CREATE VIEW X (COL WITH MASKING POLICY foo.bar.baz) AS SELECT * FROM Y"}
+{"id": "snowflake_4758", "sql": "CREATE OR REPLACE VIEW bla COPY GRANTS AS (SELECT * FROM source)"}
+{"id": "snowflake_4760", "sql": "CREATE OR REPLACE SECURE VIEW bla COPY GRANTS AS (SELECT * FROM source)"}
+{"id": "snowflake_4762", "sql": "CREATE OR REPLACE VIEW bla COPY GRANTS (a, b) AS (SELECT a, b FROM source)"}
+{"id": "snowflake_4771", "sql": "SELECT identifier('email') FROM customers"}
+{"id": "snowflake_4792", "sql": "SELECT identifier('\"Email\"') FROM customers"}
+{"id": "snowflake_4813", "sql": "SELECT identifier('alias1').* FROM tbl AS alias1"}
+{"id": "snowflake_4836", "sql": "CREATE DATABASE IDENTIFIER('tbl')"}
+{"id": "snowflake_4852", "sql": "CREATE SCHEMA IDENTIFIER('db1.sc1')"}
+{"id": "snowflake_4870", "sql": "CREATE TABLE IDENTIFIER('tbl') (id INT)"}
+{"id": "snowflake_4904", "sql": "CREATE DATABASE my_db"}
+{"id": "snowflake_4905", "sql": "CREATE OR REPLACE DATABASE my_db"}
+{"id": "snowflake_4906", "sql": "CREATE TRANSIENT DATABASE IF NOT EXISTS my_db"}
+{"id": "snowflake_4907", "sql": "CREATE DATABASE my_db CLONE src_db"}
+{"id": "snowflake_4908", "sql": "CREATE OR REPLACE DATABASE my_db CLONE src_db DATA_RETENTION_TIME_IN_DAYS = 1"}
+{"id": "snowflake_4911", "sql": "CREATE OR REPLACE TRANSIENT DATABASE IF NOT EXISTS my_db\n        CLONE src_db\n        DATA_RETENTION_TIME_IN_DAYS = 1\n        MAX_DATA_EXTENSION_TIME_IN_DAYS = 5\n        EXTERNAL_VOLUME = 'volume1'\n        CATALOG = 'my_catalog'\n        REPLACE_INVALID_CHARACTERS = TRUE\n        DEFAULT_DDL_COLLATION = 'en-ci'\n        STORAGE_SERIALIZATION_POLICY = COMPATIBLE\n        COMMENT = 'This is my database'\n        CATALOG_SYNC = 'sync_integration'\n        CATALOG_SYNC_NAMESPACE_MODE = NEST\n        CATALOG_SYNC_NAMESPACE_FLATTEN_DELIMITER = '/'\n        WITH TAG (env = 'prod', team = 'data')\n        WITH CONTACT (owner = 'admin', dpo = 'compliance')"}
+{"id": "snowflake_4955", "sql": "SELECT CAST('2024-01-01 01:00:00' AS TIMESTAMP_NTZ(1))"}
+{"id": "snowflake_4956", "sql": "SELECT CAST('2024-01-01 01:00:00' AS TIMESTAMP_NTZ(9))"}
+{"id": "snowflake_4959", "sql": "SELECT CAST('2024-01-01 01:00:00' AS TIMESTAMP_NTZ(9))"}
+{"id": "snowflake_4970", "sql": "ALTER TABLE tbl DROP PRIMARY KEY"}
+{"id": "snowflake_4971", "sql": "ALTER TABLE tbl DROP FOREIGN KEY k1"}
+{"id": "snowflake_4972", "sql": "ALTER TABLE tbl DROP CONSTRAINT c1"}
+{"id": "snowflake_4973", "sql": "ALTER TABLE tbl DROP PRIMARY KEY CASCADE"}
+{"id": "snowflake_4974", "sql": "ALTER TABLE tbl DROP FOREIGN KEY k1 RESTRICT"}
+{"id": "snowflake_4975", "sql": "ALTER TABLE tbl DROP CONSTRAINT c1 CASCADE"}
+{"id": "snowflake_4980", "sql": "ALTER DYNAMIC TABLE MY_DYNAMIC_TABLE REFRESH"}
+{"id": "snowflake_4981", "sql": "ALTER DYNAMIC TABLE my_database.my_schema.my_dynamic_table REFRESH"}
+{"id": "snowflake_4982", "sql": "ALTER DYNAMIC TABLE my_dyn_table SUSPEND"}
+{"id": "snowflake_4983", "sql": "ALTER DYNAMIC TABLE my_dyn_table RESUME"}
+{"id": "snowflake_4988", "sql": "ALTER EXTERNAL TABLE some_table REFRESH"}
+{"id": "snowflake_4989", "sql": "ALTER EXTERNAL TABLE some_table REFRESH 'year=2025/month=12/'"}
+{"id": "snowflake_4990", "sql": "ALTER EXTERNAL TABLE IF EXISTS some_table REFRESH"}
+{"id": "snowflake_4992", "sql": "ALTER EXTERNAL TABLE IF EXISTS some_table REFRESH 'year=2025/month=12/'"}
+{"id": "snowflake_4997", "sql": "TRUNCATE TABLE IF EXISTS my_table"}
+{"id": "snowflake_4998", "sql": "TRUNCATE TABLE my_table"}
+{"id": "snowflake_4999", "sql": "TRUNCATE IF EXISTS my_table"}
+{"id": "snowflake_5005", "sql": "SELECT t.$1, t.$2 FROM @mystage1(file_format => 'myformat', pattern => '.*data.*[.]csv.gz') t"}
+{"id": "snowflake_5007", "sql": "SELECT t.$1, t.$2 FROM @mystage1 t"}
+{"id": "snowflake_5009", "sql": "SELECT $1, $2 FROM @mystage1"}
+{"id": "snowflake_5011", "sql": "SELECT $1, $2 FROM @mystage1(file_format => 'myformat')"}

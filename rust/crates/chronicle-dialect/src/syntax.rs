@@ -60,6 +60,10 @@ pub(crate) struct SyntaxInput {
     pub(crate) extensions: Vec<ExtensionSlot>,
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "invariant: every core clause name is a snake_case literal"
+)]
 pub(crate) fn standard() -> SyntaxConfig {
     SyntaxConfig {
         operators: OperatorTable::new(crate::operators::standard_levels()),

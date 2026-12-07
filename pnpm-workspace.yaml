@@ -1,0 +1,6 @@
+packages:
+  - "."
+
+# Packages whose install scripts may run (pnpm >= 10.26; rules_js requires this to be set).
+# None of the current dev dependencies need one.
+allowBuilds: {}

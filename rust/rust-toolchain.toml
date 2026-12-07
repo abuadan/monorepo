@@ -1,0 +1,5 @@
+# Keep in sync with `rust.toolchain(versions = ...)` in //:MODULE.bazel.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

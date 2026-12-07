@@ -5,7 +5,10 @@ package(default_visibility = ["//visibility:public"])
 rust_library(
     name = "chronicle-benchmark",
     srcs = ["src/lib.rs"],
-    compile_data = glob(["corpus/*.jsonl"]),
+    compile_data = glob([
+        "corpus/*.jsonl",
+        "corpus/upstream/*.jsonl",
+    ]) + ["corpus/upstream/accepted.txt"],
     edition = "2024",
     deps = [
         "//rust/crates/chronicle",

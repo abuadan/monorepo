@@ -36,10 +36,110 @@ pub fn pending_dialect_cases() -> Vec<Case> {
         .collect()
 }
 
+/// Statements harvested from sqlparser-rs's per-dialect test suites, one file per dialect.
+/// IDs are `<dialect>_<line>`, the line in the upstream `tests/sqlparser_<dialect>.rs`.
+pub fn upstream_cases() -> Vec<(&'static str, Vec<Case>)> {
+    vec![
+        ("bigquery", load(include_str!("../corpus/upstream/bigquery.jsonl"))),
+        ("databricks", load(include_str!("../corpus/upstream/databricks.jsonl"))),
+        ("hive", load(include_str!("../corpus/upstream/hive.jsonl"))),
+        ("postgres", load(include_str!("../corpus/upstream/postgres.jsonl"))),
+        ("snowflake", load(include_str!("../corpus/upstream/snowflake.jsonl"))),
+    ]
+}
+
+/// The Chronicle dialect an upstream file is parsed with. Dialects Chronicle does not
+/// configure yet fall back to the standard dialect; switch each one over as it lands.
+pub fn upstream_dialect(name: &str) -> chronicle::Dialect {
+    match name {
+        "snowflake" => chronicle::Dialect::snowflake_poc(),
+        _ => chronicle::Dialect::standard(),
+    }
+}
+
+/// IDs of the upstream cases Chronicle accepts, sorted. The ratchet test compares against
+/// the checked-in list in `corpus/upstream/accepted.txt`.
+pub fn upstream_accepted_ids() -> Vec<String> {
+    let mut ids: Vec<String> = upstream_cases()
+        .into_iter()
+        .flat_map(|(dialect, cases)| {
+            let config = upstream_dialect(dialect);
+            cases
+                .into_iter()
+                .filter(move |case| chronicle::parse(&case.sql, &config).is_ok())
+                .map(|case| case.id)
+        })
+        .collect();
+    ids.sort();
+    ids
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{pending_dialect_cases, snowflake_cases, standard_cases};
+    use super::{
+        pending_dialect_cases, snowflake_cases, standard_cases, upstream_accepted_ids,
+        upstream_cases,
+    };
     use chronicle::{parse, Dialect};
+    use std::collections::BTreeSet;
+
+    const ACCEPTED: &str = include_str!("../corpus/upstream/accepted.txt");
+    const UPDATE_ENV: &str = "CHRONICLE_UPDATE_UPSTREAM_BASELINE";
+
+    fn baseline() -> BTreeSet<&'static str> {
+        ACCEPTED
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .collect()
+    }
+
+    /// Ratchet over the upstream corpus: a case in `accepted.txt` must keep parsing, and a
+    /// newly accepted case must be added to the list so it is protected from then on.
+    /// Refresh the list with:
+    /// `CHRONICLE_UPDATE_UPSTREAM_BASELINE=1 cargo test -p chronicle-benchmark upstream`
+    #[test]
+    fn upstream_corpus_never_loses_an_accepted_case() {
+        let accepted = upstream_accepted_ids();
+        if std::env::var_os(UPDATE_ENV).is_some() {
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/corpus/upstream/accepted.txt");
+            let header = "# Upstream corpus cases Chronicle accepts. Generated; do not edit by hand.\n\
+                          # Refresh: CHRONICLE_UPDATE_UPSTREAM_BASELINE=1 cargo test -p chronicle-benchmark upstream\n";
+            std::fs::write(path, format!("{header}{}\n", accepted.join("\n"))).unwrap();
+            return;
+        }
+
+        let baseline = baseline();
+        let now: BTreeSet<&str> = accepted.iter().map(String::as_str).collect();
+        let known: BTreeSet<String> = upstream_cases()
+            .into_iter()
+            .flat_map(|(_, cases)| cases.into_iter().map(|case| case.id))
+            .collect();
+
+        let regressed: Vec<_> = baseline.difference(&now).collect();
+        let newly_accepted: Vec<_> = now.difference(&baseline).collect();
+        let unknown: Vec<_> = baseline.iter().filter(|id| !known.contains(**id)).collect();
+        assert!(
+            regressed.is_empty() && newly_accepted.is_empty() && unknown.is_empty(),
+            "upstream corpus baseline is out of date\n\
+             no longer accepted (regressions): {regressed:?}\n\
+             newly accepted (add to accepted.txt): {newly_accepted:?}\n\
+             in accepted.txt but not in the corpus: {unknown:?}\n\
+             If only new cases pass, refresh with {UPDATE_ENV}=1 cargo test -p chronicle-benchmark upstream"
+        );
+    }
+
+    #[test]
+    fn upstream_ids_are_unique_and_name_their_dialect() {
+        let mut seen = BTreeSet::new();
+        for (dialect, cases) in upstream_cases() {
+            assert!(!cases.is_empty(), "{dialect} has no upstream cases");
+            for case in cases {
+                assert!(case.id.starts_with(&format!("{dialect}_")), "{}", case.id);
+                assert!(seen.insert(case.id.clone()), "duplicate id {}", case.id);
+            }
+        }
+    }
 
     #[test]
     fn standard_smoke_cases_parse() {
@@ -90,6 +190,11 @@ mod tests {
             include_str!("../corpus/hive.jsonl"),
             include_str!("../corpus/postgres.jsonl"),
             include_str!("../corpus/snowflake.jsonl"),
+            include_str!("../corpus/upstream/bigquery.jsonl"),
+            include_str!("../corpus/upstream/databricks.jsonl"),
+            include_str!("../corpus/upstream/hive.jsonl"),
+            include_str!("../corpus/upstream/postgres.jsonl"),
+            include_str!("../corpus/upstream/snowflake.jsonl"),
         ]
         .into_iter()
         .flat_map(str::lines)

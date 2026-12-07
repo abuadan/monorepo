@@ -1043,6 +1043,10 @@ pub struct TokenForm {
 impl TokenForm {
     /// The name of the node kind a token of this form has: the form's name in CamelCase plus
     /// `Token` (`stage` becomes `StageToken`).
+    #[allow(
+        clippy::expect_used,
+        reason = "invariant: a snake_case `Name` in CamelCase plus `Token` is a valid node name"
+    )]
     pub fn kind_name(&self) -> NodeName {
         let mut name: String = self
             .name
@@ -1287,6 +1291,13 @@ pub(crate) fn dispatch_keys_of(rule: &Rule) -> BTreeSet<Vec<Terminal>> {
         .collect()
 }
 
+impl ClauseSlot {
+    /// The core clause this slot is, or `None` for a clause a dialect declared.
+    pub fn core(&self) -> Option<CoreClause> {
+        self.key.core()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1398,12 +1409,5 @@ mod tests {
             qualified_name(),
             name_of(NameShape::Path, NameRole::Use, NamePosition::Table)
         );
-    }
-}
-
-impl ClauseSlot {
-    /// The core clause this slot is, or `None` for a clause a dialect declared.
-    pub fn core(&self) -> Option<CoreClause> {
-        self.key.core()
     }
 }

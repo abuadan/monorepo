@@ -1,0 +1,15 @@
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+
+package(default_visibility = ["//visibility:public"])
+
+# Swift needs the host Xcode SDK, so it is off by default to keep builds hermetic.
+# `--config=swift` (see .bazelrc) turns it on along with the Apple CC toolchain.
+bool_flag(
+    name = "enabled",
+    build_setting_default = False,
+)
+
+config_setting(
+    name = "is_enabled",
+    flag_values = {":enabled": "True"},
+)

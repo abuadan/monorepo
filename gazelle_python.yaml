@@ -39,13 +39,11 @@ manifest:
     pylab: matplotlib
     pyparsing: pyparsing
     pytest: pytest
-    pytz: pytz
     requests: requests
     scipy: scipy
-    six: six
     sympy: sympy
     tzdata: tzdata
     urllib3: urllib3
   pip_repository:
     name: pip
-integrity: 35e2278e0ae3d7861a056971a0dc41e03d293b5d88f82af875af7bb6091cc9cf
+integrity: 2bfd0bbd3b599dc128ed5745612ac273ce5bb7fba7fab30766e663345e2bd6a5

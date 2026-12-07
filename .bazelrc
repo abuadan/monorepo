@@ -7,8 +7,19 @@
 
 test --test_output=errors --enable_runfiles
 
+# Report every failing target instead of stopping at the first build or clippy error.
+test --keep_going
+
 # We have a lot of dependencies and are okay with some of them bringing a newer version via a transitive dep.
 common --check_direct_dependencies=off
+
+# Swift is opt-in: `bazel test --config=swift //...`.
+# Swift for Apple platforms needs the host Xcode SDK and toolchain, so it can't be hermetic.
+# Default builds keep the hermetic llvm toolchain and skip Swift targets (//swift:enabled is false).
+build:swift --//swift:enabled
+build:swift --extra_toolchains=@local_config_apple_cc_toolchains//:all
+build:swift --macos_minimum_os=13.0
+build:swift --host_macos_minimum_os=13.0
 
 # Windows requires these for multi-python support:
 build --enable_runfiles

@@ -1,0 +1,40 @@
+{"id": "bigquery_52", "sql": "CREATE TABLE table (x STRUCT<STRUCT<INT64>>>)"}
+{"id": "bigquery_131", "sql": "CREATE TABLE table (x STRUCT<STRUCT<INT64>>>)"}
+{"id": "bigquery_180", "sql": "SELECT b'123', b\"123\", b'''123''', b\"\"\"123\"\"\""}
+{"id": "bigquery_244", "sql": "SELECT r'123', r\"123\", r'''123''', r\"\"\"123\"\"\""}
+{"id": "bigquery_251", "sql": "SELECT OFFSET, EXPLAIN, ANALYZE, SORT, TOP, VIEW FROM T"}
+{"id": "bigquery_254", "sql": "SELECT 1 AS OFFSET, 2 AS EXPLAIN, 3 AS ANALYZE FROM T"}
+{"id": "bigquery_261", "sql": "SELECT @@error.stack_trace, @@error.message"}
+{"id": "bigquery_283", "sql": "BEGIN SELECT 1; SELECT 2; EXCEPTION WHEN ERROR THEN SELECT 2; SELECT 4; END"}
+{"id": "bigquery_287", "sql": "BEGIN SELECT 1; EXCEPTION WHEN ERROR THEN SELECT @@error.stack_trace; END"}
+{"id": "bigquery_288", "sql": "BEGIN EXCEPTION WHEN ERROR THEN SELECT 2; END"}
+{"id": "bigquery_289", "sql": "BEGIN SELECT 1; SELECT 2; EXCEPTION WHEN ERROR THEN END"}
+{"id": "bigquery_290", "sql": "BEGIN EXCEPTION WHEN ERROR THEN END"}
+{"id": "bigquery_291", "sql": "BEGIN SELECT 1; SELECT 2; END"}
+{"id": "bigquery_292", "sql": "BEGIN END"}
+{"id": "bigquery_596", "sql": "CREATE EXTERNAL TABLE dataset_id.table1 (hvr_tx_seq STRING) OPTIONS(format = 'CSV')"}
+{"id": "bigquery_599", "sql": "CREATE EXTERNAL TABLE dataset_id.table1 (hvr_tx_seq STRING) OPTIONS(format = 'CSV', allow_quoted_newlines = true, encoding = 'UTF8')"}
+{"id": "bigquery_607", "sql": "CREATE TABLE table (x STRUCT<STRUCT<INT64>>>)"}
+{"id": "bigquery_1701", "sql": "select * from foo-bar f join baz-qux b on f.id = b.id"}
+{"id": "bigquery_1773", "sql": "SELECT * FROM t1 JOIN UNNEST(t1.a) AS f ON c1 = c2"}
+{"id": "bigquery_2413", "sql": "SELECT customer_id, TRIM(item_price_id, '\"', \"a\") AS item_price_id FROM models_staging.subscriptions"}
+{"id": "bigquery_2416", "sql": "SELECT TRIM('xyz', 'a')"}
+{"id": "bigquery_2456", "sql": "SELECT STRUCT<STRING>((SELECT foo FROM T WHERE true)).* FROM T"}
+{"id": "bigquery_2457", "sql": "SELECT [STRUCT<STRING>('foo')][0].* EXCEPT (foo) FROM T"}
+{"id": "bigquery_2458", "sql": "SELECT myfunc()[0].* FROM T"}
+{"id": "bigquery_2480", "sql": "SELECT AS STRUCT 1 AS a, 2 AS b"}
+{"id": "bigquery_2503", "sql": "SELECT AS VALUE STRUCT(1 AS a, 2 AS b) AS xyz"}
+{"id": "bigquery_2559", "sql": "CREATE TABLE foo (x ANY)"}
+{"id": "bigquery_2884", "sql": "BEGIN TRANSACTION"}
+{"id": "bigquery_2889", "sql": "BEGIN"}
+{"id": "bigquery_2894", "sql": "ALTER SCHEMA mydataset SET DEFAULT COLLATE 'und:ci'"}
+{"id": "bigquery_2895", "sql": "ALTER SCHEMA mydataset ADD REPLICA 'us'"}
+{"id": "bigquery_2897", "sql": "ALTER SCHEMA mydataset ADD REPLICA 'us' OPTIONS (location = 'us')"}
+{"id": "bigquery_2898", "sql": "ALTER SCHEMA mydataset DROP REPLICA 'us'"}
+{"id": "bigquery_2899", "sql": "ALTER SCHEMA mydataset SET OPTIONS (location = 'us')"}
+{"id": "bigquery_2901", "sql": "ALTER SCHEMA IF EXISTS mydataset SET OPTIONS (location = 'us')"}
+{"id": "bigquery_2907", "sql": "CREATE SNAPSHOT TABLE dataset_id.table1 CLONE dataset_id.table2"}
+{"id": "bigquery_2909", "sql": "CREATE SNAPSHOT TABLE IF NOT EXISTS dataset_id.table1 CLONE dataset_id.table2"}
+{"id": "bigquery_2913", "sql": "CREATE SNAPSHOT TABLE dataset_id.table1 CLONE dataset_id.table2 FOR SYSTEM_TIME AS OF TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 HOUR)"}
+{"id": "bigquery_2917", "sql": "CREATE SNAPSHOT TABLE dataset_id.table1 CLONE dataset_id.table2 OPTIONS(expiration_timestamp = TIMESTAMP '2025-01-01 00:00:00 UTC', friendly_name = 'my_table')"}
+{"id": "bigquery_2921", "sql": "CREATE SNAPSHOT TABLE IF NOT EXISTS dataset_id.table1 CLONE dataset_id.table2 FOR SYSTEM_TIME AS OF TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 HOUR) OPTIONS(expiration_timestamp = TIMESTAMP '2025-01-01 00:00:00 UTC')"}

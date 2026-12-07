@@ -4,3 +4,5 @@ python/.venv
 .mypy_cache
 python/.mypy_cache
 node_modules
+.build
+.swiftpm

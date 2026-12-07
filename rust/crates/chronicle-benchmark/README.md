@@ -11,6 +11,12 @@ currently parses. Each case has exactly two fields: `id` and `sql`.
 - `corpus/{bigquery,databricks,hive,postgres,snowflake}.jsonl`: examples for
   dialects that do not yet have Chronicle configurations. These stay as
   examples until those configurations can be selected by the parser.
+- `corpus/upstream/{bigquery,databricks,hive,postgres,snowflake}.jsonl`: about 600
+  statements harvested from sqlparser-rs's per-dialect test suites. The ID is
+  `<dialect>_<line>`, the line in upstream `tests/sqlparser_<dialect>.rs`.
+  Upstream `format!()` templates (SQL containing `{…}`) are not included.
+- `corpus/upstream/accepted.txt`: generated list of the upstream case IDs that
+  Chronicle accepts. It is the ratchet baseline described below.
 
 The ID carries any useful human grouping, such as query shape, expression
 style, malformed input, or relative complexity. We do not record origins,
@@ -34,6 +40,20 @@ The tests assert a small standard-SQL and Snowflake-POC smoke set. The separate
 `corpus_report` command is informational and non-gating: it lists accepted
 examples and rejected case IDs with byte offsets and expectations. It does not
 assert that the full corpus passes. Other dialect examples are counted as
-unrun until Chronicle has configurations for them. The Criterion target
+unrun until Chronicle has configurations for them.
+
+The upstream corpus is a ratchet, not a parity target. Every upstream case is
+parsed (Snowflake with `Dialect::snowflake_poc()`, the rest with
+`Dialect::standard()` until their dialects exist), and the accepted IDs must
+match `accepted.txt` exactly. A case in the list that stops parsing is a
+regression and fails the test. A case that starts parsing also fails the test
+until it is added, so every gain is protected from then on. After a change
+that makes more cases parse, refresh the list and commit it:
+
+```sh
+CHRONICLE_UPDATE_UPSTREAM_BASELINE=1 cargo test --manifest-path rust/Cargo.toml -p chronicle-benchmark upstream
+```
+
+The Criterion target
 measures lexer throughput for configured cases and parser throughput for cases
 accepted during benchmark setup.

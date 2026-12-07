@@ -6,6 +6,9 @@ rust_library(
     name = "chronicle-lexer",
     srcs = glob(["src/**/*.rs"]),
     edition = "2024",
+    deps = [
+        "@crates//:rowan",
+    ],
 )
 
 rust_test(

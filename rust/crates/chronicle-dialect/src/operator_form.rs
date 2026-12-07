@@ -151,6 +151,18 @@ impl fmt::Display for Form {
     }
 }
 
+impl PartialOrd for Word {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Word {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.text().cmp(other.text())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,17 +198,5 @@ mod tests {
         assert_eq!(form.to_string(), "IS NOT NULL");
         assert!(Form::from(Symbol::Arrow).matches(&["->"]));
         assert!(!Form::from(Symbol::Arrow).matches(&["->>"]));
-    }
-}
-
-impl PartialOrd for Word {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for Word {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.text().cmp(other.text())
     }
 }

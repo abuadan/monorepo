@@ -13,5 +13,6 @@ Multi-context: the root `GLOSSARY-MAP.md` points to a `GLOSSARY.md` for each con
 ## Repo layout
 
 - Multi-language Bazel monorepo (`MODULE.bazel`, `WORKSPACE`): `rust/`, `go/`, `jvm/`, `python/`, Swift (`Package.swift`), with pnpm for JS tooling.
-- Rust Cargo workspace root is `rust/` (manifest is lowercase `rust/cargo.toml`); members are `crates/*` and `bindings/*`.
+- Rust Cargo workspace root is `rust/` (`rust/Cargo.toml`); members are `crates/*` and `bindings/*`.
+- Rust toolchain is pinned in two places that must match: `rust/rust-toolchain.toml` (cargo/rustup) and `rust.toolchain(versions = ...)` in `MODULE.bazel`. Renovate updates both together.
 - Chronicle (SQL tooling, `rust/crates/chronicle*`): docs live in `rust/crates/chronicle/` — `README.md`, `roadmap.md`, `design.md`, `decisions.md`, `conventions.md`.

@@ -1,0 +1,45 @@
+{"id": "hive_39", "sql": "SELECT name filter FROM region"}
+{"id": "hive_40", "sql": "CREATE TABLE IF NOT EXISTS db.table (a BIGINT, b STRING, c TIMESTAMP) PARTITIONED BY (d STRING, e TIMESTAMP) STORED AS INPUTFORMAT 'org.apache.hadoop.hive.ql.io.orc.OrcInputFormat' OUTPUTFORMAT 'org.apache.hadoop.hive.ql.io.orc.OrcOutputFormat' LOCATION 's3://...'"}
+{"id": "hive_41", "sql": "CREATE EXTERNAL TABLE IF NOT EXISTS db.table (a STRING, b STRING, c STRING) PARTITIONED BY (d STRING, e STRING) ROW FORMAT SERDE 'org.apache.hadoop.hive.serde.config' WITH SERDEPROPERTIES ('prop_a' = 'a', 'prop_b' = 'b') STORED AS TEXTFILE LOCATION 's3://...' TBLPROPERTIES ('prop_c' = 'c')"}
+{"id": "hive_42", "sql": "CREATE EXTERNAL TABLE t (c INT)"}
+{"id": "hive_47", "sql": "DESCRIBE namespace.`table`"}
+{"id": "hive_48", "sql": "DESCRIBE namespace.table"}
+{"id": "hive_49", "sql": "DESCRIBE table"}
+{"id": "hive_54", "sql": "DESCRIBE FORMATTED test.table"}
+{"id": "hive_59", "sql": "DESCRIBE EXTENDED test.table"}
+{"id": "hive_65", "sql": "INSERT OVERWRITE TABLE db.new_table PARTITION (a = '1', b) SELECT a, b, c FROM db.table"}
+{"id": "hive_71", "sql": "TRUNCATE TABLE db.table"}
+{"id": "hive_77", "sql": "ANALYZE TABLE db.table_name PARTITION (a = '1234', b) COMPUTE STATISTICS FOR COLUMNS"}
+{"id": "hive_91", "sql": "MSCK REPAIR TABLE db.table_name ADD PARTITIONS"}
+{"id": "hive_92", "sql": "MSCK REPAIR TABLE db.table_name"}
+{"id": "hive_98", "sql": "SET HIVEVAR:name = a, b, c_d"}
+{"id": "hive_104", "sql": "SELECT * FROM db.table WHERE a <=> b"}
+{"id": "hive_110", "sql": "WITH a AS (SELECT * FROM b) INSERT INTO TABLE db.table_table PARTITION (a) SELECT * FROM b"}
+{"id": "hive_116", "sql": "DROP TABLE db.table_name PURGE"}
+{"id": "hive_122", "sql": "CREATE TABLE db.table_name LIKE db.other_table"}
+{"id": "hive_196", "sql": "CREATE TABLE db.table_name (a INT, b STRING) PARTITIONED BY (a INT, b STRING) CLUSTERED BY (a, b) INTO 4 BUCKETS"}
+{"id": "hive_232", "sql": "SELECT a AS 3_barrr_asdf FROM db.table_name"}
+{"id": "hive_238", "sql": "ALTER TABLE db.table PARTITION (a = 2) RENAME TO PARTITION (a = 1) SET LOCATION 's3://...'"}
+{"id": "hive_257", "sql": "ALTER TABLE db.table ADD IF NOT EXISTS PARTITION (`a` = 'asdf', `b` = 2) PARTITION (`a` = 'asdh', `b` = 3)"}
+{"id": "hive_269", "sql": "ALTER TABLE db.table DROP IF EXISTS PARTITION (a = 'b', c = 'd')"}
+{"id": "hive_281", "sql": "SELECT a FROM db.table DISTRIBUTE BY a, b"}
+{"id": "hive_292", "sql": "SELECT a, b FROM db.table_name JOIN a"}
+{"id": "hive_293", "sql": "SELECT a, b FROM db.table_name JOIN a"}
+{"id": "hive_299", "sql": "INSERT OVERWRITE LOCAL DIRECTORY '/home/blah' STORED AS TEXTFILE SELECT * FROM db.table"}
+{"id": "hive_320", "sql": "CREATE TEMP TABLE db.table (a INT NOT NULL)"}
+{"id": "hive_339", "sql": "SELECT a FROM db.table LATERAL VIEW explode(a) t AS j, P LATERAL VIEW OUTER explode(a) t AS a, b WHERE a = 1"}
+{"id": "hive_345", "sql": "SELECT * FROM db.table SORT BY a"}
+{"id": "hive_348", "sql": "SELECT * FROM db.table SORT BY a, b DESC"}
+{"id": "hive_354", "sql": "WITH cte AS (SELECT * FROM a.b) FROM cte INSERT INTO TABLE a.b PARTITION (a) SELECT *"}
+{"id": "hive_373", "sql": "SET hive.tez.java.opts = -Xmx4g"}
+{"id": "hive_450", "sql": "SELECT name filter FROM region"}
+{"id": "hive_452", "sql": "SELECT name filter FROM region"}
+{"id": "hive_458", "sql": "SELECT \"alias\".\"bar baz\", \"myfun\"(), \"simple id\" AS \"column alias\" FROM \"a table\" AS \"alias\""}
+{"id": "hive_520", "sql": "CREATE TABLE \"foo\" (\"bar\" \"int\")"}
+{"id": "hive_521", "sql": "ALTER TABLE foo ADD CONSTRAINT \"bar\" PRIMARY KEY (baz)"}
+{"id": "hive_550", "sql": "USE DEFAULT"}
+{"id": "hive_557", "sql": "SELECT * FROM source TABLESAMPLE (BUCKET 3 OUT OF 32 ON rand()) AS s"}
+{"id": "hive_558", "sql": "SELECT * FROM source TABLESAMPLE (BUCKET 3 OUT OF 16 ON id)"}
+{"id": "hive_559", "sql": "SELECT * FROM source TABLESAMPLE (100M) AS s"}
+{"id": "hive_560", "sql": "SELECT * FROM source TABLESAMPLE (0.1 PERCENT) AS s"}
+{"id": "hive_561", "sql": "SELECT * FROM source TABLESAMPLE (10 ROWS)"}

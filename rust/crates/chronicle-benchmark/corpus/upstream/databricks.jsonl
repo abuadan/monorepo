@@ -1,0 +1,45 @@
+{"id": "databricks_43", "sql": "SELECT `Ã`"}
+{"id": "databricks_50", "sql": "SELECT \"Ä\""}
+{"id": "databricks_188", "sql": "VALUES (\"one\", 1), ('two', 2)"}
+{"id": "databricks_221", "sql": "VALUES 1, 2, 3"}
+{"id": "databricks_276", "sql": "USE CATALOG my_catalog"}
+{"id": "databricks_282", "sql": "USE DATABASE my_schema"}
+{"id": "databricks_288", "sql": "USE SCHEMA my_schema"}
+{"id": "databricks_306", "sql": "SELECT STRUCT(1, 'foo')"}
+{"id": "databricks_318", "sql": "SELECT STRUCT(1 AS one, 'foo' AS foo, false)"}
+{"id": "databricks_370", "sql": "CREATE TABLE foo (x TIMESTAMP_NTZ)"}
+{"id": "databricks_388", "sql": "SELECT 1 FROM t1 TIMESTAMP AS OF '2018-10-18T22:15:12.013Z'"}
+{"id": "databricks_390", "sql": "SELECT 1 FROM t1 TIMESTAMP AS OF CURRENT_TIMESTAMP() - INTERVAL 12 HOURS"}
+{"id": "databricks_395", "sql": "SELECT 1 FROM t1 VERSION AS OF 1"}
+{"id": "databricks_409", "sql": "OPTIMIZE my_table"}
+{"id": "databricks_410", "sql": "OPTIMIZE db.my_table"}
+{"id": "databricks_411", "sql": "OPTIMIZE catalog.db.my_table"}
+{"id": "databricks_414", "sql": "OPTIMIZE my_table WHERE date = '2023-01-01'"}
+{"id": "databricks_416", "sql": "OPTIMIZE my_table WHERE date >= '2023-01-01' AND date < '2023-02-01'"}
+{"id": "databricks_419", "sql": "OPTIMIZE my_table ZORDER BY (col1)"}
+{"id": "databricks_420", "sql": "OPTIMIZE my_table ZORDER BY (col1, col2)"}
+{"id": "databricks_421", "sql": "OPTIMIZE my_table ZORDER BY (col1, col2, col3)"}
+{"id": "databricks_424", "sql": "OPTIMIZE my_table WHERE date = '2023-01-01' ZORDER BY (col1)"}
+{"id": "databricks_426", "sql": "OPTIMIZE my_table WHERE date >= '2023-01-01' ZORDER BY (col1, col2)"}
+{"id": "databricks_430", "sql": "OPTIMIZE my_table WHERE date = '2023-01-01' ZORDER BY (col1, col2)"}
+{"id": "databricks_481", "sql": "CREATE TABLE t (col1 STRING, col2 INT) PARTITIONED BY (col1)"}
+{"id": "databricks_484", "sql": "CREATE TABLE t (col1 STRING, col2 INT, col3 DATE) PARTITIONED BY (col1, col2)"}
+{"id": "databricks_489", "sql": "CREATE TABLE t (name STRING) PARTITIONED BY (year INT, month INT)"}
+{"id": "databricks_493", "sql": "CREATE TABLE t (id INT, name STRING) PARTITIONED BY (region, year INT)"}
+{"id": "databricks_496", "sql": "CREATE TABLE t (col1 STRING) PARTITIONED BY (col1)"}
+{"id": "databricks_521", "sql": "CREATE TABLE t (name STRING) PARTITIONED BY (year INT)"}
+{"id": "databricks_543", "sql": "CREATE TABLE t (col1 STRUCT<field1: STRING, field2: INT>)"}
+{"id": "databricks_549", "sql": "CREATE TABLE t (col1 ARRAY<STRUCT<finish_flag: STRING, survive_flag: STRING, score: INT>>)"}
+{"id": "databricks_555", "sql": "CREATE TABLE t (col1 STRUCT<a: INT, b: STRING>, col2 STRUCT<x: DOUBLE>)"}
+{"id": "databricks_561", "sql": "CREATE TABLE t (col1 STRUCT<outer: STRUCT<inner: STRING>>)"}
+{"id": "databricks_567", "sql": "CREATE TABLE t (col1 STRUCT<items: ARRAY<INT>, name: STRING>)"}
+{"id": "databricks_573", "sql": "CREATE TABLE t (col1 STRUCT<field1 STRING, field2 INT>)"}
+{"id": "databricks_607", "sql": "SELECT raw:owner, RAW:owner FROM store_data"}
+{"id": "databricks_610", "sql": "SELECT raw:OWNER AS case_insensitive, raw:['OWNER'] AS case_sensitive FROM store_data"}
+{"id": "databricks_615", "sql": "SELECT raw:`zip code`, raw:`Zip Code`, raw:['fb:testid'] FROM store_data"}
+{"id": "databricks_621", "sql": "SELECT raw:store.bicycle FROM store_data"}
+{"id": "databricks_625", "sql": "SELECT raw:store['bicycle'], raw:store['BICYCLE'] FROM store_data"}
+{"id": "databricks_629", "sql": "SELECT raw:store.fruit[0], raw:store.fruit[1] FROM store_data"}
+{"id": "databricks_632", "sql": "SELECT raw:store.basket[*], raw:store.basket[*][0] AS first_of_baskets,          raw:store.basket[0][*] AS first_basket, raw:store.basket[*][*] AS all_elements_flattened,          raw:store.basket[0][2].b AS subfield FROM store_data"}
+{"id": "databricks_639", "sql": "SELECT raw:store.book[*].isbn FROM store_data"}
+{"id": "databricks_642", "sql": "SELECT raw:store.bicycle.price::double FROM store_data"}

@@ -1,0 +1,207 @@
+{"id": "postgres_38", "sql": "CREATE TABLE p PARTITION OF parent FOR VALUES FROM (1) TO ()"}
+{"id": "postgres_233", "sql": "CREATE DOMAIN my_domain AS INTEGER CHECK (VALUE > 0)"}
+{"id": "postgres_236", "sql": "CREATE DOMAIN my_domain AS INTEGER COLLATE \"en_US\" CHECK (VALUE > 0)"}
+{"id": "postgres_239", "sql": "CREATE DOMAIN my_domain AS INTEGER DEFAULT 1 CHECK (VALUE > 0)"}
+{"id": "postgres_242", "sql": "CREATE DOMAIN my_domain AS INTEGER COLLATE \"en_US\" DEFAULT 1 CHECK (VALUE > 0)"}
+{"id": "postgres_274", "sql": "CREATE DOMAIN my_domain AS INTEGER CONSTRAINT my_constraint CHECK (VALUE > 0)"}
+{"id": "postgres_282", "sql": "DROP SEQUENCE  name1 RESTRICT"}
+{"id": "postgres_292", "sql": "DROP SEQUENCE  name1, name2, name3"}
+{"id": "postgres_302", "sql": "CREATE SEQUENCE name5\n    AS BIGINT\n    INCREMENT   +10\n    MINVALUE + 30  MAXVALUE +5000\n    START WITH +   45"}
+{"id": "postgres_517", "sql": "CREATE TABLE t (c TEXT DEFAULT (foo())::TEXT)"}
+{"id": "postgres_518", "sql": "CREATE TABLE t (c TEXT DEFAULT (foo())::INT::TEXT)"}
+{"id": "postgres_519", "sql": "CREATE TABLE t (c TEXT DEFAULT (foo())::TEXT NOT NULL)"}
+{"id": "postgres_563", "sql": "CREATE TABLE p PARTITION OF parent FOR VALUES FROM (1) TO ()"}
+{"id": "postgres_570", "sql": "CREATE TABLE t ()"}
+{"id": "postgres_638", "sql": "ALTER TABLE tab RENAME CONSTRAINT old_name TO new_name"}
+{"id": "postgres_651", "sql": "ALTER TABLE t ADD CONSTRAINT b UNIQUE NULLS NOT DISTINCT (c)"}
+{"id": "postgres_665", "sql": "ALTER TABLE t ADD CONSTRAINT b UNIQUE NULLS DISTINCT (c)"}
+{"id": "postgres_666", "sql": "ALTER TABLE t ADD CONSTRAINT b UNIQUE (c)"}
+{"id": "postgres_690", "sql": "ALTER TABLE tab ADD CONSTRAINT c UNIQUE USING INDEX my_index"}
+{"id": "postgres_693", "sql": "ALTER TABLE tab ADD PRIMARY KEY USING INDEX my_index"}
+{"id": "postgres_694", "sql": "ALTER TABLE tab ADD UNIQUE USING INDEX my_index"}
+{"id": "postgres_697", "sql": "ALTER TABLE tab ADD CONSTRAINT c PRIMARY KEY USING INDEX my_index DEFERRABLE"}
+{"id": "postgres_700", "sql": "ALTER TABLE tab ADD CONSTRAINT c UNIQUE USING INDEX my_index NOT DEFERRABLE INITIALLY IMMEDIATE"}
+{"id": "postgres_703", "sql": "ALTER TABLE tab ADD CONSTRAINT c PRIMARY KEY USING INDEX my_index DEFERRABLE INITIALLY DEFERRED"}
+{"id": "postgres_710", "sql": "ALTER TABLE tab DISABLE ROW LEVEL SECURITY"}
+{"id": "postgres_711", "sql": "ALTER TABLE tab DISABLE RULE rule_name"}
+{"id": "postgres_716", "sql": "ALTER TABLE tab DISABLE TRIGGER ALL"}
+{"id": "postgres_717", "sql": "ALTER TABLE tab DISABLE TRIGGER USER"}
+{"id": "postgres_718", "sql": "ALTER TABLE tab DISABLE TRIGGER trigger_name"}
+{"id": "postgres_723", "sql": "ALTER TABLE tab ENABLE ALWAYS RULE rule_name"}
+{"id": "postgres_724", "sql": "ALTER TABLE tab ENABLE ALWAYS TRIGGER trigger_name"}
+{"id": "postgres_725", "sql": "ALTER TABLE tab ENABLE REPLICA TRIGGER trigger_name"}
+{"id": "postgres_726", "sql": "ALTER TABLE tab ENABLE REPLICA RULE rule_name"}
+{"id": "postgres_727", "sql": "ALTER TABLE tab ENABLE ROW LEVEL SECURITY"}
+{"id": "postgres_728", "sql": "ALTER TABLE tab FORCE ROW LEVEL SECURITY"}
+{"id": "postgres_729", "sql": "ALTER TABLE tab NO FORCE ROW LEVEL SECURITY"}
+{"id": "postgres_730", "sql": "ALTER TABLE tab ENABLE RULE rule_name"}
+{"id": "postgres_731", "sql": "ALTER TABLE tab ENABLE TRIGGER ALL"}
+{"id": "postgres_732", "sql": "ALTER TABLE tab ENABLE TRIGGER USER"}
+{"id": "postgres_733", "sql": "ALTER TABLE tab ENABLE TRIGGER trigger_name"}
+{"id": "postgres_739", "sql": "TRUNCATE TABLE \"users\", \"orders\" RESTART IDENTITY RESTRICT"}
+{"id": "postgres_740", "sql": "TRUNCATE users, orders RESTART IDENTITY"}
+{"id": "postgres_745", "sql": "CREATE EXTENSION extension_name"}
+{"id": "postgres_746", "sql": "CREATE EXTENSION extension_name WITH SCHEMA schema_name"}
+{"id": "postgres_747", "sql": "CREATE EXTENSION extension_name WITH VERSION version"}
+{"id": "postgres_748", "sql": "CREATE EXTENSION extension_name WITH CASCADE"}
+{"id": "postgres_749", "sql": "CREATE EXTENSION extension_name WITH SCHEMA schema_name VERSION version CASCADE"}
+{"id": "postgres_753", "sql": "CREATE EXTENSION extension_name WITH SCHEMA schema_name CASCADE"}
+{"id": "postgres_754", "sql": "CREATE EXTENSION extension_name WITH VERSION version CASCADE"}
+{"id": "postgres_756", "sql": "CREATE EXTENSION extension_name WITH SCHEMA schema_name VERSION version"}
+{"id": "postgres_762", "sql": "DROP EXTENSION extension_name"}
+{"id": "postgres_770", "sql": "DROP EXTENSION extension_name CASCADE"}
+{"id": "postgres_779", "sql": "DROP EXTENSION extension_name RESTRICT"}
+{"id": "postgres_788", "sql": "DROP EXTENSION extension_name, extension_name2 CASCADE"}
+{"id": "postgres_797", "sql": "DROP EXTENSION extension_name, extension_name2 RESTRICT"}
+{"id": "postgres_806", "sql": "DROP EXTENSION IF EXISTS extension_name"}
+{"id": "postgres_815", "sql": "DROP EXTENSION IF EXISTS extension_name CASCADE"}
+{"id": "postgres_824", "sql": "DROP EXTENSION IF EXISTS extension_name RESTRICT"}
+{"id": "postgres_834", "sql": "DROP EXTENSION IF EXISTS extension_name1, extension_name2 CASCADE"}
+{"id": "postgres_844", "sql": "DROP EXTENSION IF EXISTS extension_name1, extension_name2 RESTRICT"}
+{"id": "postgres_855", "sql": "ALTER TABLE tab ALTER COLUMN is_active TYPE TEXT USING 'text'"}
+{"id": "postgres_858", "sql": "ALTER TABLE tab ALTER COLUMN is_active SET DATA TYPE TEXT USING 'text'"}
+{"id": "postgres_882", "sql": "ALTER TABLE t ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY"}
+{"id": "postgres_884", "sql": "ALTER TABLE t ALTER COLUMN id ADD GENERATED BY DEFAULT AS IDENTITY"}
+{"id": "postgres_885", "sql": "ALTER TABLE t ALTER COLUMN id ADD GENERATED AS IDENTITY"}
+{"id": "postgres_886", "sql": "ALTER TABLE t ALTER COLUMN id ADD GENERATED AS IDENTITY ( INCREMENT 1 MINVALUE 1 )"}
+{"id": "postgres_889", "sql": "ALTER TABLE t ALTER COLUMN id ADD GENERATED AS IDENTITY ( )"}
+{"id": "postgres_917", "sql": "ALTER TABLE IF EXISTS ONLY tab ADD COLUMN a TEXT, ADD COLUMN b INT"}
+{"id": "postgres_1128", "sql": "COPY bitwise_test FROM STDIN NULL 'null'"}
+{"id": "postgres_1184", "sql": "COPY users FROM 'data.csv'"}
+{"id": "postgres_1202", "sql": "COPY users FROM 'data.csv' DELIMITER ','"}
+{"id": "postgres_1220", "sql": "COPY users FROM 'data.csv' DELIMITER ',' CSV HEADER"}
+{"id": "postgres_1244", "sql": "COPY users TO 'data.csv'"}
+{"id": "postgres_1262", "sql": "COPY users TO 'data.csv' DELIMITER ','"}
+{"id": "postgres_1280", "sql": "COPY users TO 'data.csv' DELIMITER ',' CSV HEADER"}
+{"id": "postgres_1385", "sql": "COPY country TO STDOUT (DELIMITER '|')"}
+{"id": "postgres_1402", "sql": "COPY country TO PROGRAM 'gzip > /usr1/proj/bray/sql/country_data.gz'"}
+{"id": "postgres_1420", "sql": "COPY (SELECT 42 AS a, 'hello' AS b) TO 'query.csv'"}
+{"id": "postgres_1493", "sql": "COPY users FROM 'data.csv' BINARY DELIMITER ',' NULL 'null' CSV HEADER QUOTE '\"' ESCAPE '\\' FORCE NOT NULL column"}
+{"id": "postgres_1550", "sql": "COPY users TO 'data.csv' BINARY DELIMITER ',' NULL 'null' CSV HEADER QUOTE '\"' ESCAPE '\\' FORCE QUOTE column"}
+{"id": "postgres_1581", "sql": "SET a = b"}
+{"id": "postgres_1596", "sql": "SET a = 'b'"}
+{"id": "postgres_1609", "sql": "SET a = 0"}
+{"id": "postgres_1620", "sql": "SET a = DEFAULT"}
+{"id": "postgres_1631", "sql": "SET LOCAL a = b"}
+{"id": "postgres_1642", "sql": "SET a.b.c = b"}
+{"id": "postgres_1657", "sql": "SET hive.tez.auto.reducer.parallelism=false"}
+{"id": "postgres_1677", "sql": "SET a TO b"}
+{"id": "postgres_1704", "sql": "SET ROLE 'rolename'"}
+{"id": "postgres_1747", "sql": "SHOW a a"}
+{"id": "postgres_1755", "sql": "SHOW ALL ALL"}
+{"id": "postgres_1766", "sql": "DEALLOCATE a"}
+{"id": "postgres_1775", "sql": "DEALLOCATE ALL"}
+{"id": "postgres_1784", "sql": "DEALLOCATE PREPARE a"}
+{"id": "postgres_1793", "sql": "DEALLOCATE PREPARE ALL"}
+{"id": "postgres_1805", "sql": "EXECUTE a"}
+{"id": "postgres_1820", "sql": "EXECUTE a(1, 't')"}
+{"id": "postgres_1839", "sql": "EXECUTE a USING CAST(1337 AS SMALLINT), CAST(7331 AS SMALLINT)"}
+{"id": "postgres_1883", "sql": "PREPARE a AS INSERT INTO customers VALUES (a1, a2, a3)"}
+{"id": "postgres_1924", "sql": "PREPARE a (INT, TEXT) AS SELECT * FROM customers WHERE customers.id = a1"}
+{"id": "postgres_1941", "sql": "SELECT * FROM customers WHERE customers.id = a1"}
+{"id": "postgres_1949", "sql": "INSERT INTO distributors (did, dname)         VALUES (5, 'Gizmo Transglobal'), (6, 'Associated Computing, Inc')         ON CONFLICT(did)         DO UPDATE SET dname = EXCLUDED.dname"}
+{"id": "postgres_1981", "sql": "INSERT INTO distributors (did, dname, area)         VALUES (5, 'Gizmo Transglobal', 'Mars'), (6, 'Associated Computing, Inc', 'Venus')         ON CONFLICT(did, area)         DO UPDATE SET dname = EXCLUDED.dname, area = EXCLUDED.area"}
+{"id": "postgres_2024", "sql": "INSERT INTO distributors (did, dname)     VALUES (5, 'Gizmo Transglobal'), (6, 'Associated Computing, Inc')     ON CONFLICT DO NOTHING"}
+{"id": "postgres_2043", "sql": "INSERT INTO distributors (did, dname, dsize)         VALUES (5, 'Gizmo Transglobal', 1000), (6, 'Associated Computing, Inc', 1010)         ON CONFLICT(did)         DO UPDATE SET dname = $1 WHERE dsize > $2"}
+{"id": "postgres_2087", "sql": "INSERT INTO distributors (did, dname, dsize)         VALUES (5, 'Gizmo Transglobal', 1000), (6, 'Associated Computing, Inc', 1010)         ON CONFLICT ON CONSTRAINT distributors_did_pkey         DO UPDATE SET dname = $1 WHERE dsize > $2"}
+{"id": "postgres_2137", "sql": "INSERT INTO distributors (did, dname) VALUES (DEFAULT, 'XYZ Widgets') RETURNING did"}
+{"id": "postgres_2152", "sql": "UPDATE weather SET temp_lo = temp_lo + 1, temp_hi = temp_lo + 15, prcp = DEFAULT              WHERE city = 'San Francisco' AND date = '2003-07-03'              RETURNING temp_lo AS lo, temp_hi AS hi, prcp"}
+{"id": "postgres_2177", "sql": "DELETE FROM tasks WHERE status = 'DONE' RETURNING *"}
+{"id": "postgres_2417", "sql": "CREATE TABLE p PARTITION OF parent FOR VALUES FROM (1) TO ()"}
+{"id": "postgres_2989", "sql": "CREATE TABLE child_table (child_column INT) INHERITS (public.parent_table)"}
+{"id": "postgres_3000", "sql": "CREATE TABLE child_table (child_column INT) INHERITS (public.parent_table, pg_catalog.pg_settings)"}
+{"id": "postgres_3285", "sql": "SET TRANSACTION SNAPSHOT '000003A1-1'"}
+{"id": "postgres_3294", "sql": "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY, READ WRITE, ISOLATION LEVEL SERIALIZABLE"}
+{"id": "postgres_3637", "sql": "SELECT * FROM JSON_TABLE"}
+{"id": "postgres_3730", "sql": "SELECT \"quoted \"\" ident\""}
+{"id": "postgres_3735", "sql": "SELECT \"\"\"quoted ident\"\"\""}
+{"id": "postgres_3740", "sql": "CREATE LOCAL TEMPORARY TABLE table (COL INT)"}
+{"id": "postgres_3746", "sql": "CREATE TEMPORARY TABLE table (COL INT) ON COMMIT PRESERVE ROWS"}
+{"id": "postgres_3748", "sql": "CREATE TEMPORARY TABLE table (COL INT) ON COMMIT DELETE ROWS"}
+{"id": "postgres_3750", "sql": "CREATE TEMPORARY TABLE table (COL INT) ON COMMIT DROP"}
+{"id": "postgres_3860", "sql": "DECLARE \"SQL_CUR0x7fa44801bc00\" CURSOR WITH HOLD FOR SELECT 1"}
+{"id": "postgres_3862", "sql": "DECLARE \"SQL_CUR0x7fa44801bc00\" CURSOR WITHOUT HOLD FOR SELECT 1"}
+{"id": "postgres_3863", "sql": "DECLARE \"SQL_CUR0x7fa44801bc00\" BINARY CURSOR FOR SELECT 1"}
+{"id": "postgres_3865", "sql": "DECLARE \"SQL_CUR0x7fa44801bc00\" ASENSITIVE CURSOR FOR SELECT 1"}
+{"id": "postgres_3867", "sql": "DECLARE \"SQL_CUR0x7fa44801bc00\" INSENSITIVE CURSOR FOR SELECT 1"}
+{"id": "postgres_3868", "sql": "DECLARE \"SQL_CUR0x7fa44801bc00\" SCROLL CURSOR FOR SELECT 1"}
+{"id": "postgres_3870", "sql": "DECLARE \"SQL_CUR0x7fa44801bc00\" NO SCROLL CURSOR FOR SELECT 1"}
+{"id": "postgres_3871", "sql": "DECLARE \"SQL_CUR0x7fa44801bc00\" BINARY INSENSITIVE SCROLL CURSOR WITH HOLD FOR SELECT * FROM table_name LIMIT 2222"}
+{"id": "postgres_3934", "sql": "FETCH 2048 IN \"SQL_CUR0x7fa44801bc00\""}
+{"id": "postgres_3935", "sql": "FETCH 2048 IN \"SQL_CUR0x7fa44801bc00\" INTO \"new_table\""}
+{"id": "postgres_3936", "sql": "FETCH NEXT IN \"SQL_CUR0x7fa44801bc00\" INTO \"new_table\""}
+{"id": "postgres_3937", "sql": "FETCH PRIOR IN \"SQL_CUR0x7fa44801bc00\" INTO \"new_table\""}
+{"id": "postgres_3938", "sql": "FETCH FIRST IN \"SQL_CUR0x7fa44801bc00\" INTO \"new_table\""}
+{"id": "postgres_3939", "sql": "FETCH LAST IN \"SQL_CUR0x7fa44801bc00\" INTO \"new_table\""}
+{"id": "postgres_3941", "sql": "FETCH ABSOLUTE 2048 IN \"SQL_CUR0x7fa44801bc00\" INTO \"new_table\""}
+{"id": "postgres_3943", "sql": "FETCH RELATIVE 2048 IN \"SQL_CUR0x7fa44801bc00\" INTO \"new_table\""}
+{"id": "postgres_3944", "sql": "FETCH ALL IN \"SQL_CUR0x7fa44801bc00\" INTO \"new_table\""}
+{"id": "postgres_3947", "sql": "FETCH FORWARD 2048 IN \"SQL_CUR0x7fa44801bc00\" INTO \"new_table\""}
+{"id": "postgres_3949", "sql": "FETCH FORWARD ALL IN \"SQL_CUR0x7fa44801bc00\" INTO \"new_table\""}
+{"id": "postgres_3951", "sql": "FETCH BACKWARD 2048 IN \"SQL_CUR0x7fa44801bc00\" INTO \"new_table\""}
+{"id": "postgres_3953", "sql": "FETCH BACKWARD ALL IN \"SQL_CUR0x7fa44801bc00\" INTO \"new_table\""}
+{"id": "postgres_4332", "sql": "SELECT \"alias\".\"bar baz\", \"myfun\"(), \"simple id\" AS \"column alias\" FROM \"a table\" AS \"alias\""}
+{"id": "postgres_4390", "sql": "CREATE TABLE \"foo\" (\"bar\" \"int\")"}
+{"id": "postgres_4391", "sql": "ALTER TABLE foo ADD CONSTRAINT \"bar\" PRIMARY KEY (baz)"}
+{"id": "postgres_4392", "sql": "UPDATE foo SET \"bar\" = 5"}
+{"id": "postgres_4397", "sql": "UPDATE test SET name=$1,\n                value=$2,\n                where=$3,\n                create=$4,\n                is_default=$5,\n                classification=$6,\n                sort=$7\n                WHERE id=$8"}
+{"id": "postgres_4412", "sql": "WITH \"result\" AS (UPDATE \"Hero\" SET \"name\" = 'Captain America', \"number_of_movies\" = \"number_of_movies\" + 1 WHERE \"secret_identity\" = 'Sam Wilson' RETURNING \"id\", \"name\", \"secret_identity\", \"number_of_movies\") SELECT * FROM \"result\""}
+{"id": "postgres_4428", "sql": "CREATE DOMAIN my_domain AS INTEGER CHECK (VALUE > 0)"}
+{"id": "postgres_4475", "sql": "CREATE DOMAIN my_domain AS INTEGER COLLATE \"en_US\" CHECK (VALUE > 0)"}
+{"id": "postgres_4518", "sql": "CREATE DOMAIN my_domain AS INTEGER DEFAULT 1 CHECK (VALUE > 0)"}
+{"id": "postgres_4565", "sql": "CREATE DOMAIN my_domain AS INTEGER COLLATE \"en_US\" DEFAULT 1 CHECK (VALUE > 0)"}
+{"id": "postgres_4608", "sql": "CREATE DOMAIN my_domain AS INTEGER CONSTRAINT my_constraint CHECK (VALUE > 0)"}
+{"id": "postgres_4688", "sql": "CREATE OR REPLACE FUNCTION add(a INTEGER, IN b INTEGER = 1) RETURNS INTEGER LANGUAGE SQL IMMUTABLE PARALLEL RESTRICTED RETURN a + b"}
+{"id": "postgres_4689", "sql": "CREATE OR REPLACE FUNCTION add(a INTEGER, IN b INTEGER = 1) RETURNS INTEGER LANGUAGE SQL IMMUTABLE RETURNS NULL ON NULL INPUT PARALLEL RESTRICTED RETURN a + b"}
+{"id": "postgres_4690", "sql": "CREATE OR REPLACE FUNCTION add(a INTEGER, IN b INTEGER = 1) RETURNS INTEGER LANGUAGE SQL STABLE PARALLEL UNSAFE RETURN a + b"}
+{"id": "postgres_4691", "sql": "CREATE OR REPLACE FUNCTION add(a INTEGER, IN b INTEGER = 1) RETURNS INTEGER LANGUAGE SQL STABLE CALLED ON NULL INPUT PARALLEL UNSAFE RETURN a + b"}
+{"id": "postgres_4692", "sql": "CREATE OR REPLACE FUNCTION increment(i INTEGER) RETURNS INTEGER LANGUAGE plpgsql AS $$ BEGIN RETURN i + 1; END; $$"}
+{"id": "postgres_4693", "sql": "CREATE OR REPLACE FUNCTION no_arg() RETURNS VOID LANGUAGE plpgsql AS $$ BEGIN DELETE FROM my_table; END; $$"}
+{"id": "postgres_4694", "sql": "CREATE OR REPLACE FUNCTION return_table(i INTEGER) RETURNS TABLE(id UUID, is_active BOOLEAN) LANGUAGE plpgsql AS $$ BEGIN RETURN QUERY SELECT NULL::UUID, NULL::BOOLEAN; END; $$"}
+{"id": "postgres_4695", "sql": "CREATE FUNCTION add(INTEGER, INTEGER DEFAULT 1) RETURNS INTEGER AS 'select $1 + $2;'"}
+{"id": "postgres_4703", "sql": "CREATE FUNCTION get_users() RETURNS SETOF TEXT LANGUAGE sql AS 'SELECT name FROM users'"}
+{"id": "postgres_4706", "sql": "CREATE FUNCTION get_ids() RETURNS SETOF INTEGER LANGUAGE sql AS 'SELECT id FROM users'"}
+{"id": "postgres_4709", "sql": "CREATE FUNCTION get_all() RETURNS SETOF my_schema.\"MyType\" LANGUAGE sql AS 'SELECT * FROM t'"}
+{"id": "postgres_4712", "sql": "CREATE FUNCTION get_rows() RETURNS SETOF RECORD LANGUAGE sql AS 'SELECT * FROM t'"}
+{"id": "postgres_4828", "sql": "CREATE FUNCTION cas_in(input cstring) RETURNS cas IMMUTABLE PARALLEL SAFE LANGUAGE c AS 'MODULE_PATHNAME', 'cas_in_wrapper'"}
+{"id": "postgres_5196", "sql": "SELECT brand, size, sum(sales) FROM items_sold GROUP BY size, GROUPING SETS ((brand), (size), ())"}
+{"id": "postgres_5217", "sql": "SELECT brand, size, sum(sales) FROM items_sold GROUP BY size, ROLLUP (brand, size)"}
+{"id": "postgres_5237", "sql": "SELECT brand, size, sum(sales) FROM items_sold GROUP BY size, CUBE (brand, size)"}
+{"id": "postgres_5257", "sql": "TRUNCATE db.table_name"}
+{"id": "postgres_5281", "sql": "TRUNCATE TABLE ONLY db.table_name RESTART IDENTITY CASCADE"}
+{"id": "postgres_5306", "sql": "TRUNCATE TABLE db.table_name, db.other_table_name RESTART IDENTITY CASCADE"}
+{"id": "postgres_5342", "sql": "TRUNCATE TABLE t *"}
+{"id": "postgres_5364", "sql": "TRUNCATE TABLE ONLY parent, child *, grandchild RESTART IDENTITY"}
+{"id": "postgres_5400", "sql": "SELECT REGEXP.REGEXP AS REGEXP FROM REGEXP AS REGEXP WHERE REGEXP.REGEXP"}
+{"id": "postgres_5515", "sql": "SELECT * FROM t1 JOIN UNNEST(t1.a) AS f ON c1 = c2"}
+{"id": "postgres_5866", "sql": "CREATE TABLE t (i INTERVAL)"}
+{"id": "postgres_5904", "sql": "SELECT MAX(interval) FROM tbl"}
+{"id": "postgres_5940", "sql": "SELECT * FROM generate_series(1, 10) WITH ORDINALITY AS t"}
+{"id": "postgres_5958", "sql": "SELECT * FROM UNNEST([10, 20, 30]) WITH ORDINALITY AS t"}
+{"id": "postgres_6792", "sql": "SELECT B'111'"}
+{"id": "postgres_6803", "sql": "CREATE TABLE foo (x VARBIT, y VARBIT(42))"}
+{"id": "postgres_6827", "sql": "ALTER TABLE foo REPLICA IDENTITY FULL"}
+{"id": "postgres_6839", "sql": "ALTER TABLE foo REPLICA IDENTITY USING INDEX foo_idx"}
+{"id": "postgres_6851", "sql": "ALTER TABLE foo REPLICA IDENTITY NOTHING"}
+{"id": "postgres_6863", "sql": "ALTER TABLE foo REPLICA IDENTITY DEFAULT"}
+{"id": "postgres_6878", "sql": "CREATE TABLE foo (x TSVECTOR)"}
+{"id": "postgres_6892", "sql": "CREATE TABLE foo (x TSQUERY)"}
+{"id": "postgres_6909", "sql": "ALTER TABLE foo ADD CONSTRAINT bar FOREIGN KEY (baz) REFERENCES other(ref) NOT VALID"}
+{"id": "postgres_6938", "sql": "ALTER TABLE foo VALIDATE CONSTRAINT bar"}
+{"id": "postgres_7031", "sql": "ALTER SCHEMA foo RENAME TO bar"}
+{"id": "postgres_7169", "sql": "CREATE OPERATOR != (FUNCTION = func)"}
+{"id": "postgres_7197", "sql": "CREATE OPERATOR + (FUNCTION = f, COMMUTATOR = OPERATOR(>), NEGATOR = OPERATOR(>=))"}
+{"id": "postgres_8258", "sql": "CREATE OPERATOR CLASS CAS_btree_ops DEFAULT FOR TYPE CAS USING btree FAMILY CAS_btree_ops AS OPERATOR 1 <, OPERATOR 2 <=, OPERATOR 3 =, OPERATOR 4 >=, OPERATOR 5 >, FUNCTION 1 cas_cmp(CAS, CAS)"}
+{"id": "postgres_8277", "sql": "CREATE OPERATOR CLASS test_ops FOR TYPE INT4 USING gist AS OPERATOR 1 < (INT4, INT4)"}
+{"id": "postgres_8302", "sql": "CREATE OPERATOR CLASS test_ops FOR TYPE INT4 USING gist AS OPERATOR 1 < FOR SEARCH"}
+{"id": "postgres_8323", "sql": "CREATE OPERATOR CLASS test_ops FOR TYPE INT4 USING gist AS OPERATOR 2 <<-> FOR ORDER BY float_ops"}
+{"id": "postgres_8346", "sql": "CREATE OPERATOR CLASS test_ops FOR TYPE INT4 USING btree AS FUNCTION 1 (INT4, INT4) btcmp(INT4, INT4)"}
+{"id": "postgres_8369", "sql": "CREATE OPERATOR CLASS test_ops FOR TYPE INT4 USING btree AS FUNCTION 1 my_func()"}
+{"id": "postgres_8373", "sql": "CREATE OPERATOR CLASS test_ops FOR TYPE INT4 USING btree AS FUNCTION 1 my_func"}
+{"id": "postgres_8398", "sql": "CREATE OPERATOR CLASS gist_ops FOR TYPE geometry USING gist AS OPERATOR 1 <<, FUNCTION 1 gist_consistent(internal, geometry, INT4), STORAGE box"}
+{"id": "postgres_8712", "sql": "ANALYZE"}
+{"id": "postgres_8715", "sql": "ANALYZE t"}
+{"id": "postgres_8718", "sql": "ANALYZE t (col1, col2)"}
+{"id": "postgres_8736", "sql": "LOCK public.widgets IN EXCLUSIVE MODE"}
+{"id": "postgres_8740", "sql": "LOCK TABLE public.widgets NOWAIT"}
+{"id": "postgres_8745", "sql": "LOCK TABLE ONLY public.widgets, analytics.events * IN SHARE ROW EXCLUSIVE MODE NOWAIT"}
