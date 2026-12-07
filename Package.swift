@@ -11,8 +11,8 @@
 import PackageDescription
 
 let package = Package(
-    name: "monorepo",
-    dependencies: [
-        .package(url: "https://github.com/apple/swift-log", from: "1.6.0"),
-    ]
+  name: "monorepo",
+  dependencies: [
+    .package(url: "https://github.com/apple/swift-log", from: "1.6.0")
+  ]
 )

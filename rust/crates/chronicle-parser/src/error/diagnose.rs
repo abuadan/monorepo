@@ -12,7 +12,7 @@
 //! [`Applicability::MaybeIncorrect`].
 
 use super::{Expectation, FoundToken, Help, ParseError, ParseErrorKind, RelatedKind};
-use chronicle_diagnostics::{closest_match, Applicability, Diagnostic, Edit, Label, Suggestion};
+use chronicle_diagnostics::{Applicability, Diagnostic, Edit, Label, Suggestion, closest_match};
 use chronicle_dialect::operator_form::Symbol;
 use chronicle_dialect::spec::Terminal;
 use chronicle_lexer::{LexErrorKind, TextRange, TextSize};

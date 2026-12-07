@@ -43,20 +43,20 @@
 /// [`operators`] (levels and operators). See [`Dialect::builder`].
 pub use chronicle_ast as ast;
 pub use chronicle_diagnostics::{
-    closest_match, Applicability, Edit, Label, LabelRole, Severity, Suggestion,
+    Applicability, Edit, Label, LabelRole, Severity, Suggestion, closest_match,
 };
 pub use chronicle_lexer::{
     LexError, LexErrorKind, Lexer, RawKind, RawToken, SourceText, SourceTooLarge, TextRange,
     TextSize, Token, TokenClassification, TokenKind,
 };
 pub use chronicle_parser::{
-    build_tree, parse, parse_events, parse_events_with_recovery, parse_with_recovery, Code,
-    Construct, Delimiter, Diagnostic, Dialect, DialectBuilder, DialectError, EmptyErrorList, Event,
-    Expectation, FoundToken, Help, Input, KeywordClass, NamePosition, Parse, ParseError,
-    ParseErrorKind, ParseErrors, RelatedKind, RowanSink, TreeSink, UnknownDialect,
+    Code, Construct, Delimiter, Diagnostic, Dialect, DialectBuilder, DialectError, EmptyErrorList,
+    Event, Expectation, FoundToken, Help, Input, KeywordClass, NamePosition, Parse, ParseError,
+    ParseErrorKind, ParseErrors, RelatedKind, RowanSink, TreeSink, UnknownDialect, build_tree,
+    parse, parse_events, parse_events_with_recovery, parse_with_recovery,
 };
 pub use chronicle_parser::{
-    extension, name, names, node_name, operator_form, operators, spec, Keyword, ParameterStyles,
+    Keyword, ParameterStyles, extension, name, names, node_name, operator_form, operators, spec,
 };
 pub use chronicle_source::{
     FileId, LineCol, LineIndex, SourceFile, SourceMap, SourceMapError, Span, Utf16LineCol,
@@ -97,7 +97,7 @@ pub fn render_parse_error(error: &ParseError, source_name: &str, source: &str) -
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, render_parse_error, Dialect};
+    use super::{Dialect, parse, render_parse_error};
 
     #[test]
     fn renders_unexpected_token_with_primary_span() {
@@ -189,7 +189,7 @@ mod tests {
 
 #[cfg(test)]
 mod short_tests {
-    use super::{parse, render_short, Dialect, SourceMap, Span};
+    use super::{Dialect, SourceMap, Span, parse, render_short};
 
     #[test]
     fn short_form_has_file_line_column_code_and_message() {

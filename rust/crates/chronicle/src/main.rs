@@ -1,4 +1,4 @@
-use chronicle::{parse, render_parse_errors, render_short, Dialect, SyntaxElement, SyntaxNode};
+use chronicle::{Dialect, SyntaxElement, SyntaxNode, parse, render_parse_errors, render_short};
 use clap::Parser;
 use std::{
     fs,
@@ -191,7 +191,7 @@ fn collect_sql_files(path: &Path) -> std::io::Result<Vec<PathBuf>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{collect_sql_files, Args};
+    use super::{Args, collect_sql_files};
     use chronicle::Dialect;
     use clap::Parser;
     use std::{fs, path::Path};

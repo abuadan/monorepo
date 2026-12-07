@@ -6,14 +6,14 @@ use crate::extension::ExtensionSlot;
 use crate::names::{ClauseKey, LevelKey, Name, NodeName};
 use crate::operator_form::{Form, Part, Symbol, Word};
 use crate::operators::{
-    Level, LevelPlacement, OpKind, Operand, Operator, OperatorTable, Position, SetOperators,
-    SetPlacement, MAX_FORM_LEN, MAX_LEVELS,
+    Level, LevelPlacement, MAX_FORM_LEN, MAX_LEVELS, OpKind, Operand, Operator, OperatorTable,
+    Position, SetOperators, SetPlacement,
 };
 use crate::spec::{
-    core_forms, core_joins, core_statements, Anchor, ClauseSlot, ClauseSpec, CoreClause, FormSlot,
-    FormSpec, NodeRef, Place, Rule, SourceSlot, SourceSpec, Terminal, TokenForm, LOOKAHEAD,
+    Anchor, ClauseSlot, ClauseSpec, CoreClause, FormSlot, FormSpec, LOOKAHEAD, NodeRef, Place,
+    Rule, SourceSlot, SourceSpec, Terminal, TokenForm, core_forms, core_joins, core_statements,
 };
-use crate::type_catalog::{standard_types, TypeSpec};
+use crate::type_catalog::{TypeSpec, standard_types};
 use std::collections::BTreeSet;
 
 /// The first private node kind number. Kept equal to `SyntaxKind::CORE_END` in `chronicle-syntax`;
@@ -88,12 +88,13 @@ pub(crate) fn standard() -> SyntaxConfig {
                 });
                 let dispatch = match &spec {
                     Some(spec) => spec.rule.dispatch_keys().into_iter().collect(),
-                    None => vec![core
-                        .words()
-                        .into_iter()
-                        .take(LOOKAHEAD)
-                        .map(Terminal::Word)
-                        .collect()],
+                    None => vec![
+                        core.words()
+                            .into_iter()
+                            .take(LOOKAHEAD)
+                            .map(Terminal::Word)
+                            .collect(),
+                    ],
                 };
                 ClauseSlot {
                     key: core.into(),

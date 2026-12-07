@@ -65,11 +65,7 @@ impl WideChar {
 
     /// Characters outside the Basic Multilingual Plane (4 bytes in UTF-8) are surrogate pairs.
     fn len_utf16(self) -> u32 {
-        if self.len_utf8() == 4 {
-            2
-        } else {
-            1
-        }
+        if self.len_utf8() == 4 { 2 } else { 1 }
     }
 }
 

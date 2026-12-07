@@ -21,7 +21,7 @@
 //! cases that happen to reach it.
 
 use chronicle_diagnostics::Applicability;
-use chronicle_parser::{parse_with_recovery, Dialect};
+use chronicle_parser::{Dialect, parse_with_recovery};
 use std::fmt;
 
 pub use chronicle_parser::Dialect as DialectUnderTest;

@@ -6,9 +6,9 @@
 //! Depth 3 (about 40k inputs) runs by default. Set `CHRONICLE_INVARIANT_DEPTH=4`
 //! for a deeper, slower sweep (about 1.3M inputs).
 
-use chronicle::{parse, parse_with_recovery, Dialect, Lexer, SourceText};
+use chronicle::{Dialect, Lexer, SourceText, parse, parse_with_recovery};
 use std::collections::HashSet;
-use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 const ATOMS: &[&str] = &[
     "SELECT", " ", "\n", "\t", "x", "é", "日", "'", "\"", "`", "[", "]", "$", "$a$", "--", "/*",

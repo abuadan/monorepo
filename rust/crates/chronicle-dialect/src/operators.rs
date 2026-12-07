@@ -6,10 +6,10 @@
 //! binding powers for a Pratt parser, so the parser reads the same table whether the operator is
 //! standard or added by a dialect.
 
+use crate::Keyword;
 use crate::names::{LevelKey, NodeName, StandardLevel};
 use crate::operator_form::{Form, Symbol, Word};
 use crate::spec::{NodeRef, Primitive, Role, Rule};
-use crate::Keyword;
 
 /// How operators on one level group when chained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

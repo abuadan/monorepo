@@ -16,13 +16,13 @@
 
 use super::{expr, from, name, query, select};
 use crate::keywords::Keyword;
-use crate::parser::{is_literal, is_quoted_or_literal, Parser, Recover};
+use crate::parser::{Parser, Recover, is_literal, is_quoted_or_literal};
 use crate::{Expectation, ParseError};
+use chronicle_dialect::Dialect;
 use chronicle_dialect::extension::{ExtensionContext, ExtensionFailed};
 use chronicle_dialect::names::{Name, NodeName};
 use chronicle_dialect::operator_form::Symbol;
 use chronicle_dialect::spec::{CoreClause, NodeRef, Primitive, Role, Rule, Terminal};
-use chronicle_dialect::Dialect;
 use chronicle_lexer::{TextRange, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
 

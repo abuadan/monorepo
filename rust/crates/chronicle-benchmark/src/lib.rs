@@ -40,11 +40,23 @@ pub fn pending_dialect_cases() -> Vec<Case> {
 /// IDs are `<dialect>_<line>`, the line in the upstream `tests/sqlparser_<dialect>.rs`.
 pub fn upstream_cases() -> Vec<(&'static str, Vec<Case>)> {
     vec![
-        ("bigquery", load(include_str!("../corpus/upstream/bigquery.jsonl"))),
-        ("databricks", load(include_str!("../corpus/upstream/databricks.jsonl"))),
+        (
+            "bigquery",
+            load(include_str!("../corpus/upstream/bigquery.jsonl")),
+        ),
+        (
+            "databricks",
+            load(include_str!("../corpus/upstream/databricks.jsonl")),
+        ),
         ("hive", load(include_str!("../corpus/upstream/hive.jsonl"))),
-        ("postgres", load(include_str!("../corpus/upstream/postgres.jsonl"))),
-        ("snowflake", load(include_str!("../corpus/upstream/snowflake.jsonl"))),
+        (
+            "postgres",
+            load(include_str!("../corpus/upstream/postgres.jsonl")),
+        ),
+        (
+            "snowflake",
+            load(include_str!("../corpus/upstream/snowflake.jsonl")),
+        ),
     ]
 }
 
@@ -80,7 +92,7 @@ mod tests {
         pending_dialect_cases, snowflake_cases, standard_cases, upstream_accepted_ids,
         upstream_cases,
     };
-    use chronicle::{parse, Dialect};
+    use chronicle::{Dialect, parse};
     use std::collections::BTreeSet;
 
     const ACCEPTED: &str = include_str!("../corpus/upstream/accepted.txt");

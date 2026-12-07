@@ -23,7 +23,7 @@ use chronicle_parser::names::StandardLevel;
 use chronicle_parser::operator_form::{Form, Symbol, Word};
 use chronicle_parser::operators::Operator;
 use chronicle_parser::spec::{self, FormSpec, NodeRef, Primitive};
-use chronicle_parser::{name, node_name, Dialect, IdentifierQuote, Keyword, ParameterStyles};
+use chronicle_parser::{Dialect, IdentifierQuote, Keyword, ParameterStyles, name, node_name};
 use std::sync::LazyLock;
 
 /// The SQLite dialect. Cheap to call: it is built once.

@@ -18,14 +18,14 @@
 use super::{engine, name, query};
 use crate::error::Delimiter;
 use crate::keywords::Keyword;
-use crate::parser::{is_literal, is_quoted_or_literal, Parser};
+use crate::parser::{Parser, is_literal, is_quoted_or_literal};
 use crate::{Expectation, NamePosition, ParseError};
+use chronicle_dialect::Dialect;
 use chronicle_dialect::operator_form::{Form, Part};
 use chronicle_dialect::operators::{
-    Binding, LeftOperand, OpKind, Operand, Operator, Position, MAX_FORM_LEN,
+    Binding, LeftOperand, MAX_FORM_LEN, OpKind, Operand, Operator, Position,
 };
 use chronicle_dialect::spec::NodeRef;
-use chronicle_dialect::Dialect;
 use chronicle_lexer::{TextRange, TokenKind};
 use chronicle_syntax::SyntaxKind;
 

@@ -1,5 +1,5 @@
-use chronicle::{parse, Dialect};
-use chronicle_benchmark::{pending_dialect_cases, snowflake_cases, standard_cases, Case};
+use chronicle::{Dialect, parse};
+use chronicle_benchmark::{Case, pending_dialect_cases, snowflake_cases, standard_cases};
 
 fn report(name: &str, cases: Vec<Case>, dialect: &Dialect) {
     let mut accepted = Vec::new();

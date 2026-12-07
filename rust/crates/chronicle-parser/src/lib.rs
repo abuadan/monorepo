@@ -28,7 +28,7 @@ pub use error::{
 };
 pub use event::Event;
 pub use input::Input;
-pub use sink::{build_tree, RowanSink, TreeSink};
+pub use sink::{RowanSink, TreeSink, build_tree};
 
 use chronicle_lexer::{SourceText, SourceTooLarge};
 use chronicle_syntax::{GreenNode, SyntaxKind, SyntaxNode};

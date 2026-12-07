@@ -11,7 +11,7 @@
 
 mod diagnose;
 
-use crate::{keywords::Keyword, Input};
+use crate::{Input, keywords::Keyword};
 use chronicle_diagnostics::Code;
 use chronicle_dialect::names::ClauseKey;
 use chronicle_dialect::operator_form::{Form, Symbol, Word};

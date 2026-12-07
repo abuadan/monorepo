@@ -1,7 +1,7 @@
 //! The diagnostics a parse produces: all of them in one pass, each with the fix a person would
 //! make by hand.
 
-use super::{parse_with_recovery, Dialect};
+use super::{Dialect, parse_with_recovery};
 use chronicle_diagnostics::Diagnostic;
 
 fn diagnose(source: &str) -> Vec<Diagnostic> {

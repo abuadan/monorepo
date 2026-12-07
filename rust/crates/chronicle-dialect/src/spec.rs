@@ -6,10 +6,10 @@
 //! tagged with a [`NodeRef`]: a [`Role`] (a kind the core owns and understands, so tools treat it
 //! the same in every dialect) or a private name (an opaque kind the dialect owns).
 
+use crate::Keyword;
 use crate::name;
 use crate::names::{ClauseKey, Name, NodeName};
 use crate::operator_form::{Symbol, Word};
-use crate::Keyword;
 use std::collections::BTreeSet;
 
 /// Declares a fieldless enum whose variants each have a dialect-file name, and derives from one

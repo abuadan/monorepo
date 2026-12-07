@@ -1,5 +1,5 @@
 use super::{
-    parse, parse_events, Dialect, Event, Expectation, FoundToken, Help, Input, SourceText,
+    Dialect, Event, Expectation, FoundToken, Help, Input, SourceText, parse, parse_events,
 };
 
 fn src(source: &str) -> SourceText<'_> {
@@ -14,6 +14,7 @@ fn text_range(start: usize, end: usize) -> TextRange {
     )
 }
 use super::ParseErrorKind;
+use chronicle_dialect::Keyword;
 use chronicle_dialect::names::{ClauseKey, Name, NodeName, StandardLevel};
 use chronicle_dialect::operator_form::{Symbol, Word};
 use chronicle_dialect::operators::{Assoc, Level, LevelPlacement, Operator};
@@ -21,7 +22,6 @@ use chronicle_dialect::spec::CoreClause;
 use chronicle_dialect::spec::{
     self, Anchor, ClauseSpec, FormSpec, NodeRef, Role, Rule, SourceSpec, Terminal,
 };
-use chronicle_dialect::Keyword;
 use chronicle_dialect::{name, node_name};
 use chronicle_lexer::{IdentifierQuote, TokenKind};
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
@@ -429,9 +429,11 @@ fn parse_with_recovery_preserves_partial_cst_and_records_errors() {
     let output = super::parse_with_recovery(source, &Dialect::standard());
     assert!(!output.errors().is_empty());
     assert_eq!(output.syntax().text().to_string(), source);
-    assert!(syntax_snapshot(&output.syntax())
-        .iter()
-        .any(|entry| entry == "Node(Error)"));
+    assert!(
+        syntax_snapshot(&output.syntax())
+            .iter()
+            .any(|entry| entry == "Node(Error)")
+    );
 }
 
 #[test]
@@ -538,10 +540,12 @@ fn trailing_and_leading_trivia_belong_to_the_root() {
 fn recovery_creates_no_empty_error_node_when_nothing_remains() {
     let output = super::parse_with_recovery("SELECT x FROM", &Dialect::standard());
     assert_eq!(output.errors().len(), 1);
-    assert!(output
-        .syntax()
-        .descendants()
-        .all(|node| node.kind() != SyntaxKind::Error));
+    assert!(
+        output
+            .syntax()
+            .descendants()
+            .all(|node| node.kind() != SyntaxKind::Error)
+    );
 }
 
 #[test]
@@ -828,7 +832,7 @@ fn parse_returns_every_error_as_one_error_value() {
 
 #[test]
 fn an_unclosed_parenthesis_points_at_both_places() {
-    use super::{error::Delimiter, ParseErrorKind};
+    use super::{ParseErrorKind, error::Delimiter};
 
     let source = "SELECT x FROM (SELECT y";
     let error = parse(source, &Dialect::standard())
@@ -1372,9 +1376,10 @@ fn a_declared_table_source_with_a_private_kind_names_its_node_and_token_through_
 fn the_table_source_role_is_a_core_kind() {
     let dialect = stage_dialect(NodeRef::Role(Role::TableSource));
     let root = parse("SELECT x FROM @stage", &dialect).unwrap().syntax();
-    assert!(root
-        .descendants()
-        .any(|node| node.kind() == SyntaxKind::TableSource));
+    assert!(
+        root.descendants()
+            .any(|node| node.kind() == SyntaxKind::TableSource)
+    );
 }
 
 #[test]
@@ -1939,9 +1944,11 @@ fn a_between_is_a_ternary_expression_and_a_comparison_is_binary() {
         .find(|node| node.kind() == SyntaxKind::TernaryExpression)
         .expect("a ternary node");
     assert_eq!(ternary.text().to_string(), "a BETWEEN 1 AND 2");
-    assert!(!root
-        .descendants()
-        .any(|n| n.kind() == SyntaxKind::BinaryExpression));
+    assert!(
+        !root
+            .descendants()
+            .any(|n| n.kind() == SyntaxKind::BinaryExpression)
+    );
 }
 
 #[test]
@@ -1986,9 +1993,10 @@ fn a_dialect_can_declare_a_three_operand_operator_and_a_typed_right_operand() {
         .build()
         .unwrap();
     let root = parse("SELECT a WITHIN b OF c", &ok).unwrap().syntax();
-    assert!(root
-        .descendants()
-        .any(|n| n.kind() == SyntaxKind::TernaryExpression));
+    assert!(
+        root.descendants()
+            .any(|n| n.kind() == SyntaxKind::TernaryExpression)
+    );
     // An undeclared word in the continuation is rejected when the dialect is built.
     let bad = Dialect::builder("bad")
         .operator_level(
@@ -2387,11 +2395,13 @@ fn every_standard_join_kind_parses_with_its_condition() {
     );
     assert_eq!(using[0].1, "USING (a, b)");
     // A subquery and an alias on the joined table.
-    assert!(parse(
-        "SELECT a FROM t JOIN (SELECT b FROM u) AS s ON t.a = s.b",
-        &d
-    )
-    .is_ok());
+    assert!(
+        parse(
+            "SELECT a FROM t JOIN (SELECT b FROM u) AS s ON t.a = s.b",
+            &d
+        )
+        .is_ok()
+    );
 }
 
 #[test]
@@ -2865,10 +2875,12 @@ fn a_dialect_adds_a_set_operator_that_binds_like_an_existing_one() {
         .unwrap();
     // Without the declaration `MINUS` would be a table alias.
     let output = parse("SELECT a FROM t MINUS SELECT b FROM u", &dialect).unwrap();
-    assert!(output
-        .syntax()
-        .descendants()
-        .any(|n| n.kind() == SyntaxKind::SetOperation));
+    assert!(
+        output
+            .syntax()
+            .descendants()
+            .any(|n| n.kind() == SyntaxKind::SetOperation)
+    );
     // It binds like `EXCEPT`: `a MINUS b INTERSECT c` is `a MINUS (b INTERSECT c)`.
     let root = parse("SELECT 1 MINUS SELECT 2 INTERSECT SELECT 3", &dialect)
         .unwrap()
@@ -3073,9 +3085,11 @@ fn order_by_and_limit_after_a_parenthesised_query_belong_to_the_query() {
         .descendants()
         .find(|n| n.kind() == SyntaxKind::Select)
         .unwrap();
-    assert!(select
-        .children()
-        .any(|n| n.kind() == SyntaxKind::OrderByClause));
+    assert!(
+        select
+            .children()
+            .any(|n| n.kind() == SyntaxKind::OrderByClause)
+    );
 }
 
 // M2.6: DML and DDL.
@@ -3234,10 +3248,12 @@ fn brackets_are_subscripts_unless_the_dialect_quotes_with_them() {
     );
     // An unclosed bracket names what is missing.
     let broken = super::parse_with_recovery("SELECT x::int[ FROM t", &pg);
-    assert!(broken
-        .errors()
-        .iter()
-        .any(|e| e.expected() == Some(&Expectation::Symbol(Symbol::RBracket))));
+    assert!(
+        broken
+            .errors()
+            .iter()
+            .any(|e| e.expected() == Some(&Expectation::Symbol(Symbol::RBracket)))
+    );
     // Standard SQL has no bracket quoting, so `[a]` is not an identifier there.
     assert!(
         !super::parse_with_recovery("SELECT [a] FROM t", &Dialect::standard())
@@ -3250,12 +3266,16 @@ fn brackets_are_subscripts_unless_the_dialect_quotes_with_them() {
         .subscripts(false)
         .build()
         .unwrap();
-    assert!(super::parse_with_recovery("SELECT [a] FROM [t]", &tsql)
-        .errors()
-        .is_empty());
-    assert!(!super::parse_with_recovery("SELECT x ] FROM t", &tsql)
-        .errors()
-        .is_empty());
+    assert!(
+        super::parse_with_recovery("SELECT [a] FROM [t]", &tsql)
+            .errors()
+            .is_empty()
+    );
+    assert!(
+        !super::parse_with_recovery("SELECT x ] FROM t", &tsql)
+            .errors()
+            .is_empty()
+    );
     // The two are independent declarations, so a dialect may have both: `[` after a type is a
     // subscript and `[` elsewhere quotes.
     let both = Dialect::builder("both")
@@ -3304,12 +3324,14 @@ fn dialect_lexical_options_reach_the_parser() {
         assert_eq!(parsed.syntax().text().to_string(), source);
     }
     // The same text under STANDARD is not accepted: the options belong to the dialect.
-    assert!(!super::parse_with_recovery(
-        "SELECT a FROM t WHERE b = $1 AND c = :name",
-        &Dialect::standard()
-    )
-    .errors()
-    .is_empty());
+    assert!(
+        !super::parse_with_recovery(
+            "SELECT a FROM t WHERE b = $1 AND c = :name",
+            &Dialect::standard()
+        )
+        .errors()
+        .is_empty()
+    );
     assert!(
         !super::parse_with_recovery("SELECT j -> 'k'", &Dialect::standard())
             .errors()

@@ -311,7 +311,7 @@ fn scan_punctuation(
 #[cfg(test)]
 mod tests {
     use super::next_token;
-    use crate::{cursor::Cursor, LexicalConfig, RawKind};
+    use crate::{LexicalConfig, RawKind, cursor::Cursor};
 
     #[test]
     fn scanner_returns_whole_unclassified_candidates() {
