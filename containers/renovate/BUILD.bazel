@@ -1,6 +1,7 @@
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
 load("@rules_pkg//:pkg.bzl", "pkg_tar")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load("@rules_shell//shell:sh_library.bzl", "sh_library")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -14,11 +15,18 @@ exports_files([
 # ------------------------------------------------------------------------------
 # 1. Package configuration files into an OCI image layer
 # ------------------------------------------------------------------------------
+# Owning the script with a shell rule lets the shellcheck lint aspect
+# (`--config=lint`) see it; pkg_tar packs it unchanged.
+sh_library(
+    name = "entrypoint",
+    srcs = ["entrypoint.sh"],
+)
+
 pkg_tar(
     name = "config_layer",
     srcs = [
         "config.js",
-        "entrypoint.sh",
+        ":entrypoint",
     ],
     mode = "0755",
     package_dir = "/usr/src/app",

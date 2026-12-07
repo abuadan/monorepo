@@ -95,8 +95,9 @@ COPY entrypoint.sh /usr/local/bin/renovate-entrypoint.sh
 COPY config.js /usr/src/app/config.js
 RUN chmod +x /usr/local/bin/renovate-entrypoint.sh
 
-# Switch to non-root user (standard in official renovate image)
-USER ubuntu
+# Switch back to the base image's non-root user, "ubuntu" (UID 12021).
+# Numeric so the runtime need not resolve the name (hadolint DL3066).
+USER 12021
 
 ENTRYPOINT ["/usr/local/bin/renovate-entrypoint.sh"]
 CMD ["renovate"]

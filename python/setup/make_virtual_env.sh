@@ -1,15 +1,17 @@
 #!/bin/bash
 
-# Determine the directory of the script
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# Set the name of your virtual environment
-VENV_NAME=".venv"
-
-# Specify the Python version
-PYTHON_VERSION="3.11"
-#
-#
 poetry install -vvv --no-root
+
+# Previous pip-tools flow, kept for reference:
+#
+# # Determine the directory of the script
+# SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# # Set the name of your virtual environment
+# VENV_NAME=".venv"
+#
+# # Specify the Python version
+# PYTHON_VERSION="3.11"
+#
 # # Create a virtual environment in the specified directory
 # python$PYTHON_VERSION -m venv "$SCRIPT_DIR/$VENV_NAME"
 #
