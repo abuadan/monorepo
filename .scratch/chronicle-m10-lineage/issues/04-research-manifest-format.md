@@ -12,6 +12,7 @@ Chronicle's outputs (catalog, statistics, lineage, and diagnostics if useful) ar
 - Candidates: Parquet files (one per table: relations, columns, statistics, lineage edges), tables in an embedded database (SQLite, DuckDB), others found along the way.
 - For each: size and read speed on a large project, how other tools query it (DuckDB, Python, BI tools, orchestrators), schema evolution and a stability promise, incremental updates, the Rust crates needed and their size and build cost.
 - What other tools in this space store and why (for example dbt's `manifest.json` and its known scaling problems).
+- Lineage is compared between commits, CTE steps included: nodes are keyed by `ObjectKey` with a fingerprint beside unnamed ones, and a comparison matches by key, then by fingerprint ([design.md, identity in the semantic model](../../../rust/crates/chronicle/design.md#identity-in-the-semantic-model)). How the format stores keys and fingerprints, and how two manifests are compared.
 - How the manifest is laid out: which tables, which keys, how lineage edges and `SchemaChange` history are represented.
 
 ## Done when

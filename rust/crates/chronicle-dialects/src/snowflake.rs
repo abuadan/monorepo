@@ -1,10 +1,11 @@
 //! Snowflake. Still a small wiring example, not a claim of Snowflake support: it reserves
-//! `QUALIFY` (a clause after `HAVING`) and lets `@` begin a stage reference usable as a table in
-//! `FROM`. Each addition is covered by the fixture (`tests/snowflake.sql`).
+//! `QUALIFY` (a clause after `HAVING`), lets `@` begin a stage reference usable as a table in
+//! `FROM`, and reads `$$...$$` as a string. Each addition is covered by the fixture
+//! (`tests/snowflake.sql`).
 
 use chronicle::operator_form::Word;
 use chronicle::spec::{self, Anchor, ClauseSpec, CoreClause, NodeRef, Role, SourceSpec};
-use chronicle::{Dialect, name, node_name};
+use chronicle::{Dialect, DollarQuotes, name, node_name};
 use std::sync::LazyLock;
 
 /// The Snowflake dialect. Cheap to call: it is built once.
@@ -17,6 +18,8 @@ fn build() -> Dialect {
     Dialect::builder("snowflake")
         .extends(Dialect::standard())
         .reserve([Word::other("QUALIFY")])
+        .dollar_quotes(DollarQuotes::Strings)
+        .default_schema("PUBLIC")
         // `@stage` is one token, usable as a table in FROM.
         .token_form(name!("stage"), '@')
         .table_source(SourceSpec::new(
@@ -39,7 +42,17 @@ fn build() -> Dialect {
 mod tests {
     use super::dialect;
     use chronicle::spec::{NodeRef, Role};
-    use chronicle::{Dialect, KeywordClass, SyntaxKind};
+    use chronicle::{Dialect, DollarQuotes, KeywordClass, SyntaxKind};
+
+    #[test]
+    fn has_dollar_quoted_strings() {
+        assert_eq!(dialect().lexical().dollar_quotes, DollarQuotes::Strings);
+    }
+
+    #[test]
+    fn unqualified_names_are_in_the_public_schema() {
+        assert_eq!(dialect().default_schema(), Some("PUBLIC"));
+    }
 
     #[test]
     fn reserves_qualify_and_glues_at_to_a_stage_name() {

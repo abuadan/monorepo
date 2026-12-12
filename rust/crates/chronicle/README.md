@@ -22,22 +22,22 @@ Chronicle is a SQL compiler front end, written in Rust: it reads SQL in any dial
 
 ### Using it
 
-**Today** (parsing and syntax checking only):
+**Today** (parsing, syntax checking, and unknown-table checking of one file or one piece of SQL):
 
 ```sh
 chronicle --query "SELECT t.a + b FROM t"             # print the CST of some SQL
 chronicle --compile path/to/sql                       # print the CST of a file, or every .sql file under a folder
 chronicle --check path/to/sql                         # every syntax diagnostic; non-zero exit on error
 chronicle --check path/to/sql --short                 # one line per diagnostic
-chronicle --check path/to/sql --dialect sqlite        # dialects today: standard (default), snowflake, sqlite
+chronicle --check path/to/sql --dialect postgres      # dialects today: standard (default), postgres, snowflake, sqlite
+chronicle --dialect postgres --project query.sql           # a single file: syntax errors and unknown tables
+chronicle --dialect sqlite   --project "SELECT 1"            # raw SQL in quotes
 ```
 
 **Planned** (the commands below do not exist yet; see [roadmap.md](roadmap.md)):
 
 ```sh
 chronicle --dialect bigquery --project ~/code/bq_project     # a folder or whole repository: every .sql file
-chronicle --dialect duckdb   --project query.sql             # a single file
-chronicle --dialect sqlite   --project "SELECT 1"            # raw SQL in quotes
 chronicle --dialect postgres --migrations ~/code/migrations --project ~/code/models
 chronicle --custom ./new_dialect.rs --project some_folder/   # a dialect you wrote, not built in
 chronicle-migrate --dialect postgres --migrations ~/code/migrations   # migrations alone, e.g. a migrations repo's CI
@@ -91,26 +91,28 @@ Each layer is its own crate and each is useful alone. See [design.md](design.md)
 | Crate | Purpose | State |
 |---|---|---|
 | `chronicle` | facade library: one import for parsing, checking and the dialect re-exports; no binary | done for parsing and checking |
-| `chronicle-cli` | the `chronicle` binary (`--query`, `--compile`, `--check`) and `CliError`; later `chronicle_cli::run(registry)`: one entry point for parsing, checking, catalog, lineage, migrations and linting | done for parsing and checking; `--dialect` reads the `chronicle-dialects` registry; `run(registry)` planned (M6) |
+| `chronicle-cli` | the `chronicle` binary (`--query`, `--compile`, `--check`, `--project`) and `CliError`; later `chronicle_cli::run(registry)`: one entry point for parsing, checking, catalog, lineage, migrations and linting | done for parsing and checking; `--dialect` reads the `chronicle-dialects` registry; `run(registry)` planned (M6) |
 | `chronicle-source` | `FileId`, `Span`, `LineIndex` (line/column and LSP UTF-16 positions), `SourceMap` | done |
 | `chronicle-lexer` | scanner and lexer, `LexicalConfig`, `Symbol` | done |
 | `chronicle-syntax` | `SyntaxKind` and the Rowan tree types | done |
 | `chronicle-dialect` | dialect definition: builder, keywords, operator table, clause order, types, extensions | done; typed hooks replace the rule interpreter in M6 ([design.md](design.md#dialect-model)) |
 | `chronicle-parser` | grammar, recovery, events, tree building, parse errors | done |
-| `chronicle-ast` | typed read-only views over the CST | done (views); owned AST planned |
+| `chronicle-views` | typed read-only views over the CST | done |
+| `chronicle-ast` | owned AST: `Statement`, names, `lower(&Parse, FileId)`; only `CREATE TABLE` and queries over tables so far | started (M7-01) |
 | `chronicle-types` | logical data types (`DataType`) | done |
 | `chronicle-diagnostics` | one diagnostic model and Rust-style renderer | done |
 | `chronicle-dialect-testing` | fixture-based conformance harness for dialect authors | done |
-| `chronicle-dialects` | built-in dialects, one file each, using only the `chronicle` facade (`standard.rs`, `snowflake.rs`, `sqlite.rs`), and the `Registry` that `--dialect` reads; `sqlite.rs` is the example to copy | done for `standard`, `snowflake` (a small wiring example) and partial `sqlite`; `postgres.rs` next (M6-02) |
-| `chronicle-catalog` | tables, columns, types, statistics; `SchemaChange`; sources compared side by side; drift | planned (M7) |
+| `chronicle-dialects` | built-in dialects, one file each, using only the `chronicle` facade (`standard.rs`, `postgres.rs`, `snowflake.rs`, `sqlite.rs`), and the `Registry` that `--dialect` reads; `sqlite.rs` is the example to copy | done for `standard`, minimal `postgres`, `snowflake` (a small wiring example) and partial `sqlite` |
+| `chronicle-catalog` | `ObjectKey`, the `Catalog` trait, `InMemoryCatalog`, `SchemaChange`; later columns, types, statistics, sources compared side by side, drift | started (M7-01: relations only) |
+| `chronicle-binder` | resolves names against a catalog into a `Model`; `BindError` with diagnostics | started (M7-01: unknown tables) |
 | `chronicle-lineage` | column-level lineage graph | planned (M10) |
 | `chronicle-lint` | lint rules, including rerun-safety lints | planned (M13) |
 | `chronicle-migrate` | crate and binary: migrations in version order, output as `SchemaChange` values | planned (M9) |
 | `chronicle-benchmark` | corpus, reports and Criterion benchmarks | done |
 
-## Status (5 December 2026)
+## Status (12 December 2026)
 
-The **parser half is complete** (milestones M0 to M4 in [roadmap.md](roadmap.md)): a lossless, recovering parser for queries, DML and DDL; expressions with dialect-defined precedence; dialects defined outside the parser; Rust-style diagnostics; `chronicle --check`. **Nothing past the CST understands meaning yet**: there is no owned AST, binder, type checker, catalog, lineage or LSP. That is the roadmap from here.
+The **parser half is complete** (milestones M0 to M4 in [roadmap.md](roadmap.md)): a lossless, recovering parser for queries, DML and DDL; expressions with dialect-defined precedence; dialects defined outside the parser; Rust-style diagnostics; `chronicle --check`. **Meaning has started (M7-01):** an owned AST, an in-memory catalog and a binder report unknown tables through `chronicle --project`. There is no column resolution, type checker, lineage or LSP yet. That is the roadmap from here.
 
 Try it:
 
@@ -119,6 +121,7 @@ The `chronicle-cli` package builds the `chronicle` binary, so installed or built
 ```sh
 cargo run -p chronicle-cli -- --query "SELECT t.a + b FROM t"        # print the CST
 cargo run -p chronicle-cli -- --check path/to/sql --dialect standard # every diagnostic, non-zero exit on error
+cargo run -p chronicle-cli -- --dialect postgres --project crates/chronicle-cli/tests/fixtures/postgres/unknown_table.sql  # unknown table `order_lines`, exit 1
 ```
 
 ## Documents

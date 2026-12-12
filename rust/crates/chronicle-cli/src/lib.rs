@@ -7,7 +7,13 @@ mod error;
 
 pub use error::CliError;
 
-use chronicle::{Dialect, SyntaxElement, SyntaxNode, parse, render_parse_errors, render_short};
+use chronicle::{
+    Dialect, FileId, SyntaxElement, SyntaxNode, diagnostics, parse, render_parse_errors,
+    render_short,
+};
+use chronicle_ast::lower;
+use chronicle_binder::bind;
+use chronicle_catalog::{Completeness, InMemoryCatalog, schema_changes};
 use chronicle_dialects::Registry;
 use clap::Parser;
 use std::{
@@ -38,6 +44,11 @@ struct Args {
     /// Parse this SQL text directly.
     #[arg(long, value_name = "SQL", conflicts_with = "compile")]
     query: Option<String>,
+
+    /// Check a project for unknown tables: a SQL file, or SQL text (a value with whitespace that
+    /// is not an existing path). Reports parse errors and name errors together.
+    #[arg(long, value_name = "PATH|SQL", conflicts_with_all = ["check", "compile", "query"])]
+    project: Option<String>,
 
     /// The SQL dialect: a built-in name such as `standard`, `snowflake` or `sqlite`.
     #[arg(long, value_name = "NAME", default_value = "standard")]
@@ -74,6 +85,9 @@ fn report(error: &CliError) {
 /// Runs the command; `Ok(true)` means no problems were found.
 fn dispatch(args: &Args, registry: &Registry) -> Result<bool, CliError> {
     let dialect = registry.get(&args.dialect)?;
+    if let Some(project) = &args.project {
+        return check_project(project, &dialect);
+    }
     if let Some(path) = &args.check {
         return check(path, &dialect, args.short);
     }
@@ -128,6 +142,78 @@ fn check(path: &Path, dialect: &Dialect, short: bool) -> Result<bool, CliError> 
             files.len()
         );
         Ok(false)
+    }
+}
+
+/// `chronicle --project`: parse, then bind every table name against the tables the SQL creates.
+///
+/// SCAFFOLD(M7-02): one file or one piece of text; projects will span files.
+fn check_project(project: &str, dialect: &Dialect) -> Result<bool, CliError> {
+    let path = Path::new(project);
+    let (name, source) = if path.is_dir() {
+        // SCAFFOLD(M7-02): remove when projects span files
+        return Err(CliError::ProjectDirectory {
+            path: path.to_owned(),
+        });
+    } else if path.is_file() {
+        (project.to_owned(), read_source(path)?)
+    } else if project.contains(char::is_whitespace) {
+        ("<project>".to_owned(), project.to_owned())
+    } else {
+        return Err(CliError::PathNotFound {
+            path: path.to_owned(),
+        });
+    };
+
+    let parsed = parse(&source, dialect);
+    let mut problems = diagnostics(parsed.errors(), &source);
+    let statements = lower(&parsed, FileId(0));
+    let mut catalog = InMemoryCatalog::new(Completeness::Complete);
+    for change in schema_changes(&statements, dialect) {
+        catalog.apply(&change);
+    }
+    let model = bind(&statements, &catalog, dialect);
+    problems.extend(
+        model
+            .errors()
+            .iter()
+            .map(chronicle_binder::BindError::to_diagnostic),
+    );
+    let errors = problems.len();
+    // Not checked is not wrong: the notes never change the exit code.
+    problems.extend(
+        model
+            .not_checked()
+            .iter()
+            .map(chronicle_binder::not_checked_diagnostic),
+    );
+    let not_checked = model.not_checked().len();
+
+    if !problems.is_empty() {
+        eprint!(
+            "{}",
+            chronicle_diagnostics::render(&problems, &name, &source)
+        );
+    }
+    let summary = project_summary(errors, not_checked);
+    if errors == 0 {
+        println!("{summary}");
+        Ok(true)
+    } else {
+        eprintln!("{summary}");
+        Ok(false)
+    }
+}
+
+/// The one-line result of `--project`.
+fn project_summary(errors: usize, not_checked: usize) -> String {
+    match (errors, not_checked) {
+        (0, 0) => "checked 1 file(s): no problems found".to_owned(),
+        (0, parts) => format!("checked 1 file(s): no errors, {parts} part(s) not checked"),
+        (errors, 0) => format!("checked 1 file(s): {errors} error(s)"),
+        (errors, parts) => {
+            format!("checked 1 file(s): {errors} error(s), {parts} part(s) not checked")
+        }
     }
 }
 

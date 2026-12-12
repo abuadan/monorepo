@@ -17,10 +17,10 @@ Rules every change follows. Code comments cite them as `conventions.md R4` and s
 The verification rule above is met (12 December 2026, ticket M5-01), in the real repository workspace with Rust 1.100.1:
 
 - `cargo build --locked --all-targets`: no warnings; `rust/Cargo.lock` is current.
-- `cargo test --locked`: 287 tests in 30 test binaries (unit, integration and doc tests) pass (12 December 2026, M6-01).
+- `cargo test --locked`: 411 tests in 37 test binaries (unit, integration and doc tests) pass (12 December 2026, M7-01).
 - `cargo clippy --locked --all-targets -- -D warnings`: clean, with the workspace lints inherited.
 - `cargo doc --locked --no-deps`: no warnings (added to the rule after M5-02, 12 December 2026).
-- `bazel test //rust/crates/...`: 19 test targets pass, with clippy and the same lints. They cover everything Cargo runs (unit, integration and doc tests).
+- `bazel test //rust/crates/...`: 23 test targets pass, with clippy and the same lints. They cover everything Cargo runs (unit, integration and doc tests).
 
 Known gap: Bazel's clippy check does not cover `cargo_build_script` targets (`chronicle-dialect/build.rs`); `cargo clippy` does.
 
@@ -53,6 +53,8 @@ Known gap: Bazel's clippy check does not cover `cargo_build_script` targets (`ch
 **R13. API hygiene.** `#[must_use]` on results and collections of errors; compile-time `Send + Sync + 'static` checks on error types and `Parse`; public enums exhaustive inside the workspace (revisit `#[non_exhaustive]` at the first external release); recoverable errors are values collected during recovery.
 
 **R14. Delete as you go.** A change that adds a replacement deletes what it replaces in the same change: no deprecated shims, no commented-out or `#[allow(dead_code)]` code. Temporary code is marked `// SCAFFOLD(Mn): remove when ...`. Before deleting a public item, check every consumer. A type that admits a state the code calls impossible is split, not guarded with `unreachable!`.
+
+**R15. Nothing is dropped.** Every part of a statement is kept in the owned AST; a part not analysed yet is reported as not checked (a note, never an error) until it is.
 
 ## Code style
 

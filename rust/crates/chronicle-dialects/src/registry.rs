@@ -16,6 +16,7 @@ impl Registry {
         Self {
             dialects: vec![
                 crate::standard::dialect(),
+                crate::postgres::dialect(),
                 crate::snowflake::dialect(),
                 crate::sqlite::dialect(),
             ],

@@ -1,0 +1,263 @@
+//! Canonical relation keys: what two spellings of one table have in common.
+
+use std::fmt;
+
+use chronicle_ast::{Ident, ObjectName};
+use chronicle_dialect::{Dialect, Fold};
+
+/// A name after folding: unquoted names are folded by the dialect, quoted names are kept exact.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Name(String);
+
+impl Name {
+    /// A name that is already in its canonical form (folded, or quoted and so exact), such as a
+    /// dialect's default schema or a name read from stored metadata. No folding is applied.
+    pub fn new(canonical: impl Into<String>) -> Name {
+        Name(canonical.into())
+    }
+
+    /// The canonical form of `ident` under `fold`: an unquoted identifier is folded (`Lower` to
+    /// lower case, `Upper` to upper case, `None` as written), a quoted one is kept exact. Only
+    /// ASCII letters fold, as in PostgreSQL: `Ärger` and `ärger` stay different names.
+    pub fn fold(ident: &Ident, fold: Fold) -> Name {
+        if ident.quoted {
+            return Name(ident.value.clone());
+        }
+        Name::fold_text(&ident.value, fold)
+    }
+
+    fn fold_text(text: &str, fold: Fold) -> Name {
+        Name(match fold {
+            Fold::Lower => text.to_ascii_lowercase(),
+            Fold::Upper => text.to_ascii_uppercase(),
+            Fold::None => text.to_owned(),
+        })
+    }
+
+    /// The canonical text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// One qualifying level of a key (catalog or schema): either spelled out, or left to the session.
+/// Ordering: every `Named` level sorts before `SessionDefault`, and `Named` levels sort by name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Qualifier {
+    /// The level is known.
+    Named(Name),
+    /// The level was not written and the dialect has no default for it, so what it means depends
+    /// on the session that runs the SQL.
+    SessionDefault,
+}
+
+/// The identity of a database object that survives from one run to the next. Only relations
+/// (tables and views) exist so far.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ObjectKey {
+    /// A table or view.
+    Relation {
+        /// The database or catalog level.
+        catalog: Qualifier,
+        /// The schema level.
+        schema: Qualifier,
+        /// The relation's own name.
+        name: Name,
+    },
+}
+
+impl ObjectKey {
+    /// The key of the relation `name` names under `dialect`. Levels fill from the right. A missing
+    /// schema is the dialect's default schema (folded like an unquoted name) or else
+    /// [`Qualifier::SessionDefault`]; a missing catalog is always [`Qualifier::SessionDefault`].
+    ///
+    /// A name with more parts than [`Dialect::name_parts`] is an error. A name with no parts cannot
+    /// come from lowering; it gets an empty [`Name`] rather than a panic.
+    pub fn relation(name: &ObjectName, dialect: &Dialect) -> Result<ObjectKey, TooManyNameParts> {
+        let allowed = dialect.name_parts();
+        let parts = name.parts.len();
+        if parts > usize::from(allowed) {
+            return Err(TooManyNameParts { parts, allowed });
+        }
+        let fold = dialect.fold();
+        let ident = |from_end: usize| {
+            parts
+                .checked_sub(from_end)
+                .and_then(|index| name.parts.get(index))
+        };
+        let level = |from_end: usize| {
+            ident(from_end).map(|ident| Qualifier::Named(Name::fold(ident, fold)))
+        };
+        let own = ident(1).map_or_else(|| Name::new(""), |ident| Name::fold(ident, fold));
+        let schema = level(2).unwrap_or_else(|| match dialect.default_schema() {
+            Some(schema) => Qualifier::Named(Name::fold_text(schema, fold)),
+            None => Qualifier::SessionDefault,
+        });
+        let catalog = level(3).unwrap_or(Qualifier::SessionDefault);
+        Ok(ObjectKey::Relation {
+            catalog,
+            schema,
+            name: own,
+        })
+    }
+}
+
+/// A relation name with more parts than its dialect allows, such as `a.b.c.d`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TooManyNameParts {
+    parts: usize,
+    allowed: u8,
+}
+
+impl TooManyNameParts {
+    /// How many parts the name has.
+    pub fn parts(&self) -> usize {
+        self.parts
+    }
+
+    /// The most parts the dialect allows.
+    pub fn allowed(&self) -> u8 {
+        self.allowed
+    }
+}
+
+impl fmt::Display for TooManyNameParts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "a relation name has at most {} parts, found {}",
+            self.allowed, self.parts
+        )
+    }
+}
+
+impl std::error::Error for TooManyNameParts {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chronicle_ast::{Statement, lower};
+    use chronicle_dialect::Dialect;
+    use chronicle_source::FileId;
+
+    fn name_of(sql: &str, dialect: &Dialect) -> chronicle_ast::ObjectName {
+        let parse = chronicle_parser::parse(&format!("CREATE TABLE {sql} (id int)"), dialect);
+        match lower(&parse, FileId(0)).remove(0) {
+            Statement::CreateTable(create) => create.name,
+            other => panic!("not a create table: {other:?}"),
+        }
+    }
+
+    fn key(sql: &str, dialect: &Dialect) -> Result<ObjectKey, TooManyNameParts> {
+        ObjectKey::relation(&name_of(sql, dialect), dialect)
+    }
+
+    fn named(text: &str) -> Qualifier {
+        Qualifier::Named(Name::new(text))
+    }
+
+    fn relation(catalog: Qualifier, schema: Qualifier, name: &str) -> ObjectKey {
+        ObjectKey::Relation {
+            catalog,
+            schema,
+            name: Name::new(name),
+        }
+    }
+
+    #[test]
+    fn postgres_folds_unquoted_names_to_lower_case_and_keeps_quoted_names_exact() {
+        let postgres = chronicle_dialects::postgres::dialect();
+        let expected = relation(Qualifier::SessionDefault, named("public"), "orders");
+        assert_eq!(key("orders", &postgres), Ok(expected.clone()));
+        assert_eq!(key("ORDERS", &postgres), Ok(expected));
+        assert_eq!(
+            key("\"Orders\"", &postgres),
+            Ok(relation(
+                Qualifier::SessionDefault,
+                named("public"),
+                "Orders"
+            ))
+        );
+    }
+
+    #[test]
+    fn folding_changes_only_ascii_letters() {
+        let postgres = chronicle_dialects::postgres::dialect();
+        assert_ne!(key("Ärger", &postgres), key("ärger", &postgres));
+        assert_eq!(
+            key("Ärger", &postgres),
+            Ok(relation(
+                Qualifier::SessionDefault,
+                named("public"),
+                "Ärger"
+            ))
+        );
+    }
+
+    #[test]
+    fn names_fill_levels_from_the_right() {
+        let postgres = chronicle_dialects::postgres::dialect();
+        assert_eq!(
+            key("analytics.t", &postgres),
+            Ok(relation(Qualifier::SessionDefault, named("analytics"), "t"))
+        );
+        assert_eq!(
+            key("db.analytics.t", &postgres),
+            Ok(relation(named("db"), named("analytics"), "t"))
+        );
+        // The standard baseline folds to upper case and has no default schema.
+        assert_eq!(
+            key("t", &Dialect::standard()),
+            Ok(relation(
+                Qualifier::SessionDefault,
+                Qualifier::SessionDefault,
+                "T"
+            ))
+        );
+    }
+
+    #[test]
+    fn the_default_schema_is_folded_like_an_unquoted_name() {
+        let dialect = Dialect::builder("test")
+            .fold(chronicle_dialect::Fold::Lower)
+            .default_schema("Main")
+            .build()
+            .unwrap();
+        assert_eq!(
+            key("t", &dialect),
+            Ok(relation(Qualifier::SessionDefault, named("main"), "t"))
+        );
+    }
+
+    #[test]
+    fn too_many_parts_is_an_error() {
+        let postgres = chronicle_dialects::postgres::dialect();
+        let error = key("a.b.c.d", &postgres).unwrap_err();
+        assert_eq!(error.parts(), 4);
+        assert_eq!(error.allowed(), 3);
+        assert_eq!(
+            error.to_string(),
+            "a relation name has at most 3 parts, found 4"
+        );
+        let sqlite = chronicle_dialects::sqlite::dialect();
+        assert_eq!(key("a.b.c", &sqlite).unwrap_err().allowed(), 2);
+    }
+
+    #[test]
+    fn errors_are_plain_data_that_cross_threads() {
+        fn assert_error<T: std::error::Error + Clone + PartialEq + Eq + Send + Sync + 'static>() {}
+        assert_error::<TooManyNameParts>();
+    }
+
+    #[test]
+    fn keys_ignore_where_a_name_was_written() {
+        let postgres = chronicle_dialects::postgres::dialect();
+        assert_eq!(key("t", &postgres), key("  t", &postgres));
+    }
+}

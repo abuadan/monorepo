@@ -24,8 +24,8 @@ mod tree;
 
 pub use chronicle_diagnostics::{Code, Diagnostic};
 pub use chronicle_dialect::{
-    Construct, Dialect, DialectBuilder, DialectError, IdentifierQuote, Keyword, KeywordClass,
-    LexicalConfig, ParameterStyles,
+    Construct, Dialect, DialectBuilder, DialectError, DollarQuotes, Fold, IdentifierQuote, Keyword,
+    KeywordClass, LexicalConfig, ParameterStyles,
 };
 pub use error::{
     Delimiter, EmptyErrorList, Expectation, FoundToken, Help, NamePosition, ParseError,
@@ -36,6 +36,16 @@ use input::Input;
 
 use chronicle_lexer::{SourceText, SourceTooLarge};
 use chronicle_syntax::{GreenNode, SyntaxKind, SyntaxNode};
+
+/// The kind of node a dialect's construct produces: the core kind a [`spec::Role`] stands for, or
+/// the dialect's private kind for a [`spec::NodeRef::Private`] one.
+///
+/// Temporary: the owned-AST lowering uses it to find dialect-added nodes until typed syntax hooks
+/// declare their own kinds and lowering (M6-03, M6-04).
+// SCAFFOLD(M6-03): replace with the hook's own kind once dialect syntax is typed hooks.
+pub fn node_kind(dialect: &Dialect, node: &spec::NodeRef) -> SyntaxKind {
+    grammar::node_kind(dialect, node)
+}
 
 /// The result of parsing: a lossless tree plus every error found.
 ///

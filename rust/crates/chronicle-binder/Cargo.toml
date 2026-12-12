@@ -1,0 +1,18 @@
+[package]
+name = "chronicle-binder"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+chronicle-ast = { path = "../chronicle-ast" }
+chronicle-catalog = { path = "../chronicle-catalog" }
+chronicle-diagnostics = { path = "../chronicle-diagnostics" }
+chronicle-dialect = { path = "../chronicle-dialect" }
+chronicle-source = { path = "../chronicle-source" }
+
+[dev-dependencies]
+chronicle-dialects = { path = "../chronicle-dialects" }
+chronicle-parser = { path = "../chronicle-parser" }
+
+[lints]
+workspace = true

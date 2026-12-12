@@ -25,6 +25,10 @@ Tests first (conventions.md).
 - test: views read in either file order
 - test: a view cycle is one error naming the cycle
 
+## Notes
+
+- Until this ticket, `CREATE VIEW` lowers to `NotChecked` and is not in the catalog, so a query reading a view gets a false "no table named" error (roadmap.md, known gaps). `CREATE TABLE ... AS` already keeps and binds its query (M7-01 follow-up); this ticket adds the derived columns.
+
 ## Out of scope
 
 - materialised view refresh semantics

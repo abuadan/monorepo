@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 chronicle-ast = { path = "../chronicle-ast" }
+chronicle-views = { path = "../chronicle-views" }
 chronicle-lexer = { path = "../chronicle-lexer" }
 chronicle-parser = { path = "../chronicle-parser" }
 chronicle-source = { path = "../chronicle-source" }

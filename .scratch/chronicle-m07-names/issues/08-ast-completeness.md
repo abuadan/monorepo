@@ -21,6 +21,7 @@ Library users lower any file to the owned AST, walk it with `Visit`, rewrite it 
 
 ## Notes
 
+- Each `NotCheckedReason` (chronicle-ast, added in M7-01) must disappear as its lowering lands. This ticket is done when no `NotCheckedReason` remains for the supported grammar.
 - Where the owned AST lives is decided in M7-01 (recorded in decisions.md); this ticket follows it. Span-ignoring equality and the `Visit`/`VisitMut` shapes are implementation choices; the requirements are in roadmap.md, owned AST.
 
 ## Done when

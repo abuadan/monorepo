@@ -193,16 +193,18 @@ dependencies = [
  "chronicle-parser",
  "chronicle-source",
  "chronicle-syntax",
+ "chronicle-views",
 ]
 
 [[package]]
 name = "chronicle-ast"
 version = "0.1.0"
 dependencies = [
- "chronicle-dialect",
+ "chronicle-lexer",
  "chronicle-parser",
+ "chronicle-source",
  "chronicle-syntax",
- "chronicle-types",
+ "chronicle-views",
 ]
 
 [[package]]
@@ -217,10 +219,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "chronicle-binder"
+version = "0.1.0"
+dependencies = [
+ "chronicle-ast",
+ "chronicle-catalog",
+ "chronicle-diagnostics",
+ "chronicle-dialect",
+ "chronicle-dialects",
+ "chronicle-parser",
+ "chronicle-source",
+]
+
+[[package]]
+name = "chronicle-catalog"
+version = "0.1.0"
+dependencies = [
+ "chronicle-ast",
+ "chronicle-dialect",
+ "chronicle-dialects",
+ "chronicle-parser",
+ "chronicle-source",
+]
+
+[[package]]
 name = "chronicle-cli"
 version = "0.1.0"
 dependencies = [
  "chronicle",
+ "chronicle-ast",
+ "chronicle-binder",
+ "chronicle-catalog",
+ "chronicle-diagnostics",
  "chronicle-dialects",
  "clap",
  "tempfile",
@@ -293,6 +323,16 @@ dependencies = [
 [[package]]
 name = "chronicle-types"
 version = "0.1.0"
+
+[[package]]
+name = "chronicle-views"
+version = "0.1.0"
+dependencies = [
+ "chronicle-dialect",
+ "chronicle-parser",
+ "chronicle-syntax",
+ "chronicle-types",
+]
 
 [[package]]
 name = "ciborium"

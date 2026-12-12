@@ -45,6 +45,7 @@ pub(crate) struct SyntaxInput {
     pub(crate) subscripts: Option<bool>,
     pub(crate) backslash_escapes: Option<bool>,
     pub(crate) nested_block_comments: Option<bool>,
+    pub(crate) dollar_quotes: Option<chronicle_lexer::DollarQuotes>,
     pub(crate) string_prefixes: Vec<chronicle_lexer::StringPrefix>,
     pub(crate) parameters: Option<chronicle_lexer::ParameterStyles>,
     pub(crate) types: Vec<TypeSpec>,
@@ -163,6 +164,9 @@ pub(crate) fn compile(
     }
     if let Some(on) = input.nested_block_comments {
         config.lexical.nested_block_comments = on;
+    }
+    if let Some(quotes) = input.dollar_quotes {
+        config.lexical.dollar_quotes = quotes;
     }
     if let Some(parameters) = input.parameters {
         config.lexical.parameters = parameters;

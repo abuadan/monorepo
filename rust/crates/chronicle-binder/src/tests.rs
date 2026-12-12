@@ -1,0 +1,731 @@
+use chronicle_ast::{DialectForm, FromItem, NotCheckedReason, StatementKind, lower};
+use chronicle_catalog::{
+    Catalog, Completeness, InMemoryCatalog, Lookup, ObjectKey, UnknownReason, schema_changes,
+};
+use chronicle_dialect::Dialect;
+use chronicle_parser::parse;
+use chronicle_source::FileId;
+
+use crate::{BindError, BindErrorKind, KeyLookup, Model, Resolution, bind};
+
+fn catalog_of(ddl: &str, dialect: &Dialect, completeness: Completeness) -> InMemoryCatalog {
+    let statements = lower(&parse(ddl, dialect), FileId(0));
+    let mut catalog = InMemoryCatalog::new(completeness);
+    for change in schema_changes(&statements, dialect) {
+        catalog.apply(&change);
+    }
+    catalog
+}
+
+fn bind_sql(ddl: &str, sql: &str, dialect: &Dialect) -> Model {
+    let catalog = catalog_of(ddl, dialect, Completeness::Complete);
+    bind_with(&catalog, sql, dialect)
+}
+
+fn bind_with(catalog: &dyn Catalog, sql: &str, dialect: &Dialect) -> Model {
+    let statements = lower(&parse(sql, dialect), FileId(1));
+    bind(&statements, catalog, dialect)
+}
+
+fn postgres() -> Dialect {
+    chronicle_dialects::postgres::dialect()
+}
+
+fn text_of<'a>(sql: &'a str, error: &BindError) -> &'a str {
+    let range = error.span().range;
+    &sql[usize::from(range.start())..usize::from(range.end())]
+}
+
+#[test]
+fn an_unknown_table_is_an_error_at_the_reference() {
+    let sql = "SELECT * FROM order_lines";
+    let model = bind_sql("CREATE TABLE orders (id int)", sql, &postgres());
+    let error = &model.errors()[0];
+    assert_eq!(error.kind(), BindErrorKind::UnknownTable);
+    assert_eq!(text_of(sql, error), "order_lines");
+    assert_eq!(error.name(), "order_lines");
+    assert_eq!(model.references()[0].resolution(), &Resolution::NotFound);
+    let diagnostic = error.to_diagnostic();
+    assert_eq!(diagnostic.code.as_str(), "chronicle::bind::unknown_table");
+    assert_eq!(diagnostic.message, "no table named `order_lines`");
+}
+
+/// The written suggestion, read back with the same dialect, must name a table the catalog has:
+/// following a suggestion must not lead to another unknown table.
+fn table_of(item: FromItem) -> Option<chronicle_ast::ObjectName> {
+    match item {
+        FromItem::Table(name) => Some(name),
+        FromItem::NotChecked(_) => None,
+    }
+}
+
+fn assert_keys_back_to_a_stored_table(written: &str, catalog: &InMemoryCatalog, dialect: &Dialect) {
+    let statements = lower(
+        &parse(&format!("SELECT * FROM {written}"), dialect),
+        FileId(2),
+    );
+    let name = statements
+        .into_iter()
+        .find_map(|statement| match statement {
+            chronicle_ast::Statement::Query(query) => {
+                query.select.from.into_iter().find_map(table_of)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("`{written}` does not read back as a table name"));
+    let key = ObjectKey::relation(&name, dialect).expect("a key");
+    assert!(
+        matches!(catalog.relation(&key), Lookup::Found(_)),
+        "`{written}` keys to {key:?}, which the catalog does not have exactly"
+    );
+}
+
+/// The suggestion of the first error, its replacement text, and the text its edit replaces.
+fn suggestion_for(ddl: &str, sql: &str, dialect: &Dialect) -> Option<(String, String)> {
+    let catalog = catalog_of(ddl, dialect, Completeness::Complete);
+    let model = bind_with(&catalog, sql, dialect);
+    let error = &model.errors()[0];
+    let diagnostic = error.to_diagnostic();
+    let Some(suggestion) = diagnostic.suggestions.first() else {
+        assert_eq!(error.suggestion(), None);
+        return None;
+    };
+    assert_eq!(suggestion.edits.len(), 1);
+    assert_eq!(suggestion.edits[0].span, error.span().range);
+    let best = error.suggestion().expect("a suggestion").to_owned();
+    assert_keys_back_to_a_stored_table(&best, &catalog, dialect);
+    assert_eq!(suggestion.message, format!("did you mean `{best}`?"));
+    assert_eq!(suggestion.edits[0].replacement, best);
+    Some((best, text_of(sql, error).to_owned()))
+}
+
+fn suggested(ddl: &str, sql: &str, dialect: &Dialect) -> Option<String> {
+    suggestion_for(ddl, sql, dialect).map(|(best, _)| best)
+}
+
+#[test]
+fn the_suggestion_names_only_tables_in_the_catalog() {
+    let ddl = "CREATE TABLE orders (id int)";
+    let model = bind_sql(ddl, "SELECT * FROM ordrs", &postgres());
+    let error = &model.errors()[0];
+    assert_eq!(error.suggestion(), Some("orders"));
+    let diagnostic = error.to_diagnostic();
+    let suggestion = &diagnostic.suggestions[0];
+    assert_eq!(suggestion.message, "did you mean `orders`?");
+    assert_eq!(suggestion.edits.len(), 1);
+    assert_eq!(suggestion.edits[0].span, error.span().range);
+    assert_eq!(suggestion.edits[0].replacement, "orders");
+    assert_eq!(
+        suggestion.apply("SELECT * FROM ordrs").as_deref(),
+        Some("SELECT * FROM orders")
+    );
+
+    let model = bind_sql(ddl, "SELECT * FROM customers", &postgres());
+    assert_eq!(model.errors()[0].suggestion(), None);
+    assert!(model.errors()[0].to_diagnostic().suggestions.is_empty());
+}
+
+#[test]
+fn a_close_name_in_the_same_schema_beats_other_schemas() {
+    // `staging.ordrs` is an exact match for the name written, and `reporting.orders` is as close
+    // as `analytics.orders`, but only the reference's own schema is looked at first.
+    let ddl = "CREATE TABLE staging.ordrs (id int); CREATE TABLE reporting.orders (id int); \
+               CREATE TABLE analytics.orders (id int)";
+    assert_eq!(
+        suggested(ddl, "SELECT * FROM analytics.ordrs", &postgres()).as_deref(),
+        Some("analytics.orders")
+    );
+    // Written without a schema, the default schema `public` is the reference's own.
+    let ddl = "CREATE TABLE analytics.orders (id int); CREATE TABLE orders_ (id int)";
+    assert_eq!(
+        suggested(ddl, "SELECT * FROM ordrs_", &postgres()).as_deref(),
+        Some("orders_")
+    );
+}
+
+#[test]
+fn a_schema_typo_is_suggested_with_its_schema() {
+    let sql = "SELECT * FROM analytcs.orders";
+    let found = suggestion_for("CREATE TABLE analytics.orders (id int)", sql, &postgres());
+    assert_eq!(
+        found,
+        Some(("analytics.orders".to_owned(), "analytcs.orders".to_owned()))
+    );
+}
+
+#[test]
+fn a_suggestion_in_another_schema_is_written_qualified() {
+    let sql = "SELECT * FROM ordrs";
+    let ddl = "CREATE TABLE analytics.orders (id int)";
+    assert_eq!(
+        suggested(ddl, sql, &postgres()).as_deref(),
+        Some("analytics.orders")
+    );
+    let model = bind_sql(ddl, sql, &postgres());
+    let diagnostic = model.errors()[0].to_diagnostic();
+    assert_eq!(
+        diagnostic.suggestions[0].apply(sql).as_deref(),
+        Some("SELECT * FROM analytics.orders")
+    );
+}
+
+#[test]
+fn a_suggestion_needing_quotes_is_quoted() {
+    let ddl = "CREATE TABLE \"Orders\" (id int)";
+    assert_eq!(
+        suggested(ddl, "SELECT * FROM Ordrs", &postgres()).as_deref(),
+        Some("\"Orders\"")
+    );
+    // A closing quote inside a name is doubled.
+    let ddl = "CREATE TABLE \"my\"\"orders\" (id int)";
+    assert_eq!(
+        suggested(ddl, "SELECT * FROM myorders", &postgres()).as_deref(),
+        Some("\"my\"\"orders\"")
+    );
+}
+
+#[test]
+fn another_catalog_is_only_a_last_resort() {
+    let dialect = Dialect::standard();
+    // Nothing else is near: a different catalog is suggested, fully qualified.
+    assert_eq!(
+        suggested(
+            "CREATE TABLE db1.s.orders (id int)",
+            "SELECT * FROM db2.s.ordrs",
+            &dialect
+        )
+        .as_deref(),
+        Some("db1.s.orders")
+    );
+    // A close name in the reference's own catalog wins, even in another schema.
+    assert_eq!(
+        suggested(
+            "CREATE TABLE db1.s.orders (id int); CREATE TABLE db2.t.orders (id int)",
+            "SELECT * FROM db2.s.ordrs",
+            &dialect
+        )
+        .as_deref(),
+        Some("db2.t.orders")
+    );
+}
+
+#[test]
+fn folding_resolves_upper_case_references_under_postgres() {
+    let model = bind_sql(
+        "CREATE TABLE orders (id int)",
+        "SELECT * FROM ORDERS",
+        &postgres(),
+    );
+    assert!(model.errors().is_empty());
+    let Resolution::Definition(id) = model.references()[0].resolution() else {
+        panic!("{:?}", model.references());
+    };
+    let postgres = postgres();
+    let expected = ObjectKey::relation(
+        &lower(&parse("SELECT * FROM public.orders", &postgres), FileId(0))
+            .into_iter()
+            .find_map(|s| match s {
+                chronicle_ast::Statement::Query(q) => q.select.from.into_iter().find_map(table_of),
+                _ => None,
+            })
+            .expect("a table"),
+        &postgres,
+    )
+    .expect("key");
+    assert_eq!(model.key(*id), Some(&expected));
+}
+
+#[test]
+fn ids_and_keys_convert_both_ways() {
+    let model = bind_sql(
+        "CREATE TABLE orders (id int)",
+        "SELECT * FROM orders",
+        &postgres(),
+    );
+    let (id, def) = model.definitions().next().expect("one definition");
+    assert_eq!(model.key(id), Some(def.key()));
+    assert_eq!(model.lookup(def.key()), KeyLookup::Found(id));
+    let other = bind_sql(
+        "CREATE TABLE other (id int)",
+        "SELECT * FROM other",
+        &postgres(),
+    );
+    let (_, other_def) = other.definitions().next().expect("one");
+    assert_eq!(model.lookup(other_def.key()), KeyLookup::NotFound);
+}
+
+#[test]
+fn an_id_from_another_model_has_no_key() {
+    let ddl = "CREATE TABLE orders (id int)";
+    let sql = "SELECT * FROM orders";
+    let first = bind_sql(ddl, sql, &postgres());
+    let second = bind_sql(ddl, sql, &postgres());
+    let (id, _) = first.definitions().next().expect("one definition");
+    assert!(first.key(id).is_some());
+    assert_eq!(second.key(id), None);
+}
+
+#[test]
+fn a_table_created_twice_resolves_ambiguously_without_an_error() {
+    let model = bind_sql(
+        "CREATE TABLE t (a int); CREATE TABLE t (b int)",
+        "SELECT * FROM t",
+        &postgres(),
+    );
+    assert!(model.errors().is_empty());
+    let Resolution::Ambiguous(ids) = model.references()[0].resolution() else {
+        panic!("{:?}", model.references());
+    };
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(model.key(ids[0]), model.key(ids[1]));
+    let Some(key) = model.key(ids[0]) else {
+        panic!("the id belongs to this model");
+    };
+    assert_eq!(model.lookup(key), KeyLookup::Ambiguous(ids.clone()));
+}
+
+#[test]
+fn the_same_definition_referenced_twice_has_one_id() {
+    let model = bind_sql(
+        "CREATE TABLE t (a int)",
+        "SELECT * FROM t JOIN T ON 1 = 1",
+        &postgres(),
+    );
+    let ids: Vec<_> = model
+        .references()
+        .iter()
+        .map(|r| r.resolution().clone())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(ids[0], ids[1]);
+    assert_eq!(model.definitions().count(), 1);
+}
+
+#[test]
+fn an_exact_name_in_another_schema_is_suggested_qualified() {
+    let sql = "SELECT * FROM orders";
+    let found = suggestion_for("CREATE TABLE analytics.orders (id int)", sql, &postgres());
+    assert_eq!(
+        found,
+        Some(("analytics.orders".to_owned(), "orders".to_owned()))
+    );
+}
+
+#[test]
+fn a_name_differing_only_in_quoting_is_suggested_quoted() {
+    let found = suggestion_for(
+        "CREATE TABLE \"Orders\" (id int)",
+        "SELECT * FROM orders",
+        &postgres(),
+    );
+    assert_eq!(found, Some(("\"Orders\"".to_owned(), "orders".to_owned())));
+}
+
+#[test]
+fn a_quoted_table_is_not_found_by_its_unquoted_name_under_postgres() {
+    let ddl = "CREATE TABLE \"Orders\" (id int)";
+    let model = bind_sql(ddl, "SELECT * FROM orders", &postgres());
+    assert_eq!(model.errors()[0].kind(), BindErrorKind::UnknownTable);
+    assert_eq!(model.references()[0].resolution(), &Resolution::NotFound);
+}
+
+#[test]
+fn suggestions_use_the_definition_spelling() {
+    // The baseline folds to upper case, so the key is `ORDERS`; the definition wrote `orders`.
+    let dialect = Dialect::standard();
+    assert_eq!(
+        suggested(
+            "create table orders (id int)",
+            "SELECT * FROM ordrs",
+            &dialect
+        )
+        .as_deref(),
+        Some("orders")
+    );
+    assert_eq!(
+        suggested(
+            "create table Sales.Orders (id int)",
+            "SELECT * FROM sales.ordrs",
+            &dialect
+        )
+        .as_deref(),
+        Some("Sales.Orders")
+    );
+}
+
+#[test]
+fn a_reserved_word_suggestion_is_quoted() {
+    assert_eq!(
+        suggested(
+            "CREATE TABLE \"order\" (id int)",
+            "SELECT * FROM ordr",
+            &postgres()
+        )
+        .as_deref(),
+        Some("\"order\"")
+    );
+}
+
+#[test]
+fn every_suggestion_keys_back_to_its_table() {
+    // `suggestion_for` checks the round trip of every suggestion; run it over varied scenarios.
+    let postgres = postgres();
+    let snowflake = chronicle_dialects::snowflake::dialect();
+    let sqlite = chronicle_dialects::sqlite::dialect();
+    let standard = Dialect::standard();
+    let cases: [(&Dialect, &str, &str); 9] = [
+        (
+            &postgres,
+            "CREATE TABLE analytics.orders (id int)",
+            "SELECT * FROM ordrs",
+        ),
+        (
+            &postgres,
+            "CREATE TABLE \"Orders\" (id int)",
+            "SELECT * FROM ordrs",
+        ),
+        (
+            &postgres,
+            "CREATE TABLE db.analytics.orders (id int)",
+            "SELECT * FROM ordrs",
+        ),
+        (
+            &postgres,
+            "CREATE TABLE \"my orders\" (id int)",
+            "SELECT * FROM myorders",
+        ),
+        (
+            &snowflake,
+            "CREATE TABLE marts.orders (id int)",
+            "SELECT * FROM orders",
+        ),
+        (
+            &snowflake,
+            "CREATE TABLE orders (id int)",
+            "SELECT * FROM marts.orders",
+        ),
+        (
+            &sqlite,
+            "CREATE TABLE main.orders (id int)",
+            "SELECT * FROM ordrs",
+        ),
+        (
+            &standard,
+            "CREATE TABLE a.b.orders (id int)",
+            "SELECT * FROM b.ordrs",
+        ),
+        (
+            &standard,
+            "CREATE TABLE \"orders\" (id int)",
+            "SELECT * FROM ordrs",
+        ),
+    ];
+    for (dialect, ddl, sql) in cases {
+        assert!(
+            suggestion_for(ddl, sql, dialect).is_some(),
+            "{ddl} / {sql} gave no suggestion"
+        );
+    }
+}
+
+#[test]
+fn a_table_no_written_form_reaches_gets_no_suggestion() {
+    // A catalog entry whose schema the session decides: under postgres no spelling keys to it.
+    let postgres = postgres();
+    let mut catalog = InMemoryCatalog::new(Completeness::Complete);
+    let session = chronicle_dialect::Dialect::standard();
+    let statements = lower(&parse("CREATE TABLE orders (id int)", &session), FileId(0));
+    for change in schema_changes(&statements, &session) {
+        catalog.apply(&change);
+    }
+    let model = bind_with(&catalog, "SELECT * FROM s.ordrs", &postgres);
+    assert_eq!(model.errors()[0].kind(), BindErrorKind::UnknownTable);
+    assert_eq!(model.errors()[0].suggestion(), None);
+}
+
+#[test]
+fn an_unknown_unqualified_name_says_which_default_schema_it_used() {
+    let postgres = postgres();
+    let model = bind_sql("CREATE TABLE t (a int)", "SELECT * FROM orders", &postgres);
+    assert_eq!(
+        model.errors()[0].default_schema_note().as_deref(),
+        Some(
+            "`orders` was read as `public.orders`; postgres uses schema `public` when a name has none"
+        )
+    );
+    let diagnostic = model.errors()[0].to_diagnostic();
+    assert_eq!(diagnostic.notes.len(), 1);
+    let snowflake = chronicle_dialects::snowflake::dialect();
+    let model = bind_sql("CREATE TABLE t (a int)", "SELECT * FROM orders", &snowflake);
+    assert_eq!(
+        model.errors()[0].default_schema_note().as_deref(),
+        Some(
+            "`orders` was read as `PUBLIC.ORDERS`; snowflake uses schema `PUBLIC` when a name has none"
+        )
+    );
+    // A name that wrote its schema, or a dialect with no default schema, has nothing to explain.
+    let model = bind_sql(
+        "CREATE TABLE t (a int)",
+        "SELECT * FROM s.orders",
+        &postgres,
+    );
+    assert_eq!(model.errors()[0].default_schema_note(), None);
+    let model = bind_sql(
+        "CREATE TABLE t (a int)",
+        "SELECT * FROM orders",
+        &Dialect::standard(),
+    );
+    assert_eq!(model.errors()[0].default_schema_note(), None);
+}
+
+#[test]
+fn snowflake_reads_an_unqualified_name_as_public_in_both_directions() {
+    let snowflake = chronicle_dialects::snowflake::dialect();
+    // Created in another schema, read without one: not found in PUBLIC, and the note says so.
+    let model = bind_sql(
+        "CREATE TABLE marts.orders (id int)",
+        "SELECT * FROM orders",
+        &snowflake,
+    );
+    let error = &model.errors()[0];
+    assert_eq!(error.kind(), BindErrorKind::UnknownTable);
+    assert!(error.default_schema_note().is_some());
+    assert_eq!(error.suggestion(), Some("marts.orders"));
+    // Created in PUBLIC, read from another schema: suggested with the PUBLIC schema written.
+    let model = bind_sql(
+        "CREATE TABLE orders (id int)",
+        "SELECT * FROM marts.orders",
+        &snowflake,
+    );
+    let error = &model.errors()[0];
+    assert_eq!(error.kind(), BindErrorKind::UnknownTable);
+    assert_eq!(error.default_schema_note(), None);
+    assert_eq!(error.suggestion(), Some("PUBLIC.orders"));
+}
+
+#[test]
+fn quoted_names_must_match_exactly_under_postgres() {
+    let ddl = "CREATE TABLE orders (id int)";
+    let model = bind_sql(ddl, "SELECT * FROM \"ORDERS\"", &postgres());
+    assert_eq!(model.errors()[0].kind(), BindErrorKind::UnknownTable);
+    assert_eq!(model.errors()[0].name(), "\"ORDERS\"");
+    let model = bind_sql(ddl, "SELECT * FROM \"orders\"", &postgres());
+    assert!(model.errors().is_empty());
+    assert!(matches!(
+        model.references()[0].resolution(),
+        Resolution::Definition(_)
+    ));
+}
+
+#[test]
+fn a_fully_qualified_bigquery_style_name_resolves() {
+    let dialect = Dialect::standard();
+    let model = bind_sql(
+        "CREATE TABLE analytics.events.page_views (id int)",
+        "SELECT * FROM analytics.events.page_views",
+        &dialect,
+    );
+    assert!(model.errors().is_empty());
+    assert!(matches!(
+        model.references()[0].resolution(),
+        Resolution::Definition(_)
+    ));
+}
+
+#[test]
+fn a_name_qualified_differently_from_its_definition_is_unknown_not_an_error() {
+    let dialect = Dialect::standard();
+    let model = bind_sql(
+        "CREATE TABLE events.page_views (id int)",
+        "SELECT * FROM analytics.events.page_views",
+        &dialect,
+    );
+    assert!(model.errors().is_empty());
+    assert_eq!(
+        model.references()[0].resolution(),
+        &Resolution::Unknown(UnknownReason::SessionCatalog)
+    );
+}
+
+#[test]
+fn too_many_name_parts_is_an_error_at_the_name() {
+    let sql = "SELECT * FROM  /*c*/ a.b.c.d  /*d*/";
+    let model = bind_sql("", sql, &postgres());
+    let error = &model.errors()[0];
+    assert_eq!(error.kind(), BindErrorKind::TooManyNameParts);
+    assert_eq!(text_of(sql, error), "a.b.c.d");
+    assert_eq!(model.references()[0].resolution(), &Resolution::Invalid);
+    let diagnostic = error.to_diagnostic();
+    assert_eq!(
+        diagnostic.code.as_str(),
+        "chronicle::bind::too_many_name_parts"
+    );
+    assert_eq!(
+        diagnostic.message,
+        "`a.b.c.d` has 4 parts; postgres allows at most 3"
+    );
+}
+
+#[test]
+fn an_unknown_answer_from_the_catalog_is_not_an_error() {
+    let dialect = postgres();
+    let catalog = catalog_of("", &dialect, Completeness::Incomplete);
+    let model = bind_with(&catalog, "SELECT * FROM t", &dialect);
+    assert!(model.errors().is_empty());
+    assert_eq!(
+        model.references()[0].resolution(),
+        &Resolution::Unknown(UnknownReason::IncompleteMetadata)
+    );
+}
+
+#[test]
+fn statements_other_than_queries_make_no_references() {
+    let model = bind_sql("", "CREATE TABLE t (a int); SELECT FROM;", &postgres());
+    assert!(model.references().is_empty());
+    assert!(model.errors().is_empty());
+}
+
+#[test]
+fn bind_error_is_plain_data() {
+    fn plain<T: std::fmt::Debug + Clone + PartialEq + Eq + Send + Sync + 'static>() {}
+    fn error<T: std::error::Error + std::fmt::Display>() {}
+    plain::<BindError>();
+    plain::<BindErrorKind>();
+    error::<BindError>();
+}
+
+#[test]
+fn an_unknown_table_inside_ctas_is_an_error() {
+    let sql = "CREATE TABLE revenue AS SELECT * FROM order_lines";
+    let model = bind_sql("CREATE TABLE orders (id int)", sql, &postgres());
+    let error = &model.errors()[0];
+    assert_eq!(error.kind(), BindErrorKind::UnknownTable);
+    assert_eq!(text_of(sql, error), "order_lines");
+    assert_eq!(model.references()[0].resolution(), &Resolution::NotFound);
+}
+
+#[test]
+fn a_ctas_reading_its_own_name_resolves_to_itself() {
+    // The catalog holds `t` from this very statement. Sequence-aware resolution comes with M7-02.
+    let sql = "CREATE TABLE t AS SELECT * FROM t";
+    let model = bind_sql(sql, sql, &postgres());
+    assert!(model.errors().is_empty());
+    assert!(matches!(
+        model.references()[0].resolution(),
+        Resolution::Definition(_)
+    ));
+}
+
+#[test]
+fn a_from_item_with_no_name_is_not_checked_and_the_other_tables_still_bind() {
+    // A Snowflake stage (`@stage`) is a table source with neither a path nor a subquery.
+    let snowflake = chronicle_dialects::snowflake::dialect();
+    let model = bind_sql(
+        "CREATE TABLE a (id int)",
+        "SELECT * FROM @stage, a, b",
+        &snowflake,
+    );
+    assert_eq!(model.references().len(), 2);
+    assert!(matches!(
+        model.references()[0].resolution(),
+        Resolution::Definition(_)
+    ));
+    assert_eq!(model.errors().len(), 1);
+    assert_eq!(model.errors()[0].name(), "b");
+    assert_eq!(model.not_checked().len(), 1);
+    assert_eq!(
+        model.not_checked()[0].reason,
+        NotCheckedReason::DialectSyntax {
+            dialect: "snowflake".to_owned(),
+            construct: "stage_reference".to_owned(),
+            form: DialectForm::TableSource,
+        }
+    );
+}
+
+#[test]
+fn not_checked_parts_are_reported_in_source_order() {
+    let sql = "WITH c AS (SELECT 1) SELECT * FROM c; \
+               SELECT * FROM (SELECT 1) s, t; \
+               CREATE TABLE r AS SELECT 1 UNION SELECT 2; \
+               INSERT INTO t VALUES (1)";
+    let model = bind_sql("CREATE TABLE t (id int)", sql, &postgres());
+    let found: Vec<(NotCheckedReason, &str)> = model
+        .not_checked()
+        .iter()
+        .map(|part| {
+            let range = part.loc.0.range;
+            (
+                part.reason.clone(),
+                &sql[usize::from(range.start())..usize::from(range.end())],
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                NotCheckedReason::WithClause,
+                "WITH c AS (SELECT 1) SELECT * FROM c"
+            ),
+            (NotCheckedReason::SubqueryInFrom, "(SELECT 1)"),
+            (NotCheckedReason::SetOperation, "SELECT 1 UNION SELECT 2"),
+            (
+                NotCheckedReason::StatementKind(StatementKind::Insert),
+                "INSERT INTO t VALUES (1)"
+            ),
+        ]
+    );
+    assert!(model.errors().is_empty());
+}
+
+#[test]
+fn a_foreign_key_to_a_missing_table_is_an_unknown_table() {
+    let sql = "CREATE TABLE orders (id int, customer_id int REFERENCES customers(id), \
+               FOREIGN KEY (id) REFERENCES public.items (id))";
+    let model = bind_with(
+        &InMemoryCatalog::new(Completeness::Complete),
+        sql,
+        &postgres(),
+    );
+    let errors: Vec<(BindErrorKind, &str)> = model
+        .errors()
+        .iter()
+        .map(|e| (e.kind(), text_of(sql, e)))
+        .collect();
+    assert_eq!(
+        errors,
+        [
+            (BindErrorKind::UnknownTable, "customers"),
+            (BindErrorKind::UnknownTable, "public.items"),
+        ]
+    );
+    assert_eq!(model.references()[0].resolution(), &Resolution::NotFound);
+}
+
+#[test]
+fn a_foreign_key_to_its_own_table_resolves() {
+    // The catalog holds `tree` from this very statement; a self-reference is not unknown.
+    let sql = "CREATE TABLE tree (id int, parent int REFERENCES tree(id))";
+    let model = bind_sql(sql, sql, &postgres());
+    assert!(model.errors().is_empty(), "{:?}", model.errors());
+    assert!(matches!(
+        model.references()[0].resolution(),
+        Resolution::Definition(_)
+    ));
+}
+
+#[test]
+fn column_list_expressions_are_reported_in_source_order() {
+    let sql = "CREATE TABLE t (a int DEFAULT 1, b int CHECK (b > 0), CHECK (a < 9)); \
+               SELECT * FROM t WHERE a IN (SELECT 1)";
+    let model = bind_sql(sql, sql, &postgres());
+    let starts: Vec<u32> = model
+        .not_checked()
+        .iter()
+        .map(|part| u32::from(part.loc.0.range.start()))
+        .collect();
+    assert_eq!(model.not_checked().len(), 4, "{:?}", model.not_checked());
+    assert!(starts.windows(2).all(|w| w[0] < w[1]), "{starts:?}");
+}

@@ -84,7 +84,12 @@ These describe the current code, not verified SQL conformance:
 
 - A complete single-quoted candidate is `String`; a complete double-quoted,
   backtick-quoted, or bracket-quoted candidate is `QuotedIdentifier`.
-- A complete dollar-delimited candidate is `String`. A `$tag$` opener with no
+- Dollar quoting exists only where the dialect declares it
+  (`LexicalConfig::dollar_quotes`, `DollarQuotes::Strings`: PostgreSQL and
+  Snowflake). Without it (standard SQL, SQLite) the scanner never starts a
+  dollar-quoted candidate and classification never reads one, so `$a$x$a$` is
+  a word with no error. Both stages read the same option.
+- With dollar quoting, a complete dollar-delimited candidate is `String`. A `$tag$` opener with no
   matching closer is word-classified **and** carries an unterminated
   dollar-quoted-string error fact, like the other unterminated forms. A word
   that merely contains `$` (for example `ab$ab$`) is never a dollar-quoted

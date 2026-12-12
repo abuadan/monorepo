@@ -19,6 +19,10 @@ Most broken models read a column that no longer exists. Resolve column reference
 - binder scopes for `FROM` bindings
 - errors `UnknownColumn`, `AmbiguousColumn`, `UnknownQualifier`, `DuplicateAlias`
 
+## Notes
+
+- Columns get a typed `ColumnId` and the key `ObjectKey::Column { of, name }`; an unnamed output column is keyed `ColumnName::Position(n)` with a fingerprint beside it ([design.md, identity in the semantic model](../../../rust/crates/chronicle/design.md#identity-in-the-semantic-model)).
+
 ## Done when
 
 Tests first (conventions.md).

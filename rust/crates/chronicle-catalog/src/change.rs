@@ -1,0 +1,85 @@
+//! Schema changes read from the owned AST.
+
+use chronicle_ast::{ObjectName, Statement};
+use chronicle_dialect::Dialect;
+use chronicle_source::Span;
+
+use crate::ObjectKey;
+
+/// One change a statement makes to the schema.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SchemaChange {
+    /// A relation is created.
+    Create {
+        /// The relation's key.
+        relation: ObjectKey,
+        /// The name as the statement wrote it, spelling and quoting kept; locations are ignored
+        /// when comparing.
+        written: ObjectName,
+        /// The creating statement.
+        at: Span,
+    },
+}
+
+/// The schema changes `statements` make, in order: one [`SchemaChange::Create`] per `CREATE TABLE`
+/// whose name makes a key. A name with too many parts is skipped here; the binder reports it. This
+/// does no I/O.
+pub fn schema_changes(statements: &[Statement], dialect: &Dialect) -> Vec<SchemaChange> {
+    statements
+        .iter()
+        .filter_map(|statement| match statement {
+            Statement::CreateTable(create) => {
+                ObjectKey::relation(&create.name, dialect)
+                    .ok()
+                    .map(|relation| SchemaChange::Create {
+                        relation,
+                        written: create.name.clone(),
+                        at: create.loc.0,
+                    })
+            }
+            Statement::Query(_) | Statement::NotChecked(_) | Statement::Error(_) => None,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Name, ObjectKey, Qualifier};
+    use chronicle_ast::lower;
+    use chronicle_source::FileId;
+
+    #[test]
+    fn schema_changes_turn_create_table_into_create() {
+        let postgres = chronicle_dialects::postgres::dialect();
+        let parse = chronicle_parser::parse("CREATE TABLE orders (id int)", &postgres);
+        let statements = lower(&parse, FileId(0));
+        let at = match &statements[0] {
+            chronicle_ast::Statement::CreateTable(create) => create.loc.0,
+            other => panic!("not a create table: {other:?}"),
+        };
+        assert_eq!(
+            schema_changes(&statements, &postgres),
+            [SchemaChange::Create {
+                relation: ObjectKey::Relation {
+                    catalog: Qualifier::SessionDefault,
+                    schema: Qualifier::Named(Name::new("public")),
+                    name: Name::new("orders"),
+                },
+                written: match &statements[0] {
+                    chronicle_ast::Statement::CreateTable(create) => create.name.clone(),
+                    other => panic!("not a create table: {other:?}"),
+                },
+                at,
+            }]
+        );
+    }
+
+    #[test]
+    fn names_with_too_many_parts_and_other_statements_make_no_change() {
+        let postgres = chronicle_dialects::postgres::dialect();
+        let sql = "CREATE TABLE a.b.c.d (id int); SELECT 1; CREATE TABLE";
+        let statements = lower(&chronicle_parser::parse(sql, &postgres), FileId(0));
+        assert_eq!(schema_changes(&statements, &postgres), []);
+    }
+}

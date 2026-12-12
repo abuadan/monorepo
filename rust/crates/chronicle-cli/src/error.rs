@@ -12,6 +12,9 @@ pub enum CliError {
     NoInput,
     /// The path is neither a file nor a directory.
     PathNotFound { path: PathBuf },
+    /// `--project` was given a directory; projects span files only from M7-02.
+    // SCAFFOLD(M7-02): remove when projects span files
+    ProjectDirectory { path: PathBuf },
     /// The path holds no `.sql` file.
     NoSqlFiles { path: PathBuf },
     /// A directory could not be listed.
@@ -68,6 +71,7 @@ impl CliError {
             Self::NoInput
             | Self::PathNotFound { .. }
             | Self::NoSqlFiles { .. }
+            | Self::ProjectDirectory { .. }
             | Self::UnknownDialect { .. } => None,
         }
     }
@@ -83,6 +87,7 @@ impl CliError {
             Self::NoInput
             | Self::PathNotFound { .. }
             | Self::NoSqlFiles { .. }
+            | Self::ProjectDirectory { .. }
             | Self::ReadDirectory { .. }
             | Self::ReadFile { .. } => None,
         }
@@ -98,6 +103,11 @@ impl fmt::Display for CliError {
             Self::PathNotFound { path } => {
                 write!(f, "{}: path is not a file or directory", path.display())
             }
+            Self::ProjectDirectory { path } => write!(
+                f,
+                "{}: --project takes one file or SQL text, not a directory yet",
+                path.display()
+            ),
             Self::NoSqlFiles { path } => write!(f, "no .sql files found under {}", path.display()),
             Self::ReadDirectory { path, .. } => {
                 write!(f, "{}: could not read directory", path.display())

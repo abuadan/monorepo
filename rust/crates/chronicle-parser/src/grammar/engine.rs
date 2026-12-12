@@ -212,7 +212,7 @@ pub(super) fn parse_table_source(parser: &mut Parser<'_>) -> Result<bool, ParseE
 }
 
 /// The kind of node a construct produces.
-pub(super) fn node_kind(dialect: &Dialect, node: &NodeRef) -> SyntaxKind {
+pub(crate) fn node_kind(dialect: &Dialect, node: &NodeRef) -> SyntaxKind {
     match node {
         NodeRef::Role(Role::WindowFilter) => SyntaxKind::WindowFilterClause,
         NodeRef::Role(Role::TableSource) => SyntaxKind::TableSource,

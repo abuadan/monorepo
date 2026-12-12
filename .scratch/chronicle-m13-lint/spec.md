@@ -27,3 +27,4 @@ Detailed design: `roadmap.md (editor and lint section)`.
 - [M13-01 chronicle-lint and DROP without IF EXISTS](issues/01-lint-crate-drop-if-exists.md)
 - [M13-02 CREATE and ALTER guards, declared per dialect](issues/02-create-alter-guards.md)
 - [M13-03 Turning lint rules on and off](issues/03-rule-switches.md)
+- [M13-04 Name unnamed subqueries and columns](issues/04-name-unnamed-lineage-steps.md)

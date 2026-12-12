@@ -15,6 +15,10 @@ doc = false
 
 [dependencies]
 chronicle = { path = "../chronicle" }
+chronicle-ast = { path = "../chronicle-ast" }
+chronicle-binder = { path = "../chronicle-binder" }
+chronicle-catalog = { path = "../chronicle-catalog" }
+chronicle-diagnostics = { path = "../chronicle-diagnostics" }
 chronicle-dialects = { path = "../chronicle-dialects" }
 clap = { workspace = true, features = ["derive"] }
 

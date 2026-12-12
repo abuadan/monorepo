@@ -26,6 +26,7 @@
 //! passes roughly 300 lines or mixes two families.
 
 mod engine;
+pub(crate) use engine::node_kind;
 mod expr;
 mod from;
 mod name;

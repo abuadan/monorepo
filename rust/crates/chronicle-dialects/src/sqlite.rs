@@ -38,6 +38,9 @@ fn build() -> Dialect {
     let not = Word::from(Keyword::Not);
     let mut builder = Dialect::builder("sqlite")
         .reserve([word("PRAGMA")])
+        // `main` is the default database; there is no catalog level above schema.
+        .default_schema("main")
+        .name_parts(2)
         // SQLite accepts all three quote forms for compatibility, and has no array subscripts.
         .identifier_quotes([
             IdentifierQuote::DoubleQuote,
@@ -114,5 +117,16 @@ impl ParserExtension for PragmaValue {
                 .parse(Primitive::Literal)
                 .map_err(|_| cx.expected("a pragma value (a literal or a word)")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dialect;
+
+    #[test]
+    fn unqualified_names_are_in_main_and_names_have_two_parts() {
+        assert_eq!(dialect().default_schema(), Some("main"));
+        assert_eq!(dialect().name_parts(), 2);
     }
 }

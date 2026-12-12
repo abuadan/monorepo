@@ -26,6 +26,10 @@ Tests first (conventions.md).
 - test: "defined twice" with labels in both files, including `CREATE OR REPLACE`
 - test: an `UnknownTable` diagnostic has a second label pointing into the defining file
 
+## Notes
+
+- M7-01's catalog has no statement order: `DROP TABLE t; CREATE TABLE t ...` gives two definitions and references come out `Ambiguous`, and a `CREATE TABLE t AS SELECT ... FROM t` resolves to itself. Give `SchemaChange` its sequence position here and handle `DROP`, so a reference resolves to the definition in force at that point (roadmap.md, known gaps).
+
 ## Out of scope
 
 - per-file `SET search_path` and temp tables (07)

@@ -2,7 +2,8 @@
 
 use super::cursor::Cursor;
 use crate::{
-    IdentifierQuote, LexErrorKind, LexicalConfig, RawKind, RawToken, Symbol, dollar_delimiter,
+    DollarQuotes, IdentifierQuote, LexErrorKind, LexicalConfig, RawKind, RawToken, Symbol,
+    dollar_delimiter,
 };
 
 pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Option<RawToken> {
@@ -31,7 +32,9 @@ pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Opt
             scan_parameter(cursor, is_word_byte)
         }
         b'0'..=b'9' => scan_number_candidate(cursor),
-        b'$' if let Some(delimiter) = dollar_delimiter(cursor.remaining()) => {
+        b'$' if config.dollar_quotes == DollarQuotes::Strings
+            && let Some(delimiter) = dollar_delimiter(cursor.remaining()) =>
+        {
             scan_dollar_quoted_candidate(cursor, delimiter)
         }
         _ if cursor.remaining().chars().next().is_some_and(is_word_char) => {
@@ -301,7 +304,7 @@ fn scan_punctuation(
 #[cfg(test)]
 mod tests {
     use super::next_token;
-    use crate::{LexicalConfig, RawKind, cursor::Cursor};
+    use crate::{DollarQuotes, LexicalConfig, RawKind, cursor::Cursor};
 
     #[test]
     fn scanner_returns_whole_unclassified_candidates() {
@@ -318,7 +321,11 @@ mod tests {
     fn scanner_keeps_dollar_quoted_candidate_as_one_span() {
         let source = "$tag$hello world$tag$";
         let mut cursor = Cursor::new(source);
-        let raw = next_token(&mut cursor, &LexicalConfig::default()).unwrap();
+        let config = LexicalConfig {
+            dollar_quotes: DollarQuotes::Strings,
+            ..LexicalConfig::default()
+        };
+        let raw = next_token(&mut cursor, &config).unwrap();
         assert_eq!(raw.kind, RawKind::Candidate);
         assert_eq!(raw.len, source.len());
     }

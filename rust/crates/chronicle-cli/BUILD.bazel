@@ -20,6 +20,10 @@ rust_library(
     lint_config = ":lints",
     deps = [
         "//rust/crates/chronicle",
+        "//rust/crates/chronicle-ast",
+        "//rust/crates/chronicle-binder",
+        "//rust/crates/chronicle-catalog",
+        "//rust/crates/chronicle-diagnostics",
         "//rust/crates/chronicle-dialects",
         "@crates//:clap",
     ],
@@ -48,6 +52,19 @@ rust_test(
 rust_test(
     name = "check_command_test",
     srcs = ["tests/check_command.rs"],
+    compile_data = glob(["tests/fixtures/**/*.sql"]),
+    data = [":chronicle"],
+    edition = "2024",
+    env = {"CHRONICLE_BIN": "$(rootpath :chronicle)"},
+    lint_config = ":lints",
+    deps = ["@crates//:tempfile"],
+)
+
+# Cargo integration test: tests/project_command.rs, the `--project` command.
+rust_test(
+    name = "project_command_test",
+    srcs = ["tests/project_command.rs"],
+    compile_data = glob(["tests/fixtures/**/*.sql"]),
     data = [":chronicle"],
     edition = "2024",
     env = {"CHRONICLE_BIN": "$(rootpath :chronicle)"},

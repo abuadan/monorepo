@@ -88,6 +88,42 @@ fn check_with_the_sqlite_dialect_accepts_pragma() {
     );
 }
 
+/// The Postgres models M7 checks across files: `orders.sql` defines a table, `revenue.sql` a view
+/// over it. Embedded so Cargo and Bazel read them the same way.
+const POSTGRES_MODELS: [(&str, &str); 2] = [
+    (
+        "orders.sql",
+        include_str!("fixtures/postgres/models/orders.sql"),
+    ),
+    (
+        "revenue.sql",
+        include_str!("fixtures/postgres/models/revenue.sql"),
+    ),
+];
+
+#[test]
+fn check_with_the_postgres_dialect_accepts_the_models() {
+    let temp = tempfile::tempdir().unwrap();
+    let models = temp.path().join("models");
+    fs::create_dir(&models).unwrap();
+    for (name, sql) in POSTGRES_MODELS {
+        fs::write(models.join(name), sql).unwrap();
+    }
+
+    let output = run(&["--check", models.to_str().unwrap(), "--dialect", "postgres"]);
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "checked 2 file(s): no problems found\n"
+    );
+}
+
 #[test]
 fn an_unknown_dialect_lists_the_built_ins_and_points_at_the_example() {
     let output = run(&["--query", "SELECT 1", "--dialect", "oracle"]);
@@ -95,7 +131,7 @@ fn an_unknown_dialect_lists_the_built_ins_and_points_at_the_example() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
-        "unknown dialect `oracle`; expected one of: standard, snowflake, sqlite\n\
+        "unknown dialect `oracle`; expected one of: standard, postgres, snowflake, sqlite\n\
          help: to define your own dialect, start from the example in \
          rust/crates/chronicle-dialects/src/sqlite.rs\n"
     );

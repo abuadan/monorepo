@@ -1,957 +1,259 @@
-//! A typed view of the syntax tree.
+//! The owned AST: what the catalog and the binder read, instead of the syntax tree.
 //!
-//! The tree ([`SyntaxNode`]) is uniform and lossless: every node is a kind and a range. This crate
-//! puts Rust types on it, so code asks for a [`Select`] and its [`Select::where_clause`] instead of
-//! searching children by kind. A typed node holds only the untyped node it came from; building one
-//! costs nothing, and the tree is the single source of truth.
-//!
-//! Each node type implements [`AstNode`]: `cast` succeeds when the node has the right kind. Where a
-//! position holds one of several kinds the type is an enum ([`Expr`], [`QueryBody`],
-//! [`Statement`]). Dialects add node kinds this crate does not know, so those enums end in an
-//! `Other` variant holding the plain node; code that must handle every case can match it
-//! exhaustively and decide what to do with a kind it does not know.
+//! [`lower`] turns a parse into [`Statement`]s. Every type here owns its data, and equality and
+//! hashing ignore source locations ([`Loc`]), so two spellings of the same query are equal.
 
-mod data_type;
+// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
+mod lower;
 
-/// A typed view of one kind (or one family of kinds) of syntax node.
-pub trait AstNode: Sized {
-    /// Whether a node of `kind` can be viewed as this type.
-    fn can_cast(kind: SyntaxKind) -> bool;
-    /// The typed view of `node`, if its kind fits.
-    fn cast(node: SyntaxNode) -> Option<Self>;
-    /// The node underneath.
-    fn syntax(&self) -> &SyntaxNode;
-}
+pub use lower::lower;
 
-/// The children of `node` that view as `T`, in order.
-pub fn children<T: AstNode>(node: &SyntaxNode) -> impl Iterator<Item = T> + use<T> {
-    node.children().filter_map(T::cast)
-}
+use std::hash::{Hash, Hasher};
 
-fn child<T: AstNode>(node: &SyntaxNode) -> Option<T> {
-    children(node).next()
-}
+use chronicle_source::Span;
 
-/// A token child of `node` of the given kind.
-fn token(node: &SyntaxNode, kind: SyntaxKind) -> Option<SyntaxToken> {
-    node.children_with_tokens()
-        .filter_map(SyntaxElement::into_token)
-        .find(|token| token.kind() == kind)
-}
+/// Where a value came from. It always compares equal and hashes to nothing, so deriving
+/// `PartialEq`, `Eq` and `Hash` on a type that holds one ignores the location.
+#[derive(Debug, Clone)]
+pub struct Loc(pub Span);
 
-/// Declares a struct viewing nodes of one kind.
-macro_rules! node {
-    ($(#[$meta:meta])* $name:ident = $kind:ident) => {
-        $(#[$meta])*
-        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-        pub struct $name(SyntaxNode);
-
-        impl AstNode for $name {
-            fn can_cast(kind: SyntaxKind) -> bool {
-                kind == SyntaxKind::$kind
-            }
-            fn cast(node: SyntaxNode) -> Option<Self> {
-                Self::can_cast(node.kind()).then_some(Self(node))
-            }
-            fn syntax(&self) -> &SyntaxNode {
-                &self.0
-            }
-        }
-    };
-}
-
-/// Declares an enum over several node types, with an `Other` variant for kinds it does not know.
-macro_rules! node_enum {
-    (
-        $(#[$meta:meta])*
-        $name:ident { $($variant:ident($ty:ident)),+ $(,)? }
-        other: $other:expr
-    ) => {
-        $(#[$meta])*
-        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-        pub enum $name {
-            $($variant($ty),)+
-            /// A node of a kind this crate has no type for, such as a dialect's own.
-            Other(SyntaxNode),
-        }
-
-        impl AstNode for $name {
-            fn can_cast(kind: SyntaxKind) -> bool {
-                $($ty::can_cast(kind) ||)+ $other(kind)
-            }
-            fn cast(node: SyntaxNode) -> Option<Self> {
-                $(if $ty::can_cast(node.kind()) {
-                    return $ty::cast(node).map(Self::$variant);
-                })+
-                $other(node.kind()).then_some(Self::Other(node))
-            }
-            fn syntax(&self) -> &SyntaxNode {
-                match self {
-                    $(Self::$variant(inner) => inner.syntax(),)+
-                    Self::Other(node) => node,
-                }
-            }
-        }
-    };
-}
-
-/// A kind a dialect allocated, not one the core owns.
-fn is_dialect_kind(kind: SyntaxKind) -> bool {
-    !kind.is_core()
-}
-
-node!(
-    /// The whole file: a list of statements and the semicolons between them.
-    Root = Root
-);
-node!(
-    /// A query: an optional `WITH` clause and a body.
-    Query = Query
-);
-node!(WithClause = WithClause);
-node!(CommonTableExpression = CommonTableExpression);
-node!(CteColumnList = CteColumnList);
-node!(
-    /// `left UNION right`, and the other set operations.
-    SetOperation = SetOperation
-);
-node!(Select = Select);
-node!(ParenthesizedQuery = ParenthesizedQuery);
-node!(SelectList = SelectList);
-node!(SelectItem = SelectItem);
-node!(QualifiedStar = QualifiedStar);
-node!(FromClause = FromClause);
-node!(TableReference = TableReference);
-node!(JoinClause = JoinClause);
-node!(WhereClause = WhereClause);
-node!(GroupByClause = GroupByClause);
-node!(HavingClause = HavingClause);
-node!(OrderByClause = OrderByClause);
-node!(LimitClause = LimitClause);
-node!(
-    /// A name that defines something: an alias, a CTE, a column of a new table.
-    Name = Name
-);
-node!(
-    /// A name that refers to something.
-    NameRef = NameRef
-);
-node!(
-    /// Names joined by dots: `schema.table`.
-    Path = Path
-);
-node!(Alias = Alias);
-node!(DataType = DataType);
-node!(CreateStatement = CreateStatement);
-node!(InsertStatement = InsertStatement);
-node!(UpdateStatement = UpdateStatement);
-node!(DeleteStatement = DeleteStatement);
-node!(MergeStatement = MergeStatement);
-node!(AlterStatement = AlterStatement);
-node!(DropStatement = DropStatement);
-node!(ValuesClause = ValuesClause);
-node!(SetClause = SetClause);
-node!(Assignment = Assignment);
-node!(ReturningClause = ReturningClause);
-node!(ColumnDef = ColumnDef);
-node!(Constraint = Constraint);
-node!(BinaryExpr = BinaryExpression);
-node!(PrefixExpr = PrefixExpression);
-node!(PostfixExpr = PostfixExpression);
-node!(TernaryExpr = TernaryExpression);
-node!(ParenExpr = ParenthesizedExpression);
-node!(ColumnRef = ColumnRef);
-node!(CallExpr = CallExpr);
-node!(ArgList = ArgList);
-node!(CastExpr = CastExpr);
-node!(CaseExpr = CaseExpr);
-node!(ExtractExpr = ExtractExpr);
-node!(
-    /// `TRIM(...)`, `SUBSTRING(...)`, `POSITION(...)`, `OVERLAY(...)`.
-    SpecialCallExpr = SpecialCallExpr
-);
-node!(
-    /// `ANY (...)`, `ALL (...)`, `SOME (...)`.
-    QuantifiedExpr = QuantifiedExpr
-);
-node!(
-    /// `INTERVAL '1' DAY`.
-    IntervalExpr = IntervalExpr
-);
-node!(
-    /// `DATE '2024-01-01'`, `TIMESTAMP '...'`.
-    TypedLiteralExpr = TypedLiteralExpr
-);
-node!(
-    /// `ARRAY[1, 2]`.
-    ArrayExpr = ArrayExpr
-);
-node!(
-    /// `STRUCT(1 AS a, 2)`.
-    StructExpr = StructExpr
-);
-node!(
-    /// `f(x) OVER window`.
-    WindowCallExpr = WindowCallExpr
-);
-node!(WindowSpec = WindowSpec);
-node!(WindowFrame = WindowFrame);
-node!(WindowClause = WindowClause);
-node!(NamedWindow = NamedWindow);
-
-node_enum!(
-    /// A statement of a file.
-    Statement {
-        Query(Query),
-        Create(CreateStatement),
-        Insert(InsertStatement),
-        Update(UpdateStatement),
-        Delete(DeleteStatement),
-        Merge(MergeStatement),
-        Alter(AlterStatement),
-        Drop(DropStatement),
+impl PartialEq for Loc {
+    fn eq(&self, _: &Self) -> bool {
+        true
     }
-    other: is_dialect_kind
-);
+}
 
-node_enum!(
-    /// What a query is made of.
-    QueryBody { Select(Select), Parenthesized(ParenthesizedQuery), Set(SetOperation) }
-    other: |_| false
-);
+impl Eq for Loc {}
 
-node_enum!(
-    /// A node that stands as an expression. A literal is a token, not a node; see [`Operand`].
-    Expr {
-        Binary(BinaryExpr),
-        Prefix(PrefixExpr),
-        Postfix(PostfixExpr),
-        Ternary(TernaryExpr),
-        Paren(ParenExpr),
-        Column(ColumnRef),
-        Call(CallExpr),
-        Cast(CastExpr),
-        Case(CaseExpr),
-        Extract(ExtractExpr),
-        SpecialCall(SpecialCallExpr),
-        Quantified(QuantifiedExpr),
-        Interval(IntervalExpr),
-        TypedLiteral(TypedLiteralExpr),
-        Array(ArrayExpr),
-        Struct(StructExpr),
-        WindowCall(WindowCallExpr),
-    }
-    other: is_dialect_kind
-);
+impl Hash for Loc {
+    fn hash<H: Hasher>(&self, _: &mut H) {}
+}
 
-/// An operand of an expression: an expression node, or a literal written directly.
+/// One name part. `value` has its quotes removed and is not case-folded: folding is the binder's
+/// job.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum Operand {
-    Expr(Expr),
-    /// A number or string token.
-    Literal(SyntaxToken),
+pub struct Ident {
+    /// The text, unquoted.
+    pub value: String,
+    /// Whether it was written as a quoted identifier.
+    pub quoted: bool,
+    /// The part's source location.
+    pub loc: Loc,
 }
 
-impl Operand {
-    fn cast(element: SyntaxElement) -> Option<Self> {
-        match element {
-            SyntaxElement::Node(node) => Expr::cast(node).map(Self::Expr),
-            SyntaxElement::Token(token)
-                if matches!(
-                    token.kind(),
-                    SyntaxKind::Number | SyntaxKind::String | SyntaxKind::Parameter
-                ) =>
-            {
-                Some(Self::Literal(token))
-            }
-            SyntaxElement::Token(_) => None,
-        }
-    }
+/// A possibly qualified name, such as `schema.table`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ObjectName {
+    /// The name's parts in order, schema first.
+    pub parts: Vec<Ident>,
+    /// The whole name's source location.
+    pub loc: Loc,
 }
 
-fn operands(node: &SyntaxNode) -> impl Iterator<Item = Operand> + use<> {
-    node.children_with_tokens().filter_map(Operand::cast)
+/// One statement of a file.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Statement {
+    /// `CREATE TABLE`, in any of its forms. Views are [`Statement::NotChecked`].
+    CreateTable(CreateTable),
+    /// A `SELECT` query.
+    Query(Query),
+    /// A statement Chronicle does not analyse yet; the whole statement is kept here.
+    NotChecked(NotChecked),
+    /// A statement with a syntax error, or one missing a part it needs.
+    Error(Loc),
 }
 
-impl Root {
-    pub fn statements(&self) -> impl Iterator<Item = Statement> + use<> {
-        children(&self.0)
-    }
+/// A `CREATE TABLE` statement.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CreateTable {
+    /// The table being created.
+    pub name: ObjectName,
+    /// What defines the table's contents.
+    pub body: TableBody,
+    /// The columns of a column list, in source order; empty for `AS <query>`.
+    pub columns: Vec<ColumnDef>,
+    /// The table-level constraints of a column list (`PRIMARY KEY (..)`, `FOREIGN KEY (..)
+    /// REFERENCES ..`, `CHECK (..)`, `UNIQUE (..)`), in source order; empty for `AS <query>`.
+    pub constraints: Vec<TableConstraint>,
+    /// The whole statement.
+    pub loc: Loc,
 }
 
-impl Query {
-    pub fn with_clause(&self) -> Option<WithClause> {
-        child(&self.0)
-    }
-    pub fn body(&self) -> Option<QueryBody> {
-        child(&self.0)
-    }
+/// One column of a `CREATE TABLE` column list. Nothing in it is dropped: its name and type are kept,
+/// every table it refers to is in `references`, and every expression is in `not_checked`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ColumnDef {
+    /// The column's name.
+    pub name: Ident,
+    /// The data type as written (types are analysed in M8).
+    pub data_type: String,
+    /// The targets of `REFERENCES other (..)` on this column.
+    pub references: Vec<ObjectName>,
+    /// Expressions (`DEFAULT`, `CHECK`) and anything else not analysed yet.
+    pub not_checked: Vec<NotChecked>,
+    /// The whole column definition.
+    pub loc: Loc,
 }
 
-impl WithClause {
-    pub fn ctes(&self) -> impl Iterator<Item = CommonTableExpression> + use<> {
-        children(&self.0)
-    }
+/// A table-level constraint of a `CREATE TABLE` column list.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TableConstraint {
+    /// The targets of `FOREIGN KEY (..) REFERENCES other (..)`.
+    pub references: Vec<ObjectName>,
+    /// Expressions (`CHECK`) and anything else not analysed yet.
+    pub not_checked: Vec<NotChecked>,
+    /// The whole constraint.
+    pub loc: Loc,
 }
 
-impl CommonTableExpression {
-    pub fn name(&self) -> Option<Name> {
-        child(&self.0)
-    }
-    pub fn columns(&self) -> Option<CteColumnList> {
-        child(&self.0)
-    }
-    pub fn query(&self) -> Option<ParenthesizedQuery> {
-        child(&self.0)
-    }
+/// What a `CREATE TABLE` defines its table from.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TableBody {
+    /// A column list (or nothing), as in `CREATE TABLE t (id int)`.
+    Columns,
+    /// `AS <select>`, lowered exactly like a top-level query.
+    Query(Query),
+    /// `AS <query>` whose query a top-level statement would lower to
+    /// [`Statement::NotChecked`], such as a set operation.
+    NotChecked(NotChecked),
 }
 
-impl CteColumnList {
-    pub fn names(&self) -> impl Iterator<Item = Name> + use<> {
-        children(&self.0)
-    }
+/// A part of the SQL that Chronicle does not analyse yet. It is kept, with its exact location, so
+/// that nothing is silently dropped; a tool reports it as "not checked", which is not an error.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct NotChecked {
+    /// Why the part is not analysed.
+    pub reason: NotCheckedReason,
+    /// The part's source location.
+    pub loc: Loc,
 }
 
-impl ParenthesizedQuery {
-    pub fn query(&self) -> Option<Query> {
-        child(&self.0)
-    }
+/// Why a part is [`NotChecked`]. Each reason goes away when the lowering it stands for lands
+/// (M7-08 is done when none is left for the supported grammar).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum NotCheckedReason {
+    /// A query with a `WITH` clause (planned in M7-04).
+    WithClause,
+    /// A query made with `UNION`, `INTERSECT` or `EXCEPT` (planned in M7-04).
+    SetOperation,
+    /// A subquery in `FROM` (planned in M7-04).
+    SubqueryInFrom,
+    /// A subquery anywhere else in a `SELECT`: its list, `WHERE`, `ON`, `HAVING`, `GROUP BY`,
+    /// `ORDER BY` or any expression (planned in M7-04).
+    SubqueryInExpression,
+    /// A statement of this kind, which is not lowered yet.
+    StatementKind(StatementKind),
+    /// `CREATE VIEW` (planned in M7-05).
+    View,
+    /// An expression in a `CREATE TABLE` column list (`DEFAULT`, `CHECK`, a generated column),
+    /// which can hold functions or subqueries (checked from M7-03 and M8).
+    ColumnExpression,
+    /// A query body or `FROM` item of a shape not lowered yet.
+    Other,
+    /// Syntax the dialect added to the grammar (such as Snowflake's `QUALIFY` or `@stage`). The
+    /// dialect declares no lowering for it yet (planned with the dialect hooks, M6-03/M6-04).
+    DialectSyntax {
+        /// The dialect's name, as `Dialect::name` gives it.
+        dialect: String,
+        /// The name the dialect declared for the construct, such as `qualify`.
+        construct: String,
+        /// Which kind of grammar position the dialect added the construct to.
+        form: DialectForm,
+    },
 }
 
-impl SetOperation {
-    pub fn left(&self) -> Option<QueryBody> {
-        child(&self.0)
-    }
-    pub fn right(&self) -> Option<QueryBody> {
-        children::<QueryBody>(&self.0).nth(1)
-    }
-    /// The operator word, such as `UNION`.
-    pub fn operator(&self) -> Option<SyntaxToken> {
-        token(&self.0, SyntaxKind::SetOperator)
-    }
+/// Where a dialect added a construct, so a tool can say "clause", "table source" and so on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DialectForm {
+    /// A clause of a `SELECT`, such as `QUALIFY`.
+    Clause,
+    /// A table in `FROM`, such as `@stage`.
+    TableSource,
+    /// A whole statement.
+    Statement,
+    /// A kind of join.
+    Join,
+    /// A kind of expression.
+    Expression,
 }
 
-impl Select {
-    pub fn select_list(&self) -> Option<SelectList> {
-        child(&self.0)
-    }
-    pub fn from_clause(&self) -> Option<FromClause> {
-        child(&self.0)
-    }
-    pub fn where_clause(&self) -> Option<WhereClause> {
-        child(&self.0)
-    }
-    pub fn group_by_clause(&self) -> Option<GroupByClause> {
-        child(&self.0)
-    }
-    pub fn having_clause(&self) -> Option<HavingClause> {
-        child(&self.0)
-    }
-    pub fn order_by_clause(&self) -> Option<OrderByClause> {
-        child(&self.0)
-    }
-    pub fn window_clause(&self) -> Option<WindowClause> {
-        child(&self.0)
-    }
-    pub fn limit_clause(&self) -> Option<LimitClause> {
-        child(&self.0)
-    }
+/// The kinds of statement that are lowered as [`NotChecked`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StatementKind {
+    /// `INSERT`.
+    Insert,
+    /// `UPDATE`.
+    Update,
+    /// `DELETE`.
+    Delete,
+    /// `MERGE`.
+    Merge,
+    /// `ALTER`.
+    Alter,
+    /// `DROP`.
+    Drop,
+    /// Any other statement, such as a dialect's own.
+    Other,
 }
 
-impl SelectList {
-    pub fn items(&self) -> impl Iterator<Item = SelectItem> + use<> {
-        children(&self.0)
-    }
+/// A query statement.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Query {
+    /// The `SELECT` it runs.
+    pub select: Select,
+    /// The whole statement.
+    pub loc: Loc,
 }
 
-impl SelectItem {
-    /// The expression, or `None` for `*` and `t.*`.
-    pub fn expr(&self) -> Option<Operand> {
-        operands(&self.0).next()
-    }
-    pub fn alias(&self) -> Option<Alias> {
-        child(&self.0)
-    }
-    pub fn qualified_star(&self) -> Option<QualifiedStar> {
-        child(&self.0)
-    }
+/// A `SELECT`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Select {
+    /// Every item in `FROM`, joined ones included, in source order.
+    pub from: Vec<FromItem>,
+    /// The outermost subqueries outside `FROM` (in the select list, `WHERE`, `ON`, ...), in source
+    /// order, each kept as not checked so that no part of the statement is dropped.
+    pub not_checked: Vec<NotChecked>,
+    /// The whole `SELECT`, from its keyword to its last clause.
+    pub loc: Loc,
 }
 
-impl QualifiedStar {
-    pub fn path(&self) -> Option<Path> {
-        child(&self.0)
-    }
-}
-
-impl FromClause {
-    pub fn tables(&self) -> impl Iterator<Item = TableReference> + use<> {
-        children(&self.0)
-    }
-    pub fn joins(&self) -> impl Iterator<Item = JoinClause> + use<> {
-        children(&self.0)
-    }
-}
-
-impl TableReference {
-    pub fn path(&self) -> Option<Path> {
-        child(&self.0)
-    }
-    pub fn alias(&self) -> Option<Alias> {
-        child(&self.0)
-    }
-    pub fn subquery(&self) -> Option<ParenthesizedQuery> {
-        child(&self.0)
-    }
-}
-
-impl JoinClause {
-    pub fn table(&self) -> Option<TableReference> {
-        child(&self.0)
-    }
-}
-
-impl WhereClause {
-    pub fn condition(&self) -> Option<Operand> {
-        operands(&self.0).next()
-    }
-}
-
-impl Name {
-    /// The name as written, quotes included.
-    pub fn text(&self) -> Option<String> {
-        name_text(&self.0)
-    }
-}
-
-impl NameRef {
-    /// The name as written, quotes included.
-    pub fn text(&self) -> Option<String> {
-        name_text(&self.0)
-    }
-}
-
-fn name_text(node: &SyntaxNode) -> Option<String> {
-    node.children_with_tokens()
-        .filter_map(SyntaxElement::into_token)
-        .find(|token| {
-            matches!(
-                token.kind(),
-                SyntaxKind::Identifier | SyntaxKind::QuotedIdentifier
-            )
-        })
-        .map(|token| token.text().to_owned())
-}
-
-impl Path {
-    pub fn segments(&self) -> impl Iterator<Item = NameRef> + use<> {
-        children(&self.0)
-    }
-    /// The segments of a path that defines something.
-    pub fn defined_segments(&self) -> impl Iterator<Item = Name> + use<> {
-        children(&self.0)
-    }
-}
-
-impl Alias {
-    pub fn name(&self) -> Option<Name> {
-        child(&self.0)
-    }
-}
-
-impl CreateStatement {
-    /// The table or view the statement defines.
-    pub fn path(&self) -> Option<Path> {
-        child(&self.0)
-    }
-    pub fn query(&self) -> Option<Query> {
-        child(&self.0)
-    }
-}
-
-impl BinaryExpr {
-    pub fn lhs(&self) -> Option<Operand> {
-        operands(&self.0).next()
-    }
-    pub fn rhs(&self) -> Option<Operand> {
-        operands(&self.0).nth(1)
-    }
-    /// The first operator token, such as `+` or `AND`.
-    pub fn operator(&self) -> Option<SyntaxToken> {
-        operator_token(&self.0)
-    }
-}
-
-impl PrefixExpr {
-    pub fn operand(&self) -> Option<Operand> {
-        operands(&self.0).next()
-    }
-    pub fn operator(&self) -> Option<SyntaxToken> {
-        operator_token(&self.0)
-    }
-}
-
-impl PostfixExpr {
-    pub fn operand(&self) -> Option<Operand> {
-        operands(&self.0).next()
-    }
-}
-
-impl TernaryExpr {
-    pub fn operands(&self) -> impl Iterator<Item = Operand> + use<> {
-        operands(&self.0)
-    }
-}
-
-impl ParenExpr {
-    pub fn inner(&self) -> Option<Operand> {
-        operands(&self.0).next()
-    }
-}
-
-impl ColumnRef {
-    pub fn path(&self) -> Option<Path> {
-        child(&self.0)
-    }
-}
-
-impl CallExpr {
-    pub fn name(&self) -> Option<Path> {
-        child(&self.0)
-    }
-    pub fn args(&self) -> Option<ArgList> {
-        child(&self.0)
-    }
-}
-
-impl ArgList {
-    pub fn args(&self) -> impl Iterator<Item = Operand> + use<> {
-        operands(&self.0)
-    }
-}
-
-fn operator_token(node: &SyntaxNode) -> Option<SyntaxToken> {
-    node.children_with_tokens()
-        .filter_map(SyntaxElement::into_token)
-        .find(|token| matches!(token.kind(), SyntaxKind::Operator | SyntaxKind::Keyword))
-}
-
-mod clauses;
-pub use clauses::{
-    JoinOn, JoinUsing, NullsPlacement, SortDirection, SortItem, TableSource, WhenBranch,
-    WindowFilterClause,
-};
-
-fn token_text_is(token: &SyntaxToken, word: &str) -> bool {
-    token.text().eq_ignore_ascii_case(word)
+/// One item of a `FROM` clause.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum FromItem {
+    /// A named table.
+    Table(ObjectName),
+    /// An item that is not a plain table, such as a subquery.
+    NotChecked(NotChecked),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chronicle_dialect::Dialect;
+    use chronicle_lexer::{TextRange, TextSize};
+    use chronicle_source::FileId;
 
-    fn root(sql: &str) -> Root {
-        let parse = chronicle_parser::parse(sql, &Dialect::standard())
-            .into_result()
-            .unwrap();
-        Root::cast(parse.syntax()).unwrap()
+    fn loc(start: u32, end: u32) -> Loc {
+        Loc(Span {
+            file: FileId(0),
+            range: TextRange::new(TextSize::from(start), TextSize::from(end)),
+        })
     }
 
-    fn only_select(root: &Root) -> Select {
-        let Some(Statement::Query(query)) = root.statements().next() else {
-            panic!("expected a query statement");
-        };
-        let Some(QueryBody::Select(select)) = query.body() else {
-            panic!("expected a select");
-        };
-        select
-    }
-
-    #[test]
-    fn a_select_is_walked_by_type() {
-        let root = root("SELECT a, b + 1 AS c FROM s.t AS x WHERE a > 2");
-        let select = only_select(&root);
-        let items: Vec<_> = select.select_list().unwrap().items().collect();
-        assert_eq!(items.len(), 2);
-        assert_eq!(
-            items[1]
-                .alias()
-                .and_then(|a| a.name())
-                .and_then(|n| n.text()),
-            Some("c".to_owned())
-        );
-        let Some(Operand::Expr(Expr::Binary(sum))) = items[1].expr() else {
-            panic!("expected a binary expression");
-        };
-        assert_eq!(
-            sum.operator().map(|t| t.text().to_owned()),
-            Some("+".into())
-        );
-        assert!(matches!(sum.lhs(), Some(Operand::Expr(Expr::Column(_)))));
-        assert!(matches!(sum.rhs(), Some(Operand::Literal(_))));
-
-        let table = select.from_clause().unwrap().tables().next().unwrap();
-        let segments: Vec<_> = table
-            .path()
-            .unwrap()
-            .segments()
-            .filter_map(|s| s.text())
-            .collect();
-        assert_eq!(segments, ["s", "t"]);
-        assert!(select.where_clause().is_some());
-        assert!(select.limit_clause().is_none());
+    fn ident(start: u32) -> Ident {
+        Ident {
+            value: "t".into(),
+            quoted: false,
+            loc: loc(start, start + 1),
+        }
     }
 
     #[test]
-    fn set_operations_and_ctes_are_typed() {
-        let root = root("WITH c(x) AS (SELECT 1) SELECT x FROM c UNION SELECT 2");
-        let Some(Statement::Query(query)) = root.statements().next() else {
-            panic!()
-        };
-        let cte = query.with_clause().unwrap().ctes().next().unwrap();
-        assert_eq!(cte.name().and_then(|n| n.text()), Some("c".to_owned()));
-        assert_eq!(cte.columns().unwrap().names().count(), 1);
-        let Some(QueryBody::Set(set)) = query.body() else {
-            panic!("expected a set operation");
-        };
-        assert_eq!(
-            set.operator().map(|t| t.text().to_owned()),
-            Some("UNION".into())
-        );
-        assert!(matches!(set.left(), Some(QueryBody::Select(_))));
-        assert!(matches!(set.right(), Some(QueryBody::Select(_))));
-    }
-
-    #[test]
-    fn statements_include_the_ones_a_dialect_declares_and_other_kinds_are_kept() {
-        let root = root("CREATE TABLE t AS SELECT 1; SELECT 2");
-        let statements: Vec<_> = root.statements().collect();
-        assert!(matches!(statements[0], Statement::Create(_)));
-        assert!(matches!(statements[1], Statement::Query(_)));
-        let Statement::Create(create) = &statements[0] else {
-            unreachable!()
-        };
-        let defined: Vec<_> = create
-            .path()
-            .unwrap()
-            .defined_segments()
-            .filter_map(|n| n.text())
-            .collect();
-        assert_eq!(defined, ["t"]);
-        // A node of a kind this crate has no type for is kept, not dropped.
-        assert!(Statement::can_cast(SyntaxKind::from_raw(
-            SyntaxKind::CORE_END
-        )));
-        assert!(!Statement::can_cast(SyntaxKind::Select));
-    }
-
-    #[test]
-    fn a_node_of_the_wrong_kind_does_not_cast() {
-        let root = root("SELECT 1");
-        assert!(Select::cast(root.syntax().clone()).is_none());
-        assert!(Root::cast(root.syntax().clone()).is_some());
-    }
-}
-
-#[cfg(test)]
-mod data_type_tests {
-    use super::*;
-    use chronicle_dialect::Dialect;
-    use chronicle_types::{DataType as Logical, FloatWidth, IntWidth};
-
-    /// The logical type of the first `DataType` node in `CAST(a AS <ty>)`.
-    fn logical_of(ty: &str) -> Logical {
-        let dialect = Dialect::standard();
-        let sql = format!("SELECT CAST(a AS {ty})");
-        let tree = chronicle_parser::parse(&sql, &dialect)
-            .into_result()
-            .unwrap()
-            .syntax();
-        let node = tree
-            .descendants()
-            .find_map(DataType::cast)
-            .expect("a data type");
-        node.logical(&dialect)
-    }
-
-    #[test]
-    fn spellings_map_to_logical_types() {
-        assert_eq!(logical_of("bigint"), Logical::Int(IntWidth::W64));
-        assert_eq!(
-            logical_of("DOUBLE PRECISION"),
-            Logical::Float(FloatWidth::W64)
-        );
-        assert_eq!(
-            logical_of("numeric(10, 2)"),
-            Logical::Decimal {
-                precision: Some(10),
-                scale: Some(2)
-            }
-        );
-        assert_eq!(
-            logical_of("varchar(20)"),
-            Logical::String { max_len: Some(20) }
-        );
-        assert_eq!(
-            logical_of("timestamp with time zone"),
-            Logical::Timestamp {
-                with_time_zone: true
-            }
-        );
-    }
-
-    #[test]
-    fn nested_types_and_unknown_names_are_kept() {
-        assert_eq!(
-            logical_of("ARRAY<STRUCT<id BIGINT, DOUBLE PRECISION>>").to_string(),
-            "array<struct<id int64, float64>>"
-        );
-        assert_eq!(
-            logical_of("my_schema.money"),
-            Logical::Other("MY_SCHEMA.MONEY".into())
-        );
-    }
-}
-
-impl WindowCallExpr {
-    /// The function being windowed.
-    pub fn function(&self) -> Option<Operand> {
-        operands(&self.0).next()
-    }
-    /// The inline window definition, absent when the window is named (`OVER w`).
-    pub fn spec(&self) -> Option<WindowSpec> {
-        child(&self.0)
-    }
-}
-
-impl WindowSpec {
-    pub fn order_by(&self) -> Option<OrderByClause> {
-        child(&self.0)
-    }
-    pub fn frame(&self) -> Option<WindowFrame> {
-        child(&self.0)
-    }
-}
-
-impl WindowClause {
-    pub fn windows(&self) -> impl Iterator<Item = NamedWindow> + use<> {
-        children(&self.0)
-    }
-}
-
-impl NamedWindow {
-    pub fn name(&self) -> Option<Name> {
-        child(&self.0)
-    }
-    pub fn spec(&self) -> Option<WindowSpec> {
-        child(&self.0)
-    }
-}
-
-#[cfg(test)]
-mod window_tests {
-    use super::*;
-    use chronicle_dialect::Dialect;
-
-    #[test]
-    fn windows_are_walked_by_type() {
-        let parse = chronicle_parser::parse(
-            "SELECT sum(a) OVER (PARTITION BY b ORDER BY c ROWS UNBOUNDED PRECEDING) FROM t WINDOW w AS (ORDER BY a)",
-            &Dialect::standard(),
-        )
-        .into_result()
-        .unwrap();
-        let root = Root::cast(parse.syntax()).unwrap();
-        let Some(Statement::Query(query)) = root.statements().next() else {
-            panic!()
-        };
-        let Some(QueryBody::Select(select)) = query.body() else {
-            panic!()
-        };
-        let item = select.select_list().unwrap().items().next().unwrap();
-        let Some(Operand::Expr(Expr::WindowCall(call))) = item.expr() else {
-            panic!("expected a window call");
-        };
-        assert!(matches!(
-            call.function(),
-            Some(Operand::Expr(Expr::Call(_)))
-        ));
-        let spec = call.spec().unwrap();
-        assert!(spec.order_by().is_some() && spec.frame().is_some());
-        let named = select.window_clause().unwrap().windows().next().unwrap();
-        assert_eq!(named.name().and_then(|n| n.text()), Some("w".to_owned()));
-    }
-}
-
-impl CreateStatement {
-    pub fn columns(&self) -> impl Iterator<Item = ColumnDef> + use<> {
-        children(&self.0)
-    }
-    pub fn constraints(&self) -> impl Iterator<Item = Constraint> + use<> {
-        children(&self.0)
-    }
-}
-
-impl ColumnDef {
-    pub fn name(&self) -> Option<Name> {
-        child(&self.0)
-    }
-    pub fn data_type(&self) -> Option<DataType> {
-        child(&self.0)
-    }
-    pub fn constraints(&self) -> impl Iterator<Item = Constraint> + use<> {
-        children(&self.0)
-    }
-}
-
-impl InsertStatement {
-    /// The table written to.
-    pub fn table(&self) -> Option<Path> {
-        child(&self.0)
-    }
-    pub fn values(&self) -> Option<ValuesClause> {
-        child(&self.0)
-    }
-    /// The query that supplies the rows, for `INSERT ... SELECT`.
-    pub fn query(&self) -> Option<Query> {
-        child(&self.0)
-    }
-    pub fn returning(&self) -> Option<ReturningClause> {
-        child(&self.0)
-    }
-}
-
-impl UpdateStatement {
-    pub fn table(&self) -> Option<Path> {
-        child(&self.0)
-    }
-    pub fn set_clause(&self) -> Option<SetClause> {
-        child(&self.0)
-    }
-    pub fn where_clause(&self) -> Option<WhereClause> {
-        child(&self.0)
-    }
-}
-
-impl DeleteStatement {
-    pub fn table(&self) -> Option<Path> {
-        child(&self.0)
-    }
-    pub fn where_clause(&self) -> Option<WhereClause> {
-        child(&self.0)
-    }
-}
-
-impl MergeStatement {
-    /// The target and the source, in the order written.
-    pub fn tables(&self) -> impl Iterator<Item = TableReference> + use<> {
-        children(&self.0)
-    }
-}
-
-impl SetClause {
-    pub fn assignments(&self) -> impl Iterator<Item = Assignment> + use<> {
-        children(&self.0)
-    }
-}
-
-impl Assignment {
-    /// The column assigned to.
-    pub fn target(&self) -> Option<Path> {
-        child(&self.0)
-    }
-    pub fn value(&self) -> Option<Operand> {
-        operands(&self.0).next()
-    }
-}
-
-impl AlterStatement {
-    pub fn table(&self) -> Option<Path> {
-        child(&self.0)
-    }
-}
-
-impl DropStatement {
-    /// The things dropped.
-    pub fn targets(&self) -> impl Iterator<Item = Path> + use<> {
-        children(&self.0)
-    }
-}
-
-#[cfg(test)]
-mod dml_tests {
-    use super::*;
-    use chronicle_dialect::Dialect;
-    use chronicle_types::{DataType as Logical, IntWidth};
-
-    fn statements(sql: &str) -> Vec<Statement> {
-        let parse = chronicle_parser::parse(sql, &Dialect::standard())
-            .into_result()
-            .unwrap();
-        Root::cast(parse.syntax()).unwrap().statements().collect()
-    }
-
-    #[test]
-    fn dml_and_ddl_are_typed() {
-        let all = statements(
-            "CREATE TABLE s.t (id BIGINT NOT NULL, n TEXT); INSERT INTO t (a) VALUES (1); \
-             UPDATE t SET a = b + 1 WHERE a = 2; DELETE FROM t; DROP TABLE t",
-        );
-        let Statement::Create(create) = &all[0] else {
-            panic!()
-        };
-        let columns: Vec<_> = create.columns().collect();
-        assert_eq!(columns.len(), 2);
-        assert_eq!(
-            columns[0]
-                .data_type()
-                .unwrap()
-                .logical(&Dialect::standard()),
-            Logical::Int(IntWidth::W64)
-        );
-        assert_eq!(columns[0].constraints().count(), 1);
-        let Statement::Insert(insert) = &all[1] else {
-            panic!()
-        };
-        assert!(insert.table().is_some() && insert.values().is_some());
-        let Statement::Update(update) = &all[2] else {
-            panic!()
-        };
-        let assignment = update.set_clause().unwrap().assignments().next().unwrap();
-        assert!(assignment.target().is_some());
-        assert!(matches!(
-            assignment.value(),
-            Some(Operand::Expr(Expr::Binary(_)))
-        ));
-        assert!(update.where_clause().is_some());
-        assert!(matches!(all[3], Statement::Delete(_)));
-        let Statement::Drop(drop) = &all[4] else {
-            panic!()
-        };
-        assert_eq!(drop.targets().count(), 1);
-    }
-}
-
-#[cfg(test)]
-mod array_suffix_tests {
-    use super::*;
-    use chronicle_dialect::Dialect;
-    use chronicle_types::{DataType as Logical, IntWidth};
-
-    #[test]
-    fn a_bracket_suffix_is_an_array_of_the_type_before_it() {
-        let dialect = Dialect::builder("pg")
-            .extends(Dialect::standard())
-            .build()
-            .unwrap();
-        let tree = chronicle_parser::parse("SELECT CAST(a AS bigint[][])", &dialect)
-            .into_result()
-            .unwrap()
-            .syntax();
-        let ty = tree.descendants().find_map(DataType::cast).unwrap();
-        let once = Logical::array_of(Logical::Int(IntWidth::W64));
-        assert_eq!(ty.logical(&dialect), Logical::array_of(once));
+    fn loc_never_affects_equality() {
+        assert_eq!(ident(0), ident(40));
+        let mut a = std::collections::HashSet::new();
+        a.insert(ident(0));
+        assert!(a.contains(&ident(9)));
     }
 }

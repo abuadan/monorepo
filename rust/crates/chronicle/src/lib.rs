@@ -57,8 +57,7 @@
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-/// The vocabulary for describing a dialect's syntax: [`spec`] (rules, clauses, sources, roles) and
-/// [`operators`] (levels and operators). See [`Dialect::builder`].
+/// The owned AST and `lower`, which builds it from a parse. Equality and hashing ignore spans.
 pub use chronicle_ast as ast;
 pub use chronicle_diagnostics::{
     Applicability, Edit, Label, LabelRole, Severity, Suggestion, closest_match,
@@ -72,14 +71,18 @@ pub use chronicle_parser::{
     Expectation, FoundToken, Help, KeywordClass, NamePosition, Parse, ParseError, ParseErrorKind,
     ParseErrors, RelatedKind, parse,
 };
+// The vocabulary for describing a dialect's syntax: `spec` (rules, clauses, sources, roles) and
+// `operators` (levels and operators). See `Dialect::builder`.
 pub use chronicle_parser::{
-    IdentifierQuote, Keyword, ParameterStyles, extension, name, names, node_name, operator_form,
-    operators, spec,
+    DollarQuotes, Fold, IdentifierQuote, Keyword, ParameterStyles, extension, name, names,
+    node_name, operator_form, operators, spec,
 };
 pub use chronicle_source::{
     FileId, LineCol, LineIndex, SourceFile, SourceMap, SourceMapError, Span, Utf16LineCol,
 };
 pub use chronicle_syntax::{GreenNode, Sql, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
+/// Typed, read-only views over the syntax tree.
+pub use chronicle_views as views;
 
 /// One line per error, `file:line:column: severity[code]: message`, for scripts and terminals that
 /// want no source excerpt. The column counts UTF-8 bytes, like the spans themselves, and both are

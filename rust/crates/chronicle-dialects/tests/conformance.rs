@@ -11,6 +11,14 @@ fn standard_meets_its_conformance_fixture() {
 }
 
 #[test]
+fn postgres_meets_its_conformance_fixture() {
+    assert_fixture(
+        &chronicle_dialects::postgres::dialect(),
+        include_str!("postgres.sql"),
+    );
+}
+
+#[test]
 fn snowflake_meets_its_conformance_fixture() {
     assert_fixture(
         &chronicle_dialects::snowflake::dialect(),

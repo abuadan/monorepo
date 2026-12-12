@@ -94,7 +94,22 @@ struct DialectConfig {
     name: Box<str>,
     /// Overrides of the standard baseline, keyed by upper-case spelling.
     words: BTreeMap<Box<str>, WordRule>,
+    fold: Fold,
+    default_schema: Option<Box<str>>,
+    name_parts: u8,
     syntax: SyntaxConfig,
+}
+
+/// How a dialect normalises an unquoted name before comparing it. A quoted name is always kept as
+/// written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Fold {
+    /// `orders` and `ORDERS` both mean `ORDERS` (standard SQL, Snowflake).
+    Upper,
+    /// `orders` and `ORDERS` both mean `orders` (PostgreSQL).
+    Lower,
+    /// Unquoted names are kept as written, so `orders` and `ORDERS` differ.
+    None,
 }
 
 /// A SQL dialect. Cheap to clone (it is reference counted) and `Send + Sync`.
@@ -109,6 +124,9 @@ impl Dialect {
             reserve: Vec::new(),
             non_reserved: Vec::new(),
             unreserve: Vec::new(),
+            fold: None,
+            default_schema: None,
+            name_parts: None,
             input: SyntaxInput::default(),
         }
     }
@@ -119,6 +137,9 @@ impl Dialect {
             Dialect(Arc::new(DialectConfig {
                 name: "standard".into(),
                 words: BTreeMap::new(),
+                fold: Fold::Upper,
+                default_schema: None,
+                name_parts: 3,
                 syntax: syntax::standard(),
             }))
         });
@@ -205,6 +226,23 @@ impl Dialect {
 
     pub fn name(&self) -> &str {
         &self.0.name
+    }
+
+    /// How this dialect normalises unquoted names.
+    pub fn fold(&self) -> Fold {
+        self.0.fold
+    }
+
+    /// The schema an unqualified relation name belongs to, or `None` when the session decides (the
+    /// standard baseline). It is stored as declared and folded like an unquoted name when a key is
+    /// made.
+    pub fn default_schema(&self) -> Option<&str> {
+        self.0.default_schema.as_deref()
+    }
+
+    /// The most parts a relation name may have: `catalog.schema.name` is 3 (the baseline).
+    pub fn name_parts(&self) -> u8 {
+        self.0.name_parts
     }
 
     fn rule(&self, word: &str) -> Option<WordRule> {
@@ -396,12 +434,21 @@ pub enum DialectError {
     UnknownExtension {
         name: String,
     },
+    /// [`DialectBuilder::name_parts`] was given a value outside 1 to 3: a relation key has a
+    /// catalog, a schema and a name, no more and no fewer than one.
+    InvalidNameParts {
+        parts: u8,
+    },
 }
 
 impl fmt::Display for DialectError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyName => f.write_str("a dialect needs a name"),
+            Self::InvalidNameParts { parts } => write!(
+                f,
+                "a relation name has 1 to 3 parts (catalog, schema, name), not {parts}"
+            ),
             Self::InvalidWord { word } => write!(
                 f,
                 "`{word}` is not a valid keyword spelling (letters, digits, `_` and `-`, starting with a letter)"
@@ -489,6 +536,9 @@ pub struct DialectBuilder {
     reserve: Vec<Word>,
     non_reserved: Vec<Word>,
     unreserve: Vec<Word>,
+    fold: Option<Fold>,
+    default_schema: Option<String>,
+    name_parts: Option<u8>,
     input: SyntaxInput,
 }
 
@@ -583,6 +633,38 @@ impl DialectBuilder {
         self
     }
 
+    /// Whether `$tag$...$tag$` is a string (PostgreSQL, Snowflake). Standard SQL has no dollar
+    /// quoting.
+    pub fn dollar_quotes(mut self, quotes: chronicle_lexer::DollarQuotes) -> Self {
+        self.input.dollar_quotes = Some(quotes);
+        self
+    }
+
+    /// How unquoted names are normalised; inherited from the base if not given ([`Fold::Upper`] in
+    /// standard SQL).
+    pub fn fold(mut self, fold: Fold) -> Self {
+        self.fold = Some(fold);
+        self
+    }
+
+    /// The schema an unqualified relation name belongs to (`"public"` for PostgreSQL, `"PUBLIC"`
+    /// for Snowflake), in any case: it is folded with the dialect's [`Fold`] when a key is made.
+    /// Inherited from the base if not given. The standard baseline has none, so the session
+    /// decides.
+    pub fn default_schema(mut self, schema: &str) -> Self {
+        self.default_schema = Some(schema.to_owned());
+        self
+    }
+
+    /// The most parts a relation name may have (SQLite has 2: no catalog level); inherited from
+    /// the base if not given (3 in standard SQL).
+    ///
+    /// [`build`](Self::build) rejects a value outside 1 to 3 with [`DialectError::InvalidNameParts`].
+    pub fn name_parts(mut self, parts: u8) -> Self {
+        self.name_parts = Some(parts);
+        self
+    }
+
     /// Whether block comments nest (PostgreSQL).
     pub fn nested_block_comments(mut self, on: bool) -> Self {
         self.input.nested_block_comments = Some(on);
@@ -651,6 +733,9 @@ impl DialectBuilder {
         if self.name.trim().is_empty() {
             return Err(DialectError::EmptyName);
         }
+        if let Some(parts) = self.name_parts.filter(|parts| !(1..=3).contains(parts)) {
+            return Err(DialectError::InvalidNameParts { parts });
+        }
         let mut seen = std::collections::BTreeSet::new();
         let mut normalized = |words: &[Word]| -> Result<Vec<Box<str>>, DialectError> {
             words
@@ -714,6 +799,12 @@ impl DialectBuilder {
         Ok(Dialect(Arc::new(DialectConfig {
             name: self.name.into_boxed_str(),
             words,
+            fold: self.fold.unwrap_or(base.0.fold),
+            default_schema: self
+                .default_schema
+                .map(String::into_boxed_str)
+                .or_else(|| base.0.default_schema.clone()),
+            name_parts: self.name_parts.unwrap_or(base.0.name_parts),
             syntax,
         })))
     }
@@ -735,6 +826,7 @@ mod tests {
     use crate::operators::{Assoc, OpKind};
     use crate::spec::{self, Anchor, CoreClause, NodeRef};
     use crate::{name, node_name};
+    use chronicle_lexer::DollarQuotes;
 
     #[test]
     fn the_standard_baseline_matches_the_keyword_tables() {
@@ -783,6 +875,73 @@ mod tests {
         // Everything else is the baseline.
         assert!(acme.is_reserved_as_name("select"));
         assert_eq!(acme.keyword_class("qualify"), None);
+    }
+
+    #[test]
+    fn dollar_quoting_is_declared_and_inherited() {
+        assert_eq!(
+            Dialect::standard().lexical().dollar_quotes,
+            DollarQuotes::Unsupported
+        );
+        let quoting = Dialect::builder("quoting")
+            .dollar_quotes(DollarQuotes::Strings)
+            .build()
+            .unwrap();
+        assert_eq!(quoting.lexical().dollar_quotes, DollarQuotes::Strings);
+        let child = Dialect::builder("child").extends(quoting).build().unwrap();
+        assert_eq!(child.lexical().dollar_quotes, DollarQuotes::Strings);
+    }
+
+    #[test]
+    fn unquoted_names_fold_to_upper_case_unless_the_dialect_says_otherwise() {
+        assert_eq!(Dialect::standard().fold(), Fold::Upper);
+        let lower = Dialect::builder("lower").fold(Fold::Lower).build().unwrap();
+        assert_eq!(lower.fold(), Fold::Lower);
+        let child = Dialect::builder("child").extends(lower).build().unwrap();
+        assert_eq!(child.fold(), Fold::Lower);
+        let exact = Dialect::builder("exact")
+            .extends(child)
+            .fold(Fold::None)
+            .build()
+            .unwrap();
+        assert_eq!(exact.fold(), Fold::None);
+    }
+
+    #[test]
+    fn default_schema_and_name_parts_are_declared_and_inherited() {
+        assert_eq!(Dialect::standard().default_schema(), None);
+        assert_eq!(Dialect::standard().name_parts(), 3);
+        let base = Dialect::builder("base")
+            .default_schema("public")
+            .name_parts(2)
+            .build()
+            .unwrap();
+        assert_eq!(base.default_schema(), Some("public"));
+        assert_eq!(base.name_parts(), 2);
+        let child = Dialect::builder("child").extends(base).build().unwrap();
+        assert_eq!(child.default_schema(), Some("public"));
+        assert_eq!(child.name_parts(), 2);
+        let grandchild = Dialect::builder("grandchild")
+            .extends(child)
+            .default_schema("main")
+            .name_parts(3)
+            .build()
+            .unwrap();
+        assert_eq!(grandchild.default_schema(), Some("main"));
+        assert_eq!(grandchild.name_parts(), 3);
+    }
+
+    #[test]
+    fn name_parts_outside_one_to_three_is_rejected() {
+        for parts in [0, 4, 255] {
+            assert_eq!(
+                Dialect::builder("d").name_parts(parts).build().unwrap_err(),
+                DialectError::InvalidNameParts { parts }
+            );
+        }
+        for parts in 1..=3 {
+            assert!(Dialect::builder("d").name_parts(parts).build().is_ok());
+        }
     }
 
     #[test]

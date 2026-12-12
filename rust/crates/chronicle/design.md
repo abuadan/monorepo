@@ -9,6 +9,7 @@ Updated 5 December 2026. What Chronicle is for is in [README.md](README.md); the
 - [What we take from sqlparser-rs and dbt Fusion](#what-we-take-from-sqlparser-rs-and-dbt-fusion)
 - [Dialect model](#dialect-model) (hybrid, decided)
 - [Building a planner on Chronicle](#building-a-planner-on-chronicle)
+- [Identity in the semantic model](#identity-in-the-semantic-model) (decided)
 - [Operator precedence](#operator-precedence)
 - [Design questions](#design-questions) (includes the [type audit](#type-audit))
 
@@ -25,7 +26,7 @@ source ─► lexer ─► parser ─► CST ─► lowering ─► owned AST �
 | Layer | Holds | Used for | Why it is separate |
 |---|---|---|---|
 | CST (`chronicle-syntax`, `chronicle-parser`) | every byte, comments, exact spans; a homogeneous tree of kinds | formatting, lint autofix, editor positions, error recovery | layout must survive; it must exist for broken input |
-| Typed CST views (`chronicle-ast`) | read-only typed accessors over the CST | lints and editor features that need both meaning and position | cheap; no copy |
+| Typed CST views (`chronicle-views`) | read-only typed accessors over the CST | lints and editor features that need both meaning and position | cheap; no copy |
 | Owned AST (M7) | Rust enums per construct with spans beside them; equality ignores spans | everything that reasons about meaning | needs equality, hashing, visitors and rewrites, which a CST cannot offer |
 | Semantic model (M7, M8) | definitions and references as an arena with typed ids; a type for every expression; output schema of every query | compile-time correctness, go-to-definition, hover | relationships form a graph; the tree stays a tree |
 | Relational summary (M10) | per query, read-only: sources, joins and their keys, filters and the table each applies to, output columns and what they depend on, aggregates | column lineage, statistics checks (join skew, partition filters, scan estimates) | lineage and statistics checks are written once against a few relational facts instead of every syntax form of every dialect |
@@ -35,7 +36,7 @@ source ─► lexer ─► parser ─► CST ─► lowering ─► owned AST �
 | Lint (`chronicle-lint`, M13) | lint rules over the CST, AST and semantic model, including rerun-safety lints | CLI, LSP | rules are opinions, not correctness |
 | CLI (`chronicle-cli`) | the `chronicle` binary and `chronicle_cli::run(registry)` | the one entry point: parsing, checking, catalog, lineage, migrations, linting | it depends on every crate, so nothing may depend on it |
 
-Crate dependencies run one way: `chronicle-migrate` → `chronicle-catalog` → `chronicle-ast`; `chronicle-lineage` → `chronicle-catalog`; `chronicle-cli` → everything; nothing depends on `chronicle-cli`. The `chronicle` crate is a library facade only.
+Crate dependencies run one way: `chronicle-binder` → `chronicle-catalog` → `chronicle-ast` → `chronicle-views`; `chronicle-migrate` → `chronicle-catalog`; `chronicle-lineage` → `chronicle-catalog`; `chronicle-cli` → everything; nothing depends on `chronicle-cli`. The `chronicle` crate is a library facade only.
 
 **Chronicle does not implement a logical planner or optimiser.** The relational summary is a read-only relational decomposition: logical-plan-shaped facts (sources, joins, filters, outputs and their dependencies). What Chronicle does not build is the planner's part: rewrite rules, optimisation, cost and physical choices. The summary and the semantic model are complete and public, so a third-party planner may start from them. See [Building a planner on Chronicle](#building-a-planner-on-chronicle).
 
@@ -180,6 +181,57 @@ What a planner author would do: take Chronicle's semantic model for a query (eve
 
 **Done when (checked at M10, ticket M10-06):** a test-only crate outside Chronicle turns the relational summary and semantic model of `SELECT a + b FROM t WHERE c > 1` into a toy plan (`Project(Filter(Scan))`) using only public API and without reading the CST.
 
+## Identity in the semantic model
+
+**Decided 12 December 2026** (scoping for M7-01). The binder records what every reference resolved to. Columns and CTEs (M7-03, M7-04), types (M8), lineage (M10), go-to-definition (M14) and the planner door all read that record. Lineage, **CTE steps included**, is persisted in the manifest (M10-04/05) and **compared between commits**, so identities must survive edits that do not touch them.
+
+**Two identities.**
+
+- **Inside one run:** typed ids (`RelationId`, later `ColumnId`, `LocalId`) index the model's arena, so a lookup compares numbers rather than names. Ids never leave the run that made them: not into the manifest, not across editor edits. They are only obtained from the model that owns them.
+- **Across runs:** every definition stores an `ObjectKey`. The model converts both ways: `key(id)` (an `Option<&ObjectKey>`: ids carry their model's brand, so an id from another model gets `None`, never another relation's key), and `lookup(key)`, which returns `Found`, `Ambiguous` or `NotFound`. `Ambiguous` is for a key held by more than one definition (the same table defined twice, a duplicate CTE, drift between sources). It is a result, never a panic.
+
+**`ObjectKey` is canonical.** Unquoted names are folded with the dialect's `Fold` and quoted names are kept exact (`"Orders"` and `orders` differ in Postgres). A temporary table's key includes its file.
+
+**Relation names have three levels**, catalog, schema and table (SQL's terms; a database in Postgres and Snowflake, a project and dataset in BigQuery). A name fills levels from the right (`t`, `s.t`, `c.s.t`). A level left out is the dialect's static default where it has one (the Postgres schema `public`, then the file's `search_path` from M7-07; SQLite `main`), and otherwise `Qualifier::SessionDefault`, because the session decides it (the current database, BigQuery's job project and default dataset) and Chronicle does not know it.
+
+- The same written qualification gives the same key, so a fully qualified BigQuery or dbt name (`analytics.events.page_views`) resolves exactly.
+- A reference whose key matches a definition except where one side has `SessionDefault` and the other a named level (`events.page_views` defined, `analytics.events.page_views` read) cannot be decided. It is `Unknown(SessionCatalog)` or `Unknown(SessionSchema)`: not verified, never an error. A later option naming the session's catalog and schema turns these into real checks.
+- More parts than the dialect allows (four in Postgres) is the bind error `TooManyNameParts`.
+
+```rust
+enum Qualifier { Named(Name), SessionDefault }
+enum ObjectKey {
+    Relation { catalog: Qualifier, schema: Qualifier, name: Name },   // tables and views (M7-01)
+    Column { of: Box<ObjectKey>, name: ColumnName },    // of a relation or a local step (M7-03)
+    Local { owner: Owner, path: Vec<Segment> },         // CTEs and subqueries (M7-04)
+}
+enum Owner { Relation(/* schema, name */), File { path: ProjectPath, query: u32 } }
+enum Segment { Cte(Name), Subquery(Name), UnnamedSubquery(u32) }
+enum ColumnName { Named(Name), Position(u32) }
+```
+
+A CTE is keyed by the object that contains it, so view `revenue`'s CTE `paid_orders` is `revenue / paid_orders`, and a nested `WITH` adds path segments. A bare `SELECT` file (dbt's `target/compiled/`) defines no object, so its owner is the file plus the query's position in it. The exact field types are left to the tickets that build each variant.
+
+**Unnamed parts: position in the key, fingerprint beside it.** Three parts have no name: a subquery without an alias, an output column without a name (`SELECT a + b`) and a query's position in a bare file. Their keys use positions, which shift when something is inserted before them. Each also stores a **fingerprint**: a hash of its owned AST that ignores spans (the AST's equality already does), is deterministic and is versioned. The fingerprint is not part of the key.
+
+**Comparing two commits** matches nodes by key first, then matches whatever is left on either side by fingerprint, and reports those pairs as "matched by content". A moved or renamed bare file is found the same way. An edit inside an unnamed subquery is reported as a change, because its key still matches.
+
+Rejected:
+
+- **Names used everywhere,** with no ids. Every lookup inside a run would compare names.
+- **The fingerprint as the key.** Any edit to an unnamed expression would turn into a removal plus an addition, hiding the change a comparison exists to show.
+- **Position only.** Inserting a subquery would reshuffle every unnamed node after it, and comparisons would be noisy.
+
+A lint (M13-04) suggests naming unnamed subqueries and columns, so a project can move to purely name-based keys.
+
+**Relational summary (M10-01).** The summary stays the same for a CTE, a subquery or a join form, as its done-when requires. Each part of it records which step produced it (a CTE name, a subquery alias or a position), and that record is ignored by equality, as spans are. Lineage reads the steps from those records.
+
+**Not decided here:**
+
+- caching between editor edits (M14-01),
+- the manifest's tables and keys (M10-04),
+- the fingerprint's hash function. It must not change between Rust releases, so not `std`'s `DefaultHasher`: either a small hand-written hash or a crate the project owner approves. It is needed from M7-04.
+
 ## Operator precedence
 
 The standard operator table, loosest first, as declared by `standard_levels()` in `chronicle-dialect/src/operators.rs`. The Pratt parser reads binding powers from the dialect; no operator is written in the parser. A dialect adds a level relative to another (`TighterThan(additive)`), never by number.
@@ -286,7 +338,7 @@ M5-04, 12 December 2026, at `04c36a5` plus the M5-04 changes. Every type on the 
 | `Keyword`, `KeywordClass`, `UnknownKeyword` | the generated reserved-word baseline |
 | `Construct`, `DialectError`, `InvalidName`, `InvalidSymbol`, `InvalidStringPrefix` | typed validation errors for the builder and the constructors |
 
-Two names are shared by different types, which is deliberate: `Operand` in `chronicle-ast` is a view enum over expression operands and `Operand` in `chronicle-dialect::operators` describes the operand class an operator takes; `NamePosition` is one type (`spec::NamePosition`) re-exported by the parser.
+Two names are shared by different types, which is deliberate: `Operand` in `chronicle-views` is a view enum over expression operands and `Operand` in `chronicle-dialect::operators` describes the operand class an operator takes; `NamePosition` is one type (`spec::NamePosition`) re-exported by the parser.
 
 ### Parsing pipeline
 
@@ -306,7 +358,7 @@ Two names are shared by different types, which is deliberate: `Operand` in `chro
 
 ### Meaning
 
-**Chronicle types are not ADTs.** `chronicle-types::DataType` is one. The syntax model is not: `chronicle-ast` nodes are newtypes around `SyntaxNode` with `Option` accessors, operators are tokens, and enums have `Other(SyntaxNode)` catch-alls. M7 adds the owned AST.
+**Chronicle types are not ADTs.** `chronicle-types::DataType` is one. The syntax model is not: `chronicle-views` nodes are newtypes around `SyntaxNode` with `Option` accessors, operators are tokens, and enums have `Other(SyntaxNode)` catch-alls. M7 adds the owned AST.
 
 **Nothing knows what `a + b` means.** Correct. The parser uses the operator table to group `a + b` but the tree keeps only the token `+`; `BinaryExpr::operator()` returns that token. Nothing resolves `a` and `b`, nothing knows their types, and nothing knows what `+` does for those types. Needed: `BinaryOp::Add` in the owned AST (M7), binding (M7), types with operator signatures per dialect (M8). Typing was missing from the earlier plan.
 
