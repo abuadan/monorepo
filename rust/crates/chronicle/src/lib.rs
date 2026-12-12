@@ -64,8 +64,8 @@ pub use chronicle_diagnostics::{
     Applicability, Edit, Label, LabelRole, Severity, Suggestion, closest_match,
 };
 pub use chronicle_lexer::{
-    LexError, LexErrorKind, Lexer, RawKind, RawToken, SourceText, SourceTooLarge, TextRange,
-    TextSize, Token, TokenClassification, TokenKind,
+    LexError, LexErrorKind, Lexer, SourceText, SourceTooLarge, TextRange, TextSize, Token,
+    TokenKind,
 };
 pub use chronicle_parser::{
     Code, Construct, Delimiter, Diagnostic, Dialect, DialectBuilder, DialectError, EmptyErrorList,

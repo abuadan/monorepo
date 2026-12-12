@@ -13,7 +13,7 @@ Updated 12 December 2026. The aim is in [README.md](README.md); the reasoning be
 | M2 Grammar | expressions (Pratt), names, joins, statements, recovery, DML, DDL, windows | | | done |
 | M3 Dialects | dialects defined outside the parser; lexical options; extensions; conformance harness; SQLite example | | | done |
 | M4 Diagnostics | one diagnostic model, Rust-style renderer, suggestions, `chronicle --check` | | | done |
-| **M5 Simplify** | verification in the real workspace; one parse entry point; binary in `chronicle-cli` | [Simplify](#m5-simplify) | `.scratch/chronicle-m05-simplify` | in progress (M5-01 to M5-03 done) |
+| M5 Simplify | verification in the real workspace; one parse entry point; binary in `chronicle-cli` | [Simplify](#m5-simplify) | `.scratch/chronicle-m05-simplify` | done |
 | **M6 Dialects** | `chronicle-dialects` registry, minimal Postgres, typed hooks replace the interpreter, `chronicle_cli::run` | [Dialect model v2](#m6-dialect-model-v2) | `.scratch/chronicle-m06-dialects` | decided |
 | **M7 Names resolve** | `chronicle --project` reports unknown tables and columns across files in any order | [Owned AST](#owned-ast), [Catalog and binder](#catalog-and-binder), [Project analysis](#project-analysis) | `.scratch/chronicle-m07-names` | planned |
 | **M8 Types** | type mismatches reported; every expression typed | [Types](#types) | `.scratch/chronicle-m08-types` | planned |
@@ -44,11 +44,11 @@ Act on the design review ([design.md, questions](design.md#design-questions)). E
 1. **One parse entry point.** *Done 12 December 2026 (M5-02).* `parse(source, &dialect) -> Parse`; callers use `.into_result()`. `parse_events*` and `parse_with_recovery` are gone from the public API; `Event` and `Input` are crate-private.
 2. **Remove the `TreeSink` trait** (one implementation). *Done 12 December 2026 (M5-02).* `build_tree` returns a `GreenNode`; `TreeSink` and `RowanSink` are deleted. Events are kept: they place trivia in one place.
 3. **Generated core kind numbers.** *Done 12 December 2026 (M5-03).* Core kinds are one line each in `core_kinds!`; numbers come from their position. `SyntaxKind::CORE_END` is the one boundary; `PRIVATE_KIND_BASE` is deleted.
-4. **Lexer surface.** `Scanner` becomes private to `chronicle-lexer`; `LEXING.md` gets one diagram of `Scanner` (extents) → `Lexer` (token kinds) → parser `Input` (dialect classification) → grammar.
-5. **Type audit.** List every type on the path source → token → event → tree → view and dialect builder → compiled config, with the reason it exists; delete those without one (candidates: `Name` versus `NodeName`, `Symbol` re-exports).
+4. **Lexer surface.** *Done 12 December 2026 (M5-04).* `Scanner` is private to `chronicle-lexer`; `LEXING.md` has one diagram of `Scanner` (extents) → `Lexer` (token kinds) → parser `Input` (dialect classification) → grammar. `RawToken` and `RawKind` are crate-private too.
+5. **Type audit.** *Done 12 December 2026 (M5-04).* Every type on the source-to-view and builder-to-config paths is listed with its reason in [design.md, type audit](design.md#type-audit). `TokenClassification` is deleted; `Name` versus `NodeName` and the `Symbol` re-export are kept until M6 replaces the string links.
 6. **Verification in the real workspace.** *Done 12 December 2026 (M5-01).* `cargo test` and `cargo clippy -- -D warnings` pass in the real workspace; Chronicle crates inherit the workspace lints; `BUILD.bazel` files mirror every Cargo test target and apply the same lints; `bazel test //rust/crates/...` passes.
-7. **Docs.** Glossary in the parser README and module docs saying why events exist: *done 12 December 2026 (M5-02).* The rest of the docs pass waits for the other steps.
-8. **CLI crate.** Move the `chronicle` binary into a new `chronicle-cli` crate; `chronicle` becomes a library facade only. The CLI will depend on catalog, lineage, migrate and lint, so nothing may depend on it.
+7. **Docs.** *Done 12 December 2026.* Glossary in the parser README and module docs saying why events exist (M5-02); `LEXING.md` pipeline and the [type audit](design.md#type-audit) (M5-04); README crates table and "Try it" for `chronicle-cli` (M5-05).
+8. **CLI crate.** *Done 12 December 2026 (M5-05).* The `chronicle` binary lives in the new `chronicle-cli` crate (the binary is still named `chronicle`); `chronicle` is a library facade only. Failures are a small `CliError` enum; only the binary prints. The CLI will depend on catalog, lineage, migrate and lint, so nothing may depend on it.
 
 **Done when:** the public parser API is `parse`, `Parse`, the error types and the dialect re-exports; `TreeSink` is gone; `cargo run -p chronicle-cli -- --check ...` behaves as `chronicle --check` does today; all tests pass unchanged apart from call sites.
 

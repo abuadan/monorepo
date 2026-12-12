@@ -107,36 +107,10 @@ impl<'src> TryFrom<&'src str> for SourceText<'src> {
     }
 }
 
-/// Classification retains the lexical category even when the spelling is
-/// malformed, so callers can report an error without losing token identity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TokenClassification {
-    Token(TokenKind),
-    TokenWithError {
-        kind: TokenKind,
-        error: LexErrorKind,
-    },
-}
-
-impl TokenClassification {
-    pub fn kind(self) -> TokenKind {
-        match self {
-            Self::Token(kind) | Self::TokenWithError { kind, .. } => kind,
-        }
-    }
-
-    pub fn error(self) -> Option<LexErrorKind> {
-        match self {
-            Self::Token(_) => None,
-            Self::TokenWithError { error, .. } => Some(error),
-        }
-    }
-}
-
 /// Raw category produced directly from source, independent of the parser,
 /// dialect, and Rowan tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RawKind {
+pub(crate) enum RawKind {
     /// Unclassified source candidate; `Lexer` classifies its exact source slice.
     Candidate,
     Comma,
@@ -185,28 +159,56 @@ pub enum TokenKind {
 /// Unclassified source extent emitted by [`Scanner`]. `len` is measured in
 /// UTF-8 bytes; error facts are retained so scanning can continue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RawToken {
-    pub kind: RawKind,
-    pub len: usize,
-    pub error: Option<LexErrorKind>,
+pub(crate) struct RawToken {
+    pub(crate) kind: RawKind,
+    pub(crate) len: usize,
+    pub(crate) error: Option<LexErrorKind>,
 }
 
 /// A token classified from a scanner extent. Classification never changes its
 /// source text or span. The parser can attach grammar-position meaning later.
 #[derive(Debug, Clone, Copy)]
 pub struct Token<'src> {
-    pub classification: TokenClassification,
+    kind: TokenKind,
+    /// A malformed token keeps its lexical category, so a caller can report the error without
+    /// losing the token's identity.
+    error: Option<LexErrorKind>,
     pub text: &'src str,
     pub span: TextRange,
 }
 
-impl Token<'_> {
+impl<'src> Token<'src> {
+    /// A token of `kind` covering `text` at `span`, with the lexical error its spelling has, if
+    /// any. `text` must be the source slice at `span`.
+    pub fn new(
+        kind: TokenKind,
+        error: Option<LexErrorKind>,
+        text: &'src str,
+        span: TextRange,
+    ) -> Self {
+        Self {
+            kind,
+            error,
+            text,
+            span,
+        }
+    }
+
+    /// The same text and span, with another category and error fact.
+    pub fn reclassified(self, kind: TokenKind, error: Option<LexErrorKind>) -> Self {
+        Self {
+            kind,
+            error,
+            ..self
+        }
+    }
+
     pub fn kind(self) -> TokenKind {
-        self.classification.kind()
+        self.kind
     }
 
     pub fn error(self) -> Option<LexErrorKind> {
-        self.classification.error()
+        self.error
     }
 
     pub fn start(self) -> TextSize {
@@ -364,24 +366,22 @@ pub struct LexicalConfig {
     pub extra_operators: Vec<Symbol>,
 }
 
-pub struct Scanner<'src> {
+/// Reads source extents only: where the next token ends, never what it is. Private so `Lexer` is
+/// the one way into the lexical stage (LEXING.md).
+struct Scanner<'src> {
     cursor: cursor::Cursor<'src>,
     config: LexicalConfig,
 }
 
 impl<'src> Scanner<'src> {
-    pub fn new(source: &'src str) -> Self {
-        Self::with_config(source, LexicalConfig::default())
-    }
-
-    pub fn with_config(source: &'src str, config: LexicalConfig) -> Self {
+    fn with_config(source: &'src str, config: LexicalConfig) -> Self {
         Self {
             cursor: cursor::Cursor::new(source),
             config,
         }
     }
 
-    pub fn next_token(&mut self) -> Option<RawToken> {
+    fn next_token(&mut self) -> Option<RawToken> {
         scanner::next_token(&mut self.cursor, &self.config)
     }
 }
@@ -412,22 +412,17 @@ impl<'src> Lexer<'src> {
         let raw = self.scanner.next_token()?;
         let end = start + raw.len;
         let text = &self.source[start..end];
-        let classification = if raw.kind == RawKind::Candidate {
-            classify_candidate(text, self.scanner.config.backslash_escapes)
-        } else {
-            match raw.error {
-                Some(error) => TokenClassification::TokenWithError {
-                    kind: classify_raw_kind(raw.kind),
-                    error,
-                },
-                None => TokenClassification::Token(classify_raw_kind(raw.kind)),
+        let (kind, error) = if raw.kind == RawKind::Candidate {
+            // An unterminated quoted spelling is still a token: it becomes a `Word` with the
+            // error, so the tree keeps its text and the parser can recover.
+            match classify_candidate(text, Escapes::of(&self.scanner.config)) {
+                Ok(kind) => (kind, None),
+                Err(error) => (TokenKind::Word, Some(error)),
             }
+        } else {
+            (classify_raw_kind(raw.kind), raw.error)
         };
-        Some(Token {
-            classification,
-            text,
-            span: text_range(start, end),
-        })
+        Some(Token::new(kind, error, text, text_range(start, end)))
     }
 }
 
@@ -451,43 +446,144 @@ impl<'src> Iterator for Lexer<'src> {
 
 impl std::iter::FusedIterator for Lexer<'_> {}
 
-fn classify_candidate(text: &str, backslash: bool) -> TokenClassification {
-    // A prefixed string (`E'x'`): the scanner only joins a prefix to a quote when the dialect has it.
-    if let Some(quote) = text.find('\'')
-        && quote > 0
-        && text[..quote].bytes().all(|b| b.is_ascii_alphanumeric())
-    {
-        return string_class(&text[quote..], backslash);
+/// The category of one scanner candidate: a quoted spelling, a number or a word. A quoted
+/// spelling that is not closed is an error, named for its quoting.
+fn classify_candidate(text: &str, escapes: Escapes) -> Result<TokenKind, LexErrorKind> {
+    match Quoted::of(text, escapes) {
+        Some(quoted) if quoted.is_closed() => Ok(quoted.quoting.kind()),
+        Some(quoted) => Err(quoted.quoting.unterminated()),
+        None if is_number(text) => Ok(TokenKind::Number),
+        None => Ok(TokenKind::Word),
     }
-    if text.starts_with('\'') {
-        return string_class(text, backslash);
+}
+
+/// The quoted part of a candidate, from its opener to its end (a string prefix such as `E` is not
+/// part of it), and how it is quoted. One value, so the text is always checked against its own
+/// quoting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Quoted<'src> {
+    text: &'src str,
+    quoting: Quoting<'src>,
+}
+
+/// How a spelling is quoted. Each quoting knows its opener, what closes it and what it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Quoting<'src> {
+    /// `'text'`, or `E'text'` after a prefix the dialect declares.
+    String(Escapes),
+    /// `"name"`, `` `name` `` or `[name]`. A doubled closer is an escaped one.
+    Identifier(IdentifierQuote),
+    /// `$tag$text$tag$`. There are no escapes: the delimiter's next appearance closes it.
+    Dollar { delimiter: &'src str },
+}
+
+/// What escapes a closer inside a quoted spelling, so it does not end it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Escapes {
+    /// Only a doubled closer: `'it''s'`, `"a""b"`, `[a]]b]`.
+    Doubled,
+    /// A doubled closer, or a backslash before any character: `'it\'s'` (dialects with backslash
+    /// escapes).
+    DoubledOrBackslash,
+}
+
+impl Escapes {
+    /// The escapes a dialect's strings have.
+    fn of(config: &LexicalConfig) -> Self {
+        if config.backslash_escapes {
+            Self::DoubledOrBackslash
+        } else {
+            Self::Doubled
+        }
     }
-    if text.starts_with('"') || text.starts_with('`') || text.starts_with('[') {
-        return match is_closed_quoted(text, '"')
-            || is_closed_quoted(text, '`')
-            || is_closed_bracketed(text)
+}
+
+impl<'src> Quoted<'src> {
+    /// The quoted spelling `text` holds, or `None` for a number or a word.
+    fn of(text: &'src str, escapes: Escapes) -> Option<Self> {
+        // The scanner joins letters to a `'` only for a prefix the dialect declares.
+        if let Some(quote) = text.find('\'')
+            && text[..quote]
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric())
         {
-            true => TokenClassification::Token(TokenKind::QuotedIdentifier),
-            false => TokenClassification::TokenWithError {
-                kind: TokenKind::Word,
-                error: LexErrorKind::UnterminatedQuotedIdentifier,
+            return Some(Self {
+                text: &text[quote..],
+                quoting: Quoting::String(escapes),
+            });
+        }
+        let identifier_quotes = [
+            IdentifierQuote::DoubleQuote,
+            IdentifierQuote::Backtick,
+            IdentifierQuote::Bracket,
+        ];
+        let quoting = match identifier_quotes
+            .into_iter()
+            .find(|quote| text.starts_with(quote.open()))
+        {
+            Some(quote) => Quoting::Identifier(quote),
+            None => Quoting::Dollar {
+                delimiter: dollar_delimiter(text)?,
             },
         };
+        Some(Self { text, quoting })
     }
-    if let Some(delimiter) = dollar_delimiter(text) {
-        return if text.len() >= delimiter.len() * 2 && text.ends_with(delimiter) {
-            TokenClassification::Token(TokenKind::String)
-        } else {
-            TokenClassification::TokenWithError {
-                kind: TokenKind::Word,
-                error: LexErrorKind::UnterminatedDollarString,
+
+    /// Whether the text is one complete spelling: its first unescaped closer is its last
+    /// character.
+    fn is_closed(self) -> bool {
+        match self.quoting {
+            Quoting::String(escapes) => self
+                .text
+                .strip_prefix('\'')
+                .is_some_and(|body| ends_at_first_closer(body, '\'', escapes)),
+            Quoting::Identifier(quote) => self
+                .text
+                .strip_prefix(quote.open())
+                .is_some_and(|body| ends_at_first_closer(body, quote.close(), Escapes::Doubled)),
+            Quoting::Dollar { delimiter } => self
+                .text
+                .strip_prefix(delimiter)
+                .and_then(|body| body.strip_suffix(delimiter))
+                .is_some_and(|contents| !contents.contains(delimiter)),
+        }
+    }
+}
+
+impl Quoting<'_> {
+    /// The category of a closed spelling.
+    fn kind(self) -> TokenKind {
+        match self {
+            Self::String(_) | Self::Dollar { .. } => TokenKind::String,
+            Self::Identifier(_) => TokenKind::QuotedIdentifier,
+        }
+    }
+
+    /// The error for a spelling that is not closed.
+    fn unterminated(self) -> LexErrorKind {
+        match self {
+            Self::String(_) => LexErrorKind::UnterminatedString,
+            Self::Identifier(_) => LexErrorKind::UnterminatedQuotedIdentifier,
+            Self::Dollar { .. } => LexErrorKind::UnterminatedDollarString,
+        }
+    }
+}
+
+/// Whether the first unescaped `closer` in `body` (the text after the opener) is its last
+/// character.
+fn ends_at_first_closer(body: &str, closer: char, escapes: Escapes) -> bool {
+    let mut chars = body.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' && escapes == Escapes::DoubledOrBackslash {
+            chars.next();
+        } else if ch == closer {
+            if !chars.as_str().starts_with(closer) {
+                return chars.as_str().is_empty();
             }
-        };
+            chars.next();
+        }
     }
-    if is_number(text) {
-        return TokenClassification::Token(TokenKind::Number);
-    }
-    TokenClassification::Token(TokenKind::Word)
+    false
 }
 
 fn text_range(start: usize, end: usize) -> TextRange {
@@ -521,42 +617,11 @@ fn classify_raw_kind(kind: RawKind) -> TokenKind {
     }
 }
 
-fn is_closed_quoted(text: &str, quote: char) -> bool {
-    is_closed_delimited(text, quote, quote)
-}
-
-fn is_closed_bracketed(text: &str) -> bool {
-    is_closed_delimited(text, '[', ']')
-}
-
-fn is_closed_delimited(text: &str, opening: char, closing: char) -> bool {
-    let mut chars = text.chars();
-    if chars.next() != Some(opening) || chars.next_back() != Some(closing) {
-        return false;
-    }
-    let interior = &text[opening.len_utf8()..text.len() - closing.len_utf8()];
-    let mut remaining = interior;
-    while !remaining.is_empty() {
-        let Some(ch) = remaining.chars().next() else {
-            return false;
-        };
-        if ch == closing {
-            let doubled = closing.len_utf8() * 2;
-            if remaining.as_bytes().get(..doubled) != Some(&[closing as u8, closing as u8][..]) {
-                return false;
-            }
-            remaining = &remaining[doubled..];
-        } else {
-            remaining = &remaining[ch.len_utf8()..];
-        }
-    }
-    true
-}
-
-/// The opening delimiter (`$tag$`) of a dollar-quoted candidate, if `text` starts with one.
+/// The delimiter (`$tag$`, or `$$`) that `text` starts with, if any. The scanner uses it to start a
+/// dollar-quoted candidate and classification to check its end, so both read the same rule.
 ///
-/// The tag must match what the scanner accepted (alphanumeric or `_`), and the text must begin
-/// with `$`, so identifiers such as `ab$ab$` are never mistaken for dollar-quoted strings.
+/// The tag is letters, digits or `_`, and the text must begin with `$`, so identifiers such as
+/// `ab$ab$` are never mistaken for dollar-quoted strings.
 /// This does not slice by byte index, so it cannot split a multibyte character.
 fn dollar_delimiter(text: &str) -> Option<&str> {
     let (tag, _) = text.strip_prefix('$')?.split_once('$')?;
@@ -566,46 +631,31 @@ fn dollar_delimiter(text: &str) -> Option<&str> {
     text.get(..tag.len() + 2)
 }
 
+/// Whether `text` is exactly one unsigned numeric literal: `digits [. digits] [e [+|-] digits]`,
+/// with `e` in either case.
+///
+/// `.5` and `1.` are not numbers here: the scanner starts a number only at a digit and takes a
+/// `.` only when a digit follows it, so neither spelling reaches the classifier.
 fn is_number(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let mut index = usize::from(bytes.first() == Some(&b'.'));
-    let integer_start = index;
-    while bytes.get(index).is_some_and(u8::is_ascii_digit) {
-        index += 1;
+    after_number(text).is_some_and(str::is_empty)
+}
+
+/// The text after the numeric literal that `text` starts with, or `None` if it starts with none.
+fn after_number(text: &str) -> Option<&str> {
+    let mut rest = after_digits(text)?;
+    if let Some(fraction) = rest.strip_prefix('.') {
+        rest = after_digits(fraction)?;
     }
-    if index == integer_start && integer_start == 0 {
-        return false;
+    if let Some(exponent) = rest.strip_prefix(['e', 'E']) {
+        rest = after_digits(exponent.strip_prefix(['+', '-']).unwrap_or(exponent))?;
     }
-    if bytes.get(index) == Some(&b'.') {
-        index += 1;
-        let fraction_start = index;
-        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
-            index += 1;
-        }
-        if index == fraction_start {
-            return false;
-        }
-    }
-    if bytes
-        .get(index)
-        .is_some_and(|byte| matches!(byte, b'e' | b'E'))
-    {
-        index += 1;
-        if bytes
-            .get(index)
-            .is_some_and(|byte| matches!(byte, b'+' | b'-'))
-        {
-            index += 1;
-        }
-        let exponent_start = index;
-        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
-            index += 1;
-        }
-        if index == exponent_start {
-            return false;
-        }
-    }
-    index == bytes.len()
+    Some(rest)
+}
+
+/// The text after the ASCII digits `text` starts with, or `None` if it starts with no digit.
+fn after_digits(text: &str) -> Option<&str> {
+    let rest = text.trim_start_matches(|ch: char| ch.is_ascii_digit());
+    (rest.len() < text.len()).then_some(rest)
 }
 
 #[cfg(test)]
@@ -720,7 +770,7 @@ mod tests {
 
     #[test]
     fn raw_lexer_leaves_dialect_punctuation_uninterpreted() {
-        let mut scanner = Scanner::new("QUALIFY @stage");
+        let mut scanner = Scanner::with_config("QUALIFY @stage", LexicalConfig::default());
         assert_eq!(scanner.next_token().unwrap().kind, RawKind::Candidate);
         assert_eq!(scanner.next_token().unwrap().kind, RawKind::Whitespace);
         assert_eq!(scanner.next_token().unwrap().kind, RawKind::Punctuation);
@@ -809,13 +859,6 @@ mod tests {
         let mut unterminated = lex("'open");
         let token = unterminated.next_token().unwrap();
         assert_eq!(token.kind(), TokenKind::Word);
-        assert!(matches!(
-            token.classification,
-            super::TokenClassification::TokenWithError {
-                kind: TokenKind::Word,
-                error: LexErrorKind::UnterminatedString,
-            }
-        ));
         assert_eq!(usize::from(token.span.len()), "'open".len());
         assert_eq!(token.error(), Some(LexErrorKind::UnterminatedString));
 
@@ -897,44 +940,11 @@ mod tests {
         assert!(lexer.next().is_none());
         assert!(lexer.next().is_none());
 
-        let mut scanner = Scanner::new(source);
+        let mut scanner = Scanner::with_config(source, LexicalConfig::default());
         assert_eq!(scanner.by_ref().count(), 3);
         assert!(scanner.next().is_none());
         assert!(scanner.next().is_none());
     }
-}
-
-fn string_class(text: &str, backslash: bool) -> TokenClassification {
-    if is_closed_string(text, backslash) {
-        TokenClassification::Token(TokenKind::String)
-    } else {
-        TokenClassification::TokenWithError {
-            kind: TokenKind::Word,
-            error: LexErrorKind::UnterminatedString,
-        }
-    }
-}
-
-/// Whether `text`, which starts with `'`, is one complete string: closed by an unescaped `'`
-/// with nothing after it. `''` always escapes; `\x` does when the dialect has backslash escapes.
-fn is_closed_string(text: &str, backslash: bool) -> bool {
-    let mut chars = text.chars().skip(1).peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\\' if backslash => {
-                chars.next();
-            }
-            '\'' => {
-                if chars.peek() == Some(&'\'') {
-                    chars.next();
-                } else {
-                    return chars.next().is_none();
-                }
-            }
-            _ => {}
-        }
-    }
-    false
 }
 
 #[cfg(test)]
@@ -1063,5 +1073,71 @@ mod lexical_config_tests {
             .map(|t| t.1.as_str())
             .collect();
         assert_eq!(operators, ["->>", "->", "|>", "-"]);
+    }
+}
+
+#[cfg(test)]
+mod classification_tests {
+    use super::{Escapes, LexErrorKind, TokenKind, classify_candidate, is_number};
+
+    #[test]
+    fn a_number_is_digits_then_an_optional_fraction_and_exponent() {
+        let cases = [
+            ("1", true),
+            ("12.5", true),
+            ("1e10", true),
+            ("1.5e-3", true),
+            ("2E+4", true),
+            ("", false),
+            (".", false),
+            (".5", false),
+            (".e5", false),
+            ("1.", false),
+            ("1.e5", false),
+            ("1e", false),
+            ("1e+", false),
+            ("1eg3", false),
+            ("12.5x", false),
+            ("1.2.3", false),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(is_number(text), expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_quoted_candidate_is_closed_only_by_its_first_unescaped_closer_at_the_end() {
+        let unterminated_string = Err(LexErrorKind::UnterminatedString);
+        let unterminated_identifier = Err(LexErrorKind::UnterminatedQuotedIdentifier);
+        let unterminated_dollar = Err(LexErrorKind::UnterminatedDollarString);
+        let string = Ok(TokenKind::String);
+        let identifier = Ok(TokenKind::QuotedIdentifier);
+        let cases = [
+            ("'a'", Escapes::Doubled, string),
+            ("'a''b'", Escapes::Doubled, string),
+            ("''", Escapes::Doubled, string),
+            ("'", Escapes::Doubled, unterminated_string),
+            ("'a''", Escapes::Doubled, unterminated_string),
+            ("'a'b", Escapes::Doubled, unterminated_string),
+            (r"'it\'s'", Escapes::Doubled, unterminated_string),
+            (r"'it\'s'", Escapes::DoubledOrBackslash, string),
+            ("E'x'", Escapes::Doubled, string),
+            ("\"a\"", Escapes::Doubled, identifier),
+            ("\"\"\"\"", Escapes::Doubled, identifier),
+            ("\"", Escapes::Doubled, unterminated_identifier),
+            ("\"a\"\"", Escapes::Doubled, unterminated_identifier),
+            ("`a`", Escapes::Doubled, identifier),
+            ("[a]]b]", Escapes::Doubled, identifier),
+            ("[]", Escapes::Doubled, identifier),
+            ("[a]]", Escapes::Doubled, unterminated_identifier),
+            ("$$x$$", Escapes::Doubled, string),
+            ("$t$x$t$", Escapes::Doubled, string),
+            ("$t$x$t", Escapes::Doubled, unterminated_dollar),
+            ("$$", Escapes::Doubled, unterminated_dollar),
+            ("$tag$tag$tag", Escapes::Doubled, unterminated_dollar),
+        ];
+        for (text, escapes, expected) in cases {
+            assert_eq!(classify_candidate(text, escapes), expected, "{text:?}");
+        }
     }
 }

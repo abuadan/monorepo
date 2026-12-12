@@ -15,7 +15,12 @@ Postgres is the first target for models and migrations. Add only what the M7 to 
 ## Touches
 
 - `chronicle-dialects/src/postgres.rs`
+- `chronicle-lexer` (a dollar-quoting option; see Notes)
 - conformance fixtures
+
+## Notes
+
+- **Dollar quoting is not a dialect choice yet** (found 12 December 2026). The scanner reads `$tag$...$tag$` as a string in every dialect (`chronicle-lexer/src/scanner.rs`, the `b'$'` arm calling `dollar_delimiter`); no `LexicalConfig` option gates it, so `$a$x$a$` is a string even in `standard`. Add an option, have the scanner check it before producing a `Quoting::Dollar` candidate, and declare it in `postgres.rs`. Snowflake has `$$...$$` strings too, so `snowflake.rs` declares it as well; `standard` and `sqlite` do not. Test first: the same source lexes as a string under `postgres` and not under `standard`.
 
 ## Done when
 

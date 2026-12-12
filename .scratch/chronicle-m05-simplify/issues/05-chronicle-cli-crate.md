@@ -1,7 +1,7 @@
 # M5-05 Move the binary into chronicle-cli
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: chronicle-m05-simplify/02
 
 ## Goal
@@ -35,3 +35,15 @@ Tests first (conventions.md).
 
 - README.md crates table and "Try it"
 - roadmap.md M5
+
+## Comments
+
+New crate `chronicle-cli` holds the command line; `chronicle` is now library-only. The binary keeps the name `chronicle` (`[[bin]] name = "chronicle"`, `doc = false` so its docs do not collide with the `chronicle` library's), so users still type `chronicle --check`. The package is the library `chronicle_cli` (`run()`, `CliError`) plus a three-line `main.rs`; `run()` is where M6-05's `run(registry)` will grow. `chronicle/src/main.rs`, its `rust_binary` and binary test target, and the `clap` and `tempfile` dependencies of `chronicle` are deleted (R14). No other file referenced the old `chronicle_bin` target. The crate is added to the workspace `default-members`, so plain `cargo test` and `cargo clippy` cover it.
+
+`CliError` (R1, R2, R3, R7, R12) is one enum named after the problem: `NoInput`, `PathNotFound { path }`, `NoSqlFiles { path }`, `ReadDirectory { path, kind, reason }`, `ReadFile { path, kind, reason }`. I/O errors carry the operation (variant) and the path, plus the `ErrorKind` for matching and the OS text as a `String`, so the type stays `Clone + PartialEq + Eq` and wraps no dependency error. `Display` is lowercase, has no trailing period and does not chain the cause; `reason()` exposes the OS text and only the binary's `report` appends it, so the printed lines are unchanged. Library crates still never print. Unreadable files found during `--check` are counted and reported, not fatal, as before.
+
+Tests first: `tests/check_command.rs` runs the real binary (syntax error: exit 1 with the diagnostic and the summary; valid SQL: exit 0; missing path; no `--compile`/`--query`). It failed against an empty `main` (4 failures) before the code was moved. Cargo finds the binary through `CARGO_BIN_EXE_chronicle`; Bazel runs it through `data = [":chronicle"]` and `env = {"CHRONICLE_BIN": "$(rootpath :chronicle)"}`. Unit tests moved from `main.rs` (2) and gained three (`NoSqlFiles`, `PathNotFound` and the `Display` text), all asserting variants.
+
+Before and after: I ran the old binary and the new one on 12 argument sets (`--check` on a directory, file and `--short`, `--dialect standard` and `snowflake-poc`, an unreadable file, an empty directory, a missing path, `--compile` of good and bad files, `--query`, no mode) and compared stdout, stderr and exit codes. They are identical.
+
+What ran: `cargo test --locked` (from `rust/`): 276 passed, 0 failed, in 30 binaries (the M5-02 count was 271 in 29); `cargo clippy --locked --all-targets -- -D warnings`: clean; `cargo doc --locked --no-deps`: no warnings; `bazel test //rust/crates/...`: 19 of 19 targets pass (two new: `chronicle_cli_lib_test`, `check_command_test`; `chronicle_bin_test` is gone).

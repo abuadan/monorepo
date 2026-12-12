@@ -21,6 +21,7 @@ A dialect author adds a statement, a clause at a slot and an operator, each with
 ## Notes
 
 - Prefix and infix forms use the operator table (relative levels compiled to binding powers: design.md operator table, decisions.md "Operator precedence is relative"); a hook is only for forms the table cannot express. `ParserApi` grows here only as ported rules need it.
+- **Lexical options as enums, not bools.** `LexicalConfig::backslash_escapes: bool` is converted to the lexer-private `Escapes::{Doubled, DoubledOrBackslash}` by `Escapes::of(&config)` (M5 follow-up, 12 December 2026). When the builder's lexical part is reshaped here, make `Escapes` public and the field's type, delete the conversion, and do the same for `nested_block_comments: bool` (`.skills/rust/data-types`: a meaningful two-way choice is an enum). `Quoted`, `Quoting` and `Escapes` stay lexer-private otherwise: hooks see `TokenKind::String` and `QuotedIdentifier`, never the quoting.
 
 ## Done when
 

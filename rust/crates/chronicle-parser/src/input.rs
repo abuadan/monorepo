@@ -5,9 +5,7 @@
 //! single place instead of a call in every production.
 
 use chronicle_dialect::{Dialect, KeywordClass};
-use chronicle_lexer::{
-    LexErrorKind, Lexer, SourceText, TextRange, TextSize, Token, TokenClassification, TokenKind,
-};
+use chronicle_lexer::{LexErrorKind, Lexer, SourceText, TextRange, TextSize, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
 
 /// All tokens of one source text, after dialect interpretation.
@@ -151,11 +149,12 @@ fn retokenize<'src>(source: SourceText<'src>, dialect: &Dialect) -> Vec<Token<'s
                     && next.span.start() == token.span.end()
             });
             tokens.push(match payload {
-                Some(payload) => Token {
-                    classification: TokenClassification::Token(TokenKind::Custom),
-                    text: &text[usize::from(token.span.start())..usize::from(payload.span.end())],
-                    span: TextRange::new(token.span.start(), payload.span.end()),
-                },
+                Some(payload) => Token::new(
+                    TokenKind::Custom,
+                    None,
+                    &text[usize::from(token.span.start())..usize::from(payload.span.end())],
+                    TextRange::new(token.span.start(), payload.span.end()),
+                ),
                 None => unexpected_character(token),
             });
         }
@@ -165,11 +164,5 @@ fn retokenize<'src>(source: SourceText<'src>, dialect: &Dialect) -> Vec<Token<'s
 
 /// The same token, marked as an unexpected character. Text and span are unchanged.
 fn unexpected_character(token: Token<'_>) -> Token<'_> {
-    Token {
-        classification: TokenClassification::TokenWithError {
-            kind: TokenKind::Unknown,
-            error: LexErrorKind::UnexpectedCharacter,
-        },
-        ..token
-    }
+    token.reclassified(TokenKind::Unknown, Some(LexErrorKind::UnexpectedCharacter))
 }

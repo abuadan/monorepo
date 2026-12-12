@@ -1,3 +1,12 @@
+//! The Chronicle command line.
+//!
+//! Library crates never print (conventions.md R12); this crate does, through [`run`]. Failures
+//! are [`CliError`] values until the last moment, when [`run`] prints one and exits non-zero.
+
+mod error;
+
+pub use error::CliError;
+
 use chronicle::{Dialect, SyntaxElement, SyntaxNode, parse, render_parse_errors, render_short};
 use clap::Parser;
 use std::{
@@ -34,67 +43,66 @@ struct Args {
     dialect: Dialect,
 }
 
-fn main() -> ExitCode {
-    let args = Args::parse();
-    if let Some(path) = &args.check {
-        return check(path, &args.dialect, args.short);
-    }
-    match (args.compile, args.query) {
-        (Some(path), None) => match collect_sql_files(&path) {
-            Ok(files) if files.is_empty() => {
-                eprintln!("no .sql files found under {}", path.display());
-                ExitCode::FAILURE
-            }
-            Ok(files) => {
-                let mut failed = false;
-                for file in files {
-                    failed |= !process_file(&file, &args.dialect);
-                }
-                if failed {
-                    ExitCode::FAILURE
-                } else {
-                    ExitCode::SUCCESS
-                }
-            }
-            Err(error) => {
-                eprintln!("{}: {error}", path.display());
-                ExitCode::FAILURE
-            }
-        },
-        (None, Some(query)) => {
-            if compile_source("<query>", &query, &args.dialect) {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
-        }
-        _ => {
-            eprintln!("choose either --compile <PATH> or --query <SQL>; see --help");
+/// Parses the process arguments, runs the chosen command and returns the exit code.
+pub fn run() -> ExitCode {
+    execute(&Args::parse())
+}
+
+fn execute(args: &Args) -> ExitCode {
+    match dispatch(args) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(error) => {
+            report(&error);
             ExitCode::FAILURE
         }
     }
 }
 
+/// Prints an error: its `Display` text, then the operating system's reason if there is one.
+fn report(error: &CliError) {
+    match error.reason() {
+        Some(reason) => eprintln!("{error}: {reason}"),
+        None => eprintln!("{error}"),
+    }
+}
+
+/// Runs the command; `Ok(true)` means no problems were found.
+fn dispatch(args: &Args) -> Result<bool, CliError> {
+    if let Some(path) = &args.check {
+        return check(path, &args.dialect, args.short);
+    }
+    match (&args.compile, &args.query) {
+        (Some(path), None) => {
+            let mut clean = true;
+            for file in collect_sql_files(path)? {
+                clean &= match read_source(&file) {
+                    Ok(source) => {
+                        compile_source(&file.display().to_string(), &source, &args.dialect)
+                    }
+                    Err(error) => {
+                        report(&error);
+                        false
+                    }
+                };
+            }
+            Ok(clean)
+        }
+        (None, Some(query)) => Ok(compile_source("<query>", query, &args.dialect)),
+        _ => Err(CliError::NoInput),
+    }
+}
+
 /// `chronicle --check`: every diagnostic in every file, and a one-line summary.
-fn check(path: &Path, dialect: &Dialect, short: bool) -> ExitCode {
-    let files = match collect_sql_files(path) {
-        Ok(files) if files.is_empty() => {
-            eprintln!("no .sql files found under {}", path.display());
-            return ExitCode::FAILURE;
-        }
-        Ok(files) => files,
-        Err(error) => {
-            eprintln!("{}: {error}", path.display());
-            return ExitCode::FAILURE;
-        }
-    };
+fn check(path: &Path, dialect: &Dialect, short: bool) -> Result<bool, CliError> {
+    let files = collect_sql_files(path)?;
     let (mut errors, mut unreadable) = (0_usize, 0_usize);
     for file in &files {
         let name = file.display().to_string();
-        let source = match fs::read_to_string(file) {
+        let source = match read_source(file) {
             Ok(source) => source,
             Err(error) => {
-                eprintln!("{name}: could not read SQL file: {error}");
+                report(&error);
                 unreadable += 1;
                 continue;
             }
@@ -110,24 +118,18 @@ fn check(path: &Path, dialect: &Dialect, short: bool) -> ExitCode {
     }
     if errors == 0 && unreadable == 0 {
         println!("checked {} file(s): no problems found", files.len());
-        ExitCode::SUCCESS
+        Ok(true)
     } else {
         eprintln!(
             "checked {} file(s): {errors} error(s), {unreadable} unreadable",
             files.len()
         );
-        ExitCode::FAILURE
+        Ok(false)
     }
 }
 
-fn process_file(path: &Path, dialect: &Dialect) -> bool {
-    match fs::read_to_string(path) {
-        Ok(source) => compile_source(&path.display().to_string(), &source, dialect),
-        Err(error) => {
-            eprintln!("{}: could not read SQL file: {error}", path.display());
-            false
-        }
-    }
+fn read_source(path: &Path) -> Result<String, CliError> {
+    fs::read_to_string(path).map_err(|error| CliError::read_file(path.to_owned(), &error))
 }
 
 fn compile_source(source_name: &str, source: &str, dialect: &Dialect) -> bool {
@@ -161,37 +163,54 @@ fn print_tree(node: &SyntaxNode, depth: usize) {
     }
 }
 
-fn collect_sql_files(path: &Path) -> std::io::Result<Vec<PathBuf>> {
-    if path.is_file() {
-        return Ok(vec![path.to_owned()]);
+/// The `.sql` files at `path` (the file itself, or every one under a directory), sorted.
+fn collect_sql_files(path: &Path) -> Result<Vec<PathBuf>, CliError> {
+    let files = if path.is_file() {
+        vec![path.to_owned()]
+    } else if path.is_dir() {
+        let mut files = list_sql_files(path)?;
+        files.sort();
+        files
+    } else {
+        return Err(CliError::PathNotFound {
+            path: path.to_owned(),
+        });
+    };
+    if files.is_empty() {
+        return Err(CliError::NoSqlFiles {
+            path: path.to_owned(),
+        });
     }
-    if !path.is_dir() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "path is not a file or directory",
-        ));
-    }
+    Ok(files)
+}
 
-    let mut pending = vec![path.to_owned()];
+fn list_sql_files(root: &Path) -> Result<Vec<PathBuf>, CliError> {
+    let read_error = |directory: &Path, error: &std::io::Error| {
+        CliError::read_directory(directory.to_owned(), error)
+    };
+    let mut pending = vec![root.to_owned()];
     let mut files = Vec::new();
     while let Some(directory) = pending.pop() {
-        for entry in fs::read_dir(directory)? {
-            let entry = entry?;
+        for entry in fs::read_dir(&directory).map_err(|e| read_error(&directory, &e))? {
+            let entry = entry.map_err(|e| read_error(&directory, &e))?;
             let entry_path = entry.path();
-            if entry.file_type()?.is_dir() {
+            if entry
+                .file_type()
+                .map_err(|e| read_error(&directory, &e))?
+                .is_dir()
+            {
                 pending.push(entry_path);
             } else if entry_path.extension().is_some_and(|ext| ext == "sql") {
                 files.push(entry_path);
             }
         }
     }
-    files.sort();
     Ok(files)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, collect_sql_files};
+    use super::{Args, CliError, collect_sql_files};
     use chronicle::Dialect;
     use clap::Parser;
     use std::{fs, path::Path};
@@ -223,5 +242,29 @@ mod tests {
         assert_eq!(files.len(), 2);
         assert!(files[0].ends_with("a.sql"));
         assert!(files[1].ends_with("b.sql"));
+    }
+
+    #[test]
+    fn a_directory_without_sql_files_is_an_error() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("notes.txt"), "not SQL").unwrap();
+
+        assert_eq!(
+            collect_sql_files(temp.path()),
+            Err(CliError::NoSqlFiles {
+                path: temp.path().to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn a_missing_path_is_an_error() {
+        let path = Path::new("/nonexistent/chronicle/path");
+        assert_eq!(
+            collect_sql_files(path),
+            Err(CliError::PathNotFound {
+                path: path.to_owned()
+            })
+        );
     }
 }

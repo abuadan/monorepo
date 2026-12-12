@@ -1,0 +1,24 @@
+[package]
+name = "chronicle-cli"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "chronicle_cli"
+
+# The binary keeps the user-facing name `chronicle`. `doc = false` avoids a doc
+# output collision with the `chronicle` library crate.
+[[bin]]
+name = "chronicle"
+path = "src/main.rs"
+doc = false
+
+[dependencies]
+chronicle = { path = "../chronicle" }
+clap = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

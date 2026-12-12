@@ -10,7 +10,7 @@ Updated 5 December 2026. What Chronicle is for is in [README.md](README.md); the
 - [Dialect model](#dialect-model) (hybrid, decided)
 - [Building a planner on Chronicle](#building-a-planner-on-chronicle)
 - [Operator precedence](#operator-precedence)
-- [Design questions](#design-questions)
+- [Design questions](#design-questions) (includes the [type audit](#type-audit))
 
 ## Layers
 
@@ -228,15 +228,15 @@ Root
 
 ### Lexing
 
-**Why is there no separation between the lexer and the tokenizer?** There is, but it is drawn in three places across two crates, which is confusing:
+**Why is there no separation between the lexer and the tokenizer?** *Answered (M5-04, 12 December 2026).* There is, and it is now one pipeline with three stages and one diagram in [LEXING.md](../chronicle-lexer/LEXING.md#the-pipeline):
 
-| Stage | Where | Answers |
-|---|---|---|
-| `Scanner` | `chronicle-lexer/src/scanner.rs` | where does the next token end? |
-| `Lexer` | `chronicle-lexer/src/lib.rs` | what kind of token is that slice? (`Number`, `Word`, `String`) |
-| `Input` | `chronicle-parser/src/input.rs` | what does this dialect make of it? (keyword or identifier; glued `@stage` forms; `SyntaxKind`) |
+| Stage | Where | Answers | Public? |
+|---|---|---|---|
+| `Scanner` | `chronicle-lexer/src/scanner.rs` | where does the next token end? | private to `chronicle-lexer` |
+| `Lexer` | `chronicle-lexer/src/lib.rs` | what kind of token is that slice? (`Number`, `Word`, `String`) | public |
+| `Input` | `chronicle-parser/src/input.rs` | what does this dialect make of it? (keyword or identifier; glued `@stage` forms; `SyntaxKind`) | crate-private |
 
-The scanner/lexer split came from the `1eg3` and `$ign` bugs, where *where a token ends* and *what it is* were tangled. Action (M5): make `Scanner` private and document one pipeline with these names: `Scanner` (extents) → `Lexer` (token kinds) → parser `Input` (dialect classification) → grammar.
+The scanner/lexer split came from the `1eg3` and `$ign` bugs, where *where a token ends* and *what it is* were tangled. `Scanner`, `RawToken` and `RawKind` are now crate-private (no consumer outside the lexer's own tests used them), so `Lexer` is the one way in. `TokenClassification` was deleted: it held the same two facts as `Token::kind()` and `Token::error()`.
 
 **What is the relationship between core kinds, keywords and roles; why does the SQLite example redefine syntax kinds?** Three vocabularies:
 
@@ -250,6 +250,44 @@ They meet in one place: a keyword in the tree is a `SyntaxKind::Keyword` token w
 
 **How is a core kind's number decided?** By its position in the `core_kinds!` list in `chronicle-syntax`; no number is typed by hand, so adding a core kind is one line. The boundary `SyntaxKind::CORE_END` is the length of that list and the only definition (`chronicle-dialect` allocates private kinds from it; `PRIVATE_KIND_BASE` and the arbitrary `1024` are gone). Numbers can shift when the list changes because no tree is serialised.
 
+### Type audit
+
+M5-04, 12 December 2026, at `04c36a5` plus the M5-04 changes. Every type on the two paths, with the reason it exists. "Kept (M6)" means the decision is deferred because the type is part of the string-linked dialect hooks that M6 replaces.
+
+**Source → token → event → tree → view**
+
+| Type | Crate | Why it exists |
+|---|---|---|
+| `SourceText`, `SourceTooLarge` | lexer | prove once that the source fits Rowan's `u32` offsets, so no span can overflow |
+| `Scanner` (private), `RawToken`, `RawKind` (crate-private) | lexer | an extent without a category: where a token ends |
+| `Token`, `TokenKind`, `LexError`, `LexErrorKind` | lexer | the category of an exact slice plus any lexical error; a malformed token keeps its category |
+| ~~`TokenClassification`~~ | lexer | **deleted**: the same pair as `Token::kind()` and `Token::error()`; `Token` holds them directly |
+| `LexicalConfig`, `IdentifierQuote`, `StringPrefix`, `ParameterStyles` | lexer | the token shapes a dialect chooses; re-exported by `chronicle-dialect` and the facade, not redefined |
+| `Input` | parser (crate-private) | tokens after dialect interpretation; hides trivia from the grammar |
+| `Event` | parser (crate-private) | lets the grammar speak only of significant tokens while one sink places trivia |
+| `SyntaxKind`, `Sql`, `SyntaxNode`/`SyntaxToken`/`SyntaxElement` | syntax | the node and token vocabulary, and the Rowan language marker and aliases for it |
+| `Parse` | parser | green tree, errors and dialect together; `Send + Sync` |
+| `ParseError`, `ParseErrorKind`, `Expectation`, `FoundToken`, `Delimiter`, `Help`, `RelatedKind`, `ParseErrors`, `EmptyErrorList` | parser | the parse error model that converts to one `Diagnostic` |
+| `AstNode` and the view structs and enums | ast | typed, lossless views over the CST for editors and lints; the owned AST (M7) is separate |
+
+**Dialect builder → compiled config**
+
+| Type | Why it exists |
+|---|---|
+| `DialectBuilder`, `SyntaxInput` | collect a dialect's differences before validation |
+| `Dialect`, `DialectConfig`, `SyntaxConfig` | the compiled, validated, cheaply cloned result; the checks run once, in `build` |
+| `ClauseSpec`, `SourceSpec`, `FormSpec` → `ClauseSlot`, `SourceSlot`, `FormSlot` | a declared rule, and the same rule with its references resolved and its position fixed; kept apart because one is user input and the other is checked data |
+| `Level`, `Operator`, `OperatorTable`, `SetOperators` and their placement types | the operator table the Pratt parser reads |
+| `Word`, `Symbol`, `Form`, `Part` (`operator_form`) | the spelling of keywords, operators and multi-token forms |
+| `Name` and `NodeName` | **kept (M6).** Two types on purpose: `lower_snake_case` for clauses, sources and forms, `CamelCase` for node kinds, so one cannot be passed for the other; both are checked when made. They are the string links that M6-03 replaces with typed hooks, so merging them now would be redone |
+| `Symbol` re-export (`chronicle-lexer` → `operator_form`) | **kept (M6).** `Symbol` is defined once, in the lexer, because the scanner reads the same list. `operator_form::Symbol` is the one public path every consumer uses (the parser, `chronicle-sqlite` and the facade); no crate imports it from the lexer except the dialect. The path belongs to the operator-form redesign |
+| `LevelKey`, `ClauseKey`, `StandardLevel`, `CoreClause` | distinguish a standard item from a dialect's own, so a reference says which it is |
+| `Role`, `NodeRef`, `NameSpec`, `NamePosition`, `Terminal`, `Rule`, `TypeSpec`, `TokenForm`, `ExtensionSlot` | the vocabulary a dialect uses to describe its grammar; replaced or reshaped by the hook model in M6 |
+| `Keyword`, `KeywordClass`, `UnknownKeyword` | the generated reserved-word baseline |
+| `Construct`, `DialectError`, `UnknownDialect`, `InvalidName`, `InvalidSymbol`, `InvalidStringPrefix` | typed validation errors for the builder and the constructors |
+
+Two names are shared by different types, which is deliberate: `Operand` in `chronicle-ast` is a view enum over expression operands and `Operand` in `chronicle-dialect::operators` describes the operand class an operator takes; `NamePosition` is one type (`spec::NamePosition`) re-exported by the parser.
+
 ### Parsing pipeline
 
 **What is trivia?** Whitespace and comments (see the glossary). The sink's rule: trivia before a node belongs to the enclosing node, a node never ends in trivia, file-leading and trailing trivia belong to `Root`. That is why the space before `+` is a child of `BinaryExpression`.
@@ -262,7 +300,7 @@ They meet in one place: a keyword in the tree is a `SyntaxKind::Keyword` token w
 
 **`ColumnRef > Path > NameRef > Identifier` is a lot of steps.** Each says something the resolver needs: `ColumnRef` (this expression is a column, not a function or table), `Path` (dotted parts belong together), `NameRef` (a use, to be looked up) versus `Name` (a definition), token (spelling and quoting). rust-analyzer uses the same shape. It is right in a CST, where every part needs a span; in the owned AST `t.a` becomes one value, `ColumnRef { qualifier: [t], name: a }`.
 
-**Data moves back and forth between similar structures. On purpose?** Partly. Justified boundaries: raw token → token (extent versus category), token → event (trivia), green → red (Rowan), builder → compiled dialect (validate once), parse error → diagnostic (one model for all stages). Not justified (`TreeSink` and the extra parse entry points are gone since M5-02, the duplicated 1024 since M5-03): `Name` versus `NodeName`, `Symbol` re-exports. M5 step 5 audits the whole path.
+**Data moves back and forth between similar structures. On purpose?** *Answered (M5-04, 12 December 2026); the list is the [type audit](#type-audit).* Partly. Justified boundaries: raw token → token (extent versus category), token → event (trivia), green → red (Rowan), builder → compiled dialect (validate once), parse error → diagnostic (one model for all stages). Not justified, now gone: `TreeSink` and the extra parse entry points (M5-02), the duplicated 1024 (M5-03), `TokenClassification` and the public `Scanner`, `RawToken` and `RawKind` (M5-04). `Name` versus `NodeName` and the `Symbol` re-exports were audited and kept, with reasons in the list.
 
 **Why are there `parse` and `parse_with_recovery`?** There was a `parse_with_recovery` that always returned a tree plus errors (what an editor needs) and a `parse` that was the same call plus `into_result()`. Since M5-02 there is one: `parse(..) -> Parse`, and `.into_result()` gives the `Result`.
 

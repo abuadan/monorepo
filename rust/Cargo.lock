@@ -192,8 +192,6 @@ dependencies = [
  "chronicle-parser",
  "chronicle-source",
  "chronicle-syntax",
- "clap",
- "tempfile",
 ]
 
 [[package]]
@@ -214,6 +212,15 @@ dependencies = [
  "criterion",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "chronicle-cli"
+version = "0.1.0"
+dependencies = [
+ "chronicle",
+ "clap",
+ "tempfile",
 ]
 
 [[package]]

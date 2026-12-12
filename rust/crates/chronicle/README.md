@@ -90,8 +90,8 @@ Each layer is its own crate and each is useful alone. See [design.md](design.md)
 
 | Crate | Purpose | State |
 |---|---|---|
-| `chronicle` | facade library, and today the `chronicle` CLI | done for parsing and checking; the binary moves to `chronicle-cli` in M5 |
-| `chronicle-cli` | the `chronicle` binary and `chronicle_cli::run(registry)`: one entry point for parsing, checking, catalog, lineage, migrations and linting | planned (M5) |
+| `chronicle` | facade library: one import for parsing, checking and the dialect re-exports; no binary | done for parsing and checking |
+| `chronicle-cli` | the `chronicle` binary (`--query`, `--compile`, `--check`) and `CliError`; later `chronicle_cli::run(registry)`: one entry point for parsing, checking, catalog, lineage, migrations and linting | done for parsing and checking; `run(registry)` planned (M6) |
 | `chronicle-source` | `FileId`, `Span`, `LineIndex` (line/column and LSP UTF-16 positions), `SourceMap` | done |
 | `chronicle-lexer` | scanner and lexer, `LexicalConfig`, `Symbol` | done |
 | `chronicle-syntax` | `SyntaxKind` and the Rowan tree types | done |
@@ -115,9 +115,11 @@ The **parser half is complete** (milestones M0 to M4 in [roadmap.md](roadmap.md)
 
 Try it:
 
+The `chronicle-cli` package builds the `chronicle` binary, so installed or built, you type `chronicle --check ...`.
+
 ```sh
-cargo run -p chronicle -- --query "SELECT t.a + b FROM t"        # print the CST
-cargo run -p chronicle -- --check path/to/sql --dialect standard # every diagnostic, non-zero exit on error
+cargo run -p chronicle-cli -- --query "SELECT t.a + b FROM t"        # print the CST
+cargo run -p chronicle-cli -- --check path/to/sql --dialect standard # every diagnostic, non-zero exit on error
 ```
 
 ## Documents

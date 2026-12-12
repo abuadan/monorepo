@@ -1,29 +1,56 @@
-# Scanner and lexer boundary
+# Lexing: scanner, lexer and parser input
 
-This document specifies Chronicle's current two-stage lexical interface. It is
+This document specifies Chronicle's current lexical pipeline and the boundaries between its stages. It is
 an implementation contract for source preservation and stage ownership; it is
 not yet a claim that every rule matches a selected SQL-standard edition. The
 authoritative SQL lexical reference and conformance method remain open in
 `../chronicle/roadmap.md` (known gaps).
 
-## Stage ownership
+## The pipeline
+
+One path from source text to the grammar. Each stage answers one question, and only `Lexer` is
+public in this crate; `Scanner` is private.
+
+```text
+ source text (SourceText: proven to fit u32 offsets)
+      |
+      v
+ Scanner      chronicle-lexer   where does the next token end?      -> RawToken  (RawKind, len, error fact)
+      |                          (private; no dialect policy,
+      |                           but reads LexicalConfig shapes)
+      v
+ Lexer        chronicle-lexer   what kind is that exact slice?      -> Token     (TokenKind, text, span, error fact)
+      |                          (context-free; never moves an extent)
+      v
+ Input        chronicle-parser  what does this dialect make of it?  -> keyword or identifier, glued `@stage`
+      |                          (crate-private)                       forms, SyntaxKind
+      v
+ grammar      chronicle-parser  does it fit here?                   -> Events -> green tree
+```
 
 `Scanner` answers: **what source extent did the scanner consume?** It returns a
 `RawToken` containing a `RawKind`, byte length, and optional scanner error fact.
 For identifier-like, numeric-looking, and quote-delimited material, it emits
 `RawKind::Candidate`; it does not decide whether that slice is a number, word,
-string, or quoted identifier.
+string, or quoted identifier. `Scanner`, `RawToken` and `RawKind` are not part of the public API:
+the way in is `Lexer`.
 
 `Lexer` answers: **what context-free lexical category fits that exact slice?**
-It returns a `Token` with `TokenKind`, borrowed source text, a half-open UTF-8
-byte span, and any lexical error fact. It must not change or split the scanner's
-extent. The parser may use the token's category, spelling, and span in a
+It returns a `Token` with a `TokenKind`, borrowed source text, a half-open UTF-8
+byte span, and any lexical error fact (a malformed token keeps its category, so
+there is no separate "classification" type). It must not change or split the
+scanner's extent. The parser may use the token's category, spelling, and span in a
 grammar position; grammar acceptance is not part of `Scanner` or `Lexer`.
 
-The scanner and lexer have no dialect parameter. Dialect configuration is
-currently applied by the parser's `Input`. This keeps lexical
-classification independent of parser context; it does not settle the future
-dialect extension API.
+`Input` (in `chronicle-parser`) answers: **what does this dialect make of the token?**
+It decides keyword or identifier, joins a word prefix such as `@` to the word after it, and maps
+the token to a `SyntaxKind`. Dialect configuration reaches the pipeline in two places: the
+dialect's `LexicalConfig` shapes the scanner (which quote forms, parameters and operators exist),
+and the dialect's words and forms drive `Input`. Neither the scanner nor the lexer knows a
+dialect; this does not settle the future dialect extension API (M6).
+
+The type list for the whole path, with the reason each type exists, is in
+[design.md, type audit](../chronicle/design.md#type-audit).
 
 ## Current scanner extent rules
 

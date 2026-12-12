@@ -1,5 +1,5 @@
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library", "rust_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -25,30 +25,10 @@ rust_library(
     ],
 )
 
-rust_binary(
-    name = "chronicle_bin",
-    srcs = ["src/main.rs"],
-    edition = "2024",
-    lint_config = ":lints",
-    deps = [
-        ":chronicle",
-        "@crates//:clap",
-    ],
-)
-
 rust_test(
     name = "chronicle_lib_test",
     crate = ":chronicle",
     lint_config = ":lints",
-)
-
-rust_test(
-    name = "chronicle_bin_test",
-    crate = ":chronicle_bin",
-    lint_config = ":lints",
-    deps = [
-        "@crates//:tempfile",
-    ],
 )
 
 # Cargo integration test: tests/invariants.rs (generated-input invariants).

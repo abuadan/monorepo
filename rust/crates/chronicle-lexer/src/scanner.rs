@@ -1,7 +1,9 @@
 //! Raw token dispatch and token-family scanners.
 
 use super::cursor::Cursor;
-use crate::{IdentifierQuote, LexErrorKind, LexicalConfig, RawKind, RawToken, Symbol};
+use crate::{
+    IdentifierQuote, LexErrorKind, LexicalConfig, RawKind, RawToken, Symbol, dollar_delimiter,
+};
 
 pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Option<RawToken> {
     let start = cursor.offset();
@@ -29,8 +31,12 @@ pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Opt
             scan_parameter(cursor, is_word_byte)
         }
         b'0'..=b'9' => scan_number_candidate(cursor),
-        b'$' if has_dollar_quote_delimiter(cursor) => scan_dollar_quoted_candidate(cursor),
-        _ if is_word_candidate_start(cursor) => scan_word_candidate(cursor, config),
+        b'$' if let Some(delimiter) = dollar_delimiter(cursor.remaining()) => {
+            scan_dollar_quoted_candidate(cursor, delimiter)
+        }
+        _ if cursor.remaining().chars().next().is_some_and(is_word_char) => {
+            scan_word_candidate(cursor, config)
+        }
         _ => scan_punctuation(cursor, config),
     };
     Some(RawToken {
@@ -60,6 +66,13 @@ fn bracket_quotes_here(cursor: &Cursor<'_>, config: &LexicalConfig) -> bool {
     !subscriptable
 }
 
+/// A character that continues a word or a number candidate: `1eg3`, `$ign` and `café` are each one
+/// candidate, and classification decides what it is.
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_' || ch == '$'
+}
+
+/// An ASCII byte of a parameter name (`:name`), and the end of a name that a `[` can subscript.
 fn is_word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
@@ -183,7 +196,7 @@ fn scan_number_candidate(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKi
     // Keep malformed exponent/name-like suffixes attached to this candidate.
     // Classification decides whether the complete spelling is numeric.
     while let Some(ch) = cursor.remaining().chars().next() {
-        if ch.is_alphanumeric() || ch == '_' || ch == '$' {
+        if is_word_char(ch) {
             cursor.advance_by(ch.len_utf8());
             if matches!(ch, 'e' | 'E') && matches!(cursor.peek(), Some(b'+' | b'-')) {
                 cursor.advance_by(1);
@@ -201,7 +214,7 @@ fn scan_word_candidate(
 ) -> (RawKind, Option<LexErrorKind>) {
     let before = cursor.remaining();
     while let Some(ch) = cursor.remaining().chars().next() {
-        if ch.is_alphanumeric() || ch == '_' || ch == '$' {
+        if is_word_char(ch) {
             cursor.advance_by(ch.len_utf8());
         } else {
             break;
@@ -215,35 +228,12 @@ fn scan_word_candidate(
     (RawKind::Candidate, None)
 }
 
-fn is_word_candidate_start(cursor: &Cursor<'_>) -> bool {
-    cursor
-        .remaining()
-        .chars()
-        .next()
-        .is_some_and(|ch| ch.is_alphanumeric() || ch == '_' || ch == '$')
-}
-
-fn has_dollar_quote_delimiter(cursor: &Cursor<'_>) -> bool {
-    let tail = cursor.remaining();
-    let Some(close) = tail[1..].find('$') else {
-        return false;
-    };
-    tail[1..=close]
-        .chars()
-        .all(|ch| ch.is_alphanumeric() || ch == '_')
-}
-
-#[allow(
-    clippy::expect_used,
-    reason = "invariant: the dispatcher calls this only when `has_dollar_quote_delimiter` found a closing `$`"
-)]
-fn scan_dollar_quoted_candidate(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
-    let tail = cursor.remaining();
-    let close = tail[1..]
-        .find('$')
-        .expect("delimiter checked by dispatcher")
-        + 1;
-    let delimiter = &tail[..=close];
+/// A `$tag$...$tag$` string whose `delimiter` (`$tag$`) is next. Unterminated, it runs to the end of
+/// the input; classification reports that.
+fn scan_dollar_quoted_candidate(
+    cursor: &mut Cursor<'_>,
+    delimiter: &str,
+) -> (RawKind, Option<LexErrorKind>) {
     cursor.advance_by(delimiter.len());
     while cursor.peek().is_some() && !cursor.starts_with(delimiter) {
         cursor.advance_by(cursor.current_char_len());
