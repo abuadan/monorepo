@@ -89,8 +89,8 @@ impl LineIndex {
         let text = text.as_str();
         let mut line_starts = vec![TextSize::from(0)];
         let mut wide: BTreeMap<u32, Vec<WideChar>> = BTreeMap::new();
-        let mut line = 0u32;
-        let mut line_start = 0usize;
+        let mut line = 0_u32;
+        let mut line_start = 0_usize;
         for (index, ch) in text.char_indices() {
             if ch == '\n' {
                 line_start = index + 1;
@@ -138,7 +138,7 @@ impl LineIndex {
     /// the start of that character.
     pub fn to_utf16(&self, position: LineCol) -> Utf16LineCol {
         let mut col = position.col;
-        let mut removed = 0u32;
+        let mut removed = 0_u32;
         for wide in self.wide_on_line(position.line) {
             if wide.end <= col {
                 removed += wide.len_utf8() - wide.len_utf16();
@@ -158,7 +158,7 @@ impl LineIndex {
     pub fn offset(&self, position: Utf16LineCol) -> Option<TextSize> {
         let line = usize::try_from(position.line).ok()?;
         let start = u32::from(*self.line_starts.get(line)?);
-        let mut added = 0u32;
+        let mut added = 0_u32;
         for wide in self.wide_on_line(position.line) {
             let wide_start = wide.start - added;
             if position.col <= wide_start {

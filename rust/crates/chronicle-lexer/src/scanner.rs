@@ -85,7 +85,7 @@ fn scan_block_comment(
     config: &LexicalConfig,
 ) -> (RawKind, Option<LexErrorKind>) {
     cursor.advance_by(2);
-    let mut depth = 1usize;
+    let mut depth = 1_usize;
     while depth > 0 && cursor.peek().is_some() {
         if config.nested_block_comments && cursor.starts_with("/*") {
             depth += 1;

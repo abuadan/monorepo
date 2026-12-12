@@ -343,7 +343,7 @@ impl<'a> Parser<'a> {
     fn recover_to(&mut self, mode: Recover, stop: impl Fn(&Self) -> bool, no_progress: bool) {
         let track_parens = mode != Recover::Statement;
         let force_first = no_progress && mode != Recover::Item;
-        let mut parens = 0usize;
+        let mut parens = 0_usize;
         let mut skipped = false;
         while let Some(token) = self.peek() {
             let forced = force_first && !skipped;

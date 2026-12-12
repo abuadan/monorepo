@@ -2,6 +2,12 @@
 
 A dated record of settled decisions, newest first. Each says what was decided and why. To reopen one, add a new entry rather than editing an old one. Implementation history before 5 December 2026 is in git (`plan.md`, `completed.md`, `plan-implementation.md`, `plan-precedence.md`, removed in the documentation restructure).
 
+## 12 December 2026: verification with Cargo and Bazel (M5-01)
+
+- **Bazel is run and kept in step with Cargo.** This replaces the working rule "Cargo only, never run Bazel". Every crate's `BUILD.bazel` mirrors its Cargo targets, including integration tests (`tests/*.rs`) and doc tests (`rust_doc_test`). `bazel test //rust/crates/...` is part of verification. Why: the repository builds with Bazel (the pre-push hook runs `bazel build //rust/...` with clippy), and hand-written, untested `BUILD.bazel` files had drifted: the invariants and SQLite conformance tests and all doc tests ran under Cargo only.
+- **One lint configuration for both builds.** Chronicle crates set `[lints] workspace = true`, and each `BUILD.bazel` turns the same table into a `lint_config` with `extract_cargo_lints` (rules_rust). Why: before, Cargo applied no workspace lints to Chronicle and Bazel's clippy used its defaults, so the two builds disagreed on what counted as clean.
+- **Workspace cleanup.** Removed six unused workspace dependencies (`byteorder`, `digest`, `generic-array`, `hex`, `serde_test`, `sha2`) and the `-ld_classic` linker flag in `rust/.cargo/config.toml`, which the current linker ignores with a warning on every link.
+
 ## 6 December 2026: vertical slices, Postgres first, tickets in `.scratch/`
 
 - **Milestones from M7 on are vertical slices.** Each one ships a check a user can run through `chronicle-cli`, built through every layer (owned AST, catalog, binder, types, CLI) for a narrow part of SQL, then widened. Why: under the layered order nothing a user could run improved until project analysis, and each layer would have been designed without a user of it.

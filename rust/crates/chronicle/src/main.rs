@@ -88,7 +88,7 @@ fn check(path: &Path, dialect: &Dialect, short: bool) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let (mut errors, mut unreadable) = (0usize, 0usize);
+    let (mut errors, mut unreadable) = (0_usize, 0_usize);
     for file in &files {
         let name = file.display().to_string();
         let source = match fs::read_to_string(file) {

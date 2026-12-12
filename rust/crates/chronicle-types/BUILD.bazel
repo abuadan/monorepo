@@ -1,14 +1,24 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 package(default_visibility = ["//visibility:public"])
+
+# [lints] from Cargo.toml (workspace = true), so Bazel matches cargo.
+extract_cargo_lints(
+    name = "lints",
+    manifest = "Cargo.toml",
+    workspace = "//rust:Cargo.toml",
+)
 
 rust_library(
     name = "chronicle-types",
     srcs = glob(["src/**/*.rs"]),
     edition = "2024",
+    lint_config = ":lints",
 )
 
 rust_test(
     name = "chronicle_types_test",
     crate = ":chronicle-types",
+    lint_config = ":lints",
 )

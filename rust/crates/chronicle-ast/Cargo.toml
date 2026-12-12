@@ -10,3 +10,6 @@ chronicle-types = { path = "../chronicle-types" }
 
 [dev-dependencies]
 chronicle-parser = { path = "../chronicle-parser" }
+
+[lints]
+workspace = true

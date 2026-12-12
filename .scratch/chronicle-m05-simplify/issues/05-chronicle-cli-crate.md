@@ -17,7 +17,7 @@ The CLI will depend on catalog, lineage, migrate and lint; nothing may depend on
 - new crate `chronicle-cli`
 - `chronicle` becomes library-only
 - workspace members
-- `BUILD.bazel` (untested)
+- `BUILD.bazel` (mirror the Cargo targets with `lint_config`; verify with `bazel test`)
 
 ## Done when
 

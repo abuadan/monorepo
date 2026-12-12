@@ -60,7 +60,7 @@ fn lex_all(input: &str) -> Vec<chronicle::Token<'_>> {
 #[test]
 fn lexer_is_lossless_ordered_and_makes_progress() {
     check_all("lexer", |input| {
-        let mut offset = 0usize;
+        let mut offset = 0_usize;
         let mut rebuilt = String::new();
         for token in lex_all(input) {
             let start = usize::from(token.span.start());

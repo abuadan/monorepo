@@ -11,3 +11,6 @@ chronicle-diagnostics = { path = "../chronicle-diagnostics" }
 
 [dev-dependencies]
 chronicle-types = { path = "../chronicle-types" }
+
+[lints]
+workspace = true

@@ -1,7 +1,14 @@
-load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
-load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library", "rust_test")
 
 package(default_visibility = ["//visibility:public"])
+
+# [lints] from Cargo.toml (workspace = true), so Bazel matches cargo.
+extract_cargo_lints(
+    name = "lints",
+    manifest = "Cargo.toml",
+    workspace = "//rust:Cargo.toml",
+)
 
 cargo_build_script(
     name = "build_script",
@@ -17,6 +24,7 @@ rust_library(
     name = "chronicle-dialect",
     srcs = glob(["src/**/*.rs"]),
     edition = "2024",
+    lint_config = ":lints",
     deps = [
         ":build_script",
         "//rust/crates/chronicle-lexer",
@@ -26,5 +34,11 @@ rust_library(
 
 rust_test(
     name = "chronicle_dialect_test",
+    crate = ":chronicle-dialect",
+    lint_config = ":lints",
+)
+
+rust_doc_test(
+    name = "chronicle_dialect_doc_test",
     crate = ":chronicle-dialect",
 )

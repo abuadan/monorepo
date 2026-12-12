@@ -1,11 +1,20 @@
-load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library", "rust_test")
 
 package(default_visibility = ["//visibility:public"])
+
+# [lints] from Cargo.toml (workspace = true), so Bazel matches cargo.
+extract_cargo_lints(
+    name = "lints",
+    manifest = "Cargo.toml",
+    workspace = "//rust:Cargo.toml",
+)
 
 rust_library(
     name = "chronicle-sqlite",
     srcs = glob(["src/**/*.rs"]),
     edition = "2024",
+    lint_config = ":lints",
     deps = ["//rust/crates/chronicle-parser"],
 )
 
@@ -13,5 +22,25 @@ rust_test(
     name = "chronicle_sqlite_test",
     crate = ":chronicle-sqlite",
     data = glob(["tests/**"]),
+    lint_config = ":lints",
     deps = ["//rust/crates/chronicle-dialect-testing"],
+)
+
+# Cargo integration test: tests/conformance.rs (reads tests/sqlite.sql via include_str!).
+rust_test(
+    name = "conformance_test",
+    srcs = ["tests/conformance.rs"],
+    compile_data = ["tests/sqlite.sql"],
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle-sqlite",
+        "//rust/crates/chronicle-dialect-testing",
+    ],
+)
+
+rust_doc_test(
+    name = "chronicle_sqlite_doc_test",
+    crate = ":chronicle-sqlite",
+    deps = ["//rust/crates/chronicle-parser"],
 )

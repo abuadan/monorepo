@@ -82,7 +82,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let non_reserved = read_word_list("data/non_reserved.txt")?;
     if let Some(word) = non_reserved
         .iter()
-        .find(|word| words.iter().any(|reserved| *reserved == word.as_str()))
+        .find(|word| words.contains(&word.as_str()))
     {
         return Err(format!("{word} is in both keywords.txt and non_reserved.txt").into());
     }

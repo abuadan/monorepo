@@ -48,9 +48,9 @@ pub fn build_tree<S: TreeSink>(
     mut sink: S,
 ) -> S::Output {
     // Next unemitted index into `input.tokens()`, and next significant token to consume.
-    let mut next_token = 0usize;
-    let mut significant = 0usize;
-    let mut depth = 0usize;
+    let mut next_token = 0_usize;
+    let mut significant = 0_usize;
+    let mut depth = 0_usize;
 
     let flush_trivia = |sink: &mut S, next_token: &mut usize, upto: usize| {
         while *next_token < upto {

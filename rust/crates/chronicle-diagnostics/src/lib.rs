@@ -157,7 +157,7 @@ impl Suggestion {
         let mut edits: Vec<&Edit> = self.edits.iter().collect();
         edits.sort_by_key(|edit| (edit.span.start(), edit.span.end()));
         let mut result = String::with_capacity(source.len());
-        let mut cursor = 0usize;
+        let mut cursor = 0_usize;
         for edit in edits {
             let start = usize::from(edit.span.start());
             let end = usize::from(edit.span.end());

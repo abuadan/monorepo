@@ -44,3 +44,7 @@
 
 ## gazelle:rust_lockfile cargo.bazel.lock
 ## gazelle:rust_crates_prefix @crates//:
+
+# Workspace Cargo.toml, read by extract_cargo_lints in each crate so Bazel
+# applies the same [workspace.lints] as cargo.
+exports_files(["Cargo.toml"])

@@ -1,11 +1,20 @@
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
 
 package(default_visibility = ["//visibility:public"])
+
+# [lints] from Cargo.toml (workspace = true), so Bazel matches cargo.
+extract_cargo_lints(
+    name = "lints",
+    manifest = "Cargo.toml",
+    workspace = "//rust:Cargo.toml",
+)
 
 rust_library(
     name = "chronicle",
     srcs = ["src/lib.rs"],
     edition = "2024",
+    lint_config = ":lints",
     deps = [
         "//rust/crates/chronicle-ast",
         "//rust/crates/chronicle-diagnostics",
@@ -20,6 +29,7 @@ rust_binary(
     name = "chronicle_bin",
     srcs = ["src/main.rs"],
     edition = "2024",
+    lint_config = ":lints",
     deps = [
         ":chronicle",
         "@crates//:clap",
@@ -29,12 +39,28 @@ rust_binary(
 rust_test(
     name = "chronicle_lib_test",
     crate = ":chronicle",
+    lint_config = ":lints",
 )
 
 rust_test(
     name = "chronicle_bin_test",
     crate = ":chronicle_bin",
+    lint_config = ":lints",
     deps = [
         "@crates//:tempfile",
     ],
+)
+
+# Cargo integration test: tests/invariants.rs (generated-input invariants).
+rust_test(
+    name = "invariants_test",
+    srcs = ["tests/invariants.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [":chronicle"],
+)
+
+rust_doc_test(
+    name = "chronicle_doc_test",
+    crate = ":chronicle",
 )

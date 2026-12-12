@@ -8,3 +8,6 @@ chronicle-parser = { path = "../chronicle-parser" }
 
 [dev-dependencies]
 chronicle-dialect-testing = { path = "../chronicle-dialect-testing" }
+
+[lints]
+workspace = true

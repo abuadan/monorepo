@@ -5,8 +5,8 @@ Rules every change follows. Code comments cite them as `conventions.md R4` and s
 ## Working rules
 
 - **Tests first.** Every item starts with a failing test and ends with a stated "done when".
-- **Cargo only. Never run Bazel** (`bazel build`, `bazel test` or any Bazel command). `BUILD.bazel` files may be edited by hand when a change needs them; such edits are reported as untested.
-- **Verify** from the Cargo workspace root (`rust/`) with `cargo test` and `cargo clippy -- -D warnings` over the `chronicle` facade crate and every `chronicle-*` crate, and say exactly what ran. Passing checks do not imply broad SQL support.
+- **Cargo first, Bazel kept in step.** Develop with Cargo. Every crate's `BUILD.bazel` mirrors its Cargo targets: library, binaries, unit tests, each `tests/*.rs` integration test as its own `rust_test`, and a `rust_doc_test` where the crate has doc tests. Every Rust target sets `lint_config = ":lints"` (an `extract_cargo_lints` target), so Bazel compiles and runs clippy with the same `[workspace.lints]` as Cargo. Every Chronicle `Cargo.toml` has `[lints] workspace = true`.
+- **Verify** with both, and say exactly what ran. From the Cargo workspace root (`rust/`): `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings` over the `chronicle` facade crate and every `chronicle-*` crate. From the repository root: `bazel test //rust/crates/...` (clippy runs on every Bazel build, `.bazelrc`). Passing checks do not imply broad SQL support.
 - **Dependencies need approval.** Do not add a third-party crate without explicit approval.
 - **Scope.** Keep changes inside `rust/crates/chronicle*` and the workspace metadata they need, unless the task says otherwise.
 - **Claims match the code.** A keyword list is not a conformance claim; unsupported analysis is reported as partial or unresolved.
@@ -14,14 +14,14 @@ Rules every change follows. Code comments cite them as `conventions.md R4` and s
 
 ## Current state
 
-The verification rule above is not met yet (5 December 2026):
+The verification rule above is met (12 December 2026, ticket M5-01), in the real repository workspace with Rust 1.100.1:
 
-- M0 to M4 tests ran in a scratch workspace that symlinks the Chronicle crates, not the repository workspace;
-- `rust/Cargo.lock` is not regenerated for the new crates;
-- `cargo clippy` has not run (the installed toolchain is too old);
-- the `BUILD.bazel` files are hand-edited and untested.
+- `cargo build --locked --all-targets`: no warnings; `rust/Cargo.lock` is current.
+- `cargo test --locked`: 268 tests in 28 test binaries (unit, integration and doc tests) pass.
+- `cargo clippy --locked --all-targets -- -D warnings`: clean, with the workspace lints inherited.
+- `bazel test //rust/crates/...`: 18 test targets pass, with clippy and the same lints. They cover everything Cargo runs (unit, integration and doc tests).
 
-Roadmap M5 step 6 (ticket `.scratch/chronicle-m05-simplify/issues/01-verify-in-real-workspace.md`) closes this. Until then, every report says which workspace it used and what did not run.
+Known gap: Bazel's clippy check does not cover `cargo_build_script` targets (`chronicle-dialect/build.rs`); `cargo clippy` does.
 
 ## API and error rules
 

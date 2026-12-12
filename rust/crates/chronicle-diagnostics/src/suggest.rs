@@ -28,7 +28,7 @@ pub fn closest_match<'a>(
 
 fn distance(a: &[char], b: &[char]) -> usize {
     let (n, m) = (a.len(), b.len());
-    let mut table = vec![vec![0usize; m + 1]; n + 1];
+    let mut table = vec![vec![0_usize; m + 1]; n + 1];
     for (i, row) in table.iter_mut().enumerate() {
         row[0] = i;
     }

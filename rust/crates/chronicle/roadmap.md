@@ -1,6 +1,6 @@
 # Chronicle roadmap
 
-Updated 5 December 2026. The aim is in [README.md](README.md); the reasoning behind each layer is in [design.md](design.md). Every milestone follows [conventions.md](conventions.md): tests first, delete what is replaced, cargo only.
+Updated 12 December 2026. The aim is in [README.md](README.md); the reasoning behind each layer is in [design.md](design.md). Every milestone follows [conventions.md](conventions.md): tests first, delete what is replaced, verified with Cargo and Bazel.
 
 ## Overview
 
@@ -13,7 +13,7 @@ Updated 5 December 2026. The aim is in [README.md](README.md); the reasoning beh
 | M2 Grammar | expressions (Pratt), names, joins, statements, recovery, DML, DDL, windows | | | done |
 | M3 Dialects | dialects defined outside the parser; lexical options; extensions; conformance harness; SQLite example | | | done |
 | M4 Diagnostics | one diagnostic model, Rust-style renderer, suggestions, `chronicle --check` | | | done |
-| **M5 Simplify** | verification in the real workspace; one parse entry point; binary in `chronicle-cli` | [Simplify](#m5-simplify) | `.scratch/chronicle-m05-simplify` | next |
+| **M5 Simplify** | verification in the real workspace; one parse entry point; binary in `chronicle-cli` | [Simplify](#m5-simplify) | `.scratch/chronicle-m05-simplify` | in progress (M5-01 done) |
 | **M6 Dialects** | `chronicle-dialects` registry, minimal Postgres, typed hooks replace the interpreter, `chronicle_cli::run` | [Dialect model v2](#m6-dialect-model-v2) | `.scratch/chronicle-m06-dialects` | decided |
 | **M7 Names resolve** | `chronicle --project` reports unknown tables and columns across files in any order | [Owned AST](#owned-ast), [Catalog and binder](#catalog-and-binder), [Project analysis](#project-analysis) | `.scratch/chronicle-m07-names` | planned |
 | **M8 Types** | type mismatches reported; every expression typed | [Types](#types) | `.scratch/chronicle-m08-types` | planned |
@@ -35,7 +35,7 @@ M5 must finish before M7, and so must M6's registry and minimal Postgres. M6's h
 
 The parser half: a lossless Rowan CST with exact UTF-8 byte spans; a two-stage lexer configured by `LexicalConfig` (quote forms, escapes, string prefixes, parameters, nested comments, extra operators, subscripts); a recursive-descent grammar with a Pratt expression parser reading a dialect operator table; queries, set operations with precedence, CTEs, joins, windows, `INSERT`/`UPDATE`/`DELETE`/`MERGE`, `CREATE`/`ALTER`/`DROP`; multi-statement files with recovery at statement, clause and list boundaries; dialects built with `Dialect::builder` and validated once; the typed CST views in `chronicle-ast`; logical `DataType`; one diagnostic model with suggestions; `chronicle --check`. Details and dates: [decisions.md](decisions.md).
 
-**Verification state:** 28 test targets pass in a scratch workspace that symlinks the Chronicle crates. Not yet done: `cargo clippy` (the installed clippy is too old), a run in the real repository workspace (`rust/Cargo.lock` is not regenerated for the new crates), and Bazel (never run here, by decision). M5 step 6 (ticket M5-01, done first) closes this; see [conventions.md, current state](conventions.md#current-state).
+**Verification state:** met (12 December 2026, M5-01). In the real workspace, `cargo test` runs 268 tests in 28 test binaries and passes; `cargo clippy --all-targets -- -D warnings` is clean with the workspace lints; `bazel test //rust/crates/...` passes 18 targets covering the same tests, with clippy and the same lints. See [conventions.md, current state](conventions.md#current-state).
 
 ## M5 Simplify
 
@@ -46,7 +46,7 @@ Act on the design review ([design.md, questions](design.md#design-questions)). E
 3. **Generated core kind numbers.** Replace hand-written numbers with an enum-derived list; define the dialect-kind boundary once (delete `PRIVATE_KIND_BASE` or `CORE_END`).
 4. **Lexer surface.** `Scanner` becomes private to `chronicle-lexer`; `LEXING.md` gets one diagram of `Scanner` (extents) → `Lexer` (token kinds) → parser `Input` (dialect classification) → grammar.
 5. **Type audit.** List every type on the path source → token → event → tree → view and dialect builder → compiled config, with the reason it exists; delete those without one (candidates: `Name` versus `NodeName`, `Symbol` re-exports).
-6. **Verification in the real workspace.** This is the step that meets the verification rule in [conventions.md](conventions.md#working-rules); until it is done, every report names the workspace it used ([conventions.md, current state](conventions.md#current-state)). Regenerate `rust/Cargo.lock` in the real workspace; run `cargo test` there; run clippy once a current toolchain is approved; update hand-written `BUILD.bazel` files (reported as untested).
+6. **Verification in the real workspace.** *Done 12 December 2026 (M5-01).* `cargo test` and `cargo clippy -- -D warnings` pass in the real workspace; Chronicle crates inherit the workspace lints; `BUILD.bazel` files mirror every Cargo test target and apply the same lints; `bazel test //rust/crates/...` passes.
 7. **Docs.** Glossary in the parser README; module docs say why events exist.
 8. **CLI crate.** Move the `chronicle` binary into a new `chronicle-cli` crate; `chronicle` becomes a library facade only. The CLI will depend on catalog, lineage, migrate and lint, so nothing may depend on it.
 
