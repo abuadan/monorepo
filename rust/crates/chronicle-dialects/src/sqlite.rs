@@ -1,6 +1,7 @@
 //! SQLite, as a dialect built on Chronicle's standard grammar. It is the worked example of what a
-//! dialect crate looks like: a function returning a [`Dialect`], assembled with the builder, and a
-//! conformance fixture in `tests/`.
+//! dialect file looks like: a function returning a [`Dialect`], assembled with the builder from the
+//! `chronicle` facade's public API alone, and a conformance fixture (`tests/sqlite.sql`). Copy it
+//! to start your own.
 //!
 //! What it adds to the standard:
 //!
@@ -13,17 +14,17 @@
 //! It does not claim to cover all of SQLite; each addition above is covered by the fixture.
 //!
 //! ```
-//! let sqlite = chronicle_sqlite::dialect();
-//! let parsed = chronicle_parser::parse("SELECT a -> '$.x' FROM t WHERE b GLOB 'a*' AND c = ?", &sqlite);
+//! let sqlite = chronicle_dialects::sqlite::dialect();
+//! let parsed = chronicle::parse("SELECT a -> '$.x' FROM t WHERE b GLOB 'a*' AND c = ?", &sqlite);
 //! assert!(parsed.errors().is_empty());
 //! ```
 
-use chronicle_parser::extension::{ExtensionContext, ExtensionFailed, ParserExtension};
-use chronicle_parser::names::StandardLevel;
-use chronicle_parser::operator_form::{Form, Symbol, Word};
-use chronicle_parser::operators::Operator;
-use chronicle_parser::spec::{self, FormSpec, NodeRef, Primitive};
-use chronicle_parser::{Dialect, IdentifierQuote, Keyword, ParameterStyles, name, node_name};
+use chronicle::extension::{ExtensionContext, ExtensionFailed, ParserExtension};
+use chronicle::names::StandardLevel;
+use chronicle::operator_form::{Form, Symbol, Word};
+use chronicle::operators::Operator;
+use chronicle::spec::{self, FormSpec, NodeRef, Primitive};
+use chronicle::{Dialect, IdentifierQuote, Keyword, ParameterStyles, name, node_name};
 use std::sync::LazyLock;
 
 /// The SQLite dialect. Cheap to call: it is built once.

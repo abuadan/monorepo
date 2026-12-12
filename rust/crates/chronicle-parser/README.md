@@ -33,7 +33,7 @@ Nothing else is public: the event stream and the tree builder are internal ([roa
 - Multi-statement files.
 - Clauses, statements and expression forms a dialect declares, plus registered extensions.
 
-Dialects today are `standard` and `snowflake-poc` (a wiring example, not full Snowflake). None of this is a claim of SQL-standard conformance.
+The built-in dialects (`standard`, `snowflake`, a wiring example rather than full Snowflake, and `sqlite`) live in `chronicle-dialects`; parser tests build their own small dialects. None of this is a claim of SQL-standard conformance.
 
 ## Recovery
 

@@ -69,6 +69,40 @@ fn check_of_a_missing_path_names_the_path_and_exits_non_zero() {
 }
 
 #[test]
+fn check_with_the_sqlite_dialect_accepts_pragma() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("pragma.sql");
+    fs::write(&file, "PRAGMA journal_mode = WAL;\n").unwrap();
+
+    let output = run(&["--check", file.to_str().unwrap(), "--dialect", "sqlite"]);
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "checked 1 file(s): no problems found\n"
+    );
+}
+
+#[test]
+fn an_unknown_dialect_lists_the_built_ins_and_points_at_the_example() {
+    let output = run(&["--query", "SELECT 1", "--dialect", "oracle"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "unknown dialect `oracle`; expected one of: standard, snowflake, sqlite\n\
+         help: to define your own dialect, start from the example in \
+         rust/crates/chronicle-dialects/src/sqlite.rs\n"
+    );
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
 fn without_compile_or_query_the_binary_says_what_to_choose() {
     let output = run(&["--dialect", "standard"]);
 

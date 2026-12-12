@@ -25,7 +25,7 @@ mod tree;
 pub use chronicle_diagnostics::{Code, Diagnostic};
 pub use chronicle_dialect::{
     Construct, Dialect, DialectBuilder, DialectError, IdentifierQuote, Keyword, KeywordClass,
-    LexicalConfig, ParameterStyles, UnknownDialect,
+    LexicalConfig, ParameterStyles,
 };
 pub use error::{
     Delimiter, EmptyErrorList, Expectation, FoundToken, Help, NamePosition, ParseError,

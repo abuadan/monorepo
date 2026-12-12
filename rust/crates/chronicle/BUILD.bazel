@@ -37,7 +37,10 @@ rust_test(
     srcs = ["tests/invariants.rs"],
     edition = "2024",
     lint_config = ":lints",
-    deps = [":chronicle"],
+    deps = [
+        ":chronicle",
+        "//rust/crates/chronicle-dialects",
+    ],
 )
 
 rust_doc_test(

@@ -2,6 +2,13 @@
 
 A dated record of settled decisions, newest first. Each says what was decided and why. To reopen one, add a new entry rather than editing an old one. Implementation history before 5 December 2026 is in git (`plan.md`, `completed.md`, `plan-implementation.md`, `plan-precedence.md`, removed in the documentation restructure).
 
+## 12 December 2026: built-in dialects in `chronicle-dialects` (M6-01)
+
+- **Built-in dialects live in `chronicle-dialects`, one file each, written against the `chronicle` facade only**: `standard.rs`, `snowflake.rs`, `sqlite.rs`. `chronicle-sqlite` is deleted; `sqlite.rs` is the example a user copies.
+- **The CLI looks dialect names up in a `Registry`** (`Registry::builtin()`, `get`, `names`). `Dialect::from_str`, `Dialect::known_names` and `chronicle_dialect::UnknownDialect` are deleted; the registry has its own `UnknownDialect`, and the CLI reports it as `CliError::UnknownDialect` (exit 1, not clap's exit 2) with a `help:` line pointing at `sqlite.rs`.
+- **The Snowflake POC becomes `snowflake`** (`snowflake.rs`, same rules; `--dialect snowflake-poc` is gone). `Dialect::snowflake_poc()` is deleted; parser tests build their own small dialect for `QUALIFY` and `@stage`, because the parser cannot depend on `chronicle-dialects`.
+- **The facade's invariants run over every built-in dialect and lex with the dialect under test** (a dev-dependency cycle `chronicle` → `chronicle-dialects` is fine for an integration test). Lexing with the default config had made SQLite's `->` error span look misaligned.
+
 ## 12 December 2026: verification with Cargo and Bazel (M5-01)
 
 - **Bazel is run and kept in step with Cargo.** This replaces the working rule "Cargo only, never run Bazel". Every crate's `BUILD.bazel` mirrors its Cargo targets, including integration tests (`tests/*.rs`) and doc tests (`rust_doc_test`). `bazel test //rust/crates/...` is part of verification. Why: the repository builds with Bazel (the pre-push hook runs `bazel build //rust/...` with clippy), and hand-written, untested `BUILD.bazel` files had drifted: the invariants and SQLite conformance tests and all doc tests ran under Cargo only.

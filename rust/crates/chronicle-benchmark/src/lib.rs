@@ -64,7 +64,7 @@ pub fn upstream_cases() -> Vec<(&'static str, Vec<Case>)> {
 /// configure yet fall back to the standard dialect; switch each one over as it lands.
 pub fn upstream_dialect(name: &str) -> chronicle::Dialect {
     match name {
-        "snowflake" => chronicle::Dialect::snowflake_poc(),
+        "snowflake" => chronicle_dialects::snowflake::dialect(),
         _ => chronicle::Dialect::standard(),
     }
 }
@@ -182,7 +182,7 @@ mod tests {
             .into_iter()
             .find(|case| case.id == "snowflake_qualify")
             .expect("Snowflake POC smoke case exists");
-        let _ = parse(&case.sql, &Dialect::snowflake_poc())
+        let _ = parse(&case.sql, &chronicle_dialects::snowflake::dialect())
             .into_result()
             .expect("Snowflake POC example should parse");
     }

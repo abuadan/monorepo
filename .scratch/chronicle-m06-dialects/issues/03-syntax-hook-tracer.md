@@ -20,7 +20,7 @@ SQLite `PRAGMA` parses through `impl SyntaxHook for PragmaStatement`; its node k
 
 ## Notes
 
-- Hook trait shape and `p.node::<T>()` kind allocation are in design.md, dialect model (`SyntaxHook::first_words` and `parse(&self, p: &mut ParserApi)`; the kind is allocated for the hook type when the dialect is built; dialect kinds are `u16` from 1024 and numbers need not be stable across versions: decisions.md, 5 December). The `ParserApi` method set (peek/consume, wrapping, `Expectation` errors) is shaped by this tracer; add only what `PragmaStatement` needs.
+- Hook trait shape and `p.node::<T>()` kind allocation are in design.md, dialect model (`SyntaxHook::first_words` and `parse(&self, p: &mut ParserApi)`; the kind is allocated for the hook type when the dialect is built; dialect kinds are `u16` from `SyntaxKind::CORE_END` (M5-03) and numbers need not be stable across versions: decisions.md, 5 December). The `ParserApi` method set (peek/consume, wrapping, `Expectation` errors) is shaped by this tracer; add only what `PragmaStatement` needs.
 
 ## Done when
 

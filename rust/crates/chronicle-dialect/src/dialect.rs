@@ -32,15 +32,13 @@ use crate::operators::{
     Level, LevelPlacement, Operator, OperatorTable, SetOperators, SetPlacement,
 };
 use crate::spec::{
-    self, Anchor, ClauseSlot, ClauseSpec, CoreClause, FormSlot, FormSpec, NodeRef, Role,
-    SourceSlot, SourceSpec, TokenForm,
+    ClauseSlot, ClauseSpec, FormSlot, FormSpec, Role, SourceSlot, SourceSpec, TokenForm,
 };
 use crate::syntax::{self, SyntaxConfig, SyntaxInput};
 use crate::type_catalog::TypeSpec;
-use crate::{name, node_name};
 use chronicle_lexer::StringPrefix;
 use chronicle_syntax::SyntaxKind;
-use std::{collections::BTreeMap, error::Error, fmt, str::FromStr, sync::Arc, sync::LazyLock};
+use std::{collections::BTreeMap, error::Error, fmt, sync::Arc, sync::LazyLock};
 
 /// Words a name can never be, because a clause or statement begins with them. A dialect adds its own
 /// reserved words to this set and can remove words from it with [`DialectBuilder::unreserve`].
@@ -127,33 +125,6 @@ impl Dialect {
         STANDARD.clone()
     }
 
-    /// A small wiring example, not a claim of Snowflake support: it reserves `QUALIFY` and lets `@`
-    /// begin a stage reference.
-    pub fn snowflake_poc() -> Self {
-        static SNOWFLAKE_POC: LazyLock<Dialect> = LazyLock::new(|| {
-            Dialect::builder("snowflake-poc")
-                .extends(Dialect::standard())
-                .reserve([Word::other("QUALIFY")])
-                // `@stage` is one token, usable as a table in FROM.
-                .token_form(name!("stage"), '@')
-                .table_source(SourceSpec::new(
-                    name!("stage_reference"),
-                    NodeRef::Private(node_name!("StageReference")),
-                    spec::token(name!("stage")),
-                ))
-                // `QUALIFY <expr>` after HAVING: the shared window-filter role.
-                .select_clause(ClauseSpec::new(
-                    name!("qualify"),
-                    Anchor::After(CoreClause::Having.into()),
-                    NodeRef::Role(Role::WindowFilter),
-                    spec::seq([spec::word(Word::other("QUALIFY")), spec::expr()]),
-                ))
-                .build()
-                .unwrap_or_else(|error| unreachable!("built-in dialect is valid: {error}"))
-        });
-        SNOWFLAKE_POC.clone()
-    }
-
     /// The operators and their precedence, loosest level first.
     /// The data types this dialect spells, standard ones first.
     pub fn data_types(&self) -> &[TypeSpec] {
@@ -232,11 +203,6 @@ impl Dialect {
         self.0.syntax.private_kinds.get(index).map(NodeName::as_str)
     }
 
-    /// The names [`FromStr`] accepts.
-    pub const fn known_names() -> &'static [&'static str] {
-        &["standard", "snowflake-poc"]
-    }
-
     pub fn name(&self) -> &str {
         &self.0.name
     }
@@ -305,41 +271,6 @@ impl fmt::Display for Dialect {
 impl Default for Dialect {
     fn default() -> Self {
         Self::standard()
-    }
-}
-
-/// The name given to [`Dialect::from_str`] is not a built-in dialect.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UnknownDialect {
-    pub name: String,
-    pub known: &'static [&'static str],
-}
-
-impl fmt::Display for UnknownDialect {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "unknown dialect `{}`; expected one of: {}",
-            self.name,
-            self.known.join(", ")
-        )
-    }
-}
-
-impl Error for UnknownDialect {}
-
-impl FromStr for Dialect {
-    type Err = UnknownDialect;
-
-    fn from_str(name: &str) -> Result<Self, UnknownDialect> {
-        match name.to_ascii_lowercase().as_str() {
-            "standard" => Ok(Self::standard()),
-            "snowflake-poc" => Ok(Self::snowflake_poc()),
-            _ => Err(UnknownDialect {
-                name: name.to_owned(),
-                known: Self::known_names(),
-            }),
-        }
     }
 }
 
@@ -695,7 +626,7 @@ impl DialectBuilder {
         self
     }
 
-    /// Register Rust code that a rule can run with [`spec::extension`].
+    /// Register Rust code that a rule can run with [`crate::spec::extension`].
     pub fn extension(mut self, name: Name, extension: impl ParserExtension + 'static) -> Self {
         self.input.extensions.push(ExtensionSlot {
             name,
@@ -802,6 +733,8 @@ mod tests {
     use crate::names::{ClauseKey, StandardLevel};
     use crate::operator_form::{Form, Symbol, Word};
     use crate::operators::{Assoc, OpKind};
+    use crate::spec::{self, Anchor, CoreClause, NodeRef};
+    use crate::{name, node_name};
 
     #[test]
     fn the_standard_baseline_matches_the_keyword_tables() {
@@ -823,19 +756,6 @@ mod tests {
         assert!(!standard.is_reserved_as_name("date"));
         assert!(!standard.is_reserved_as_name("qualify"));
         assert!(standard.token_forms().is_empty());
-    }
-
-    #[test]
-    fn the_snowflake_poc_is_built_with_the_public_builder() {
-        let poc = Dialect::snowflake_poc();
-        assert_eq!(poc.name(), "snowflake-poc");
-        assert_eq!(poc.keyword_class("qualify"), Some(KeywordClass::Reserved));
-        assert!(poc.is_reserved_as_name("QUALIFY"));
-        assert!(poc.is_word_prefix("@"));
-        assert!(!poc.is_word_prefix("#"));
-        // Inherits the baseline.
-        assert_eq!(poc.keyword_class("select"), Some(KeywordClass::Reserved));
-        assert_ne!(poc, Dialect::standard());
     }
 
     #[test]
@@ -930,17 +850,8 @@ mod tests {
     }
 
     #[test]
-    fn dialects_parse_from_a_name_and_print_it_back() {
-        for name in Dialect::known_names() {
-            let dialect: Dialect = name.parse().unwrap();
-            assert_eq!(dialect.to_string(), *name);
-        }
-        assert_eq!("STANDARD".parse::<Dialect>().unwrap(), Dialect::standard());
-        let error = "oracle".parse::<Dialect>().unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "unknown dialect `oracle`; expected one of: standard, snowflake-poc"
-        );
+    fn a_dialect_prints_its_name_and_the_default_is_standard() {
+        assert_eq!(Dialect::standard().to_string(), "standard");
         assert_eq!(Dialect::default(), Dialect::standard());
     }
 
@@ -950,6 +861,14 @@ mod tests {
             .iter()
             .map(|slot| slot.key.as_str())
             .collect()
+    }
+
+    fn pipe_level() -> Level {
+        Level::new(
+            name!("pipe"),
+            Assoc::Left,
+            [Operator::infix(Symbol::PipeForward).node(node_name!("PipeExpr"))],
+        )
     }
 
     #[test]
@@ -984,48 +903,6 @@ mod tests {
                 "cast"
             ]
         );
-    }
-
-    #[test]
-    fn the_snowflake_poc_declares_qualify_and_stage_through_the_public_api() {
-        let poc = Dialect::snowflake_poc();
-        assert_eq!(
-            names(&poc),
-            [
-                "from", "where", "group_by", "having", "qualify", "window", "order_by", "limit"
-            ]
-        );
-        let qualify = poc.select_clauses()[4].spec.as_ref().unwrap();
-        assert_eq!(qualify.node, NodeRef::Role(Role::WindowFilter));
-        assert_eq!(poc.table_sources().len(), 1);
-        assert_eq!(poc.token_forms()[0].prefix, '@');
-        // A role needs no private kind. The `@` token form gets one, then the stage reference.
-        assert_eq!(poc.private_kind("StageToken"), Some(SyntaxKind::CORE_END));
-        assert_eq!(
-            poc.private_kind("StageReference"),
-            Some(SyntaxKind::CORE_END + 1)
-        );
-        assert_eq!(
-            poc.private_kind_name(SyntaxKind::CORE_END + 1),
-            Some("StageReference")
-        );
-        // A glued token's kind is found from its text.
-        assert_eq!(poc.token_kind("@stage"), Some(SyntaxKind::CORE_END));
-        assert_eq!(poc.token_kind("stage"), None);
-        assert_eq!(Dialect::standard().token_kind("@stage"), None);
-        assert_eq!(poc.private_kind("Nope"), None);
-        assert_eq!(poc.private_kind_name(SyntaxKind::CORE_END + 2), None);
-        assert_eq!(poc.private_kind_name(3), None);
-        // The standard dialect is untouched.
-        assert!(!names(&Dialect::standard()).contains(&"qualify"));
-    }
-
-    fn pipe_level() -> Level {
-        Level::new(
-            name!("pipe"),
-            Assoc::Left,
-            [Operator::infix(Symbol::PipeForward).node(node_name!("PipeExpr"))],
-        )
     }
 
     #[test]
@@ -1456,14 +1333,13 @@ mod tests {
         assert_send_sync::<Dialect>();
         assert_send_sync::<DialectBuilder>();
         assert_send_sync::<DialectError>();
-        assert_send_sync::<UnknownDialect>();
-        let dialect = Dialect::snowflake_poc();
+        let dialect = Dialect::standard();
         let name = std::thread::spawn({
             let dialect = dialect.clone();
             move || dialect.name().to_owned()
         })
         .join()
         .unwrap();
-        assert_eq!(name, "snowflake-poc");
+        assert_eq!(name, "standard");
     }
 }

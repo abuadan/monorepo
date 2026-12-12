@@ -6,8 +6,8 @@ currently parses. Each case has exactly two fields: `id` and `sql`.
 ## Corpus layout
 
 - `corpus/standard.jsonl`: examples parsed with `Dialect::standard()`.
-- `corpus/snowflake_poc.jsonl`: examples parsed with `Dialect::snowflake_poc()`, the Snowflake POC
-  configuration.
+- `corpus/snowflake_poc.jsonl`: examples parsed with `chronicle_dialects::snowflake::dialect()`, a small
+  wiring example rather than full Snowflake.
 - `corpus/{bigquery,databricks,hive,postgres,snowflake}.jsonl`: examples for
   dialects that do not yet have Chronicle configurations. These stay as
   examples until those configurations can be selected by the parser.
@@ -43,7 +43,7 @@ assert that the full corpus passes. Other dialect examples are counted as
 unrun until Chronicle has configurations for them.
 
 The upstream corpus is a ratchet, not a parity target. Every upstream case is
-parsed (Snowflake with `Dialect::snowflake_poc()`, the rest with
+parsed (Snowflake with `chronicle_dialects::snowflake::dialect()`, the rest with
 `Dialect::standard()` until their dialects exist), and the accepted IDs must
 match `accepted.txt` exactly. A case in the list that stops parsing is a
 regression and fails the test. A case that starts parsing also fails the test

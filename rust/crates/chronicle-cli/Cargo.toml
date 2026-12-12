@@ -15,6 +15,7 @@ doc = false
 
 [dependencies]
 chronicle = { path = "../chronicle" }
+chronicle-dialects = { path = "../chronicle-dialects" }
 clap = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]

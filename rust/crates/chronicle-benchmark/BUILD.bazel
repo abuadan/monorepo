@@ -21,6 +21,7 @@ rust_library(
     lint_config = ":lints",
     deps = [
         "//rust/crates/chronicle",
+        "//rust/crates/chronicle-dialects",
         "@crates//:serde",
         "@crates//:serde_json",
     ],
@@ -34,6 +35,7 @@ rust_binary(
     deps = [
         ":chronicle-benchmark",
         "//rust/crates/chronicle",
+        "//rust/crates/chronicle-dialects",
     ],
 )
 

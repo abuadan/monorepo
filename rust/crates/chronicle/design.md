@@ -126,7 +126,7 @@ chronicle-dialects/src/
   duckdb.rs
   postgres.rs
   snowflake.rs    (replaces the Snowflake POC)
-  sqlite.rs       (moved from chronicle-sqlite)
+  sqlite.rs       (moved from chronicle-sqlite; the example to copy)
 ```
 
 Every dialect file has the same shape and uses only Chronicle's public API:
@@ -280,11 +280,11 @@ M5-04, 12 December 2026, at `04c36a5` plus the M5-04 changes. Every type on the 
 | `Level`, `Operator`, `OperatorTable`, `SetOperators` and their placement types | the operator table the Pratt parser reads |
 | `Word`, `Symbol`, `Form`, `Part` (`operator_form`) | the spelling of keywords, operators and multi-token forms |
 | `Name` and `NodeName` | **kept (M6).** Two types on purpose: `lower_snake_case` for clauses, sources and forms, `CamelCase` for node kinds, so one cannot be passed for the other; both are checked when made. They are the string links that M6-03 replaces with typed hooks, so merging them now would be redone |
-| `Symbol` re-export (`chronicle-lexer` → `operator_form`) | **kept (M6).** `Symbol` is defined once, in the lexer, because the scanner reads the same list. `operator_form::Symbol` is the one public path every consumer uses (the parser, `chronicle-sqlite` and the facade); no crate imports it from the lexer except the dialect. The path belongs to the operator-form redesign |
+| `Symbol` re-export (`chronicle-lexer` → `operator_form`) | **kept (M6).** `Symbol` is defined once, in the lexer, because the scanner reads the same list. `operator_form::Symbol` is the one public path every consumer uses (the parser, `chronicle-dialects` and the facade); no crate imports it from the lexer except the dialect. The path belongs to the operator-form redesign |
 | `LevelKey`, `ClauseKey`, `StandardLevel`, `CoreClause` | distinguish a standard item from a dialect's own, so a reference says which it is |
 | `Role`, `NodeRef`, `NameSpec`, `NamePosition`, `Terminal`, `Rule`, `TypeSpec`, `TokenForm`, `ExtensionSlot` | the vocabulary a dialect uses to describe its grammar; replaced or reshaped by the hook model in M6 |
 | `Keyword`, `KeywordClass`, `UnknownKeyword` | the generated reserved-word baseline |
-| `Construct`, `DialectError`, `UnknownDialect`, `InvalidName`, `InvalidSymbol`, `InvalidStringPrefix` | typed validation errors for the builder and the constructors |
+| `Construct`, `DialectError`, `InvalidName`, `InvalidSymbol`, `InvalidStringPrefix` | typed validation errors for the builder and the constructors |
 
 Two names are shared by different types, which is deliberate: `Operand` in `chronicle-ast` is a view enum over expression operands and `Operand` in `chronicle-dialect::operators` describes the operand class an operator takes; `NamePosition` is one type (`spec::NamePosition`) re-exported by the parser.
 

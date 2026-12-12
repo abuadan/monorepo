@@ -34,7 +34,7 @@ fn main() {
     report(
         "Snowflake POC",
         snowflake_cases(),
-        &Dialect::snowflake_poc(),
+        &chronicle_dialects::snowflake::dialect(),
     );
     println!(
         "Other dialect examples not run (no Chronicle configuration yet): {}",

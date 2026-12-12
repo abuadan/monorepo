@@ -7,6 +7,7 @@
 //! for a deeper, slower sweep (about 1.3M inputs).
 
 use chronicle::{Dialect, Lexer, SourceText, parse};
+use chronicle_dialects::Registry;
 use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
@@ -16,8 +17,13 @@ const ATOMS: &[&str] = &[
     "\u{00a0}",
 ];
 
-fn dialects() -> [Dialect; 2] {
-    [Dialect::standard(), Dialect::snowflake_poc()]
+/// Every built-in dialect.
+fn dialects() -> Vec<Dialect> {
+    let registry = Registry::builtin();
+    registry
+        .names()
+        .map(|name| registry.get(name).unwrap())
+        .collect()
 }
 
 fn depth() -> usize {
@@ -53,28 +59,36 @@ fn check_all(name: &str, mut check: impl FnMut(&str)) {
     }
 }
 
-fn lex_all(input: &str) -> Vec<chronicle::Token<'_>> {
-    Lexer::new(SourceText::try_from(input).unwrap()).collect()
+/// The tokens of `input` as `dialect` lexes them (its lexical options decide, for example,
+/// whether `->` is one token).
+fn lex_all<'a>(input: &'a str, dialect: &Dialect) -> Vec<chronicle::Token<'a>> {
+    Lexer::with_config(
+        SourceText::try_from(input).unwrap(),
+        dialect.lexical().clone(),
+    )
+    .collect()
 }
 
 #[test]
 fn lexer_is_lossless_ordered_and_makes_progress() {
-    check_all("lexer", |input| {
-        let mut offset = 0_usize;
-        let mut rebuilt = String::new();
-        for token in lex_all(input) {
-            let start = usize::from(token.span.start());
-            let end = usize::from(token.span.end());
-            assert_eq!(start, offset, "gap or overlap before {:?}", token.text);
-            assert!(end > start, "zero-length token");
-            assert!(input.is_char_boundary(end), "token ends inside a character");
-            assert_eq!(token.text, &input[start..end], "text does not match span");
-            rebuilt.push_str(token.text);
-            offset = end;
-        }
-        assert_eq!(offset, input.len(), "lexer stopped before the end of input");
-        assert_eq!(rebuilt, input);
-    });
+    for dialect in dialects() {
+        check_all("lexer", |input| {
+            let mut offset = 0_usize;
+            let mut rebuilt = String::new();
+            for token in lex_all(input, &dialect) {
+                let start = usize::from(token.span.start());
+                let end = usize::from(token.span.end());
+                assert_eq!(start, offset, "gap or overlap before {:?}", token.text);
+                assert!(end > start, "zero-length token");
+                assert!(input.is_char_boundary(end), "token ends inside a character");
+                assert_eq!(token.text, &input[start..end], "text does not match span");
+                rebuilt.push_str(token.text);
+                offset = end;
+            }
+            assert_eq!(offset, input.len(), "lexer stopped before the end of input");
+            assert_eq!(rebuilt, input);
+        });
+    }
 }
 
 #[test]
@@ -98,7 +112,7 @@ fn error_spans_are_in_bounds_and_token_aligned() {
         check_all("error spans", |input| {
             let output = parse(input, &dialect);
             let mut edges: HashSet<usize> = HashSet::from([0, input.len()]);
-            for token in lex_all(input) {
+            for token in lex_all(input, &dialect) {
                 edges.insert(usize::from(token.span.start()));
                 edges.insert(usize::from(token.span.end()));
             }

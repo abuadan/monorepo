@@ -21,7 +21,7 @@ mod syntax;
 pub mod type_catalog;
 
 pub use chronicle_lexer::{IdentifierQuote, LexicalConfig, ParameterStyles, StringPrefix};
-pub use dialect::{Construct, Dialect, DialectBuilder, DialectError, UnknownDialect};
+pub use dialect::{Construct, Dialect, DialectBuilder, DialectError};
 pub use keywords::{Keyword, KeywordClass};
 
 #[cfg(test)]

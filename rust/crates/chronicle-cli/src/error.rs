@@ -26,6 +26,20 @@ pub enum CliError {
         kind: io::ErrorKind,
         reason: String,
     },
+    /// `--dialect` names no registered dialect. `known` lists the registered names, in order.
+    UnknownDialect { name: String, known: Vec<String> },
+}
+
+/// Where to start when the dialect you need is not built in.
+const EXAMPLE_DIALECT: &str = "rust/crates/chronicle-dialects/src/sqlite.rs";
+
+impl From<chronicle_dialects::UnknownDialect> for CliError {
+    fn from(error: chronicle_dialects::UnknownDialect) -> Self {
+        Self::UnknownDialect {
+            name: error.name().to_owned(),
+            known: error.known().to_vec(),
+        }
+    }
 }
 
 impl CliError {
@@ -51,7 +65,26 @@ impl CliError {
     pub fn reason(&self) -> Option<&str> {
         match self {
             Self::ReadDirectory { reason, .. } | Self::ReadFile { reason, .. } => Some(reason),
-            Self::NoInput | Self::PathNotFound { .. } | Self::NoSqlFiles { .. } => None,
+            Self::NoInput
+            | Self::PathNotFound { .. }
+            | Self::NoSqlFiles { .. }
+            | Self::UnknownDialect { .. } => None,
+        }
+    }
+
+    /// What to do next, when there is something to suggest. The binary prints it on its own
+    /// `help:` line.
+    #[must_use]
+    pub fn help(&self) -> Option<String> {
+        match self {
+            Self::UnknownDialect { .. } => Some(format!(
+                "to define your own dialect, start from the example in {EXAMPLE_DIALECT}"
+            )),
+            Self::NoInput
+            | Self::PathNotFound { .. }
+            | Self::NoSqlFiles { .. }
+            | Self::ReadDirectory { .. }
+            | Self::ReadFile { .. } => None,
         }
     }
 }
@@ -72,6 +105,11 @@ impl fmt::Display for CliError {
             Self::ReadFile { path, .. } => {
                 write!(f, "{}: could not read SQL file", path.display())
             }
+            Self::UnknownDialect { name, known } => write!(
+                f,
+                "unknown dialect `{name}`; expected one of: {}",
+                known.join(", ")
+            ),
         }
     }
 }

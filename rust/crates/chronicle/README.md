@@ -29,7 +29,7 @@ chronicle --query "SELECT t.a + b FROM t"             # print the CST of some SQ
 chronicle --compile path/to/sql                       # print the CST of a file, or every .sql file under a folder
 chronicle --check path/to/sql                         # every syntax diagnostic; non-zero exit on error
 chronicle --check path/to/sql --short                 # one line per diagnostic
-chronicle --check path/to/sql --dialect snowflake-poc # dialects today: standard (default), snowflake-poc
+chronicle --check path/to/sql --dialect sqlite        # dialects today: standard (default), snowflake, sqlite
 ```
 
 **Planned** (the commands below do not exist yet; see [roadmap.md](roadmap.md)):
@@ -91,7 +91,7 @@ Each layer is its own crate and each is useful alone. See [design.md](design.md)
 | Crate | Purpose | State |
 |---|---|---|
 | `chronicle` | facade library: one import for parsing, checking and the dialect re-exports; no binary | done for parsing and checking |
-| `chronicle-cli` | the `chronicle` binary (`--query`, `--compile`, `--check`) and `CliError`; later `chronicle_cli::run(registry)`: one entry point for parsing, checking, catalog, lineage, migrations and linting | done for parsing and checking; `run(registry)` planned (M6) |
+| `chronicle-cli` | the `chronicle` binary (`--query`, `--compile`, `--check`) and `CliError`; later `chronicle_cli::run(registry)`: one entry point for parsing, checking, catalog, lineage, migrations and linting | done for parsing and checking; `--dialect` reads the `chronicle-dialects` registry; `run(registry)` planned (M6) |
 | `chronicle-source` | `FileId`, `Span`, `LineIndex` (line/column and LSP UTF-16 positions), `SourceMap` | done |
 | `chronicle-lexer` | scanner and lexer, `LexicalConfig`, `Symbol` | done |
 | `chronicle-syntax` | `SyntaxKind` and the Rowan tree types | done |
@@ -101,8 +101,7 @@ Each layer is its own crate and each is useful alone. See [design.md](design.md)
 | `chronicle-types` | logical data types (`DataType`) | done |
 | `chronicle-diagnostics` | one diagnostic model and Rust-style renderer | done |
 | `chronicle-dialect-testing` | fixture-based conformance harness for dialect authors | done |
-| `chronicle-sqlite` | example dialect built outside the parser | done (partial SQLite); moves to `chronicle-dialects/src/sqlite.rs` in M6 |
-| `chronicle-dialects` | built-in dialects, one file each (`bigquery.rs`, `duckdb.rs`, ...) | planned (M6) |
+| `chronicle-dialects` | built-in dialects, one file each, using only the `chronicle` facade (`standard.rs`, `snowflake.rs`, `sqlite.rs`), and the `Registry` that `--dialect` reads; `sqlite.rs` is the example to copy | done for `standard`, `snowflake` (a small wiring example) and partial `sqlite`; `postgres.rs` next (M6-02) |
 | `chronicle-catalog` | tables, columns, types, statistics; `SchemaChange`; sources compared side by side; drift | planned (M7) |
 | `chronicle-lineage` | column-level lineage graph | planned (M10) |
 | `chronicle-lint` | lint rules, including rerun-safety lints | planned (M13) |

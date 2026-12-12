@@ -14,7 +14,7 @@ Updated 12 December 2026. The aim is in [README.md](README.md); the reasoning be
 | M3 Dialects | dialects defined outside the parser; lexical options; extensions; conformance harness; SQLite example | | | done |
 | M4 Diagnostics | one diagnostic model, Rust-style renderer, suggestions, `chronicle --check` | | | done |
 | M5 Simplify | verification in the real workspace; one parse entry point; binary in `chronicle-cli` | [Simplify](#m5-simplify) | `.scratch/chronicle-m05-simplify` | done |
-| **M6 Dialects** | `chronicle-dialects` registry, minimal Postgres, typed hooks replace the interpreter, `chronicle_cli::run` | [Dialect model v2](#m6-dialect-model-v2) | `.scratch/chronicle-m06-dialects` | decided |
+| **M6 Dialects** | `chronicle-dialects` registry, minimal Postgres, typed hooks replace the interpreter, `chronicle_cli::run` | [Dialect model v2](#m6-dialect-model-v2) | `.scratch/chronicle-m06-dialects` | in progress (M6-01 done) |
 | **M7 Names resolve** | `chronicle --project` reports unknown tables and columns across files in any order | [Owned AST](#owned-ast), [Catalog and binder](#catalog-and-binder), [Project analysis](#project-analysis) | `.scratch/chronicle-m07-names` | planned |
 | **M8 Types** | type mismatches reported; every expression typed | [Types](#types) | `.scratch/chronicle-m08-types` | planned |
 | **M9 Migrations** | `--migrations` replayed in order; dropped columns explained in models | [Migrations](#migrations) | `.scratch/chronicle-m09-migrate` | planned |
@@ -60,7 +60,7 @@ Act on the design review ([design.md, questions](design.md#design-questions)). E
 2. Replace the `Rule` interpreter **entirely** with typed Rust hooks against a public parser API (the sqlparser-rs model, but emitting lossless CST); the interpreter is deleted (R14).
 3. Remove string links: hooks and private kinds are typed values; expectations use `Expectation`, not prose.
 4. One `Dialect` bundle carries the dialect plus its syntax hooks, lowering and function catalog (filled in by M7 and M8).
-5. New crate `chronicle-dialects`, one file per dialect: `standard.rs`, `snowflake.rs` (replaces the POC), `sqlite.rs` (moved from `chronicle-sqlite`), then `bigquery.rs`, `duckdb.rs`, `postgres.rs`. Each exports `pub fn dialect() -> Dialect` using only the public API. `--dialect NAME` reads this registry, so `sqlite` becomes selectable from the CLI.
+5. **Done (M6-01, 12 December 2026).** New crate `chronicle-dialects`, one file per dialect: `standard.rs`, `snowflake.rs` (replaces the POC), `sqlite.rs` (moved from `chronicle-sqlite`), then `bigquery.rs`, `duckdb.rs`, `postgres.rs`. Each exports `pub fn dialect() -> Dialect` using only the public API. `--dialect NAME` reads this registry, so `sqlite` becomes selectable from the CLI.
 6. User dialects without a Chronicle release: `chronicle_cli::run(registry)`, so anyone can build their own binary with their dialect registered.
 
 **Done when:** the SQLite dialect uses no string names; a new statement, clause and operator are each added with one typed hook; the conformance harness passes for every built-in dialect; a test binary outside the repository registers its own dialect through `chronicle_cli::run`.
@@ -248,6 +248,5 @@ chronicle --dialect postgres --migrations migrations --snapshot prod_schema.sql 
 
 - A dialect cannot remove a standard expression form (`STRUCT(..)`, `DATE '..'`).
 - SQLite example lacks `INSERT OR REPLACE`, `ON CONFLICT`, `WITHOUT ROWID`, `@name`/`$name` parameters.
-- `Dialect::from_str` knows only built-in dialects; the CLI cannot select `sqlite` by name.
 - The lexical reference for standard SQL (number, identifier, quote and comment rules) is not chosen; current rules are provisional (`LEXING.md`).
 - Corpus acceptance counts are stale; rerun the report before quoting them.

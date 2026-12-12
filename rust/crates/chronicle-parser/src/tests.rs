@@ -24,6 +24,29 @@ use chronicle_dialect::{name, node_name};
 use chronicle_lexer::{IdentifierQuote, TokenKind};
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
 
+/// A test dialect with a `QUALIFY` clause after `HAVING` and `@stage` table sources: one clause
+/// slot, one token form and one table source, built through the public builder. (Snowflake's own
+/// definition lives in `chronicle-dialects`, which the parser cannot depend on.)
+fn qualify_and_stage() -> Dialect {
+    Dialect::builder("qualify-and-stage")
+        .extends(Dialect::standard())
+        .reserve([Word::other("QUALIFY")])
+        .token_form(name!("stage"), '@')
+        .table_source(SourceSpec::new(
+            name!("stage_reference"),
+            NodeRef::Private(node_name!("StageReference")),
+            spec::token(name!("stage")),
+        ))
+        .select_clause(ClauseSpec::new(
+            name!("qualify"),
+            Anchor::After(CoreClause::Having.into()),
+            NodeRef::Role(Role::WindowFilter),
+            spec::seq([spec::word(Word::other("QUALIFY")), spec::expr()]),
+        ))
+        .build()
+        .unwrap()
+}
+
 fn syntax_snapshot(root: &SyntaxNode) -> Vec<String> {
     syntax_snapshot_in(root, &Dialect::standard())
 }
@@ -133,13 +156,13 @@ fn parses_standard_select_and_preserves_source() {
 #[test]
 fn parses_dialect_additions_only_when_selected() {
     let source = "SELECT x FROM @stage QUALIFY x";
-    let root = parse(source, &Dialect::snowflake_poc())
+    let root = parse(source, &qualify_and_stage())
         .into_result()
         .expect("Snowflake subset")
         .syntax();
     assert_eq!(root.text().to_string(), source);
     assert_eq!(
-        syntax_snapshot_in(&root, &Dialect::snowflake_poc()),
+        syntax_snapshot_in(&root, &qualify_and_stage()),
         [
             "Node(Root)",
             "Node(Query)",
@@ -187,7 +210,7 @@ fn dialect_keyword_interpretation_is_above_the_raw_lexer() {
     assert!(!standard.is_keyword(standard_word, "QUALIFY"));
     assert_eq!(standard.syntax_kind(standard_word), SyntaxKind::Identifier);
 
-    let snowflake = Input::new(src("QUALIFY"), &Dialect::snowflake_poc());
+    let snowflake = Input::new(src("QUALIFY"), &qualify_and_stage());
     let snowflake_word = snowflake.nth(0).unwrap();
     assert_eq!(snowflake_word.kind(), TokenKind::Word);
     assert!(snowflake.is_keyword(snowflake_word, "QUALIFY"));
@@ -498,7 +521,7 @@ fn recovery_keeps_every_byte_when_dialect_punctuation_has_no_word() {
         "@",
         "SELECT ! FROM t",
     ] {
-        let output = parse(source, &Dialect::snowflake_poc());
+        let output = parse(source, &qualify_and_stage());
         assert!(!output.errors().is_empty(), "{source:?}");
         assert_eq!(output.syntax().text().to_string(), source, "{source:?}");
     }
@@ -602,7 +625,7 @@ fn a_dialect_keyword_is_only_reserved_as_a_name_in_that_dialect() {
     let _ = parse(source, &Dialect::standard())
         .into_result()
         .expect("QUALIFY is an ordinary name under STANDARD");
-    let error = parse(source, &Dialect::snowflake_poc())
+    let error = parse(source, &qualify_and_stage())
         .into_result()
         .unwrap_err()
         .first()
@@ -1074,7 +1097,7 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
             "CREATE TABLE IF NOT EXISTS s.t (id BIGINT NOT NULL PRIMARY KEY, name VARCHAR(20) DEFAULT 'x' UNIQUE, ref INT REFERENCES o (id), CONSTRAINT c CHECK (id > 0), FOREIGN KEY (ref) REFERENCES o (id)); ALTER TABLE t ADD COLUMN c INT, DROP COLUMN IF EXISTS d CASCADE, RENAME COLUMN a TO b, ALTER COLUMN e SET DATA TYPE TEXT; ALTER TABLE t RENAME TO u; DROP TABLE IF EXISTS a, b.c CASCADE",
             &Dialect::standard(),
         ),
-        ("SELECT x FROM @stage QUALIFY x", &Dialect::snowflake_poc()),
+        ("SELECT x FROM @stage QUALIFY x", &qualify_and_stage()),
         (
             "SELECT INTERVAL '1' DAY, DATE '2024-01-01', STRUCT(1 AS a)",
             &Dialect::standard(),
@@ -1138,7 +1161,7 @@ fn a_dialect_built_at_runtime_changes_what_parses() {
             .into_result()
             .is_err()
     );
-    let _ = parse(source, &Dialect::snowflake_poc())
+    let _ = parse(source, &qualify_and_stage())
         .into_result()
         .expect("the POC declares a QUALIFY clause");
 
@@ -1242,10 +1265,7 @@ fn a_declared_role_clause_produces_the_core_kind_and_a_private_clause_a_dialect_
 
 #[test]
 fn a_clause_that_appears_twice_is_a_duplicate_with_the_first_as_related_span() {
-    let error = first_error(
-        "SELECT x FROM t QUALIFY x QUALIFY y",
-        &Dialect::snowflake_poc(),
-    );
+    let error = first_error("SELECT x FROM t QUALIFY x QUALIFY y", &qualify_and_stage());
     assert_eq!(
         error.kind(),
         &ParseErrorKind::DuplicateClause {
@@ -1772,7 +1792,7 @@ fn a_failed_expression_still_yields_a_lossless_tree() {
 fn dialect_clauses_take_full_expressions() {
     let parsed = parse(
         "SELECT a FROM t QUALIFY a > 1 AND b < 2",
-        &Dialect::snowflake_poc(),
+        &qualify_and_stage(),
     )
     .into_result()
     .unwrap();
@@ -1913,7 +1933,7 @@ fn aliases_may_omit_as_but_never_swallow_the_next_clause_or_operator() {
     let names = names_in("SELECT a AND b FROM t", &standard);
     assert!(!names.iter().any(|n| n.starts_with("Alias")), "{names:?}");
     // A dialect clause word is not an alias either, even where it is not reserved.
-    let poc = Dialect::snowflake_poc();
+    let poc = qualify_and_stage();
     let names = names_in("SELECT a FROM t QUALIFY a", &poc);
     assert!(!names.iter().any(|n| n.starts_with("Alias")), "{names:?}");
     // A quoted name is always an alias.
@@ -2270,7 +2290,7 @@ fn core_clauses_out_of_order_or_repeated_are_typed_errors() {
 
 #[test]
 fn a_dialect_clause_sits_among_the_core_clauses_and_where_still_parses_in_a_subquery() {
-    let poc = Dialect::snowflake_poc();
+    let poc = qualify_and_stage();
     let clauses = parse(
         "SELECT a FROM t WHERE a > 1 HAVING a QUALIFY a ORDER BY a",
         &poc,

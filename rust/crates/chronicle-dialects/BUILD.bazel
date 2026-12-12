@@ -11,36 +11,34 @@ extract_cargo_lints(
 )
 
 rust_library(
-    name = "chronicle-sqlite",
+    name = "chronicle-dialects",
     srcs = glob(["src/**/*.rs"]),
     edition = "2024",
     lint_config = ":lints",
-    deps = ["//rust/crates/chronicle-parser"],
+    deps = ["//rust/crates/chronicle"],
 )
 
 rust_test(
-    name = "chronicle_sqlite_test",
-    crate = ":chronicle-sqlite",
-    data = glob(["tests/**"]),
+    name = "chronicle_dialects_test",
+    crate = ":chronicle-dialects",
     lint_config = ":lints",
-    deps = ["//rust/crates/chronicle-dialect-testing"],
 )
 
-# Cargo integration test: tests/conformance.rs (reads tests/sqlite.sql via include_str!).
+# Cargo integration test: tests/conformance.rs (reads tests/*.sql via include_str!).
 rust_test(
     name = "conformance_test",
     srcs = ["tests/conformance.rs"],
-    compile_data = ["tests/sqlite.sql"],
+    compile_data = glob(["tests/*.sql"]),
     edition = "2024",
     lint_config = ":lints",
     deps = [
-        ":chronicle-sqlite",
+        ":chronicle-dialects",
         "//rust/crates/chronicle-dialect-testing",
     ],
 )
 
 rust_doc_test(
-    name = "chronicle_sqlite_doc_test",
-    crate = ":chronicle-sqlite",
-    deps = ["//rust/crates/chronicle-parser"],
+    name = "chronicle_dialects_doc_test",
+    crate = ":chronicle-dialects",
+    deps = ["//rust/crates/chronicle"],
 )

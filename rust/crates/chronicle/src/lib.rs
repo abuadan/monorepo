@@ -70,10 +70,11 @@ pub use chronicle_lexer::{
 pub use chronicle_parser::{
     Code, Construct, Delimiter, Diagnostic, Dialect, DialectBuilder, DialectError, EmptyErrorList,
     Expectation, FoundToken, Help, KeywordClass, NamePosition, Parse, ParseError, ParseErrorKind,
-    ParseErrors, RelatedKind, UnknownDialect, parse,
+    ParseErrors, RelatedKind, parse,
 };
 pub use chronicle_parser::{
-    Keyword, ParameterStyles, extension, name, names, node_name, operator_form, operators, spec,
+    IdentifierQuote, Keyword, ParameterStyles, extension, name, names, node_name, operator_form,
+    operators, spec,
 };
 pub use chronicle_source::{
     FileId, LineCol, LineIndex, SourceFile, SourceMap, SourceMapError, Span, Utf16LineCol,

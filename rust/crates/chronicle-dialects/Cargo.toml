@@ -1,10 +1,10 @@
 [package]
-name = "chronicle-sqlite"
+name = "chronicle-dialects"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-chronicle-parser = { path = "../chronicle-parser" }
+chronicle = { path = "../chronicle" }
 
 [dev-dependencies]
 chronicle-dialect-testing = { path = "../chronicle-dialect-testing" }

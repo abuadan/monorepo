@@ -39,7 +39,7 @@ fn benchmark_corpus(c: &mut Criterion) {
         c,
         "snowflake_poc",
         snowflake_cases(),
-        &Dialect::snowflake_poc(),
+        &chronicle_dialects::snowflake::dialect(),
     );
 }
 

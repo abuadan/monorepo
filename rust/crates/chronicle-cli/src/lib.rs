@@ -8,6 +8,7 @@ mod error;
 pub use error::CliError;
 
 use chronicle::{Dialect, SyntaxElement, SyntaxNode, parse, render_parse_errors, render_short};
+use chronicle_dialects::Registry;
 use clap::Parser;
 use std::{
     fs,
@@ -38,9 +39,9 @@ struct Args {
     #[arg(long, value_name = "SQL", conflicts_with = "compile")]
     query: Option<String>,
 
-    /// Select the lexical/grammar configuration.
-    #[arg(long, default_value_t = Dialect::default())]
-    dialect: Dialect,
+    /// The SQL dialect: a built-in name such as `standard`, `snowflake` or `sqlite`.
+    #[arg(long, value_name = "NAME", default_value = "standard")]
+    dialect: String,
 }
 
 /// Parses the process arguments, runs the chosen command and returns the exit code.
@@ -49,7 +50,7 @@ pub fn run() -> ExitCode {
 }
 
 fn execute(args: &Args) -> ExitCode {
-    match dispatch(args) {
+    match dispatch(args, &Registry::builtin()) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(error) => {
@@ -65,21 +66,23 @@ fn report(error: &CliError) {
         Some(reason) => eprintln!("{error}: {reason}"),
         None => eprintln!("{error}"),
     }
+    if let Some(help) = error.help() {
+        eprintln!("help: {help}");
+    }
 }
 
 /// Runs the command; `Ok(true)` means no problems were found.
-fn dispatch(args: &Args) -> Result<bool, CliError> {
+fn dispatch(args: &Args, registry: &Registry) -> Result<bool, CliError> {
+    let dialect = registry.get(&args.dialect)?;
     if let Some(path) = &args.check {
-        return check(path, &args.dialect, args.short);
+        return check(path, &dialect, args.short);
     }
     match (&args.compile, &args.query) {
         (Some(path), None) => {
             let mut clean = true;
             for file in collect_sql_files(path)? {
                 clean &= match read_source(&file) {
-                    Ok(source) => {
-                        compile_source(&file.display().to_string(), &source, &args.dialect)
-                    }
+                    Ok(source) => compile_source(&file.display().to_string(), &source, &dialect),
                     Err(error) => {
                         report(&error);
                         false
@@ -88,7 +91,7 @@ fn dispatch(args: &Args) -> Result<bool, CliError> {
             }
             Ok(clean)
         }
-        (None, Some(query)) => Ok(compile_source("<query>", query, &args.dialect)),
+        (None, Some(query)) => Ok(compile_source("<query>", query, &dialect)),
         _ => Err(CliError::NoInput),
     }
 }
@@ -211,22 +214,16 @@ fn list_sql_files(root: &Path) -> Result<Vec<PathBuf>, CliError> {
 #[cfg(test)]
 mod tests {
     use super::{Args, CliError, collect_sql_files};
-    use chronicle::Dialect;
     use clap::Parser;
     use std::{fs, path::Path};
 
     #[test]
     fn accepts_query_and_dialect_options() {
-        let args = Args::try_parse_from([
-            "chronicle",
-            "--query",
-            "SELECT x",
-            "--dialect",
-            "snowflake-poc",
-        ])
-        .unwrap();
+        let args =
+            Args::try_parse_from(["chronicle", "--query", "SELECT x", "--dialect", "snowflake"])
+                .unwrap();
         assert_eq!(args.query.as_deref(), Some("SELECT x"));
-        assert_eq!(args.dialect, Dialect::snowflake_poc());
+        assert_eq!(args.dialect, "snowflake");
     }
 
     #[test]
