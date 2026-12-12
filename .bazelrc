@@ -29,6 +29,11 @@ startup --windows_enable_symlinks
 # Python
 ################################################################################
 common --@rules_python//python/config_settings:bootstrap_impl=script
+# Don't generate __init__.py files in py_binary/py_test runfiles; the implicit
+# creation is deprecated (https://github.com/bazel-contrib/rules_python/issues/2945).
+# Set globally rather than via the MODULE.bazel `explicit_init_py` tag so it also
+# covers external tools we run (rules_multirun, rules_pkg, gazelle modules_mapping).
+common --@rules_python//python/config_settings:incompatible_default_to_explicit_init_py
 
 common --enable_bzlmod
 build --java_runtime_version=remotejdk_21
