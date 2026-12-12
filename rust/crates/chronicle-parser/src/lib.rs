@@ -1,4 +1,9 @@
 //! Event-stream recursive-descent SQL parser prototype.
+//!
+//! The public API is [`parse`], [`Parse`], the error types and the dialect re-exports. The grammar
+//! emits a flat `Event` stream that `tree::build_tree` turns into a green tree; both are
+//! crate-private, because the event stream exists to place trivia in one place, not to be consumed
+//! by callers.
 
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
@@ -13,9 +18,9 @@ pub use chronicle_dialect::{
 #[cfg(test)]
 mod diagnostics_tests;
 mod parser;
-mod sink;
 #[cfg(test)]
 mod tests;
+mod tree;
 
 pub use chronicle_diagnostics::{Code, Diagnostic};
 pub use chronicle_dialect::{
@@ -26,9 +31,8 @@ pub use error::{
     Delimiter, EmptyErrorList, Expectation, FoundToken, Help, NamePosition, ParseError,
     ParseErrorKind, ParseErrors, RelatedKind,
 };
-pub use event::Event;
-pub use input::Input;
-pub use sink::{RowanSink, TreeSink, build_tree};
+use event::Event;
+use input::Input;
 
 use chronicle_lexer::{SourceText, SourceTooLarge};
 use chronicle_syntax::{GreenNode, SyntaxKind, SyntaxNode};
@@ -48,9 +52,9 @@ pub struct Parse {
 }
 
 impl Parse {
-    fn new(syntax: &SyntaxNode, errors: Vec<ParseError>, dialect: &Dialect) -> Self {
+    fn new(green: GreenNode, errors: Vec<ParseError>, dialect: &Dialect) -> Self {
         Self {
-            green: syntax.green().to_owned(),
+            green,
             errors,
             dialect: dialect.clone(),
         }
@@ -62,7 +66,7 @@ impl Parse {
     }
 
     /// The name of a node or token kind in this tree: a core kind's own name, or the name its
-    /// dialect gave a private kind (`SyntaxKind`'s own `Debug` can only print `Ext(1024)`).
+    /// dialect gave a private kind (`SyntaxKind`'s own `Debug` can only print `Ext(n)`).
     pub fn kind_name(&self, kind: SyntaxKind) -> String {
         match self.dialect.private_kind_name(kind.raw()) {
             Some(name) => name.to_owned(),
@@ -91,10 +95,7 @@ impl Parse {
 
     /// An empty `Root` plus the one error explaining why nothing was parsed.
     fn source_too_large(error: SourceTooLarge, dialect: &Dialect) -> Self {
-        let mut sink = RowanSink::default();
-        sink.start_node(SyntaxKind::Root);
-        sink.finish_node();
-        Self::new(&sink.finish(), vec![ParseError::from(error)], dialect)
+        Self::new(tree::empty_root(), vec![ParseError::from(error)], dialect)
     }
 }
 
@@ -108,48 +109,21 @@ impl<'a> IntoIterator for &'a Parse {
     }
 }
 
-/// Parse SQL into a lossless CST, failing with every error found if there is any.
-///
-/// The `Ok` value is a [`Parse`] (with no errors), so the tree stays paired with the dialect that
-/// names its private kinds. Use [`parse_with_recovery`] to get the partial tree alongside errors.
-pub fn parse(source: &str, dialect: &Dialect) -> Result<Parse, ParseErrors> {
-    parse_with_recovery(source, dialect).into_result()
-}
-
 /// Parse SQL into a lossless CST and collect all lexical and syntax errors.
+///
+/// This is the one parse entry point. It always returns a tree, with the errors beside it: an
+/// editor uses the partial tree, a batch tool calls [`Parse::into_result`]. The `Ok` value of that
+/// is the same [`Parse`], so the tree stays paired with the dialect that names its private kinds.
 ///
 /// The tree reproduces the source exactly, with one documented exception: a source longer than
 /// `SourceText::MAX_LEN` cannot be indexed, so it yields an empty `Root` and one error.
-pub fn parse_with_recovery(source: &str, dialect: &Dialect) -> Parse {
+pub fn parse(source: &str, dialect: &Dialect) -> Parse {
     let source = match SourceText::try_from(source) {
         Ok(source) => source,
         Err(too_large) => return Parse::source_too_large(too_large, dialect),
     };
     let input = Input::new(source, dialect);
-    let (events, errors) = parse_events_with_recovery(&input);
-    let syntax = build_tree(events, &input, RowanSink::default());
-    Parse::new(&syntax, errors, dialect)
-}
-
-/// Parse SQL into a rust-analyzer-style flat event stream, failing with every error found if there is any.
-///
-/// Events refer to significant tokens of the returned [`Input`], which also holds the trivia a
-/// tree sink needs; pass both to [`build_tree`].
-pub fn parse_events<'src>(
-    source: &'src str,
-    dialect: &Dialect,
-) -> Result<(Input<'src>, Vec<Event>), ParseErrors> {
-    let source =
-        SourceText::try_from(source).map_err(|error| ParseErrors::from(ParseError::from(error)))?;
-    let input = Input::new(source, dialect);
-    let (events, errors) = parse_events_with_recovery(&input);
-    match ParseErrors::try_from(errors) {
-        Ok(errors) => Err(errors),
-        Err(EmptyErrorList) => Ok((input, events)),
-    }
-}
-
-/// Parse an [`Input`], recovering from errors into `SyntaxKind::Error` nodes.
-pub fn parse_events_with_recovery(input: &Input<'_>) -> (Vec<Event>, Vec<ParseError>) {
-    grammar::parse_with_recovery(input)
+    let (events, errors) = grammar::parse_events(&input);
+    let green = tree::build_tree(events, &input);
+    Parse::new(green, errors, dialect)
 }

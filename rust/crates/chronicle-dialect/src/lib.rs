@@ -23,7 +23,6 @@ pub mod type_catalog;
 pub use chronicle_lexer::{IdentifierQuote, LexicalConfig, ParameterStyles, StringPrefix};
 pub use dialect::{Construct, Dialect, DialectBuilder, DialectError, UnknownDialect};
 pub use keywords::{Keyword, KeywordClass};
-pub use syntax::PRIVATE_KIND_BASE;
 
 #[cfg(test)]
 mod tests {

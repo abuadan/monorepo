@@ -6,7 +6,7 @@
 //! Depth 3 (about 40k inputs) runs by default. Set `CHRONICLE_INVARIANT_DEPTH=4`
 //! for a deeper, slower sweep (about 1.3M inputs).
 
-use chronicle::{Dialect, Lexer, SourceText, parse, parse_with_recovery};
+use chronicle::{Dialect, Lexer, SourceText, parse};
 use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
@@ -78,15 +78,15 @@ fn lexer_is_lossless_ordered_and_makes_progress() {
 }
 
 #[test]
-fn parse_with_recovery_is_lossless_and_never_panics() {
+fn parse_is_lossless_and_never_panics() {
     for dialect in dialects() {
-        check_all("parse_with_recovery", |input| {
-            let output = parse_with_recovery(input, &dialect);
+        check_all("parse", |input| {
+            let output = parse(input, &dialect);
             assert_eq!(output.syntax().text().to_string(), input);
             assert_eq!(
-                parse(input, &dialect).is_ok(),
+                parse(input, &dialect).into_result().is_ok(),
                 output.errors().is_empty(),
-                "parse and parse_with_recovery disagree about success"
+                "into_result disagrees with errors() about success"
             );
         });
     }
@@ -96,7 +96,7 @@ fn parse_with_recovery_is_lossless_and_never_panics() {
 fn error_spans_are_in_bounds_and_token_aligned() {
     for dialect in dialects() {
         check_all("error spans", |input| {
-            let output = parse_with_recovery(input, &dialect);
+            let output = parse(input, &dialect);
             let mut edges: HashSet<usize> = HashSet::from([0, input.len()]);
             for token in lex_all(input) {
                 edges.insert(usize::from(token.span.start()));

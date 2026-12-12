@@ -243,12 +243,12 @@ The scanner/lexer split came from the `1eg3` and `$ign` bugs, where *where a tok
 | Vocabulary | Type | Names |
 |---|---|---|
 | Keywords | `Keyword` enum (376, generated from `data/keywords.txt`) | **words** (`SELECT`, `DATE`) |
-| Syntax kinds | `SyntaxKind` (`u16`; 88 core kinds, dialect kinds from 1024) | **tree shapes** (`Select`, `BinaryExpression`, token kinds) |
+| Syntax kinds | `SyntaxKind` (`u16`; 88 core kinds, dialect kinds from `SyntaxKind::CORE_END`) | **tree shapes** (`Select`, `BinaryExpression`, token kinds) |
 | Roles | `Role` enum (~30) | **constructs with known meaning** (`Where`, `Join`); each maps to one core kind |
 
 They meet in one place: a keyword in the tree is a `SyntaxKind::Keyword` token with its text; which `Keyword` it was is not stored. SQLite does not redefine `SyntaxKind`: `NodeRef::Private(node_name!("Pragma"))` asks the builder to allocate a new kind number named `Pragma`. It reads like a redefinition because the link is a string. The dialect model proposal replaces the string with a typed hook.
 
-**How is a core kind's number decided?** By hand, in order of addition, in the `core_kinds!` macro; `1024` is an arbitrary boundary repeated as `PRIVATE_KIND_BASE`. Numbers were kept stable for a serialised tree that is no longer planned, so they can be generated (M5).
+**How is a core kind's number decided?** By its position in the `core_kinds!` list in `chronicle-syntax`; no number is typed by hand, so adding a core kind is one line. The boundary `SyntaxKind::CORE_END` is the length of that list and the only definition (`chronicle-dialect` allocates private kinds from it; `PRIVATE_KIND_BASE` and the arbitrary `1024` are gone). Numbers can shift when the list changes because no tree is serialised.
 
 ### Parsing pipeline
 
@@ -256,15 +256,15 @@ They meet in one place: a keyword in the tree is a `SyntaxKind::Keyword` token w
 
 **Why does `event.rs` exist instead of going straight to the tree?** Events let the grammar talk only about significant tokens while the sink inserts trivia by one rule (before this, 27 call sites inserted trivia by hand, with bugs). They also keep productions from building unbalanced trees and make the parse easy to test. They are not needed for wrapping (Rowan checkpoints do that) or for keeping Rowan out of the parser (it is a dependency anyway). Verdict: keep, and document why.
 
-**Why do we need a tree sink?** We do not need the `TreeSink` *trait*: it has one implementation. M5 removes it and keeps the function that replays events.
+**Why do we need a tree sink?** We do not need the `TreeSink` *trait*: it had one implementation. M5-02 removed it (and `RowanSink`); `build_tree` is now a crate-private function that replays events into a `GreenNode`.
 
 **The tree uses nodes but isn't really a tree.** It is a tree, but a homogeneous one: every node is a kind plus ordered children, not a typed struct. `BinaryExpression` has five children (two are whitespace), not `lhs`/`op`/`rhs` fields. That is what makes it lossless and dialect-extensible, and what makes it a poor model of meaning, which is why M7 adds the owned AST.
 
 **`ColumnRef > Path > NameRef > Identifier` is a lot of steps.** Each says something the resolver needs: `ColumnRef` (this expression is a column, not a function or table), `Path` (dotted parts belong together), `NameRef` (a use, to be looked up) versus `Name` (a definition), token (spelling and quoting). rust-analyzer uses the same shape. It is right in a CST, where every part needs a span; in the owned AST `t.a` becomes one value, `ColumnRef { qualifier: [t], name: a }`.
 
-**Data moves back and forth between similar structures. On purpose?** Partly. Justified boundaries: raw token → token (extent versus category), token → event (trivia), green → red (Rowan), builder → compiled dialect (validate once), parse error → diagnostic (one model for all stages). Not justified: `TreeSink`, four parse entry points, `Name` versus `NodeName`, the duplicated 1024, `Symbol` re-exports. M5 step 5 audits the whole path.
+**Data moves back and forth between similar structures. On purpose?** Partly. Justified boundaries: raw token → token (extent versus category), token → event (trivia), green → red (Rowan), builder → compiled dialect (validate once), parse error → diagnostic (one model for all stages). Not justified (`TreeSink` and the extra parse entry points are gone since M5-02, the duplicated 1024 since M5-03): `Name` versus `NodeName`, `Symbol` re-exports. M5 step 5 audits the whole path.
 
-**Why are there `parse` and `parse_with_recovery`?** `parse_with_recovery` always returns a tree plus errors (what an editor needs); `parse` is the same call plus `into_result()`. M5 keeps one: `parse(..) -> Parse`.
+**Why are there `parse` and `parse_with_recovery`?** There was a `parse_with_recovery` that always returned a tree plus errors (what an editor needs) and a `parse` that was the same call plus `into_result()`. Since M5-02 there is one: `parse(..) -> Parse`, and `.into_result()` gives the `Result`.
 
 ### Meaning
 

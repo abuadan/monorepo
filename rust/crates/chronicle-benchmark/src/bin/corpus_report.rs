@@ -5,7 +5,7 @@ fn report(name: &str, cases: Vec<Case>, dialect: &Dialect) {
     let mut accepted = Vec::new();
     let mut rejected = Vec::new();
     for case in cases {
-        match parse(&case.sql, dialect) {
+        match parse(&case.sql, dialect).into_result() {
             Ok(_) => accepted.push(case.id),
             Err(errors) => rejected.push((case.id, case.sql, errors.first().clone())),
         }

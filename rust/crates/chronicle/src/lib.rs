@@ -31,9 +31,27 @@
 //!     )
 //!     .build()?;
 //!
-//! let parsed = parse("SELECT a FROM @stage QUALIFY a > 1", &acme).map_err(|e| e.to_string())?;
+//! let parsed = parse("SELECT a FROM @stage QUALIFY a > 1", &acme)
+//!     .into_result()
+//!     .map_err(|e| e.to_string())?;
 //! assert!(parsed.errors().is_empty());
 //! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! `parse` is the one parse entry point: it always returns a [`Parse`] (a tree plus its errors),
+//! and `.into_result()` turns that into a `Result`. The event stream and tree builder behind it are
+//! not public:
+//!
+//! ```compile_fail,E0432
+//! use chronicle::parse_events;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use chronicle::parse_with_recovery;
+//! ```
+//!
+//! ```compile_fail,E0432
+//! use chronicle::{RowanSink, TreeSink};
 //! ```
 
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
@@ -51,9 +69,8 @@ pub use chronicle_lexer::{
 };
 pub use chronicle_parser::{
     Code, Construct, Delimiter, Diagnostic, Dialect, DialectBuilder, DialectError, EmptyErrorList,
-    Event, Expectation, FoundToken, Help, Input, KeywordClass, NamePosition, Parse, ParseError,
-    ParseErrorKind, ParseErrors, RelatedKind, RowanSink, TreeSink, UnknownDialect, build_tree,
-    parse, parse_events, parse_events_with_recovery, parse_with_recovery,
+    Expectation, FoundToken, Help, KeywordClass, NamePosition, Parse, ParseError, ParseErrorKind,
+    ParseErrors, RelatedKind, UnknownDialect, parse,
 };
 pub use chronicle_parser::{
     Keyword, ParameterStyles, extension, name, names, node_name, operator_form, operators, spec,
@@ -102,7 +119,9 @@ mod tests {
     #[test]
     fn renders_unexpected_token_with_primary_span() {
         let source = "SELECT FROM t";
-        let error = parse(source, &Dialect::standard()).unwrap_err();
+        let error = parse(source, &Dialect::standard())
+            .into_result()
+            .unwrap_err();
         let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(rendered.contains("expected a select item"), "{rendered}");
@@ -117,7 +136,9 @@ mod tests {
     #[test]
     fn renders_zero_width_end_of_input_location() {
         let source = "SELECT x FROM";
-        let error = parse(source, &Dialect::standard()).unwrap_err();
+        let error = parse(source, &Dialect::standard())
+            .into_result()
+            .unwrap_err();
         let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(
@@ -134,7 +155,9 @@ mod tests {
     #[test]
     fn renders_invalid_character_location() {
         let source = "SELECT x @ y";
-        let error = parse(source, &Dialect::standard()).unwrap_err();
+        let error = parse(source, &Dialect::standard())
+            .into_result()
+            .unwrap_err();
         let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(rendered.contains("unexpected character"), "{rendered}");
@@ -145,7 +168,9 @@ mod tests {
     #[test]
     fn renders_unterminated_string_range() {
         let source = "SELECT 'oops";
-        let error = parse(source, &Dialect::standard()).unwrap_err();
+        let error = parse(source, &Dialect::standard())
+            .into_result()
+            .unwrap_err();
         let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(
@@ -162,7 +187,9 @@ mod tests {
     #[test]
     fn renders_unterminated_block_comment_range() {
         let source = "SELECT x /* open";
-        let error = parse(source, &Dialect::standard()).unwrap_err();
+        let error = parse(source, &Dialect::standard())
+            .into_result()
+            .unwrap_err();
         let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(
@@ -179,7 +206,9 @@ mod tests {
     #[test]
     fn renders_byte_span_after_non_ascii_sql_text() {
         let source = "SELECT 'é', FROM t";
-        let error = parse(source, &Dialect::standard()).unwrap_err();
+        let error = parse(source, &Dialect::standard())
+            .into_result()
+            .unwrap_err();
         let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(rendered.contains("query.sql:1:"), "{rendered}");
@@ -194,7 +223,9 @@ mod short_tests {
     #[test]
     fn short_form_has_file_line_column_code_and_message() {
         let source = "SELECT x\nFROM";
-        let errors = parse(source, &Dialect::standard()).unwrap_err();
+        let errors = parse(source, &Dialect::standard())
+            .into_result()
+            .unwrap_err();
         assert_eq!(
             render_short(&errors, "q.sql", source),
             "q.sql:2:5: error[chronicle::parse::unexpected_eof]: expected a table reference, found end of input\n"
@@ -204,7 +235,9 @@ mod short_tests {
     #[test]
     fn short_form_columns_are_utf8_bytes_and_every_error_gets_a_line() {
         let source = "SELECT 'é', FROM t £";
-        let errors = parse(source, &Dialect::standard()).unwrap_err();
+        let errors = parse(source, &Dialect::standard())
+            .into_result()
+            .unwrap_err();
         let rendered = render_short(&errors, "q.sql", source);
         let from = source.find("FROM").unwrap() + 1;
         let pound = source.find('£').unwrap() + 1;
@@ -222,7 +255,9 @@ mod short_tests {
         let mut map = SourceMap::new();
         let source = "SELECT x\nFROM t AS u junk";
         let file = map.add("b.sql", source).unwrap();
-        let errors = parse(source, &Dialect::standard()).unwrap_err();
+        let errors = parse(source, &Dialect::standard())
+            .into_result()
+            .unwrap_err();
         let span = Span {
             file,
             range: errors.first().span(),

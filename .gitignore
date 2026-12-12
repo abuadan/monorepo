@@ -216,3 +216,6 @@ node_modules/**
 # SwiftPM checkouts from `swift package resolve`
 .build/
 .swiftpm/
+
+# Claude Code agent worktrees
+.claude/worktrees/

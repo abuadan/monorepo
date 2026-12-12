@@ -138,7 +138,11 @@ pub(crate) const NODE_KIND_OWNERS: &[(&str, &[SyntaxKind])] = &[
     ),
 ];
 
-pub(super) fn parse_with_recovery(input: &Input<'_>) -> (Vec<Event>, Vec<ParseError>) {
+/// Runs the grammar over `input` and returns the flat event list plus every parse error.
+///
+/// No tree is built here: [`crate::tree::build_tree`] consumes the events. The events always
+/// describe one complete `Root`, because nodes an error left open are closed before returning.
+pub(super) fn parse_events(input: &Input<'_>) -> (Vec<Event>, Vec<ParseError>) {
     let mut p = Parser::new(input);
     p.start(SyntaxKind::Root);
     statement::parse_statements(&mut p);

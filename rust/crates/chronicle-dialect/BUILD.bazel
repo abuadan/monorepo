@@ -28,6 +28,7 @@ rust_library(
     deps = [
         ":build_script",
         "//rust/crates/chronicle-lexer",
+        "//rust/crates/chronicle-syntax",
         "//rust/crates/chronicle-types",
     ],
 )

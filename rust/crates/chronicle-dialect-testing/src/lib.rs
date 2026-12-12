@@ -21,7 +21,7 @@
 //! cases that happen to reach it.
 
 use chronicle_diagnostics::Applicability;
-use chronicle_parser::{Dialect, parse_with_recovery};
+use chronicle_parser::{Dialect, parse};
 use std::fmt;
 
 pub use chronicle_parser::Dialect as DialectUnderTest;
@@ -137,7 +137,7 @@ pub fn parse_fixture(fixture: &str) -> Result<Vec<Case>, FixtureError> {
 /// - every suggestion's edits apply to the source,
 /// - a machine-applicable suggestion leaves the parse with no more errors than before.
 pub fn check_invariants(dialect: &Dialect, sql: &str) -> Result<(), String> {
-    let parsed = parse_with_recovery(sql, dialect);
+    let parsed = parse(sql, dialect);
     let rebuilt = parsed.syntax().to_string();
     if rebuilt != sql {
         return Err(format!(
@@ -160,7 +160,7 @@ pub fn check_invariants(dialect: &Dialect, sql: &str) -> Result<(), String> {
                 ));
             };
             if suggestion.applicability == Applicability::MachineApplicable {
-                let after = parse_with_recovery(&fixed, dialect).errors().len();
+                let after = parse(&fixed, dialect).errors().len();
                 if after > before {
                     return Err(format!(
                         "machine-applicable suggestion {:?} turns {before} error(s) into {after}",
@@ -186,7 +186,7 @@ pub fn run_fixture(dialect: &Dialect, fixture: &str) -> Result<Vec<Failure>, Fix
             failures.push(fail(problem));
             continue;
         }
-        let parsed = parse_with_recovery(&case.sql, dialect);
+        let parsed = parse(&case.sql, dialect);
         match (&case.expect, parsed.errors().first()) {
             (Expect::Ok, None) | (Expect::Error(None), Some(_)) => {}
             (Expect::Ok, Some(error)) => {

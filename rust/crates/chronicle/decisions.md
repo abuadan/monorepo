@@ -99,7 +99,7 @@ A dated record of settled decisions, newest first. Each says what was decided an
 - **Operator precedence is relative.** A dialect places levels with `TighterThan`/`LooserThan`; the table compiles them to binding powers. `NOT` is looser than comparison; `IS` looser than comparison; `IN`/`LIKE`/`BETWEEN` between comparison and arithmetic; comparison and predicate levels are non-associative.
 - **Operators, names and words are types**: `Form` of `Word`/`Symbol` parts, `Name`/`NodeName` checked at compile time by macros, `ClauseKey`, `LevelKey`; errors carry these instead of strings.
 - **Identifier quoting and subscripts are declared per dialect** and independent (standard: `"` only, subscripts on; T-SQL style: `[..]`, subscripts off).
-- **`SyntaxKind` is an open `u16` newtype**, not an enum: dialect kinds start at 1024 and `kind_from_raw` cannot panic. Kept CamelCase constants to avoid renaming about 100 call sites.
+- **`SyntaxKind` is an open `u16` newtype**, not an enum: dialect kinds start at `SyntaxKind::CORE_END` and `kind_from_raw` cannot panic. Kept CamelCase constants to avoid renaming about 100 call sites.
 - **`Parse` stores the green tree and its dialect**, so it is `Send + Sync` and names private kinds.
 - **Name policy:** a small structural reserved list by default; dialects tighten it with `reserve`; the full SQL:2023 reserved list becomes a lint.
 - **`miette` removed**; `chronicle-diagnostics` is the one diagnostic model and renderer.

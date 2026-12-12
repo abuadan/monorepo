@@ -4,19 +4,26 @@ The Chronicle grammar: tokens in, a lossless Rowan CST out, with every error it 
 
 ## Pipeline
 
-`Scanner` (extents) → `Lexer` (token kinds), both in `chronicle-lexer` ([LEXING.md](../chronicle-lexer/LEXING.md)) → `Input` (dialect classification: keyword or identifier, glued forms, `SyntaxKind`) → grammar, which emits `Event`s → `build_tree` places whitespace and comments and builds the green tree.
+`Scanner` (extents) → `Lexer` (token kinds), both in `chronicle-lexer` ([LEXING.md](../chronicle-lexer/LEXING.md)) → `Input` (dialect classification: keyword or identifier, glued forms, `SyntaxKind`) → grammar, which emits `Event`s → `build_tree` places whitespace and comments and builds the green tree. `Event`, `Input` and `build_tree` are crate-private.
 
 Concatenating every token in the tree reproduces the source exactly, including for input with errors.
 
 ## Public API
 
-- `parse(source, &dialect) -> Result<Parse, ParseErrors>`: the tree, or every error found.
-- `parse_with_recovery(source, &dialect) -> Parse`: always a tree, plus `errors()`. This is what an editor uses.
+- `parse(source, &dialect) -> Parse`: the one entry point. It always returns a tree, plus `errors()`; an editor uses that directly, and a batch tool calls `.into_result()` to get the tree or every error found.
 - `Parse`: the immutable green tree and its dialect (`Send + Sync`). `syntax()` gives a navigable tree; `kind_name()` names dialect-private kinds; `into_result()` turns it into `Result`.
 - `ParseError` / `ParseErrors`: typed errors with exact spans (conventions R8, R9). `ParseError::to_diagnostic(source)` converts to the one diagnostic model in `chronicle-diagnostics`, which also renders it. The `chronicle` facade has `render_parse_errors` and `render_short`.
 - The dialect types are re-exported from `chronicle-dialect`.
 
-`parse_events*`, `TreeSink` and `RowanSink` are also public today; M5 makes `parse` the one entry point and removes `TreeSink` ([roadmap.md](../chronicle/roadmap.md#m5-simplify)).
+Nothing else is public: the event stream and the tree builder are internal ([roadmap.md](../chronicle/roadmap.md#m5-simplify), M5-02).
+
+## Glossary
+
+- **Trivia**: whitespace and comments. The tree keeps them, the grammar never sees them.
+- **Event**: one step of the flat stream the grammar emits: `Start(kind)`, `Token { kind }` (consume the next significant token) or `Finish`. Events carry no text and no spans. They exist so that trivia is placed by one rule in one place (`build_tree`), not by every grammar rule.
+- **Input**: the dialect-classified tokens, trivia included, that events refer to.
+- **Green tree**: Rowan's immutable, shareable tree (`GreenNode`). `build_tree` replays events into one.
+- **Parse**: a green tree, its errors and its dialect. `syntax()` makes a navigable red tree from it.
 
 ## What parses today
 

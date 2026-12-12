@@ -20,9 +20,13 @@ fn benchmark_cases(
                 }
             });
         });
-        if parse(&case.sql, dialect).is_ok() {
+        if parse(&case.sql, dialect).errors().is_empty() {
             group.bench_with_input(BenchmarkId::new("parse", &case.id), &case.sql, |b, sql| {
-                b.iter(|| parse(black_box(sql), dialect).expect("case accepted during setup"));
+                b.iter(|| {
+                    parse(black_box(sql), dialect)
+                        .into_result()
+                        .expect("case accepted during setup")
+                });
             });
         }
     }

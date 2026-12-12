@@ -78,7 +78,7 @@ pub fn upstream_accepted_ids() -> Vec<String> {
             let config = upstream_dialect(dialect);
             cases
                 .into_iter()
-                .filter(move |case| chronicle::parse(&case.sql, &config).is_ok())
+                .filter(move |case| chronicle::parse(&case.sql, &config).errors().is_empty())
                 .map(|case| case.id)
         })
         .collect();
@@ -171,6 +171,7 @@ mod tests {
                 .find(|case| case.id == id)
                 .expect("smoke case exists");
             let _ = parse(&case.sql, &Dialect::standard())
+                .into_result()
                 .unwrap_or_else(|error| panic!("smoke case {id} failed: {error:?}"));
         }
     }
@@ -182,6 +183,7 @@ mod tests {
             .find(|case| case.id == "snowflake_qualify")
             .expect("Snowflake POC smoke case exists");
         let _ = parse(&case.sql, &Dialect::snowflake_poc())
+            .into_result()
             .expect("Snowflake POC example should parse");
     }
 

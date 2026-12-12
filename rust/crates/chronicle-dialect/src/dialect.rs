@@ -35,10 +35,11 @@ use crate::spec::{
     self, Anchor, ClauseSlot, ClauseSpec, CoreClause, FormSlot, FormSpec, NodeRef, Role,
     SourceSlot, SourceSpec, TokenForm,
 };
-use crate::syntax::{self, PRIVATE_KIND_BASE, SyntaxConfig, SyntaxInput};
+use crate::syntax::{self, SyntaxConfig, SyntaxInput};
 use crate::type_catalog::TypeSpec;
 use crate::{name, node_name};
 use chronicle_lexer::StringPrefix;
+use chronicle_syntax::SyntaxKind;
 use std::{collections::BTreeMap, error::Error, fmt, str::FromStr, sync::Arc, sync::LazyLock};
 
 /// Words a name can never be, because a clause or statement begins with them. A dialect adds its own
@@ -212,7 +213,7 @@ impl Dialect {
         &self.0.syntax.token_forms
     }
 
-    /// The number allocated to a private node kind (at or above [`PRIVATE_KIND_BASE`]).
+    /// The number allocated to a private node kind (at or above [`SyntaxKind::CORE_END`]).
     pub fn private_kind(&self, name: &str) -> Option<u16> {
         let index = self
             .0
@@ -222,12 +223,12 @@ impl Dialect {
             .position(|kind| kind.as_str() == name)?;
         u16::try_from(index)
             .ok()
-            .and_then(|index| PRIVATE_KIND_BASE.checked_add(index))
+            .and_then(|index| SyntaxKind::CORE_END.checked_add(index))
     }
 
     /// The name of a private node kind number, if this dialect allocated it.
     pub fn private_kind_name(&self, raw: u16) -> Option<&str> {
-        let index = usize::from(raw.checked_sub(PRIVATE_KIND_BASE)?);
+        let index = usize::from(raw.checked_sub(SyntaxKind::CORE_END)?);
         self.0.syntax.private_kinds.get(index).map(NodeName::as_str)
     }
 
@@ -999,15 +1000,21 @@ mod tests {
         assert_eq!(poc.table_sources().len(), 1);
         assert_eq!(poc.token_forms()[0].prefix, '@');
         // A role needs no private kind. The `@` token form gets one, then the stage reference.
-        assert_eq!(poc.private_kind("StageToken"), Some(PRIVATE_KIND_BASE));
-        assert_eq!(poc.private_kind("StageReference"), Some(1025));
-        assert_eq!(poc.private_kind_name(1025), Some("StageReference"));
+        assert_eq!(poc.private_kind("StageToken"), Some(SyntaxKind::CORE_END));
+        assert_eq!(
+            poc.private_kind("StageReference"),
+            Some(SyntaxKind::CORE_END + 1)
+        );
+        assert_eq!(
+            poc.private_kind_name(SyntaxKind::CORE_END + 1),
+            Some("StageReference")
+        );
         // A glued token's kind is found from its text.
-        assert_eq!(poc.token_kind("@stage"), Some(1024));
+        assert_eq!(poc.token_kind("@stage"), Some(SyntaxKind::CORE_END));
         assert_eq!(poc.token_kind("stage"), None);
         assert_eq!(Dialect::standard().token_kind("@stage"), None);
         assert_eq!(poc.private_kind("Nope"), None);
-        assert_eq!(poc.private_kind_name(1026), None);
+        assert_eq!(poc.private_kind_name(SyntaxKind::CORE_END + 2), None);
         assert_eq!(poc.private_kind_name(3), None);
         // The standard dialect is untouched.
         assert!(!names(&Dialect::standard()).contains(&"qualify"));
@@ -1055,7 +1062,7 @@ mod tests {
             .longest_match(OpKind::Infix, &["is", "of", "type", "x"])
             .unwrap();
         assert_eq!(used, 3);
-        assert_eq!(flux.private_kind("PipeExpr"), Some(PRIVATE_KIND_BASE));
+        assert_eq!(flux.private_kind("PipeExpr"), Some(SyntaxKind::CORE_END));
         // The base is not changed by a derived dialect.
         assert!(
             Dialect::standard()
@@ -1198,7 +1205,7 @@ mod tests {
         assert_eq!(names(&derived)[1], "sample");
         assert_eq!(
             derived.private_kind("LOOKUPClause"),
-            Some(PRIVATE_KIND_BASE + 1)
+            Some(SyntaxKind::CORE_END + 1)
         );
     }
 

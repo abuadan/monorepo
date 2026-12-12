@@ -99,7 +99,7 @@ fn check(path: &Path, dialect: &Dialect, short: bool) -> ExitCode {
                 continue;
             }
         };
-        if let Err(found) = parse(&source, dialect) {
+        if let Err(found) = parse(&source, dialect).into_result() {
             errors += found.iter().count();
             if short {
                 eprint!("{}", render_short(&found, &name, &source));
@@ -132,7 +132,7 @@ fn process_file(path: &Path, dialect: &Dialect) -> bool {
 
 fn compile_source(source_name: &str, source: &str, dialect: &Dialect) -> bool {
     println!("==> {source_name}");
-    match parse(source, dialect) {
+    match parse(source, dialect).into_result() {
         Ok(parsed) => {
             print_tree(&parsed.syntax(), 0);
             true

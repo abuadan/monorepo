@@ -136,7 +136,9 @@ mod tests {
     use chronicle_dialect::Dialect;
 
     fn first_select(sql: &str) -> crate::Select {
-        let parse = chronicle_parser::parse(sql, &Dialect::standard()).unwrap();
+        let parse = chronicle_parser::parse(sql, &Dialect::standard())
+            .into_result()
+            .unwrap();
         let root = Root::cast(parse.syntax()).unwrap();
         let Some(Statement::Query(query)) = root.statements().next() else {
             panic!("expected a query");

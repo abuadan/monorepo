@@ -1,6 +1,4 @@
-use super::{
-    Dialect, Event, Expectation, FoundToken, Help, Input, SourceText, parse, parse_events,
-};
+use super::{Dialect, Event, Expectation, FoundToken, Help, Input, SourceText, grammar, parse};
 
 fn src(source: &str) -> SourceText<'_> {
     SourceText::try_from(source).unwrap()
@@ -61,6 +59,7 @@ fn syntax_snapshot_in(root: &SyntaxNode, dialect: &Dialect) -> Vec<String> {
 fn parses_standard_select_and_preserves_source() {
     let source = "SELECT x";
     let root = parse(source, &Dialect::standard())
+        .into_result()
         .expect("valid subset")
         .syntax();
     assert_eq!(root.text().to_string(), source);
@@ -83,10 +82,13 @@ fn parses_standard_select_and_preserves_source() {
 
     let source = "SELECT x, 7 FROM t -- keep me";
     let root = parse(source, &Dialect::standard())
+        .into_result()
         .expect("valid subset")
         .syntax();
     assert_eq!(root.text().to_string(), source);
-    let (input, events) = parse_events(source, &Dialect::standard()).unwrap();
+    let input = Input::new(src(source), &Dialect::standard());
+    let (events, errors) = grammar::parse_events(&input);
+    assert!(errors.is_empty());
     // Events carry no text: each `Token` consumes the next significant token of the input.
     let mut significant = 0;
     let event_kinds: Vec<_> = events
@@ -132,6 +134,7 @@ fn parses_standard_select_and_preserves_source() {
 fn parses_dialect_additions_only_when_selected() {
     let source = "SELECT x FROM @stage QUALIFY x";
     let root = parse(source, &Dialect::snowflake_poc())
+        .into_result()
         .expect("Snowflake subset")
         .syntax();
     assert_eq!(root.text().to_string(), source);
@@ -167,6 +170,7 @@ fn parses_dialect_additions_only_when_selected() {
         ]
     );
     let error = parse(source, &Dialect::standard())
+        .into_result()
         .unwrap_err()
         .first()
         .clone();
@@ -193,6 +197,7 @@ fn dialect_keyword_interpretation_is_above_the_raw_lexer() {
 #[test]
 fn reports_malformed_input_offsets_and_expectations() {
     let error = parse("SELECT FROM t", &Dialect::standard())
+        .into_result()
         .unwrap_err()
         .first()
         .clone();
@@ -211,6 +216,7 @@ fn reports_malformed_input_offsets_and_expectations() {
 
     let source = "SELECT x FROM";
     let error = parse(source, &Dialect::standard())
+        .into_result()
         .unwrap_err()
         .first()
         .clone();
@@ -220,6 +226,7 @@ fn reports_malformed_input_offsets_and_expectations() {
 
     let source = "SELECT 'oops";
     let error = parse(source, &Dialect::standard())
+        .into_result()
         .unwrap_err()
         .first()
         .clone();
@@ -234,6 +241,7 @@ fn reports_malformed_input_offsets_and_expectations() {
 fn error_span_and_diagnostic_label_use_utf8_byte_offsets() {
     let source = "SELECT 'é', FROM t";
     let error = parse(source, &Dialect::standard())
+        .into_result()
         .unwrap_err()
         .first()
         .clone();
@@ -255,6 +263,7 @@ fn error_span_and_diagnostic_label_use_utf8_byte_offsets() {
 fn rejects_dialect_grammar_under_standard_mode() {
     let source = "SELECT x FROM t AS u QUALIFY x";
     let error = parse(source, &Dialect::standard())
+        .into_result()
         .unwrap_err()
         .first()
         .clone();
@@ -267,6 +276,7 @@ fn rejects_dialect_grammar_under_standard_mode() {
 fn parses_ctes_and_nested_queries_into_distinct_cst_nodes() {
     let source = "WITH c AS (SELECT x) SELECT * FROM (SELECT x)";
     let root = parse(source, &Dialect::standard())
+        .into_result()
         .expect("CTE and derived query")
         .syntax();
     assert_eq!(root.text().to_string(), source);
@@ -311,6 +321,7 @@ fn parses_ctes_and_nested_queries_into_distinct_cst_nodes() {
 fn parses_set_operations_as_a_query_expression() {
     let source = "SELECT a UNION ALL SELECT b";
     let root = parse(source, &Dialect::standard())
+        .into_result()
         .expect("set operation")
         .syntax();
     assert_eq!(root.text().to_string(), source);
@@ -358,6 +369,7 @@ fn parses_every_query_production_and_rejects_incomplete_forms() {
     ];
     for source in valid {
         let root = parse(source, &Dialect::standard())
+            .into_result()
             .unwrap_or_else(|error| panic!("expected valid query {source:?}: {error}"))
             .syntax();
         assert_eq!(root.text().to_string(), source, "{source:?}");
@@ -375,7 +387,7 @@ fn parses_every_query_production_and_rejects_incomplete_forms() {
     ];
     for source in invalid {
         assert!(
-            parse(source, &Dialect::standard()).is_err(),
+            parse(source, &Dialect::standard()).into_result().is_err(),
             "expected invalid query {source:?} to be rejected"
         );
     }
@@ -385,6 +397,7 @@ fn parses_every_query_production_and_rejects_incomplete_forms() {
 fn query_entry_point_rejects_non_query_statement_families() {
     for source in ["TRUNCATE t", "GRANT SELECT ON t TO u"] {
         let error = parse(source, &Dialect::standard())
+            .into_result()
             .unwrap_err()
             .first()
             .clone();
@@ -401,6 +414,7 @@ fn query_entry_point_rejects_non_query_statement_families() {
 fn allows_non_clause_keywords_as_names() {
     let source = "SELECT date, user FROM value";
     let root = parse(source, &Dialect::standard())
+        .into_result()
         .expect("non-clause keywords as names")
         .syntax();
     assert_eq!(root.text().to_string(), source);
@@ -410,6 +424,7 @@ fn allows_non_clause_keywords_as_names() {
 fn word_fallback_does_not_make_digit_leading_text_a_name() {
     for source in ["SELECT 1eg3", "SELECT 1e+"] {
         let error = parse(source, &Dialect::standard())
+            .into_result()
             .expect_err("malformed numeric-looking word is not a name")
             .first()
             .clone();
@@ -424,9 +439,9 @@ fn word_fallback_does_not_make_digit_leading_text_a_name() {
 }
 
 #[test]
-fn parse_with_recovery_preserves_partial_cst_and_records_errors() {
+fn parse_preserves_partial_cst_and_records_errors() {
     let source = "SELECT x FROM )";
-    let output = super::parse_with_recovery(source, &Dialect::standard());
+    let output = parse(source, &Dialect::standard());
     assert!(!output.errors().is_empty());
     assert_eq!(output.syntax().text().to_string(), source);
     assert!(
@@ -469,7 +484,7 @@ fn recovery_keeps_every_byte_for_lexical_errors() {
         "SELECT x ! y",
         "SELECT x FROM t WHERE £",
     ] {
-        let output = super::parse_with_recovery(source, &Dialect::standard());
+        let output = parse(source, &Dialect::standard());
         assert!(!output.errors().is_empty(), "{source:?}");
         assert_eq!(output.syntax().text().to_string(), source, "{source:?}");
     }
@@ -483,7 +498,7 @@ fn recovery_keeps_every_byte_when_dialect_punctuation_has_no_word() {
         "@",
         "SELECT ! FROM t",
     ] {
-        let output = super::parse_with_recovery(source, &Dialect::snowflake_poc());
+        let output = parse(source, &Dialect::snowflake_poc());
         assert!(!output.errors().is_empty(), "{source:?}");
         assert_eq!(output.syntax().text().to_string(), source, "{source:?}");
     }
@@ -505,7 +520,10 @@ fn trivia_is_not_inside_nodes_at_the_edges() {
         "SELECT a /* mid */ UNION ALL SELECT b",
     ];
     for source in sources {
-        let root = parse(source, &Dialect::standard()).unwrap().syntax();
+        let root = parse(source, &Dialect::standard())
+            .into_result()
+            .unwrap()
+            .syntax();
         assert_eq!(root.text().to_string(), source, "{source:?}");
         for node in root.descendants().filter(|n| n.kind() != SyntaxKind::Root) {
             let first = node.first_token().unwrap().kind();
@@ -527,7 +545,10 @@ fn trivia_is_not_inside_nodes_at_the_edges() {
 #[test]
 fn trailing_and_leading_trivia_belong_to_the_root() {
     let source = "  SELECT x  -- end";
-    let root = parse(source, &Dialect::standard()).unwrap().syntax();
+    let root = parse(source, &Dialect::standard())
+        .into_result()
+        .unwrap()
+        .syntax();
     let first = root.first_token().unwrap();
     let last = root.last_token().unwrap();
     assert_eq!((first.kind(), first.text()), (SyntaxKind::Whitespace, "  "));
@@ -538,7 +559,7 @@ fn trailing_and_leading_trivia_belong_to_the_root() {
 
 #[test]
 fn recovery_creates_no_empty_error_node_when_nothing_remains() {
-    let output = super::parse_with_recovery("SELECT x FROM", &Dialect::standard());
+    let output = parse("SELECT x FROM", &Dialect::standard());
     assert_eq!(output.errors().len(), 1);
     assert!(
         output
@@ -556,7 +577,7 @@ fn each_lexical_error_is_reported_exactly_once() {
         ("/* open", 1),
         ("SELECT £ FROM t WHERE £", 2),
     ] {
-        let output = super::parse_with_recovery(source, &Dialect::standard());
+        let output = parse(source, &Dialect::standard());
         let lexical = output
             .errors
             .iter()
@@ -578,9 +599,11 @@ fn significant_tokens(root: &SyntaxNode) -> Vec<(SyntaxKind, String)> {
 #[test]
 fn a_dialect_keyword_is_only_reserved_as_a_name_in_that_dialect() {
     let source = "SELECT qualify FROM t";
-    let _ =
-        parse(source, &Dialect::standard()).expect("QUALIFY is an ordinary name under STANDARD");
+    let _ = parse(source, &Dialect::standard())
+        .into_result()
+        .expect("QUALIFY is an ordinary name under STANDARD");
     let error = parse(source, &Dialect::snowflake_poc())
+        .into_result()
         .unwrap_err()
         .first()
         .clone();
@@ -595,7 +618,10 @@ fn a_dialect_keyword_is_only_reserved_as_a_name_in_that_dialect() {
 fn name_positions_hold_identifier_tokens_never_keyword_tokens() {
     // DATE, USER and VALUE are on the standard reserved word list but are accepted as names here.
     let source = "WITH value AS (SELECT date, user FROM value) SELECT * FROM value";
-    let root = parse(source, &Dialect::standard()).unwrap().syntax();
+    let root = parse(source, &Dialect::standard())
+        .into_result()
+        .unwrap()
+        .syntax();
     let tokens = significant_tokens(&root);
     for (kind, text) in &tokens {
         let is_name_word = ["value", "date", "user"]
@@ -631,7 +657,7 @@ fn quoted_reserved_words_are_quoted_identifier_names() {
         .subscripts(false)
         .build()
         .unwrap();
-    let root = parse(source, &dialect).unwrap().syntax();
+    let root = parse(source, &dialect).into_result().unwrap().syntax();
     let quoted: Vec<_> = significant_tokens(&root)
         .into_iter()
         .filter(|(kind, _)| *kind == SyntaxKind::QuotedIdentifier)
@@ -644,6 +670,7 @@ fn quoted_reserved_words_are_quoted_identifier_names() {
 fn unexpected_select_item_has_a_typed_kind_and_exact_span() {
     use super::ParseErrorKind;
     let error = parse("SELECT FROM t", &Dialect::standard())
+        .into_result()
         .unwrap_err()
         .first()
         .clone();
@@ -664,11 +691,13 @@ fn unexpected_select_item_has_a_typed_kind_and_exact_span() {
 #[test]
 fn a_missing_keyword_names_the_keyword() {
     let error = parse("SELECT x AS y t", &Dialect::standard())
+        .into_result()
         .unwrap_err()
         .first()
         .clone();
     assert_eq!(error.expected(), Some(&Expectation::StatementEnd));
     let error = parse("WITH c SELECT x", &Dialect::standard())
+        .into_result()
         .unwrap_err()
         .first()
         .clone();
@@ -686,6 +715,7 @@ fn a_missing_keyword_names_the_keyword() {
 fn missing_syntax_is_reported_right_after_the_last_token_not_after_trivia() {
     use super::ParseErrorKind;
     let error = parse("SELECT x FROM   \n", &Dialect::standard())
+        .into_result()
         .unwrap_err()
         .first()
         .clone();
@@ -702,6 +732,7 @@ fn missing_syntax_is_reported_right_after_the_last_token_not_after_trivia() {
 #[test]
 fn literal_contents_never_appear_in_errors() {
     let error = parse("SELECT x FROM 'secret@example.com'", &Dialect::standard())
+        .into_result()
         .unwrap_err()
         .first()
         .clone();
@@ -713,6 +744,7 @@ fn literal_contents_never_appear_in_errors() {
     assert!(!format!("{error:?}").contains("secret"));
 
     let error = parse("SELECT x FROM t WHERE 12345 +", &Dialect::standard())
+        .into_result()
         .unwrap_err()
         .first()
         .clone();
@@ -724,6 +756,7 @@ fn a_reserved_word_used_as_a_name_gets_a_quoting_hint() {
     use super::ParseErrorKind;
     let source = "WITH select AS (SELECT 1) SELECT x";
     let error = parse(source, &Dialect::standard())
+        .into_result()
         .unwrap_err()
         .first()
         .clone();
@@ -739,7 +772,7 @@ fn a_reserved_word_used_as_a_name_gets_a_quoting_hint() {
         error.help().map(ToString::to_string).as_deref(),
         Some("`SELECT` is a reserved word; quote it to use it as a name")
     );
-    let output = super::parse_with_recovery(
+    let output = parse(
         "WITH \"select\" AS (SELECT 1) SELECT x",
         &Dialect::standard(),
     );
@@ -765,7 +798,11 @@ fn every_error_kind_has_a_stable_code_display_and_in_bounds_span() {
     .collect();
     let mut codes = std::collections::BTreeSet::new();
     for (source, dialect) in &samples {
-        let error = parse(source, dialect).unwrap_err().first().clone();
+        let error = parse(source, dialect)
+            .into_result()
+            .unwrap_err()
+            .first()
+            .clone();
         let code = error.code().as_str();
         assert!(code.starts_with("chronicle::"), "{source:?}: {code}");
         assert!(!error.to_string().is_empty(), "{source:?}");
@@ -806,7 +843,9 @@ fn parse_returns_every_error_as_one_error_value() {
     use super::{ParseErrorKind, ParseErrors};
     use chronicle_lexer::LexErrorKind;
 
-    let errors = parse("SELECT FROM t £", &Dialect::standard()).unwrap_err();
+    let errors = parse("SELECT FROM t £", &Dialect::standard())
+        .into_result()
+        .unwrap_err();
     assert_eq!(errors.iter().count(), 2);
     assert_eq!(errors.first().expected(), Some(&Expectation::SelectItem));
     let second = errors.iter().nth(1).unwrap();
@@ -823,7 +862,9 @@ fn parse_returns_every_error_as_one_error_value() {
     assert_eq!(spans, by_value);
 
     // A single error has no "and N more" suffix, and an empty list is not an error value.
-    let one = parse("SELECT 1 +", &Dialect::standard()).unwrap_err();
+    let one = parse("SELECT 1 +", &Dialect::standard())
+        .into_result()
+        .unwrap_err();
     assert!(!one.to_string().contains("more"));
     assert!(ParseErrors::try_from(Vec::new()).is_err());
     fn assert_error<E: std::error::Error + Send + Sync + 'static>() {}
@@ -836,6 +877,7 @@ fn an_unclosed_parenthesis_points_at_both_places() {
 
     let source = "SELECT x FROM (SELECT y";
     let error = parse(source, &Dialect::standard())
+        .into_result()
         .unwrap_err()
         .first()
         .clone();
@@ -868,6 +910,7 @@ fn an_unclosed_parenthesis_points_at_both_places() {
 fn a_stray_token_before_the_closing_parenthesis_is_unexpected_and_still_points_at_the_open() {
     let source = "SELECT x FROM (SELECT y AS a junk";
     let error = parse(source, &Dialect::standard())
+        .into_result()
         .unwrap_err()
         .first()
         .clone();
@@ -884,6 +927,7 @@ fn a_stray_token_before_the_closing_parenthesis_is_unexpected_and_still_points_a
 fn missing_syntax_is_a_zero_width_span_at_the_end_of_the_last_token() {
     let source = "SELECT x FROM";
     let error = parse(source, &Dialect::standard())
+        .into_result()
         .unwrap_err()
         .first()
         .clone();
@@ -894,15 +938,17 @@ fn missing_syntax_is_a_zero_width_span_at_the_end_of_the_last_token() {
     // Multi-byte text before the gap keeps the span on a character boundary.
     let source = "SELECT 'é' FROM";
     let error = parse(source, &Dialect::standard())
+        .into_result()
         .unwrap_err()
         .first()
         .clone();
     assert!(source.is_char_boundary(usize::from(error.span().start())));
 
     // Empty input is a file with no statements, which is valid.
-    assert!(parse("", &Dialect::standard()).is_ok());
+    assert!(parse("", &Dialect::standard()).into_result().is_ok());
     // A statement that ends the input too soon is drawn under the last token before the gap.
     let error = parse("SELECT 1 +", &Dialect::standard())
+        .into_result()
         .unwrap_err()
         .first()
         .clone();
@@ -916,7 +962,7 @@ const _: fn() = || {
 
 #[test]
 fn a_parse_result_crosses_threads_and_rebuilds_its_tree_on_demand() {
-    let parse = super::parse_with_recovery("SELECT x FROM t -- c", &Dialect::standard());
+    let parse = parse("SELECT x FROM t -- c", &Dialect::standard());
     assert!(parse.errors().is_empty());
     let text = std::thread::spawn(move || parse.syntax().text().to_string())
         .join()
@@ -926,7 +972,7 @@ fn a_parse_result_crosses_threads_and_rebuilds_its_tree_on_demand() {
 
 #[test]
 fn a_parse_result_exposes_errors_and_converts_into_a_result() {
-    let good = super::parse_with_recovery("SELECT x", &Dialect::standard());
+    let good = parse("SELECT x", &Dialect::standard());
     assert_eq!(good.syntax().text().to_string(), "SELECT x");
     assert_eq!(
         good.clone()
@@ -938,7 +984,7 @@ fn a_parse_result_exposes_errors_and_converts_into_a_result() {
         "SELECT x"
     );
 
-    let bad = super::parse_with_recovery("SELECT FROM t £", &Dialect::standard());
+    let bad = parse("SELECT FROM t £", &Dialect::standard());
     assert_eq!(bad.errors().len(), 2);
     assert_eq!((&bad).into_iter().count(), 2);
     assert_eq!(bad.syntax().text().to_string(), "SELECT FROM t £");
@@ -1039,7 +1085,7 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
     let mut emitted = BTreeSet::new();
     for (sql, dialect) in fixtures {
         let input = Input::new(src(sql), dialect);
-        let (events, _) = super::parse_events_with_recovery(&input);
+        let (events, _) = grammar::parse_events(&input);
         for event in events {
             // A dialect's private kinds belong to the dialect, not to a grammar module.
             if let Event::Start(kind) = event
@@ -1068,25 +1114,33 @@ fn standard_reserved_words_are_keyword_tokens_in_the_input() {
 fn a_dialect_built_at_runtime_changes_what_parses() {
     // `SET` is a clause word under the standard, so it cannot be a name; a dialect may allow it.
     let source = "SELECT set FROM t";
-    assert!(parse(source, &Dialect::standard()).is_err());
+    assert!(parse(source, &Dialect::standard()).into_result().is_err());
     let lenient = Dialect::builder("lenient")
         .unreserve([Word::other("set")])
         .build()
         .unwrap();
-    let _ = parse(source, &lenient).expect("SET is a name in this dialect");
+    let _ = parse(source, &lenient)
+        .into_result()
+        .expect("SET is a name in this dialect");
 
     // Reserving a word makes it a keyword but does not give it a clause: the dialect has to
     // declare the clause (see the clause engine tests below).
     let source = "SELECT x FROM t QUALIFY x";
-    assert!(parse(source, &Dialect::standard()).is_err());
+    assert!(parse(source, &Dialect::standard()).into_result().is_err());
     let reserved_only = Dialect::builder("reserved-only")
         .reserve([Word::other("QUALIFY")])
         .build()
         .unwrap();
-    assert!(parse(source, &reserved_only).is_err());
+    assert!(parse(source, &reserved_only).into_result().is_err());
     // ...and it is reserved there, so it is no longer a name.
-    assert!(parse("SELECT qualify FROM t", &reserved_only).is_err());
-    let _ = parse(source, &Dialect::snowflake_poc()).expect("the POC declares a QUALIFY clause");
+    assert!(
+        parse("SELECT qualify FROM t", &reserved_only)
+            .into_result()
+            .is_err()
+    );
+    let _ = parse(source, &Dialect::snowflake_poc())
+        .into_result()
+        .expect("the POC declares a QUALIFY clause");
 
     // A prefix declared on the dialect glues to the following word.
     let staged = Dialect::builder("staged")
@@ -1094,8 +1148,16 @@ fn a_dialect_built_at_runtime_changes_what_parses() {
         .build()
         .unwrap();
     // ...but a token with no rule that uses it is not a table.
-    assert!(parse("SELECT x FROM @stage", &staged).is_err());
-    assert!(parse("SELECT x FROM @stage", &Dialect::standard()).is_err());
+    assert!(
+        parse("SELECT x FROM @stage", &staged)
+            .into_result()
+            .is_err()
+    );
+    assert!(
+        parse("SELECT x FROM @stage", &Dialect::standard())
+            .into_result()
+            .is_err()
+    );
 }
 
 #[test]
@@ -1108,14 +1170,6 @@ fn dialect_words_are_owned_so_a_word_computed_at_runtime_can_be_named_in_errors(
     assert_ne!(
         expectation,
         Expectation::Keyword(super::keywords::Keyword::As)
-    );
-}
-
-#[test]
-fn private_kind_numbers_start_where_the_core_kinds_end() {
-    assert_eq!(
-        chronicle_dialect::PRIVATE_KIND_BASE,
-        chronicle_syntax::SyntaxKind::CORE_END
     );
 }
 
@@ -1142,7 +1196,11 @@ fn kinds_in(parse: &super::Parse) -> Vec<SyntaxKind> {
 }
 
 fn first_error(source: &str, dialect: &Dialect) -> super::ParseError {
-    parse(source, dialect).unwrap_err().first().clone()
+    parse(source, dialect)
+        .into_result()
+        .unwrap_err()
+        .first()
+        .clone()
 }
 
 #[test]
@@ -1164,12 +1222,17 @@ fn a_declared_role_clause_produces_the_core_kind_and_a_private_clause_a_dialect_
         ))
         .build()
         .unwrap();
-    let output = parse("SELECT a FROM t QUALIFY a SAMPLE 10", &dialect).unwrap();
+    let output = parse("SELECT a FROM t QUALIFY a SAMPLE 10", &dialect)
+        .into_result()
+        .unwrap();
     let kinds = kinds_in(&output);
     assert!(kinds.contains(&SyntaxKind::WindowFilterClause));
     let sample = SyntaxKind::from_raw(dialect.private_kind("SampleClause").unwrap());
     assert_eq!(kinds.iter().filter(|kind| **kind == sample).count(), 1);
-    assert_eq!(format!("{sample:?}"), "Ext(1024)");
+    assert_eq!(
+        format!("{sample:?}"),
+        format!("Ext({})", chronicle_syntax::SyntaxKind::CORE_END)
+    );
     // Lossless, as everything else.
     assert_eq!(
         output.syntax().text().to_string(),
@@ -1255,9 +1318,17 @@ fn the_longest_matching_form_is_chosen_by_two_tokens_of_lookahead() {
         .unwrap();
     let by = SyntaxKind::from_raw(dialect.private_kind("SampleBy").unwrap());
     let plain = SyntaxKind::from_raw(dialect.private_kind("Sample").unwrap());
-    let kinds = kinds_in(&parse("SELECT x FROM t SAMPLE BY k", &dialect).unwrap());
+    let kinds = kinds_in(
+        &parse("SELECT x FROM t SAMPLE BY k", &dialect)
+            .into_result()
+            .unwrap(),
+    );
     assert!(kinds.contains(&by) && !kinds.contains(&plain));
-    let kinds = kinds_in(&parse("SELECT x FROM t SAMPLE 5", &dialect).unwrap());
+    let kinds = kinds_in(
+        &parse("SELECT x FROM t SAMPLE 5", &dialect)
+            .into_result()
+            .unwrap(),
+    );
     assert!(kinds.contains(&plain) && !kinds.contains(&by));
 }
 
@@ -1291,6 +1362,7 @@ fn rules_are_interpreted_with_optional_alternative_and_list_parts() {
         "SELECT x FROM t FETCH next 1, 2, 3 ROWS",
     ] {
         let output = parse(source, &dialect)
+            .into_result()
             .unwrap_or_else(|e| panic!("{source}: {e:?}"))
             .syntax();
         assert_eq!(output.text().to_string(), source);
@@ -1355,7 +1427,7 @@ fn stage_dialect(node: NodeRef) -> Dialect {
 #[test]
 fn a_declared_table_source_with_a_private_kind_names_its_node_and_token_through_the_dialect() {
     let dialect = stage_dialect(private("StageRef"));
-    let output = super::parse_with_recovery("SELECT x FROM @stage", &dialect);
+    let output = parse("SELECT x FROM @stage", &dialect);
     assert!(output.errors().is_empty());
     let root = output.syntax();
     let reference = SyntaxKind::from_raw(dialect.private_kind("StageRef").unwrap());
@@ -1365,7 +1437,10 @@ fn a_declared_table_source_with_a_private_kind_names_its_node_and_token_through_
     assert_eq!(node.first_token().unwrap().kind(), token);
     assert_eq!(node.text().to_string(), "@stage");
     // Plain Debug cannot name them; the parse can.
-    assert_eq!(format!("{reference:?}"), "Ext(1025)");
+    assert_eq!(
+        format!("{reference:?}"),
+        format!("Ext({})", chronicle_syntax::SyntaxKind::CORE_END + 1)
+    );
     assert_eq!(output.kind_name(reference), "StageRef");
     assert_eq!(output.kind_name(token), "StageToken");
     assert_eq!(output.kind_name(SyntaxKind::Root), "Root");
@@ -1375,7 +1450,10 @@ fn a_declared_table_source_with_a_private_kind_names_its_node_and_token_through_
 #[test]
 fn the_table_source_role_is_a_core_kind() {
     let dialect = stage_dialect(NodeRef::Role(Role::TableSource));
-    let root = parse("SELECT x FROM @stage", &dialect).unwrap().syntax();
+    let root = parse("SELECT x FROM @stage", &dialect)
+        .into_result()
+        .unwrap()
+        .syntax();
     assert!(
         root.descendants()
             .any(|node| node.kind() == SyntaxKind::TableSource)
@@ -1400,9 +1478,17 @@ fn a_table_named_like_a_source_form_is_still_a_name() {
         .build()
         .unwrap();
     let unnest = SyntaxKind::from_raw(dialect.private_kind("Unnest").unwrap());
-    let kinds = kinds_in(&parse("SELECT x FROM unnest(arr)", &dialect).unwrap());
+    let kinds = kinds_in(
+        &parse("SELECT x FROM unnest(arr)", &dialect)
+            .into_result()
+            .unwrap(),
+    );
     assert!(kinds.contains(&unnest));
-    let kinds = kinds_in(&parse("SELECT x FROM unnest", &dialect).unwrap());
+    let kinds = kinds_in(
+        &parse("SELECT x FROM unnest", &dialect)
+            .into_result()
+            .unwrap(),
+    );
     assert!(!kinds.contains(&unnest));
 }
 
@@ -1410,9 +1496,13 @@ fn a_table_named_like_a_source_form_is_still_a_name() {
 fn a_token_form_needs_a_declared_prefix_and_a_clean_word() {
     let dialect = stage_dialect(private("StageRef"));
     // No word after the prefix: not a token, an unexpected character.
-    assert!(parse("SELECT x FROM @", &dialect).is_err());
+    assert!(parse("SELECT x FROM @", &dialect).into_result().is_err());
     // A different punctuation character is not declared.
-    assert!(parse("SELECT x FROM #stage", &dialect).is_err());
+    assert!(
+        parse("SELECT x FROM #stage", &dialect)
+            .into_result()
+            .is_err()
+    );
     // A found token that is a token form is reported as dialect-specific, with no contents.
     let error = first_error("SELECT @stage", &dialect);
     assert_eq!(error.found(), Some(&FoundToken::Custom));
@@ -1421,7 +1511,9 @@ fn a_token_form_needs_a_declared_prefix_and_a_clean_word() {
 #[test]
 fn a_successful_parse_keeps_its_dialect_so_private_kinds_can_be_named() {
     let dialect = stage_dialect(private("StageRef"));
-    let parsed = parse("SELECT x FROM @stage", &dialect).unwrap();
+    let parsed = parse("SELECT x FROM @stage", &dialect)
+        .into_result()
+        .unwrap();
     assert_eq!(parsed.dialect(), &dialect);
     assert!(parsed.errors().is_empty());
     let names: Vec<_> = parsed
@@ -1506,7 +1598,9 @@ fn sexpr(element: SyntaxElement) -> String {
 /// How the first select item of `SELECT <expression>` grouped.
 fn grouping(expression: &str, dialect: &Dialect) -> String {
     let source = format!("SELECT {expression}");
-    let parsed = parse(&source, dialect).unwrap_or_else(|e| panic!("{source}: {e:?}"));
+    let parsed = parse(&source, dialect)
+        .into_result()
+        .unwrap_or_else(|e| panic!("{source}: {e:?}"));
     assert_eq!(parsed.syntax().text().to_string(), source);
     let item = parsed
         .syntax()
@@ -1546,7 +1640,9 @@ fn standard_precedence_and_associativity_come_from_the_operator_table() {
 
 #[test]
 fn a_parenthesised_query_in_an_expression_is_a_query_node() {
-    let parsed = parse("SELECT (SELECT 1) + 2", &Dialect::standard()).unwrap();
+    let parsed = parse("SELECT (SELECT 1) + 2", &Dialect::standard())
+        .into_result()
+        .unwrap();
     let kinds = kinds_in(&parsed);
     assert!(kinds.contains(&SyntaxKind::ParenthesizedQuery));
     assert!(kinds.contains(&SyntaxKind::BinaryExpression));
@@ -1582,15 +1678,21 @@ fn a_dialect_adds_levels_operators_and_private_nodes_without_touching_the_parser
         grouping("a IS DISTINCT FROM b AND c", &dialect),
         "(AND (IS DISTINCT FROM a b) c)"
     );
-    let parsed = parse("SELECT a IS DISTINCT FROM b FROM t", &dialect).unwrap();
+    let parsed = parse("SELECT a IS DISTINCT FROM b FROM t", &dialect)
+        .into_result()
+        .unwrap();
     assert!(kinds_in(&parsed).contains(&SyntaxKind::FromClause));
     // A postfix operator.
     assert_eq!(grouping("-a isnull", &dialect), "(- (isnull a))");
     // The private node is named by the dialect and the standard dialect has no such operator.
-    let parsed = parse("SELECT a ^ b", &dialect).unwrap();
+    let parsed = parse("SELECT a ^ b", &dialect).into_result().unwrap();
     let pow = SyntaxKind::from_raw(dialect.private_kind("PowExpr").unwrap());
     assert!(kinds_in(&parsed).contains(&pow));
-    assert!(parse("SELECT a ^ b", &Dialect::standard()).is_err());
+    assert!(
+        parse("SELECT a ^ b", &Dialect::standard())
+            .into_result()
+            .is_err()
+    );
 }
 
 #[test]
@@ -1616,10 +1718,22 @@ fn chaining_a_non_associative_operator_is_an_error_naming_both() {
         "chronicle::parse::non_associative_operator"
     );
     // Mixed comparison operators are the same level.
-    assert!(parse("SELECT a < b = c", &Dialect::standard()).is_err());
+    assert!(
+        parse("SELECT a < b = c", &Dialect::standard())
+            .into_result()
+            .is_err()
+    );
     // Parentheses, or an operator of another level between them, are fine.
-    assert!(parse("SELECT (a < b) < c", &Dialect::standard()).is_ok());
-    assert!(parse("SELECT a < b + 1 < c", &Dialect::standard()).is_err());
+    assert!(
+        parse("SELECT (a < b) < c", &Dialect::standard())
+            .into_result()
+            .is_ok()
+    );
+    assert!(
+        parse("SELECT a < b + 1 < c", &Dialect::standard())
+            .into_result()
+            .is_err()
+    );
 }
 
 #[test]
@@ -1649,7 +1763,7 @@ fn incomplete_expressions_report_what_is_missing_where() {
 #[test]
 fn a_failed_expression_still_yields_a_lossless_tree() {
     let source = "SELECT a + (b * ";
-    let output = super::parse_with_recovery(source, &Dialect::standard());
+    let output = parse(source, &Dialect::standard());
     assert!(!output.errors().is_empty());
     assert_eq!(output.syntax().text().to_string(), source);
 }
@@ -1660,6 +1774,7 @@ fn dialect_clauses_take_full_expressions() {
         "SELECT a FROM t QUALIFY a > 1 AND b < 2",
         &Dialect::snowflake_poc(),
     )
+    .into_result()
     .unwrap();
     let clause = parsed
         .syntax()
@@ -1686,7 +1801,7 @@ fn nesting_past_the_limit_is_a_typed_error_not_a_stack_overflow() {
         format!("{}SELECT 1", "WITH a AS (".repeat(deep)),
     ];
     for source in &sources {
-        let output = super::parse_with_recovery(source, &Dialect::standard());
+        let output = parse(source, &Dialect::standard());
         assert!(
             output
                 .errors()
@@ -1708,17 +1823,17 @@ fn nesting_within_the_limit_still_parses() {
     let depth = 100;
     let source = format!("SELECT {}1{}", "(".repeat(depth), ")".repeat(depth));
     assert!(
-        parse(&source, &Dialect::standard()).is_ok(),
+        parse(&source, &Dialect::standard()).into_result().is_ok(),
         "100 nested parentheses is well within the limit"
     );
     let source = format!("SELECT {}1", "NOT ".repeat(200));
-    assert!(parse(&source, &Dialect::standard()).is_ok());
+    assert!(parse(&source, &Dialect::standard()).into_result().is_ok());
 }
 
 #[test]
 fn the_nesting_error_has_its_own_code_and_help() {
     let source = format!("SELECT {}1", "NOT ".repeat(300));
-    let output = super::parse_with_recovery(&source, &Dialect::standard());
+    let output = parse(&source, &Dialect::standard());
     let error = &output.errors()[0];
     assert_eq!(
         error.code().to_string(),
@@ -1732,7 +1847,10 @@ fn the_nesting_error_has_its_own_code_and_help() {
 
 /// The tree as `Kind(text)` for nodes that matter to name resolution, in source order.
 fn names_in(source: &str, dialect: &Dialect) -> Vec<String> {
-    let root = parse(source, dialect).expect("valid").syntax();
+    let root = parse(source, dialect)
+        .into_result()
+        .expect("valid")
+        .syntax();
     root.descendants()
         .filter(|node| {
             matches!(
@@ -1782,8 +1900,16 @@ fn aliases_may_omit_as_but_never_swallow_the_next_clause_or_operator() {
     let standard = Dialect::standard();
     assert!(names_in("SELECT a b FROM t u", &standard).contains(&"Alias(b)".to_owned()));
     // A reserved word is not a bare alias, so the clause or operator after it still parses.
-    assert!(parse("SELECT a FROM t UNION SELECT b FROM u", &standard).is_ok());
-    assert!(parse("SELECT a AND b FROM t", &standard).is_ok());
+    assert!(
+        parse("SELECT a FROM t UNION SELECT b FROM u", &standard)
+            .into_result()
+            .is_ok()
+    );
+    assert!(
+        parse("SELECT a AND b FROM t", &standard)
+            .into_result()
+            .is_ok()
+    );
     let names = names_in("SELECT a AND b FROM t", &standard);
     assert!(!names.iter().any(|n| n.starts_with("Alias")), "{names:?}");
     // A dialect clause word is not an alias either, even where it is not reserved.
@@ -1810,7 +1936,7 @@ fn a_qualified_star_is_its_own_node_and_a_plain_star_is_unchanged() {
 
 #[test]
 fn a_missing_name_after_a_dot_or_as_is_a_typed_error_with_no_empty_node() {
-    let output = super::parse_with_recovery("SELECT a AS 1 FROM t", &Dialect::standard());
+    let output = parse("SELECT a AS 1 FROM t", &Dialect::standard());
     let error = &output.errors()[0];
     assert_eq!(
         error.expected(),
@@ -1826,7 +1952,9 @@ fn a_missing_name_after_a_dot_or_as_is_a_typed_error_with_no_empty_node() {
 
 #[test]
 fn a_duplicate_core_clause_is_reported_now_that_core_clauses_have_dispatch() {
-    let error = parse("SELECT a FROM t FROM u", &Dialect::standard()).unwrap_err();
+    let error = parse("SELECT a FROM t FROM u", &Dialect::standard())
+        .into_result()
+        .unwrap_err();
     assert_eq!(
         error.first().code().to_string(),
         "chronicle::parse::duplicate_clause"
@@ -1845,7 +1973,10 @@ fn function_calls_are_call_exprs_with_a_path_and_an_arg_list() {
         ("SELECT count(*)", 0),
         ("SELECT count(DISTINCT a)", 1),
     ] {
-        let root = parse(source, &standard).expect(source).syntax();
+        let root = parse(source, &standard)
+            .into_result()
+            .expect(source)
+            .syntax();
         let call = root
             .descendants()
             .find(|node| node.kind() == SyntaxKind::CallExpr)
@@ -1868,8 +1999,16 @@ fn function_calls_are_call_exprs_with_a_path_and_an_arg_list() {
         );
     }
     // A function call is an operand like any other, and a subquery is an argument.
-    assert!(parse("SELECT f(a) + g(b) * 2 FROM t", &standard).is_ok());
-    assert!(parse("SELECT exists (SELECT 1)", &standard).is_ok());
+    assert!(
+        parse("SELECT f(a) + g(b) * 2 FROM t", &standard)
+            .into_result()
+            .is_ok()
+    );
+    assert!(
+        parse("SELECT exists (SELECT 1)", &standard)
+            .into_result()
+            .is_ok()
+    );
 }
 
 #[test]
@@ -1916,7 +2055,7 @@ fn in_accepts_a_list_a_row_or_a_subquery() {
         "SELECT (a, b) IN ((1, 2), (3, 4))",
         "SELECT a NOT IN (SELECT b FROM t)",
     ] {
-        assert!(parse(source, &d).is_ok(), "{source}");
+        assert!(parse(source, &d).into_result().is_ok(), "{source}");
     }
 }
 
@@ -1937,6 +2076,7 @@ fn a_between_without_its_and_is_a_typed_error() {
 #[test]
 fn a_between_is_a_ternary_expression_and_a_comparison_is_binary() {
     let root = parse("SELECT a BETWEEN 1 AND 2", &Dialect::standard())
+        .into_result()
         .unwrap()
         .syntax();
     let ternary = root
@@ -1956,6 +2096,7 @@ fn a_cast_takes_a_data_type_with_optional_sizes() {
     let d = Dialect::standard();
     let types = |source: &str| -> Vec<String> {
         parse(source, &d)
+            .into_result()
             .expect(source)
             .syntax()
             .descendants()
@@ -1992,7 +2133,10 @@ fn a_dialect_can_declare_a_three_operand_operator_and_a_typed_right_operand() {
         )
         .build()
         .unwrap();
-    let root = parse("SELECT a WITHIN b OF c", &ok).unwrap().syntax();
+    let root = parse("SELECT a WITHIN b OF c", &ok)
+        .into_result()
+        .unwrap()
+        .syntax();
     assert!(
         root.descendants()
             .any(|n| n.kind() == SyntaxKind::TernaryExpression)
@@ -2021,7 +2165,10 @@ fn a_dialect_can_declare_a_three_operand_operator_and_a_typed_right_operand() {
 
 /// The clause nodes directly under the select statement, in order, with their text.
 fn clauses_of(source: &str) -> Vec<(SyntaxKind, String)> {
-    let root = parse(source, &Dialect::standard()).expect(source).syntax();
+    let root = parse(source, &Dialect::standard())
+        .into_result()
+        .expect(source)
+        .syntax();
     let select = root
         .descendants()
         .find(|node| node.kind() == SyntaxKind::Select)
@@ -2061,6 +2208,7 @@ fn order_by_items_are_sort_item_nodes_with_direction_and_null_order() {
         "SELECT a FROM t ORDER BY a DESC NULLS LAST, b + 1, c ASC",
         &Dialect::standard(),
     )
+    .into_result()
     .unwrap()
     .syntax();
     let items: Vec<_> = root
@@ -2081,7 +2229,10 @@ fn order_by_items_are_sort_item_nodes_with_direction_and_null_order() {
 #[test]
 fn select_distinct_and_all_are_keyword_tokens_in_the_select_core() {
     for source in ["SELECT DISTINCT a", "SELECT ALL a"] {
-        let root = parse(source, &Dialect::standard()).expect(source).syntax();
+        let root = parse(source, &Dialect::standard())
+            .into_result()
+            .expect(source)
+            .syntax();
         let core = root
             .descendants()
             .find(|node| node.kind() == SyntaxKind::Select)
@@ -2124,6 +2275,7 @@ fn a_dialect_clause_sits_among_the_core_clauses_and_where_still_parses_in_a_subq
         "SELECT a FROM t WHERE a > 1 HAVING a QUALIFY a ORDER BY a",
         &poc,
     )
+    .into_result()
     .unwrap()
     .syntax();
     let kinds: Vec<_> = clauses
@@ -2152,7 +2304,7 @@ fn a_dialect_clause_sits_among_the_core_clauses_and_where_still_parses_in_a_subq
         parse(
             "SELECT a FROM (SELECT b FROM u WHERE b > 1 LIMIT 3) AS s WHERE a IN (SELECT c FROM v WHERE c IS NOT NULL)",
             &Dialect::standard()
-        )
+        ).into_result()
         .is_ok()
     );
 }
@@ -2161,6 +2313,7 @@ fn a_dialect_clause_sits_among_the_core_clauses_and_where_still_parses_in_a_subq
 
 fn kinds_of(source: &str, dialect: &Dialect, wanted: &[SyntaxKind]) -> Vec<(SyntaxKind, String)> {
     parse(source, dialect)
+        .into_result()
         .unwrap_or_else(|e| panic!("{source}: {e:?}"))
         .syntax()
         .descendants()
@@ -2198,15 +2351,27 @@ fn cast_case_and_extract_come_from_the_dialect_spec() {
     assert_eq!(found[0].1, "CAST(a + 1 AS numeric(10, 2))");
     assert_eq!(found[4].1, "WHEN 1 THEN 'a'");
     // A searched CASE has no operand, and a form is an operand like any other.
-    assert!(parse("SELECT CASE WHEN a > 1 THEN b END + 1 FROM t", &d).is_ok());
-    assert!(parse("SELECT CAST(CASE WHEN a THEN 1 END AS int) IS NULL", &d).is_ok());
+    assert!(
+        parse("SELECT CASE WHEN a > 1 THEN b END + 1 FROM t", &d)
+            .into_result()
+            .is_ok()
+    );
+    assert!(
+        parse("SELECT CAST(CASE WHEN a THEN 1 END AS int) IS NULL", &d)
+            .into_result()
+            .is_ok()
+    );
 }
 
 #[test]
 fn a_form_word_without_its_second_token_is_still_a_name() {
     // `cast` and `extract` begin a form only when `(` follows, so they remain usable as names.
     let d = Dialect::standard();
-    assert!(parse("SELECT cast, extract FROM t", &d).is_ok());
+    assert!(
+        parse("SELECT cast, extract FROM t", &d)
+            .into_result()
+            .is_ok()
+    );
     // Once `(` follows, the form wins over a call of the same name.
     assert_eq!(
         first_error("SELECT extract(a)", &d).expected(),
@@ -2225,7 +2390,10 @@ fn incomplete_forms_are_typed_errors_that_say_what_was_expected() {
         first_error("SELECT CASE WHEN a THEN 1", &d).expected(),
         Some(&Expectation::Word(Word::other("END")))
     );
-    assert!(parse("SELECT CASE END", &d).is_err(), "a CASE needs a WHEN");
+    assert!(
+        parse("SELECT CASE END", &d).into_result().is_err(),
+        "a CASE needs a WHEN"
+    );
     assert_eq!(
         first_error("SELECT EXTRACT(year d)", &d).expected(),
         Some(&Expectation::Word(Word::other("FROM")))
@@ -2256,13 +2424,20 @@ fn a_dialect_declares_its_own_expression_form_and_repeats_with_many() {
         ))
         .build()
         .unwrap();
-    let parsed = parse("SELECT DECODE(a, 1, 'x', 2, 'y') + 1", &dialect).unwrap();
+    let parsed = parse("SELECT DECODE(a, 1, 'x', 2, 'y') + 1", &dialect)
+        .into_result()
+        .unwrap();
     let decode = SyntaxKind::from_raw(dialect.private_kind("DecodeExpr").unwrap());
     assert!(kinds_in(&parsed).contains(&decode));
     assert_eq!(parsed.kind_name(decode), "DecodeExpr");
     // The standard dialect does not have it: `decode(` is a call there.
     assert!(
-        !kinds_in(&parse("SELECT decode(a, 1)", &Dialect::standard()).unwrap()).contains(&decode)
+        !kinds_in(
+            &parse("SELECT decode(a, 1)", &Dialect::standard())
+                .into_result()
+                .unwrap()
+        )
+        .contains(&decode)
     );
 }
 
@@ -2331,6 +2506,7 @@ fn like_takes_an_optional_escape_and_is_predicates_cover_true_false_unknown() {
 
 fn from_items(source: &str, dialect: &Dialect) -> Vec<(SyntaxKind, String)> {
     let root = parse(source, dialect)
+        .into_result()
         .unwrap_or_else(|e| panic!("{source}: {e:?}"))
         .syntax();
     let from = root
@@ -2380,7 +2556,7 @@ fn every_standard_join_kind_parses_with_its_condition() {
         "CROSS JOIN",
     ] {
         let source = format!("SELECT a FROM t {kind} u");
-        assert!(parse(&source, &d).is_ok(), "{source}");
+        assert!(parse(&source, &d).into_result().is_ok(), "{source}");
     }
     let on = kinds_of(
         "SELECT a FROM t JOIN u ON t.a = u.a AND t.b > 1",
@@ -2400,6 +2576,7 @@ fn every_standard_join_kind_parses_with_its_condition() {
             "SELECT a FROM t JOIN (SELECT b FROM u) AS s ON t.a = s.b",
             &d
         )
+        .into_result()
         .is_ok()
     );
 }
@@ -2448,7 +2625,7 @@ fn a_dialect_adds_a_join_form_and_its_word_is_not_an_alias() {
         .build()
         .unwrap();
     let source = "SELECT a FROM t ASOF JOIN u MATCH_CONDITION (t.ts >= u.ts)";
-    let parsed = parse(source, &dialect).unwrap();
+    let parsed = parse(source, &dialect).into_result().unwrap();
     let asof = SyntaxKind::from_raw(dialect.private_kind("AsofJoin").unwrap());
     assert!(kinds_in(&parsed).contains(&asof));
     assert!(
@@ -2456,7 +2633,7 @@ fn a_dialect_adds_a_join_form_and_its_word_is_not_an_alias() {
         "ASOF is not an alias for t"
     );
     // The standard dialect reads the same text differently: `ASOF` is an alias.
-    assert!(parse(source, &Dialect::standard()).is_err());
+    assert!(parse(source, &Dialect::standard()).into_result().is_err());
 }
 
 // CTE column lists and materialization hints.
@@ -2491,6 +2668,7 @@ fn a_cte_may_name_its_columns_and_carry_a_materialization_hint() {
     );
     // The hint words are keyword tokens in the tree.
     let root = parse("WITH c AS NOT MATERIALIZED (SELECT 1) SELECT 1", &d)
+        .into_result()
         .unwrap()
         .syntax();
     let keyword_texts: Vec<_> = root
@@ -2525,7 +2703,7 @@ fn a_cte_column_list_reports_what_is_missing() {
 // Statements, CST shape and recovery.
 
 fn recovered(source: &str) -> super::Parse {
-    let parsed = super::parse_with_recovery(source, &Dialect::standard());
+    let parsed = parse(source, &Dialect::standard());
     assert_eq!(parsed.syntax().text().to_string(), source, "stays lossless");
     parsed
 }
@@ -2542,7 +2720,7 @@ fn nodes(parsed: &super::Parse, kind: SyntaxKind) -> Vec<String> {
 #[test]
 fn a_file_is_a_list_of_statements_and_semicolons_belong_to_the_root() {
     let source = "SELECT 1; SELECT 2;; ; WITH c AS (SELECT 3) SELECT * FROM c";
-    let parsed = parse(source, &Dialect::standard()).unwrap();
+    let parsed = parse(source, &Dialect::standard()).into_result().unwrap();
     let root = parsed.syntax();
     let statements: Vec<_> = root
         .children()
@@ -2567,13 +2745,17 @@ fn a_file_is_a_list_of_statements_and_semicolons_belong_to_the_root() {
     assert_eq!(semicolons, 4);
     // An empty file, and a file of only separators, have no statements and no errors.
     for source in ["", "  -- nothing\n", ";;"] {
-        assert!(parse(source, &Dialect::standard()).is_ok(), "{source:?}");
+        assert!(
+            parse(source, &Dialect::standard()).into_result().is_ok(),
+            "{source:?}"
+        );
     }
 }
 
 #[test]
 fn the_tree_has_no_wrapper_nodes_around_a_lone_select() {
     let root = parse("SELECT x FROM t WHERE x", &Dialect::standard())
+        .into_result()
         .unwrap()
         .syntax();
     let query = root.first_child().unwrap();
@@ -2609,7 +2791,10 @@ fn intersect_binds_tighter_than_union_and_except_and_each_level_is_left_associat
                 _ => node.children().map(|c| go(&c)).collect::<Vec<_>>().join(""),
             }
         }
-        let root = parse(source, &Dialect::standard()).unwrap().syntax();
+        let root = parse(source, &Dialect::standard())
+            .into_result()
+            .unwrap()
+            .syntax();
         go(&root.first_child().unwrap())
     };
     assert_eq!(
@@ -2642,13 +2827,19 @@ fn intersect_binds_tighter_than_union_and_except_and_each_level_is_left_associat
 #[test]
 fn create_statements_come_from_the_dialect_spec_with_defining_names() {
     let d = Dialect::standard();
-    let parsed = parse("CREATE OR REPLACE TEMP VIEW s.v (a, b) AS SELECT 1, 2", &d).unwrap();
+    let parsed = parse("CREATE OR REPLACE TEMP VIEW s.v (a, b) AS SELECT 1, 2", &d)
+        .into_result()
+        .unwrap();
     assert_eq!(nodes(&parsed, SyntaxKind::CreateStatement).len(), 1);
     // The new relation and its columns are definitions, the query inside is a normal query.
     let defined: Vec<_> = nodes(&parsed, SyntaxKind::Name);
     assert_eq!(defined, ["s", "v", "a", "b"]);
     assert_eq!(nodes(&parsed, SyntaxKind::Query), ["SELECT 1, 2"]);
-    assert!(parse("CREATE TABLE t AS WITH c AS (SELECT 1) SELECT * FROM c", &d).is_ok());
+    assert!(
+        parse("CREATE TABLE t AS WITH c AS (SELECT 1) SELECT * FROM c", &d)
+            .into_result()
+            .is_ok()
+    );
     assert_eq!(
         first_error("CREATE INDEX i", &d).expected(),
         Some(&Expectation::OneOf(Box::new([
@@ -2688,6 +2879,7 @@ fn a_dialect_declares_its_own_statement() {
         "PRAGMA foreign_keys = 1; SELECT 1; PRAGMA user_version",
         &dialect,
     )
+    .into_result()
     .unwrap();
     let pragma = SyntaxKind::from_raw(dialect.private_kind("PragmaStatement").unwrap());
     assert_eq!(
@@ -2698,7 +2890,11 @@ fn a_dialect_declares_its_own_statement() {
             .count(),
         2
     );
-    assert!(parse("PRAGMA x", &Dialect::standard()).is_err());
+    assert!(
+        parse("PRAGMA x", &Dialect::standard())
+            .into_result()
+            .is_err()
+    );
 }
 
 #[test]
@@ -2826,7 +3022,7 @@ fn recovery_always_terminates_and_stays_lossless_on_hostile_input() {
             for c in pieces {
                 for sep in [" ", ""] {
                     let source = format!("{a}{sep}{b}{sep}{c}");
-                    let parsed = super::parse_with_recovery(&source, &Dialect::standard());
+                    let parsed = parse(&source, &Dialect::standard());
                     assert_eq!(parsed.syntax().text().to_string(), source);
                     count += 1;
                 }
@@ -2874,7 +3070,9 @@ fn a_dialect_adds_a_set_operator_that_binds_like_an_existing_one() {
         .build()
         .unwrap();
     // Without the declaration `MINUS` would be a table alias.
-    let output = parse("SELECT a FROM t MINUS SELECT b FROM u", &dialect).unwrap();
+    let output = parse("SELECT a FROM t MINUS SELECT b FROM u", &dialect)
+        .into_result()
+        .unwrap();
     assert!(
         output
             .syntax()
@@ -2883,6 +3081,7 @@ fn a_dialect_adds_a_set_operator_that_binds_like_an_existing_one() {
     );
     // It binds like `EXCEPT`: `a MINUS b INTERSECT c` is `a MINUS (b INTERSECT c)`.
     let root = parse("SELECT 1 MINUS SELECT 2 INTERSECT SELECT 3", &dialect)
+        .into_result()
         .unwrap()
         .syntax();
     let outer = root
@@ -2910,6 +3109,7 @@ fn a_dialect_adds_a_set_operator_that_binds_like_an_existing_one() {
 
 fn data_types_in(source: &str, dialect: &Dialect) -> Vec<String> {
     parse(source, dialect)
+        .into_result()
         .unwrap()
         .syntax()
         .descendants()
@@ -2990,7 +3190,7 @@ fn a_type_no_catalog_names_is_still_a_name_and_a_dialect_can_add_spellings() {
 // M2.6: window functions, quantified comparisons, special calls, set-operation tails.
 
 fn std_kinds(source: &str) -> Vec<SyntaxKind> {
-    kinds_in(&parse(source, &Dialect::standard()).unwrap())
+    kinds_in(&parse(source, &Dialect::standard()).into_result().unwrap())
 }
 
 #[test]
@@ -3065,7 +3265,10 @@ fn order_by_and_limit_after_a_parenthesised_query_belong_to_the_query() {
         "(SELECT 1 UNION SELECT 2) ORDER BY 1 LIMIT 3",
         "SELECT 1 UNION (SELECT 2) ORDER BY 1",
     ] {
-        let tree = parse(source, &Dialect::standard()).unwrap().syntax();
+        let tree = parse(source, &Dialect::standard())
+            .into_result()
+            .unwrap()
+            .syntax();
         let query = tree
             .descendants()
             .find(|n| n.kind() == SyntaxKind::Query)
@@ -3079,6 +3282,7 @@ fn order_by_and_limit_after_a_parenthesised_query_belong_to_the_query() {
     }
     // After a bare SELECT the select keeps its clauses, as before.
     let tree = parse("SELECT 1 ORDER BY 1", &Dialect::standard())
+        .into_result()
         .unwrap()
         .syntax();
     let select = tree
@@ -3095,7 +3299,10 @@ fn order_by_and_limit_after_a_parenthesised_query_belong_to_the_query() {
 // M2.6: DML and DDL.
 
 fn statement_kinds(source: &str) -> Vec<SyntaxKind> {
-    let tree = parse(source, &Dialect::standard()).unwrap().syntax();
+    let tree = parse(source, &Dialect::standard())
+        .into_result()
+        .unwrap()
+        .syntax();
     tree.children()
         .map(|n| n.kind())
         .filter(|k| *k != SyntaxKind::Semicolon)
@@ -3151,6 +3358,7 @@ fn ddl_statements_parse_columns_constraints_and_alterations() {
         "CREATE TABLE t (id BIGINT NOT NULL, PRIMARY KEY (id))",
         &Dialect::standard(),
     )
+    .into_result()
     .unwrap()
     .syntax();
     let columns = tree
@@ -3166,7 +3374,11 @@ fn ddl_statements_parse_columns_constraints_and_alterations() {
 
 #[test]
 fn a_bare_create_table_needs_columns_or_a_query() {
-    assert!(parse("CREATE TABLE t", &Dialect::standard()).is_err());
+    assert!(
+        parse("CREATE TABLE t", &Dialect::standard())
+            .into_result()
+            .is_err()
+    );
 }
 
 #[test]
@@ -3200,7 +3412,7 @@ fn the_grammar_limits_of_m2_are_closed() {
         "MERGE INTO t USING u ON t.a = u.a WHEN NOT MATCHED THEN INSERT DEFAULT VALUES",
         "SELECT f(x) OVER w, sum(a) OVER (PARTITION BY b) FROM t",
     ] {
-        let parsed = super::parse_with_recovery(source, &d);
+        let parsed = parse(source, &d);
         assert!(
             parsed.errors().is_empty(),
             "{source}: {:?}",
@@ -3210,11 +3422,7 @@ fn the_grammar_limits_of_m2_are_closed() {
     // `OVER` needs a call on its left.
     let error = first_error("SELECT 1 OVER w", &d);
     assert_eq!(error.to_string(), "`OVER` applies only to a function call");
-    assert!(
-        !super::parse_with_recovery("SELECT a + 1 OVER w FROM t", &d)
-            .errors()
-            .is_empty()
-    );
+    assert!(!parse("SELECT a + 1 OVER w FROM t", &d).errors().is_empty());
     // A column def reads a constraint word as a constraint, not a type.
     let parsed = recovered("CREATE TABLE t (a PRIMARY KEY)");
     assert_eq!(nodes(&parsed, SyntaxKind::Constraint).len(), 1);
@@ -3227,7 +3435,7 @@ fn brackets_are_subscripts_unless_the_dialect_quotes_with_them() {
         .extends(Dialect::standard())
         .build()
         .unwrap();
-    let parsed = super::parse_with_recovery(
+    let parsed = parse(
         "SELECT x::int[], y::text[][], z::numeric(10, 2)[3] FROM t",
         &pg,
     );
@@ -3247,7 +3455,7 @@ fn brackets_are_subscripts_unless_the_dialect_quotes_with_them() {
         "{types:?}"
     );
     // An unclosed bracket names what is missing.
-    let broken = super::parse_with_recovery("SELECT x::int[ FROM t", &pg);
+    let broken = parse("SELECT x::int[ FROM t", &pg);
     assert!(
         broken
             .errors()
@@ -3256,7 +3464,7 @@ fn brackets_are_subscripts_unless_the_dialect_quotes_with_them() {
     );
     // Standard SQL has no bracket quoting, so `[a]` is not an identifier there.
     assert!(
-        !super::parse_with_recovery("SELECT [a] FROM t", &Dialect::standard())
+        !parse("SELECT [a] FROM t", &Dialect::standard())
             .errors()
             .is_empty()
     );
@@ -3266,23 +3474,15 @@ fn brackets_are_subscripts_unless_the_dialect_quotes_with_them() {
         .subscripts(false)
         .build()
         .unwrap();
-    assert!(
-        super::parse_with_recovery("SELECT [a] FROM [t]", &tsql)
-            .errors()
-            .is_empty()
-    );
-    assert!(
-        !super::parse_with_recovery("SELECT x ] FROM t", &tsql)
-            .errors()
-            .is_empty()
-    );
+    assert!(parse("SELECT [a] FROM [t]", &tsql).errors().is_empty());
+    assert!(!parse("SELECT x ] FROM t", &tsql).errors().is_empty());
     // The two are independent declarations, so a dialect may have both: `[` after a type is a
     // subscript and `[` elsewhere quotes.
     let both = Dialect::builder("both")
         .identifier_quotes([IdentifierQuote::DoubleQuote, IdentifierQuote::Bracket])
         .build()
         .unwrap();
-    let parsed = super::parse_with_recovery("SELECT [a], x::int[] FROM t", &both);
+    let parsed = parse("SELECT [a], x::int[] FROM t", &both);
     assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
 }
 
@@ -3315,7 +3515,7 @@ fn dialect_lexical_options_reach_the_parser() {
         "SELECT a FROM t WHERE b = $1 AND c = :name AND d = ?",
         "SELECT j -> 'k' ->> 'v' FROM t",
     ] {
-        let parsed = super::parse_with_recovery(source, &d);
+        let parsed = parse(source, &d);
         assert!(
             parsed.errors().is_empty(),
             "{source}: {:?}",
@@ -3325,7 +3525,7 @@ fn dialect_lexical_options_reach_the_parser() {
     }
     // The same text under STANDARD is not accepted: the options belong to the dialect.
     assert!(
-        !super::parse_with_recovery(
+        !parse(
             "SELECT a FROM t WHERE b = $1 AND c = :name",
             &Dialect::standard()
         )
@@ -3333,7 +3533,7 @@ fn dialect_lexical_options_reach_the_parser() {
         .is_empty()
     );
     assert!(
-        !super::parse_with_recovery("SELECT j -> 'k'", &Dialect::standard())
+        !parse("SELECT j -> 'k'", &Dialect::standard())
             .errors()
             .is_empty()
     );
@@ -3357,7 +3557,7 @@ fn arrays_parse_where_brackets_are_punctuation() {
         "SELECT ARRAY[]",
         "SELECT ARRAY[ARRAY[1], ARRAY[2]]",
     ] {
-        let output = super::parse_with_recovery(source, &subscript_dialect());
+        let output = parse(source, &subscript_dialect());
         assert!(
             output.errors().is_empty(),
             "{source}: {:?}",
@@ -3379,7 +3579,7 @@ fn interval_typed_literals_and_structs_parse_as_one_expression_each() {
         "SELECT STRUCT(1 AS a, 2, 'x' AS c)",
         "SELECT x FROM t WHERE d > DATE '2024-01-01' + INTERVAL '1' DAY",
     ] {
-        let output = super::parse_with_recovery(source, &dialect);
+        let output = parse(source, &dialect);
         assert!(
             output.errors().is_empty(),
             "{source}: {:?}",
@@ -3397,7 +3597,7 @@ fn a_column_named_like_a_literal_word_is_still_a_column() {
         "SELECT interval, array, struct, time FROM t",
         "SELECT date + 1 FROM t",
     ] {
-        let output = super::parse_with_recovery(source, &dialect);
+        let output = parse(source, &dialect);
         assert!(
             output.errors().is_empty(),
             "{source}: {:?}",
@@ -3408,7 +3608,9 @@ fn a_column_named_like_a_literal_word_is_still_a_column() {
 
 #[test]
 fn a_malformed_interval_is_reported() {
-    let error = parse("SELECT INTERVAL '1' DAY TO", &Dialect::standard()).unwrap_err();
+    let error = parse("SELECT INTERVAL '1' DAY TO", &Dialect::standard())
+        .into_result()
+        .unwrap_err();
     assert!(!error.first().to_string().is_empty());
 }
 
@@ -3458,7 +3660,7 @@ fn a_registered_extension_parses_part_of_a_rule() {
         "PRAGMA cache_size = 2000",
         "PRAGMA x = 'a'",
     ] {
-        let output = super::parse_with_recovery(source, &dialect);
+        let output = parse(source, &dialect);
         assert!(
             output.errors().is_empty(),
             "{source}: {:?}",
@@ -3471,7 +3673,7 @@ fn a_registered_extension_parses_part_of_a_rule() {
 #[test]
 fn an_extension_failure_is_reported_where_it_happened() {
     let source = "PRAGMA x = FROM";
-    let error = parse(source, &pragma_dialect()).unwrap_err();
+    let error = parse(source, &pragma_dialect()).into_result().unwrap_err();
     assert_eq!(
         error.first().expected(),
         Some(&Expectation::Named("`ON`, `OFF` or a literal".into()))

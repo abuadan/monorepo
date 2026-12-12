@@ -16,10 +16,6 @@ use crate::spec::{
 use crate::type_catalog::{TypeSpec, standard_types};
 use std::collections::BTreeSet;
 
-/// The first private node kind number. Kept equal to `SyntaxKind::CORE_END` in `chronicle-syntax`;
-/// the parser crate has a test that fails if the two drift.
-pub const PRIVATE_KIND_BASE: u16 = 1024;
-
 /// A dialect's compiled syntax.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SyntaxConfig {
@@ -33,7 +29,7 @@ pub(crate) struct SyntaxConfig {
     pub(crate) joins: Vec<FormSlot>,
     pub(crate) statements: Vec<FormSlot>,
     pub(crate) token_forms: Vec<TokenForm>,
-    /// Private node names; the name at index `i` has kind `PRIVATE_KIND_BASE + i`.
+    /// Private node names; the name at index `i` has kind `SyntaxKind::CORE_END + i`.
     pub(crate) private_kinds: Vec<NodeName>,
     pub(crate) extensions: Vec<ExtensionSlot>,
 }

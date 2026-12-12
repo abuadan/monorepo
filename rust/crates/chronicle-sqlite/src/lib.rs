@@ -15,7 +15,7 @@
 //! ```
 //! let sqlite = chronicle_sqlite::dialect();
 //! let parsed = chronicle_parser::parse("SELECT a -> '$.x' FROM t WHERE b GLOB 'a*' AND c = ?", &sqlite);
-//! assert!(parsed.is_ok());
+//! assert!(parsed.errors().is_empty());
 //! ```
 
 use chronicle_parser::extension::{ExtensionContext, ExtensionFailed, ParserExtension};

@@ -553,7 +553,9 @@ mod tests {
     use chronicle_dialect::Dialect;
 
     fn root(sql: &str) -> Root {
-        let parse = chronicle_parser::parse(sql, &Dialect::standard()).unwrap();
+        let parse = chronicle_parser::parse(sql, &Dialect::standard())
+            .into_result()
+            .unwrap();
         Root::cast(parse.syntax()).unwrap()
     }
 
@@ -663,7 +665,10 @@ mod data_type_tests {
     fn logical_of(ty: &str) -> Logical {
         let dialect = Dialect::standard();
         let sql = format!("SELECT CAST(a AS {ty})");
-        let tree = chronicle_parser::parse(&sql, &dialect).unwrap().syntax();
+        let tree = chronicle_parser::parse(&sql, &dialect)
+            .into_result()
+            .unwrap()
+            .syntax();
         let node = tree
             .descendants()
             .find_map(DataType::cast)
@@ -756,6 +761,7 @@ mod window_tests {
             "SELECT sum(a) OVER (PARTITION BY b ORDER BY c ROWS UNBOUNDED PRECEDING) FROM t WINDOW w AS (ORDER BY a)",
             &Dialect::standard(),
         )
+        .into_result()
         .unwrap();
         let root = Root::cast(parse.syntax()).unwrap();
         let Some(Statement::Query(query)) = root.statements().next() else {
@@ -881,7 +887,9 @@ mod dml_tests {
     use chronicle_types::{DataType as Logical, IntWidth};
 
     fn statements(sql: &str) -> Vec<Statement> {
-        let parse = chronicle_parser::parse(sql, &Dialect::standard()).unwrap();
+        let parse = chronicle_parser::parse(sql, &Dialect::standard())
+            .into_result()
+            .unwrap();
         Root::cast(parse.syntax()).unwrap().statements().collect()
     }
 
@@ -939,6 +947,7 @@ mod array_suffix_tests {
             .build()
             .unwrap();
         let tree = chronicle_parser::parse("SELECT CAST(a AS bigint[][])", &dialect)
+            .into_result()
             .unwrap()
             .syntax();
         let ty = tree.descendants().find_map(DataType::cast).unwrap();

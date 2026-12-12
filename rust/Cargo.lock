@@ -228,6 +228,7 @@ name = "chronicle-dialect"
 version = "0.1.0"
 dependencies = [
  "chronicle-lexer",
+ "chronicle-syntax",
  "chronicle-types",
 ]
 
