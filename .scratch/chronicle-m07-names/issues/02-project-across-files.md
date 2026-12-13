@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m07-names/01
+Blocked by: chronicle-m07-names/01, chronicle-m07-names/08
 
 ## Goal
 
@@ -15,7 +15,7 @@ A file can be correct on its own and broken in context. Models are unordered (de
 ## Touches
 
 - `chronicle-cli` folder and repository walking (every `.sql`, recursively)
-- parse every file in parallel with `rayon` (approved, decisions.md 6 December 2026; add it to the workspace dependencies in this ticket) (roadmap.md project analysis, pass 1); a file with errors still contributes what parsed, marked as tainted so what depends on a broken part is `Unknown`, never a cascading error (decisions.md D9; M7-11)
+- parse every file in parallel with `rayon` (approved, decisions.md 6 December 2026; add it to the workspace dependencies in this ticket) (roadmap.md project analysis, pass 1); a file with syntax errors still contributes its other statements; the broken statement itself stays `Statement::Error` here, and what depends on it is `Unknown`, never a cascading error (decisions.md D9). Binding the parts of a broken statement that did parse is M7-11, not this ticket
 - catalog fed by every file's definitions; second labels in another file via `SourceMap`
 
 ## Done when

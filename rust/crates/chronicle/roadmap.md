@@ -59,7 +59,7 @@ Act on the design review ([design.md, questions](design.md#design-questions)). E
 1. Keep as data what is a table: lexical options, words, operator precedence, set operators, data types, clause order.
 2. Replace the `Rule` interpreter **entirely** with typed Rust hooks against a public parser API (the sqlparser-rs model, but emitting lossless CST); the interpreter is deleted (R14).
 3. Remove string links: hooks and private kinds are typed values; expectations use `Expectation`, not prose.
-4. One `Dialect` bundle carries the dialect plus its syntax hooks, lowering and function catalog (filled in by M7 and M8).
+4. One `Dialect` bundle carries the dialect plus its syntax hooks, lowering and built-in functions, which load into the catalog as entries with *built in* provenance (filled in by M7 and M8; decisions.md D11).
 5. **Done (M6-01, 12 December 2026).** New crate `chronicle-dialects`, one file per dialect: `standard.rs`, `snowflake.rs` (replaces the POC), `sqlite.rs` (moved from `chronicle-sqlite`), `postgres.rs` (minimal, M6-02), then `bigquery.rs`, `duckdb.rs`. Each exports `pub fn dialect() -> Dialect` using only the public API. `--dialect NAME` reads this registry, so `sqlite` becomes selectable from the CLI.
 6. User dialects without a Chronicle release: `chronicle_cli::run(registry)`, so anyone can build their own binary with their dialect registered.
 
@@ -268,11 +268,11 @@ chronicle --dialect postgres --migrations migrations --snapshot prod_schema.sql 
 - The catalog has no statement order yet: `DROP TABLE t; CREATE TABLE t ...` in one project gives two definitions of `t`, so references are `Ambiguous` rather than resolving to the later one; `SchemaChange` sequence positions and `DROP` come with M7-02.
 - A query with a `WITH` clause (at top level and after `CREATE TABLE ... AS`) is reported as not checked until CTE scopes arrive with M7-04; without this, every CTE name would be reported as an unknown table.
 - A query with a set operation (`UNION`, ...), a subquery in `FROM` and a subquery anywhere else in a `SELECT`, at top level or after `CREATE TABLE ... AS`, is reported as not checked, so their tables are not checked until M7-04.
-- Syntax a dialect adds (Snowflake's `QUALIFY` and `@stage`) is reported as not checked, by dialect and construct name, until it lowers to a core building block or a declared `Extension` (M7-08, D21, D23).
+- Syntax a dialect adds (Snowflake's `QUALIFY` and `@stage`) is reported as not checked, by dialect and construct name, until it lowers to a core building block or a declared `Extension` (M7-15, D21, D23).
 - In a `CREATE TABLE` column list, `REFERENCES` targets are bound; `DEFAULT` and `CHECK` expressions are reported as not checked (M7-03/M8), and column types are kept as written until M8. `GENERATED ... AS (..)` columns do not parse yet.
 - Column-level `PRIMARY KEY`, `UNIQUE` and `NOT NULL` are not recorded in the owned AST, although decisions.md (12 December) says they are kept (`chronicle-ast/src/lower.rs`); M7-13 records them as constraints with trust (D7).
 - Dialect-added syntax is found by node kind: a dialect construct that reuses a core role's kind (for example a dialect join, statement or expression form) is not reported as not checked, and two constructs sharing a kind are both named after the first. Dialect operators are covered only as part of the expression they sit in. Typed hooks with their own kinds (M6-03, M6-04) and lowering (M7-08) remove this.
 - `INSERT`, `UPDATE`, `DELETE` and `MERGE` are reported as not checked, so the tables they write and read are not checked until M7-08.
-- SQLite has no `Fold` of its own: names are case-insensitive and kept as written, which `Fold::Upper` matches for comparison but not for display. Its static default schema therefore keys as `MAIN`, not `main`.
+- SQLite has no `Fold` of its own: names are case-insensitive and kept as written, which `Fold::Upper` matches for comparison but not for display. Its static default schema therefore keys as `MAIN`, not `main`. *(Goes away with M7-07: default schemas no longer fill names; the environment is stated.)*
 - `CREATE VIEW` is not in the catalog yet: only `CREATE TABLE` lowers to `CreateTable` (views are reported as not checked), so a query reading a view reports a false unknown table until views enter the catalog (M7-05).
 - `chronicle --project` takes one file or SQL text; a directory is `CliError::ProjectDirectory` until M7-02 (`SCAFFOLD(M7-02)`).

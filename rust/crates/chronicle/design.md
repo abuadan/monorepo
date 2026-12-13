@@ -85,7 +85,7 @@ pub struct Dialect {
     tables: DialectTables,            // data: lexing, words, operators, set operators, types, clause order
     syntax: Vec<Arc<dyn SyntaxHook>>, // grammar additions (M6)
     lower: Vec<Arc<dyn LowerHook>>,   // private CST nodes → owned AST (M7)
-    functions: FunctionCatalog,       // signatures and return-type rules (M8)
+    builtins: Vec<CatalogEntry>,      // built-in functions, operators, types: catalog entries with built-in provenance (D11, M8)
 }
 
 let flux = Dialect::builder("flux")
@@ -95,7 +95,7 @@ let flux = Dialect::builder("flux")
     .operator(StandardLevel::Additive, Operator::infix(Symbol::Arrow))
     .statement(PragmaStatement)        // impl SyntaxHook: typed, no name string
     .lower(PragmaStatement)            // the same type lowers its own node
-    .function(fn_sig!("json_extract(json, string) -> json"))
+    .function(fn_sig!("json_extract(json, string) -> json")) // a built-in catalog entry
     .build()?;
 ```
 
@@ -105,7 +105,7 @@ let flux = Dialect::builder("flux")
 | statements, clauses at a slot, prefix and infix forms, table factors | `SyntaxHook` trait: `fn first_words(&self) -> &[Word]` for dispatch and `fn parse(&self, p: &mut ParserApi) -> Result<NodeKind, ParseError>` | code is easier to write and debug than a rule language; this is sqlparser-rs's model, but it emits lossless CST events |
 | private node kinds | `p.node::<PragmaStatement>()`: the kind is allocated for the hook's type | no name strings |
 | meaning of new syntax | `LowerHook`: to existing AST variants (desugar) or an `Extension` variant | the semantic layers see roles and core variants only |
-| functions | signatures as data | needed for typing; per dialect, as in dbt Fusion |
+| built-in functions and operators | signatures as data on the builder, loaded as catalog entries with *built in* provenance; no separate registry (decisions.md D11) | needed for typing; per dialect, as in dbt Fusion; one lookup path for built-in and user-defined functions |
 
 The engine keeps the guarantees it gives today, for hooks too: a hook that accepted its first words must consume at least one token, events must balance, errors carry exact spans, clause order and duplicates are checked by the slot engine, and recovery synchronises on every hook's first words.
 
@@ -124,14 +124,14 @@ chronicle-dialects/src/
   sqlite.rs       (moved from chronicle-sqlite; the example to copy)
 ```
 
-Every dialect file has the same shape and uses only Chronicle's public API:
+Every dialect file has the same shape and uses only Chronicle's public dialect-writing API. Built-ins import it from `chronicle-authoring`, since `chronicle` depends on `chronicle-dialects` and a built-in importing `chronicle` would be a cycle; a user's file imports the same items through `chronicle`'s re-export (decisions.md, 12 December 2026):
 
 ```rust
-// bigquery.rs, or a user's own acme.rs anywhere on disk
-use chronicle::dialect::prelude::*;
+// bigquery.rs (built-ins import chronicle_authoring; a user's own acme.rs imports the same API as chronicle::dialect)
+use chronicle_authoring::{Dialect, Fold, ParameterStyles /* ... */};
 
 pub fn dialect() -> Dialect {
-    Dialect::builder("bigquery").extends(standard()) /* ... */ .build()
+    Dialect::builder("bigquery").extends(Dialect::standard()) /* ... */ .build()
 }
 ```
 

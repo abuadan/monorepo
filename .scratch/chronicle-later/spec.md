@@ -7,6 +7,7 @@ Work on the roadmap with no tickets yet. Each becomes its own milestone folder w
 - **Templated projects read directly:** dbt models with Jinja (`ref()`, `source()`, YAML config), for example as a dbt dialect. Until then a dbt project is built first and `--project` points at its `target/run/` output (decisions.md, 6 December 2026).
 - **Placeholders:** Flyway `${x}`, psql `:var`, `--placeholder name=value`.
 - **Dynamic SQL:** constant `EXECUTE IMMEDIATE` strings checked as separate trees (Snowflake and BigQuery first).
+- **`CHECK` against literal data:** a `CHECK` evaluated against the literal values an `INSERT ... VALUES` writes (stored in M7-13, typed in M8-02).
 - **Function bodies:** `LANGUAGE sql` and `BEGIN ATOMIC` checked; procedural bodies later.
 - **Lints:** SQL:2023 reserved words; statements that cannot run in a transaction.
 - **Known gaps:** a dialect cannot remove a standard expression form; SQLite `INSERT OR REPLACE`, `ON CONFLICT`, `WITHOUT ROWID`, `@name`/`$name`; the standard lexical reference is not chosen.

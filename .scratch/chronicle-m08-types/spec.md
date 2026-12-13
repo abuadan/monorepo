@@ -24,6 +24,6 @@ Detailed design: `roadmap.md (types section)`.
 
 - [M8-01 Type mismatch, end to end](issues/01-type-mismatch-tracer.md)
 - [M8-02 Operators and implicit casts](issues/02-operators-and-casts.md)
-- [M8-03 Postgres function catalog as data](issues/03-postgres-function-catalog.md)
+- [M8-03 Postgres built-in functions as catalog entries](issues/03-postgres-function-catalog.md)
 - [M8-04 Open type mechanism](issues/04-open-type-mechanism.md)
 - [M8-05 SQL-defined types](issues/05-sql-defined-types.md)

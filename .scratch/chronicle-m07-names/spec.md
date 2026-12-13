@@ -20,7 +20,7 @@ The first checks a user can run: every table and column a project's queries read
 
 ## Notes
 
-Each ticket widens the owned AST, catalog, binder and CLI just enough for its check. Rules that hold throughout: unknown is not wrong for correctness; every result points back to source; R1 to R16. Aligned with the 13 December 2026 grooming (decisions.md D1 to D24): M7-08 moves first (D2); M7-10 to M7-14 are new core tickets, numbered provisionally (milestone order is grooming item 10).
+Each ticket widens the owned AST, catalog, binder and CLI just enough for its check. Rules that hold throughout: unknown is not wrong for correctness; every result points back to source; R1 to R16. Aligned with the 13 December 2026 grooming (decisions.md D1 to D24): M7-08 (core AST shape) moves first and M7-02 waits for it (D2); M7-10 to M7-15 are new core tickets, M7-15 split from M7-08 so the core shape does not wait for M6-03, numbered provisionally (milestone order is grooming item 10).
 
 Detailed design: `roadmap.md (owned AST, catalog and binder, project analysis sections)`.
 
@@ -33,10 +33,11 @@ Detailed design: `roadmap.md (owned AST, catalog and binder, project analysis se
 - [M7-05 Views and CREATE ... AS](issues/05-views-and-ctas.md)
 - [M7-06 Certainty core: known, unknown and conflicting facts](issues/06-unknown-is-not-wrong.md)
 - [M7-07 Per-file context: search_path and temp tables](issues/07-per-file-context.md)
-- [M7-08 Owned AST completeness, lowering hooks, visitors and printing](issues/08-ast-completeness.md)
+- [M7-08 Owned AST shape for core SQL, visitors and printing](issues/08-ast-completeness.md)
 - [M7-09 Research: what a dbt build leaves in `target/run/`](issues/09-research-dbt-build-output.md)
 - [M7-10 Checks mechanism](issues/10-checks-mechanism.md)
 - [M7-11 Bind what parsed in a statement with syntax errors](issues/11-partial-binding.md)
 - [M7-12 Open catalog object kinds and descriptions](issues/12-catalog-object-kinds.md)
 - [M7-13 Constraints as catalog facts with a trust level](issues/13-constraints-with-trust.md)
 - [M7-14 Meaning equality of expressions](issues/14-meaning-equality.md)
+- [M7-15 Dialect lowering hooks and Extension declarations](issues/15-dialect-lowering-hooks.md)

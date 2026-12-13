@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m07-names/02, chronicle-m07-names/04
+Blocked by: chronicle-m07-names/02, chronicle-m07-names/04, chronicle-m07-names/05
 
 ## Goal
 

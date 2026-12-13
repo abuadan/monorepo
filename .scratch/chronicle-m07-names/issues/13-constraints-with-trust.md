@@ -17,7 +17,7 @@ Constraints are facts consumers can rely on to the degree they choose (decisions
 - kind (primary key, unique, foreign key with bound targets, check, not null), columns, trust `Enforced | Declared | Relied | NotValidated | Unknown`
 - each dialect declares the default trust per kind; syntax changes it (`NOT ENFORCED`, `RELY`, `NOT VALID`)
 - nullability is a column property, from `NOT NULL`, primary keys and domains
-- `CHECK` expressions stored, evaluated where possible (M8)
+- `CHECK` expressions stored with their columns; typing them is M8-02; evaluating them against literal `INSERT` values is chronicle-later
 - adding or dropping a constraint is a `SchemaChange`
 
 ## Done when

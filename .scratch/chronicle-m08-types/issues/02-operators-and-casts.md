@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m08-types/01
+Blocked by: chronicle-m08-types/01, chronicle-m07-names/13
 
 ## Goal
 
@@ -18,6 +18,7 @@ Operators need signatures too, and a planner needs to know which casts the check
 - coercion rules as cast declarations: applicability (implicit, assignment, explicit), can fail at run time, loses data (decisions.md D5 item 2)
 - literal validation where a literal meets a known type: `'yesterday'` against a Postgres `timestamp` is valid in Postgres; a literal whose validity depends on an unstated setting (`DateStyle`) is `Unknown(SessionSetting)` (D5 item 1)
 - the semantic model records the resolved signature and inserted casts
+- constraint and default expressions stored by M7-12 and M7-13: a `CHECK` must be boolean and a `DEFAULT` must cast to its column's type by assignment; each problem is reported at the expression's span
 
 ## Done when
 
@@ -26,10 +27,12 @@ Tests first (conventions.md).
 - tests for arithmetic, comparison, `||`, `::` casts with expected result types
 - test: `CannotCompare` kind and span
 - test: resolved signature is reachable from each operator node
+- test: `CHECK (price + 'x')` reports a non-boolean check and `DEFAULT 'abc'` on an `int` column reports a failed cast, each at its span
 
 ## Out of scope
 
 - functions beyond the tracer (03)
+- evaluating a `CHECK` against literal values written by `INSERT` (chronicle-later)
 
 ## Docs
 
