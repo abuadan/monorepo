@@ -1,11 +1,11 @@
 # Chronicle design
 
-Updated 5 December 2026. What Chronicle is for is in [README.md](README.md); the order of work is in [roadmap.md](roadmap.md). This file explains how the layers fit and why, proposes the dialect model, and answers the design questions raised in review.
+Updated 5 December 2026; aligned with the 13 December 2026 grooming decisions (decisions.md, D1 to D24). What Chronicle is for is in [README.md](README.md); the order of work is in [roadmap.md](roadmap.md). This file explains how the layers fit and why, proposes the dialect model, and answers the design questions raised in review.
 
 ## Contents
 
 - [Layers](#layers)
-- [Glossary](#glossary)
+- Glossary: moved to [GLOSSARY.md](GLOSSARY.md)
 - [What we take from sqlparser-rs and dbt Fusion](#what-we-take-from-sqlparser-rs-and-dbt-fusion)
 - [Dialect model](#dialect-model) (hybrid, decided)
 - [Building a planner on Chronicle](#building-a-planner-on-chronicle)
@@ -16,11 +16,13 @@ Updated 5 December 2026. What Chronicle is for is in [README.md](README.md); the
 ## Layers
 
 ```text
-source ─► lexer ─► parser ─► CST ─► lowering ─► owned AST ─► binder + types ─► semantic model ─► relational summary
-                              │                                    ▲                │                        │
-                              └► format, lint, editor              │                └► validation, go-to-def └► lineage, statistics checks
-                                                               catalog ◄── SchemaChange ◄── chronicle-migrate     (a third-party planner may start here)
-                                                         (snapshot, migrations, project, connectors)
+                                    core (D22)                                              │ crates on top (public API only)
+source ─► lexer ─► parser ─► CST ─► lowering ─► owned AST ─► binder + types ─► semantic model ─┼─► lineage
+                              │       (dialect hooks)                ▲                │         ├─► relational IR ─► optimisers, comparisons, duplicates
+                              └► format, editor                      │                │         ├─► habits and safety rules (through the checks mechanism)
+                                                                  catalog             │         ├─► statistics, derived properties, security
+                                                     (sources: project, migrations,    └► correctness checks, go-to-def
+                                                      snapshot, connectors)                     └─► CLI, LSP
 ```
 
 | Layer | Holds | Used for | Why it is separate |
@@ -29,31 +31,23 @@ source ─► lexer ─► parser ─► CST ─► lowering ─► owned AST �
 | Typed CST views (`chronicle-views`) | read-only typed accessors over the CST | lints and editor features that need both meaning and position | cheap; no copy |
 | Owned AST (M7) | Rust enums per construct with spans beside them; equality ignores spans | everything that reasons about meaning | needs equality, hashing, visitors and rewrites, which a CST cannot offer |
 | Semantic model (M7, M8) | definitions and references as an arena with typed ids; a type for every expression; output schema of every query | compile-time correctness, go-to-definition, hover | relationships form a graph; the tree stays a tree |
-| Relational summary (M10) | per query, read-only: sources, joins and their keys, filters and the table each applies to, output columns and what they depend on, aggregates | column lineage, statistics checks (join skew, partition filters, scan estimates) | lineage and statistics checks are written once against a few relational facts instead of every syntax form of every dialect |
-| Catalog (`chronicle-catalog`, M7, M11, M12, M15) | tables, columns, types, statistics (row counts, null fractions, distinct counts, key skew); `SchemaChange` history; sources compared side by side (snapshot, replayed migrations, project definitions, connectors) and drift between them | binding, typing, statistics checks | metadata outlives a query and comes from many sources; checking, lineage and migrations all use it and none owns it |
-| Lineage (`chronicle-lineage`, M10) | column-level lineage graph; broken edges from `SchemaChange` history | CLI, LSP lineage view | one graph type for every consumer |
+| Relational IR (M10, on top) | what each statement does to data: scan, filter, project, join, aggregate, window, set operations, sort, limit, values, write, extension (D18 to D20) | optimisers, comparisons between states, duplicate detection | consumers written once work on every dialect, including ones written after them |
+| Catalog (`chronicle-catalog`, M7, M11, M15) | open object kinds (D11): relations, columns, types, constraints with trust, functions, sequences, indexes, descriptions; every fact with certainty and provenance per environment (D10); `SchemaChange` history; sources compared side by side and conflicts between them. No statistics (D16), no access information (D15) | binding, typing, correctness checks | metadata outlives a query and comes from many sources; checking, lineage and migrations all use it and none owns it |
+| Lineage (`chronicle-lineage`, M10, on top) | column-level lineage graph from the semantic model's column derivation (D21); broken edges from `SchemaChange` history | CLI, LSP lineage view | one graph type for every consumer |
 | Migrations (`chronicle-migrate`, M9) | nothing kept: validates migrations in version order against a temporary state and outputs `SchemaChange` values | checking migrations; feeding the catalog and lineage | migrations are ordered, models are not; keeping them apart keeps model checking order-free |
-| Lint (`chronicle-lint`, M13) | lint rules over the CST, AST and semantic model, including rerun-safety lints | CLI, LSP | rules are opinions, not correctness |
+| Checks mechanism (core, M7-10) | rule trait, levels, settings, findings, evidence, fixes, counts (D8) | correctness rules in the core; every rule crate | one way to report and switch every rule |
+| Rule crates (`chronicle-lint`, M13, on top) | habits rules (rerun safety, partition filters, naming) and later safety rules | CLI, LSP | rules beyond correctness are opinions; they plug into the core mechanism (D22) |
 | CLI (`chronicle-cli`) | the `chronicle` binary and `chronicle_cli::run(registry)` | the one entry point: parsing, checking, catalog, lineage, migrations, linting | it depends on every crate, so nothing may depend on it |
 
-Crate dependencies run one way: `chronicle-binder` → `chronicle-catalog` → `chronicle-ast` → `chronicle-views`; `chronicle-migrate` → `chronicle-catalog`; `chronicle-lineage` → `chronicle-catalog`; `chronicle-cli` → everything; nothing depends on `chronicle-cli`. The `chronicle` crate is a library facade only: the top crate, above `chronicle-authoring`, `chronicle-binder`, `chronicle-catalog` and `chronicle-dialects`.
+Crate dependencies run one way: `chronicle-binder` → `chronicle-catalog` → `chronicle-ast` → `chronicle-views`; `chronicle-migrate` → `chronicle-catalog`; `chronicle-lineage` → `chronicle-catalog`; `chronicle-cli` → everything; nothing depends on `chronicle-cli`. The core never depends on a crate on top, and crates on top use only public API (D22). The `chronicle` crate is a library facade only: the top crate, above `chronicle-authoring`, `chronicle-binder`, `chronicle-catalog` and `chronicle-dialects`.
 
-**Chronicle does not implement a logical planner or optimiser.** The relational summary is a read-only relational decomposition: logical-plan-shaped facts (sources, joins, filters, outputs and their dependencies). What Chronicle does not build is the planner's part: rewrite rules, optimisation, cost and physical choices. The summary and the semantic model are complete and public, so a third-party planner may start from them. See [Building a planner on Chronicle](#building-a-planner-on-chronicle).
+**Chronicle does not implement a logical planner or optimiser.** Chronicle says what is true; an optimiser decides what is better (D14). The relational IR is a logical algebra without rewrite rules, optimisation, cost or physical choices. The IR and the semantic model are complete and public, so a third-party planner may start from them. See [Building a planner on Chronicle](#building-a-planner-on-chronicle).
 
-Two rules hold across layers: **unknown is not wrong** (missing metadata or types make a result `Partial`, never an error) and **every result points back to source** (a span on every value, so any diagnostic or lineage edge can be shown in the editor).
+Two rules hold across layers: **unknown is not wrong** for correctness (missing metadata or types make a fact `Unknown` with a reason, never an error; safety rules may treat unknown as risky, D10) and **every result points back to source** (a span on every value, so any diagnostic or lineage edge can be shown in the editor).
 
 ## Glossary
 
-- **Token**: a piece of source text with a kind (`Identifier`, `Number`, `Operator`, ...) and a byte span.
-- **Trivia**: tokens with no grammar meaning that must be kept so the tree reproduces the source: whitespace, line comments and block comments. The grammar never sees them; the tree builder puts them back.
-- **CST (concrete syntax tree)**: a tree that keeps every byte of the source. Chronicle's is a Rowan tree.
-- **AST (abstract syntax tree)**: a tree that keeps only meaning (`Add(a, b)`), not layout.
-- **Green tree / red tree (Rowan)**: the green tree is the immutable data (kind, text, children; no parents, no positions; shareable across threads). The red tree (`SyntaxNode`) is a cursor over it with parent pointers and offsets, built on demand.
-- **Event**: one instruction from the grammar to the tree builder: start a node of kind K, take the next significant token as kind K, finish the node.
-- **Lowering**: converting the CST into the owned AST.
-- **Binding**: resolving each name to what it refers to (a table, column, CTE, alias).
-- **Role**: a construct whose meaning the core knows (`Where`, `Join`, `WindowFilter`); a dialect supplies the words, the core owns the node kind, so one lint or lowering covers it in every dialect.
-- **Private kind**: a node kind a dialect invents (`Pragma`); the core treats it as opaque unless the dialect lowers it.
+Moved to [GLOSSARY.md](GLOSSARY.md).
 
 ## What we take from sqlparser-rs and dbt Fusion
 
@@ -67,7 +61,7 @@ Two rules hold across layers: **unknown is not wrong** (missing metadata or type
 
 **DataFusion** (the planner usually paired with sqlparser-rs): a `ContextProvider`-style catalog interface, which M7's `Catalog` trait follows. DataFusion is also the model for what a **third-party** planner on Chronicle would look like (it plans from sqlparser-rs's AST plus a catalog); Chronicle does not copy its planner.
 
-**dbt Fusion** (dbt's Rust engine, built from SDF): parses each warehouse dialect with a full grammar plus **data type and function definitions per dialect**, uses DataFusion's logical plan internally, derives **column-level lineage at compile time**, analyses a whole project statically without querying the warehouse, and ships one binary with an integrated **language server**. Take: function and type catalogs per dialect (M8), compile-time column lineage (M10), whole-project static analysis (M7), one binary for CLI and LSP (M14). Leave: generated ANTLR grammars per warehouse (heavy, not lossless, hard for a third party to extend) and a full logical planner (Chronicle gets lineage from its relational summary instead).
+**dbt Fusion** (dbt's Rust engine, built from SDF): parses each warehouse dialect with a full grammar plus **data type and function definitions per dialect**, uses DataFusion's logical plan internally, derives **column-level lineage at compile time**, analyses a whole project statically without querying the warehouse, and ships one binary with an integrated **language server**. Take: function and type catalogs per dialect (M8), compile-time column lineage (M10), whole-project static analysis (M7), one binary for CLI and LSP (M14). Leave: generated ANTLR grammars per warehouse (heavy, not lossless, hard for a third party to extend) and a full logical planner (Chronicle gets lineage from its semantic model instead, D21).
 
 ## Dialect model
 
@@ -165,21 +159,21 @@ Order (decided 5 December 2026): B and C in M6; A (`--custom FILE.rs`) after sev
 
 ## Building a planner on Chronicle
 
-**Decided 5 December 2026:** Chronicle does not implement a logical planner or optimiser, and does not need one for its aims (compile-time correctness, CST and AST for linters and the LSP, a catalog with statistics, lineage). A logical planner is a **future goal for others**: someone building a new SQL dialect or engine should be able to write their planner using Chronicle as the base. The architecture must keep that door open.
+**Decided 5 December 2026:** Chronicle does not implement a logical planner or optimiser, and does not need one for its aims (compile-time correctness, CST and AST for linters and the LSP, a catalog, lineage; statistics left the core on 13 December, D16). A logical planner is a **future goal for others**: someone building a new SQL dialect or engine should be able to write their planner using Chronicle as the base. The architecture must keep that door open.
 
-What a planner author would do: take Chronicle's semantic model for a query (every name resolved, every expression typed, every query's output schema known), and the relational summary if it helps, and turn them into their own plan nodes, the way DataFusion plans from sqlparser-rs's AST plus a catalog.
+What a planner author would do: take Chronicle's semantic model for a query (every name resolved, every expression typed, every query's output schema known), and the relational IR if it helps, and turn them into their own plan nodes, the way DataFusion plans from sqlparser-rs's AST plus a catalog.
 
 **Constraints on Chronicle's design so that is possible** (each layer is checked against these):
 
 1. **Nothing meaningful is lost in lowering.** The owned AST keeps everything that changes a result: join type and condition, set quantifier (`ALL`/`DISTINCT`), null ordering, window frames, `LIMIT`/`OFFSET`, `DISTINCT ON`, collation, casts written by the user. A planner must never have to go back to the CST.
 2. **The semantic model is complete, not only diagnostics.** Binding produces ids for every definition and reference, a `DataType` for every expression, the output schema of every query and subquery, the scope each name came from, and implicit casts the type checker inserted. It is a public data structure, not internal state of a checker.
-3. **Function and operator identity is resolved.** Each call and operator in the model points at a signature in the dialect's function catalog (`json_extract(json, string) -> json`), so a planner maps it to an implementation without parsing names again.
-4. **Dialect constructs are reachable.** A dialect's own syntax lowers either to core AST variants or to a typed `Extension` variant the same dialect defines, so the dialect's planner can handle it; core code passes it through untouched.
-5. **Public, stable, versioned.** The owned AST, semantic model, relational summary, catalog trait and function catalog are public with semver; equality and hashing ignore spans; visitors exist for every type.
-6. **A read-only relational summary, public and complete enough to plan from.** The M10 summary is a relational decomposition built for lineage and statistics. It has no rewrite rules, optimiser, cost or physical choices. A planner may start from it or ignore it; Chronicle never requires a planner to use it.
-7. **No planner types in Chronicle.** No `LogicalPlan`, `Rule` or planner hook in any Chronicle crate; a planner is a downstream crate.
+3. **Function and operator identity is resolved.** Each call and operator in the model points at a signature in the catalog, where dialect built-ins are entries with *built in* provenance and carry volatility and null behaviour (D11) (`json_extract(json, string) -> json`), so a planner maps it to an implementation without parsing names again.
+4. **Dialect constructs are reachable.** A dialect's own syntax lowers to core building blocks (including common non-standard ones) or to one of three `Extension` kinds whose binding needs the dialect declares (D21, D23), so the dialect's planner can handle it; core code passes it through untouched.
+5. **Public and complete; stability comes at the first release** (Chronicle is pre-alpha, 13 December 2026). The owned AST, semantic model, relational IR and catalog trait are public; equality and hashing ignore spans; visitors exist for every type.
+6. **A read-only relational IR, public and complete enough to plan from.** The IR (D18 to D20) is a layer on top of the semantic model. It has no rewrite rules, optimiser, cost or physical choices. A planner may start from it or ignore it; Chronicle never requires a planner to use it.
+7. **No planner in Chronicle.** No rewrite rules, cost model or planner hook in any Chronicle crate; the IR is a logical algebra, and choosing between plans belongs to a downstream crate (D14).
 
-**Done when (checked at M10, ticket M10-06):** a test-only crate outside Chronicle turns the relational summary and semantic model of `SELECT a + b FROM t WHERE c > 1` into a toy plan (`Project(Filter(Scan))`) using only public API and without reading the CST.
+**Done when (checked at M10, ticket M10-06):** a test-only crate outside Chronicle turns the relational IR and semantic model of `SELECT a + b FROM t WHERE c > 1` into a toy plan (`Project(Filter(Scan))`) using only public API and without reading the CST; and a consumer written against the IR works unchanged on a test dialect it has never seen (D18).
 
 ## Identity in the semantic model
 
@@ -192,7 +186,7 @@ What a planner author would do: take Chronicle's semantic model for a query (eve
 
 **`ObjectKey` is canonical.** Unquoted names are folded with the dialect's `Fold` and quoted names are kept exact (`"Orders"` and `orders` differ in Postgres). A temporary table's key includes its file.
 
-**Relation names have three levels**, catalog, schema and table (SQL's terms; a database in Postgres and Snowflake, a project and dataset in BigQuery). A name fills levels from the right (`t`, `s.t`, `c.s.t`). A level left out is the dialect's static default where it has one (the Postgres schema `public`, then the file's `search_path` from M7-07; SQLite `main`), and otherwise `Qualifier::SessionDefault`, because the session decides it (the current database, BigQuery's job project and default dataset) and Chronicle does not know it.
+**Relation names have three levels**, catalog, schema and table (SQL's terms; a database in Postgres and Snowflake, a project and dataset in BigQuery). A name fills levels from the right (`t`, `s.t`, `c.s.t`). A level left out is the dialect's static default where it has one (the Postgres schema `public`, then the file's `search_path` from M7-07; SQLite `main`), and otherwise `Qualifier::SessionDefault`, because the session decides it (the current database, BigQuery's job project and default dataset) and Chronicle does not know it. *This is how M7-01 works; it is superseded by the decision that the environment is always stated (decisions.md, 12 December 2026), whose design is grooming item 3.*
 
 - The same written qualification gives the same key, so a fully qualified BigQuery or dbt name (`analytics.events.page_views`) resolves exactly.
 - A reference whose key matches a definition except where one side has `SessionDefault` and the other a named level (`events.page_views` defined, `analytics.events.page_views` read) cannot be decided. It is `Unknown(SessionCatalog)` or `Unknown(SessionSchema)`: not verified, never an error. A later option naming the session's catalog and schema turns these into real checks.
@@ -212,7 +206,7 @@ enum ColumnName { Named(Name), Position(u32) }
 
 A CTE is keyed by the object that contains it, so view `revenue`'s CTE `paid_orders` is `revenue / paid_orders`, and a nested `WITH` adds path segments. A bare `SELECT` file (dbt's `target/compiled/`) defines no object, so its owner is the file plus the query's position in it. The exact field types are left to the tickets that build each variant.
 
-**Unnamed parts: position in the key, fingerprint beside it.** Three parts have no name: a subquery without an alias, an output column without a name (`SELECT a + b`) and a query's position in a bare file. Their keys use positions, which shift when something is inserted before them. Each also stores a **fingerprint**: a hash of its owned AST that ignores spans (the AST's equality already does), is deterministic and is versioned. The fingerprint is not part of the key.
+**Unnamed parts: position in the key, fingerprint beside it.** Three parts have no name: a subquery without an alias, an output column without a name (`SELECT a + b`) and a query's position in a bare file. Their keys use positions, which shift when something is inserted before them. Each also stores a **fingerprint**: a hash of its owned AST that ignores spans (the AST's equality already does), is deterministic and is versioned. The fingerprint is not part of the key. *Amended 13 December 2026 (D24): the core keeps the positional key; fingerprints are built on top from public visitors and `ObjectKey`s, and whether lineage is stored and compared between commits or rebuilt from sources is Q6b.*
 
 **Comparing two commits** matches nodes by key first, then matches whatever is left on either side by fingerprint, and reports those pairs as "matched by content". A moved or renamed bare file is found the same way. An edit inside an unnamed subquery is reported as a change, because its key still matches.
 
@@ -224,13 +218,13 @@ Rejected:
 
 A lint (M13-04) suggests naming unnamed subqueries and columns, so a project can move to purely name-based keys.
 
-**Relational summary (M10-01).** The summary stays the same for a CTE, a subquery or a join form, as its done-when requires. Each part of it records which step produced it (a CTE name, a subquery alias or a position), and that record is ignored by equality, as spans are. Lineage reads the steps from those records.
+**Relational IR (M10-01).** The IR stays the same for a single-use CTE and the same subquery (D19); `USING` keeps its merged column, so it is not the same as `ON`. Each part of it records which step produced it (a CTE name, a subquery alias or a position), and that record is ignored by equality, as spans are. Lineage reads the steps from those records.
 
 **Not decided here:**
 
 - caching between editor edits (M14-01),
 - the manifest's tables and keys (M10-04),
-- the fingerprint's hash function. It must not change between Rust releases, so not `std`'s `DefaultHasher`: either a small hand-written hash or a crate the project owner approves. It is needed from M7-04.
+- the fingerprint's hash function: no longer a core decision (D24); whoever builds fingerprints on top chooses it, and it must not change between Rust releases.
 
 ## Operator precedence
 
@@ -375,7 +369,7 @@ Two names are shared by different types, which is deliberate: `Operand` in `chro
 | AST views | same node in the same tree | two separate `a + b` are never equal |
 | `DataType`, `Role` | structural / same variant | fine |
 
-The owned AST (M7) gives equality and hashing over meaning, ignoring spans; lowering different dialects to the same variants gives cross-dialect sameness. "Partly the same" (same shape, different constants) can be built on top as a normalising visitor when a rule needs it.
+The owned AST (M7) gives *written* equality and hashing, ignoring spans; the semantic model gives *meaning* equality after binding, returning a certainty rather than a bool, with no commutativity (D24). Meaning equality is defined within one engine. "Partly the same" (same shape, different constants) can be built on top as a normalising visitor when a rule needs it.
 
 ### Dialects
 
@@ -385,6 +379,6 @@ The owned AST (M7) gives equality and hashing over meaning, ignoring spans; lowe
 
 **Dialect extensions use a lot of free strings.** Yes: `Word::other("PRAGMA")`, extension names linked by `name!("pragma_value")` at two ends, private kinds by `node_name!("Pragma")`, and expectations as prose (`cx.expected("a number after the sign")`). The macros check spelling, not that both ends of a link match. The dialect model proposal removes all of them except custom words, which become `kw!` values checked once.
 
-**TOML and JSON.** Dropped (not parked): no dialect files, no `chronicle.toml`, no rule notation, no `--format json`, no serialised tree. See [decisions.md](decisions.md).
+**TOML and JSON.** *Under review 13 December 2026: grooming items 4 and 5.* Dropped (not parked): no dialect files, no `chronicle.toml`, no rule notation, no `--format json`, no serialised tree. See [decisions.md](decisions.md).
 
 **Revisit `Parse`/`LineIndex` and the typed CST views.** `Parse` storing the green tree, `FileId` and `LineIndex` are right and stay. The typed views over the CST are right for editors and lints but not enough for meaning; decided: keep them and add the owned AST (M7).

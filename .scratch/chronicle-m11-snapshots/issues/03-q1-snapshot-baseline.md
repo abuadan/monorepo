@@ -18,7 +18,7 @@ A written answer: which tools record the applied version inside a dump (Rails, F
 
 ## Done when
 
-Tests first (conventions.md).
+A research ticket: it ends with a written answer, not tests (conventions.md).
 
 - each usage example in Q1 has an agreed behaviour or is rejected with a reason
 - the result is recorded in decisions.md

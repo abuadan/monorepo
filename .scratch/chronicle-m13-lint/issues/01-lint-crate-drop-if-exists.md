@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m07-names/08
+Blocked by: chronicle-m07-names/08, chronicle-m07-names/10
 
 ## Goal
 
@@ -14,7 +14,7 @@ A file with `DROP TABLE staging;` gets one warning at the statement with a sugge
 
 ## Touches
 
-- new crate `chronicle-lint`: rule trait over CST and owned AST, warnings as diagnostics with fixes
+- new crate `chronicle-lint` on top of the core: habits rules implementing the core rule trait (M7-10) over the CST and owned AST, findings with fixes
 - `chronicle-cli` runs lints in `--project`
 
 ## Done when

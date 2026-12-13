@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m12-stats/01
+Blocked by: chronicle-m07-names/06, chronicle-m07-names/12
 
 ## Goal
 
@@ -10,7 +10,7 @@ Real projects check against real databases.
 
 ## Slice
 
-A Postgres connector reads schemas and statistics (`pg_stats`) into the catalog as one more source compared side by side.
+A Postgres connector reads schemas into the catalog as one more source compared side by side, with provenance and a time on every fact (decisions.md D10). No statistics (D16) and no grants, ownership or policies (D15).
 
 ## Touches
 
@@ -22,8 +22,8 @@ A Postgres connector reads schemas and statistics (`pg_stats`) into the catalog 
 Tests first (conventions.md).
 
 - integration test against a local Postgres (opt-in)
-- drift between connector and project is reported as in M11
-- no row values read
+- a disagreement between connector and project is `Conflicting`, as in M11
+- no row values and no access information read (conventions R16)
 
 ## Out of scope
 

@@ -8,6 +8,11 @@
 # Git passes the path of the commit message file as $1. Example: take a Jira
 # key such as ABC-123 from the branch name (e.g. feature/ABC-123-add-thing)
 # and prepend it to the message unless it is already there.
+
+# Git runs this with bash (the line above). Started by hand from another shell
+# (zsh, dash, or macOS `sh`, which is bash in POSIX mode without process
+# substitution), hand it to bash before any bash-only syntax is read.
+if [ -z "${BASH_VERSION:-}" ] || shopt -oq posix 2>/dev/null; then exec bash "$0" "$@"; fi
 set -euo pipefail
 
 # msg_file=$1

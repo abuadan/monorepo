@@ -4,12 +4,14 @@ Rules every change follows. Code comments cite them as `conventions.md R4` and s
 
 ## Working rules
 
-- **Tests first.** Every item starts with a failing test and ends with a stated "done when".
+- **Tests first.** Every item that changes code starts with a failing test and ends with a stated "done when". A research ticket ends with a written answer instead.
+- **Which core aim needs this?** (decisions.md, 13 December 2026, D22.) The core exists to understand, bind and type SQL, check its correctness, and expose the results as public building blocks. Work no core aim needs goes in a crate on top.
+- **No back doors.** Crates on top, Chronicle's own included (lineage, the relational IR, rule families, the CLI and LSP), use only public API; the core never depends on them.
 - **Cargo first, Bazel kept in step.** Develop with Cargo. Every crate's `BUILD.bazel` mirrors its Cargo targets: library, binaries, unit tests, each `tests/*.rs` integration test as its own `rust_test`, and a `rust_doc_test` where the crate has doc tests. Every Rust target sets `lint_config = ":lints"` (an `extract_cargo_lints` target), so Bazel compiles and runs clippy with the same `[workspace.lints]` as Cargo. Every Chronicle `Cargo.toml` has `[lints] workspace = true`.
 - **Verify** with both, and say exactly what ran. From the Cargo workspace root (`rust/`): `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo doc --locked --no-deps` over the `chronicle` facade crate and every `chronicle-*` crate. Bazel does not build docs, so `cargo doc` is the only check of doc links (a public doc linking to a private item fails it). From the repository root: `bazel test //rust/crates/...` (clippy runs on every Bazel build, `.bazelrc`). Passing checks do not imply broad SQL support.
 - **Dependencies need approval.** Do not add a third-party crate without explicit approval.
 - **Scope.** Keep changes inside `rust/crates/chronicle*` and the workspace metadata they need, unless the task says otherwise.
-- **Claims match the code.** A keyword list is not a conformance claim; unsupported analysis is reported as partial or unresolved.
+- **Claims match the code.** A keyword list is not a conformance claim; analysis Chronicle does not do yet is reported as `Unknown(NotChecked)`, never as checked.
 - Keep [roadmap.md](roadmap.md) and [decisions.md](decisions.md) up to date in the same change.
 
 ## Current state
@@ -50,11 +52,13 @@ Known gap: Bazel's clippy check does not cover `cargo_build_script` targets (`ch
 
 **R12. Libraries return, the binary prints.** Library crates never print. The binary uses a small `CliError`, not `anyhow`.
 
-**R13. API hygiene.** `#[must_use]` on results and collections of errors; compile-time `Send + Sync + 'static` checks on error types and `Parse`; public enums exhaustive inside the workspace (revisit `#[non_exhaustive]` at the first external release); recoverable errors are values collected during recovery.
+**R13. API hygiene.** `#[must_use]` on results and collections of errors; results that may be uncertain are values that force the caller to handle `Unknown` and `Conflicting` (decisions.md D10; no shortcut that reads them as known); compile-time `Send + Sync + 'static` checks on error types and `Parse`; public enums exhaustive inside the workspace (revisit `#[non_exhaustive]` at the first external release); recoverable errors are values collected during recovery.
 
 **R14. Delete as you go.** A change that adds a replacement deletes what it replaces in the same change: no deprecated shims, no commented-out or `#[allow(dead_code)]` code. Temporary code is marked `// SCAFFOLD(Mn): remove when ...`. Before deleting a public item, check every consumer. A type that admits a state the code calls impossible is split, not guarded with `unreachable!`.
 
-**R15. Nothing is dropped.** Every part of a statement is kept in the owned AST; a part not analysed yet is reported as not checked (a note, never an error) until it is.
+**R15. Nothing is dropped.** Every part of a statement is kept in the owned AST; a part not analysed yet is `Unknown(NotChecked)`, owned by Chronicle or by the dialect that added the syntax, and counted, never an error, until it is (decisions.md D2, D10).
+
+**R16. No amplification.** An artifact Chronicle writes holds nothing its inputs did not: built from the repository, nothing the repository lacks; fetched from a live database, only what Chronicle needs. No access information is fetched or stored; statistics are aggregates only, never values (decisions.md D15, D16). Derived security answers are computed in memory and never written.
 
 ## Code style
 

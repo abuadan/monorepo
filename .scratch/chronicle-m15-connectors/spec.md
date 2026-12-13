@@ -4,7 +4,7 @@ Part of the Chronicle roadmap ([roadmap.md](../../rust/crates/chronicle/roadmap.
 
 ## Goal
 
-Catalogs are filled from real databases (schemas and statistics, never row values), with credentials handled in one crate.
+Catalogs are filled from real databases (schemas only: no row values and no access information, decisions.md D15, conventions R16), with credentials handled in one crate. Statistics from a database belong to the statistics crate on top (D16).
 
 ## What a user can do when it is done
 

@@ -20,7 +20,7 @@ A dialect author adds a statement, a clause at a slot and an operator, each with
 
 ## Notes
 
-- When porting each rule to a typed hook, add its lowering (to its `chronicle_parser::added_constructs` entry) where the owned AST has a shape for it (decided 12 December 2026, user; see 03's note). Every dialect construct left without a lowering stays reported as `NotChecked` `DialectSyntax`; list the ones that remain in this ticket's Answer.
+- Port parsing only (decisions.md, 13 December 2026, D21). Lowering each construct to the AST is M7-08. Every dialect construct stays reported as `NotChecked` `DialectSyntax` until then; list them in this ticket's Answer so M7-08 knows what to lower.
 - Prefix and infix forms use the operator table (relative levels compiled to binding powers: design.md operator table, decisions.md "Operator precedence is relative"); a hook is only for forms the table cannot express. `ParserApi` grows here only as ported rules need it.
 - **Lexical options as enums, not bools.** `LexicalConfig::backslash_escapes: bool` is converted to the lexer-private `Escapes::{Doubled, DoubledOrBackslash}` by `Escapes::of(&config)` (M5 follow-up, 12 December 2026). When the builder's lexical part is reshaped here, make `Escapes` public and the field's type, delete the conversion, and do the same for `nested_block_comments: bool` (`.skills/rust/data-types`: a meaningful two-way choice is an enum). `Quoted`, `Quoting` and `Escapes` stay lexer-private otherwise: hooks see `TokenKind::String` and `QuotedIdentifier`, never the quoting.
 
@@ -34,7 +34,7 @@ Tests first (conventions.md).
 
 ## Out of scope
 
-- lowering hooks (filled by M7)
+- lowering to the AST, `Extension` kinds and binding declarations (M7-08, D21, D23)
 - function catalogs (M8)
 
 ## Docs

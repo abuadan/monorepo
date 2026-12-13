@@ -6,7 +6,7 @@ Blocked by: chronicle-m13-lint/01
 
 ## Goal
 
-Users choose which lints they see. Lints stay on by default (decisions.md, 5 December); each rule can be turned off. The command line and library API are the configuration (no config file, decided 5 December), so the switches are flags and an API value the language server reuses.
+Users choose which rules they see. Every rule's level is switchable, correctness included (decisions.md, 13 December 2026, D8); the levels live in the core settings value from M7-10, which this ticket exposes as flags. Where settings are stored (config file or not) is open: grooming item 4.
 
 ## Slice
 
@@ -14,7 +14,7 @@ Users choose which lints they see. Lints stay on by default (decisions.md, 5 Dec
 
 ## Touches
 
-- `chronicle-lint`: stable rule names (`FromStr`, unknown name is an error listing the rules, R4/R5), `LintConfig` with allow/deny/off
+- the core settings value (M7-10): stable rule names (`FromStr`, unknown name is an error listing the rules, R4/R5), allow/deny/off for every rule
 - `chronicle-cli` flags
 
 ## Done when
@@ -23,12 +23,12 @@ Tests first (conventions.md).
 
 - test: `--allow` removes only that rule's warnings
 - test: `--deny` turns its warnings into errors and the exit code is non-zero
-- test: `--no-lint` leaves syntax and name errors untouched
+- test: `--no-lint` hides habits rules and leaves correctness rules at their levels
 - test: an unknown rule name is an error listing the valid names
 
 ## Out of scope
 
-- language server settings (M14-02 reuses `LintConfig`)
+- language server settings (M14-02 reuses the same settings value)
 - inline suppression comments (later, if wanted)
 
 ## Docs

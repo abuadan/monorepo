@@ -15,7 +15,8 @@ A model selecting `orders.amount` gets one error with labels at the select, the 
 ## Touches
 
 - catalog sources side by side: replayed migrations and project definitions
-- the project-file schema-change finding and its exemption for objects the same file defines
+- the project-file schema-change finding and its exemption for objects the same file defines (**Open, grooming item 8:** whether this is a core correctness rule or a habits rule on top, and how it relates to data-safety rules)
+- sources compared per environment as D10 facts; a disagreement is `Conflicting`
 - project files exclude the `--migrations` path, so `--project .` does not read migrations twice
 
 ## Done when

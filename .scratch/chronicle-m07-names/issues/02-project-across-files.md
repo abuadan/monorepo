@@ -15,7 +15,7 @@ A file can be correct on its own and broken in context. Models are unordered (de
 ## Touches
 
 - `chronicle-cli` folder and repository walking (every `.sql`, recursively)
-- parse every file in parallel with `rayon` (approved, decisions.md 6 December 2026; add it to the workspace dependencies in this ticket) (roadmap.md project analysis, pass 1); a file with errors still contributes what parsed
+- parse every file in parallel with `rayon` (approved, decisions.md 6 December 2026; add it to the workspace dependencies in this ticket) (roadmap.md project analysis, pass 1); a file with errors still contributes what parsed, marked as tainted so what depends on a broken part is `Unknown`, never a cascading error (decisions.md D9; M7-11)
 - catalog fed by every file's definitions; second labels in another file via `SourceMap`
 
 ## Done when
@@ -29,6 +29,7 @@ Tests first (conventions.md).
 ## Notes
 
 - M7-01's catalog has no statement order: `DROP TABLE t; CREATE TABLE t ...` gives two definitions and references come out `Ambiguous`, and a `CREATE TABLE t AS SELECT ... FROM t` resolves to itself. Give `SchemaChange` its sequence position here and handle `DROP`, so a reference resolves to the definition in force at that point (roadmap.md, known gaps).
+- **Open (grooming item 6):** M9-01 also lists `SchemaChange` drop; which ticket owns `Drop` is not settled. Until it is, this ticket adds only what in-file ordering needs.
 
 ## Out of scope
 

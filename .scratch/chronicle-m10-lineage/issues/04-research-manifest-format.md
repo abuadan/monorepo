@@ -5,7 +5,7 @@ Status: open
 
 ## Goal
 
-Chronicle's outputs (catalog, statistics, lineage, and diagnostics if useful) are stored in one manifest that other tools can query (decisions.md, 6 December 2026, "Outputs go in a queryable manifest"). JSON and TOML are ruled out because they become hard to handle for very large projects. Find the format.
+**Open (Q6b, grooming item 5):** if comparisons rebuild both sides from their sources, the manifest becomes an export for other tools only, and this research narrows accordingly. Chronicle's outputs (catalog, lineage, and diagnostics if useful; statistics left the core, decisions.md D16) are stored in one manifest that other tools can query (decisions.md, 6 December 2026, "Outputs go in a queryable manifest"). JSON and TOML are ruled out because they become hard to handle for very large projects. Find the format.
 
 ## Questions
 

@@ -16,6 +16,8 @@ Every expression has a type, so type mismatches are caught at compile time and `
 - a dialect adds a function with a signature in one call
 - every call and operator points at its resolved signature; implicit casts are recorded
 
+Types are an open mechanism (decisions.md, 13 December 2026, D4 to D6): capability traits, built-ins as building blocks, casts that declare applicability, failure and loss, literal validation as a capability, and SQL-defined types as generic kinds. Functions and operators are catalog entries with *built in* provenance (D11).
+
 Detailed design: `roadmap.md (types section)`.
 
 ## Tickets
@@ -23,3 +25,5 @@ Detailed design: `roadmap.md (types section)`.
 - [M8-01 Type mismatch, end to end](issues/01-type-mismatch-tracer.md)
 - [M8-02 Operators and implicit casts](issues/02-operators-and-casts.md)
 - [M8-03 Postgres function catalog as data](issues/03-postgres-function-catalog.md)
+- [M8-04 Open type mechanism](issues/04-open-type-mechanism.md)
+- [M8-05 SQL-defined types](issues/05-sql-defined-types.md)

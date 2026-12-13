@@ -6,7 +6,7 @@ Blocked by: chronicle-m13-lint/01, chronicle-m07-names/04
 
 ## Goal
 
-Unnamed subqueries and output columns are keyed by position, so their lineage is matched between commits by fingerprint only ([design.md, identity in the semantic model](../../../rust/crates/chronicle/design.md#identity-in-the-semantic-model)). A lint suggesting names lets a project move to purely name-based keys.
+Unnamed subqueries and output columns are keyed by position, so their lineage can only be matched between commits by content (whether lineage is compared between commits is Q6b; fingerprints are built on top, decisions.md D24) ([design.md, identity in the semantic model](../../../rust/crates/chronicle/design.md#identity-in-the-semantic-model)). A lint suggesting names lets a project move to purely name-based keys.
 
 ## Slice
 

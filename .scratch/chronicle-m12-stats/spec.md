@@ -4,28 +4,26 @@ Part of the Chronicle roadmap ([roadmap.md](../../rust/crates/chronicle/roadmap.
 
 ## Goal
 
-The catalog holds statistics and queries get warnings that need them: join-key skew, missing partition filters, scan size.
+A statistics crate on top of the core (decisions.md, 13 December 2026, D16, D22): it holds statistics from its own sources and runs the checks that need them: join-key skew, cross joins of large tables, scan size, and evidence for relying on an unenforced key (D7). Statistics are not part of the core catalog.
 
 ## What a user can do when it is done
 
-`chronicle --project models/ --stats <manifest>` warns about a join on a skewed key at the join condition.
+`chronicle --project models/ --stats <file>` warns about a join on a skewed key at the join condition (flag and input format open, grooming item 5).
 
 ## Done when
 
 - a skewed-key join in a fixture produces one warning pointing at the join condition
 - unknown statistics give no warning, never an error
-
-## Notes on inputs
-
-- Statistics fixtures use the manifest format researched in M10-04 (decisions.md, 6 December 2026).
+- the crate uses only Chronicle's public API (D22) and Chronicle's certainty types (D10) for its facts
+- aggregates only: row count, null fraction, distinct count, frequency of the most common values, never the values themselves; minimums, maximums and histogram bounds only on explicit request, marked sensitive (conventions R16)
 
 ## Notes
 
-Statistics come from fixtures here; connectors (M15) later fill the same model.
+The missing-partition-filter check needs no statistics: partitioning and clustering are table properties from DDL (D11), and the rule is a habits rule (M13). Statistics come from fixtures here; connectors and `EXPLAIN` output can feed the same crate later. The input format is open (grooming item 5). Milestone order is grooming item 10.
 
-Detailed design: `roadmap.md (relational summary and statistics section)`.
+Detailed design: `roadmap.md (statistics section)`.
 
 ## Tickets
 
-- [M12-01 Statistics in the catalog and skewed-join warning](issues/01-catalog-statistics.md)
-- [M12-02 Partition filter, cross join and scan estimate](issues/02-partition-and-cross-join-warnings.md)
+- [M12-01 Statistics crate and skewed-join warning](issues/01-catalog-statistics.md)
+- [M12-02 Cross join and scan estimate](issues/02-partition-and-cross-join-warnings.md)

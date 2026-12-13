@@ -12,19 +12,22 @@ Column-level lineage from each output column back to its sources, across a whole
 
 ## Done when
 
-- the relational summary is the same for a query written with a CTE, a subquery or a join in `USING` form
+- lineage through views and CTE chains across files, built from the semantic model's column derivation (decisions.md D21)
 - a broken edge names the statement that dropped or renamed the column
+- the relational IR track: a consumer written against the IR works unchanged on an unseen test dialect (D18); a single-use CTE and the same subquery give the same IR; `USING` gives one merged column and `ON` two
 - a test-only crate builds `Project(Filter(Scan))` from public API alone
 
 ## Notes
 
-Outputs go in a queryable manifest, not JSON or TOML (decisions.md, 6 December 2026). 04 researches the format; 05 writes it.
+Lineage (02, 03) and the relational IR (01, 06) are separate tracks on top of the semantic model (D21); lineage does not wait for the IR.
 
-Detailed design: `roadmap.md (relational summary and lineage sections)`.
+**Open (Q6b, grooming item 5):** whether lineage is stored and compared between commits, or rebuilt from sources by the same Chronicle build, which would leave the manifest (04, 05) as an export only. Until then the 6 December rule stands: outputs go in a queryable manifest, not JSON or TOML.
+
+Detailed design: `roadmap.md (relational IR and lineage sections)`.
 
 ## Tickets
 
-- [M10-01 Relational summary per query](issues/01-relational-summary.md)
+- [M10-01 Relational IR per statement](issues/01-relational-summary.md)
 - [M10-02 Column lineage for a project](issues/02-project-column-lineage.md)
 - [M10-03 Broken edges from SchemaChange history](issues/03-broken-edges-from-history.md)
 - [M10-04 Research: manifest format for Chronicle's outputs](issues/04-research-manifest-format.md)

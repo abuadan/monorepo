@@ -14,9 +14,9 @@ Thread typing through the existing slice with one aggregate before building the 
 
 ## Touches
 
-- function registry type in the dialect bundle with one aggregate (`sum`)
+- one aggregate (`sum`) as a catalog entry with *built in* provenance, supplied by the dialect (decisions.md D11)
 - column types from the catalog
-- type checker over the bound model; `Unknown` propagates
+- type checker over the bound model; `Unknown` propagates with its reason (M7-06, D10)
 
 ## Notes
 

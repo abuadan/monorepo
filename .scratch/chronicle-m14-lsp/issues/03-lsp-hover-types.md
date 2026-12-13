@@ -10,7 +10,7 @@ Bring the hover shows types to the editor.
 
 ## Slice
 
-Hovering an expression shows its type; hovering a function shows its resolved signature.
+Hovering an expression shows its type; hovering a function shows its resolved signature; hovering an object shows its description (decisions.md D17) and, for an uncertain fact, why it is unknown or conflicting (D10 item 31).
 
 ## Touches
 

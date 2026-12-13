@@ -1,4 +1,4 @@
-# M10-01 Relational summary per query
+# M10-01 Relational IR per statement
 
 Type: task
 Status: open
@@ -6,36 +6,42 @@ Blocked by: chronicle-m07-names/04, chronicle-m07-names/08
 
 ## Goal
 
-Lineage and statistics checks are written once against a few relational facts, not every syntax form of every dialect.
+What each statement does to data, independent of dialect syntax, so optimisers, comparisons between states and duplicate detection are written once and work on every dialect, including ones written after them (decisions.md, 13 December 2026, D18). A crate on top of the semantic model (D21, D22); lineage does not depend on it. Renamed from "relational summary".
 
 ## Slice
 
-Library users get, for each query, subquery and CTE: sources, joins with type and keys, filters and the source each applies to, output columns with the inputs and expressions they depend on, grouping and aggregates.
+Library users get the IR of each statement: scan, filter, project, join, aggregate, window, set operation, sort, limit, values, write and extension operators, each referring to the semantic model's ids and expressions.
 
 ## Touches
 
-- summary types (public, read-only, no planner types)
-- built from the semantic model
+- IR types (public, read-only; no rewrite rules or cost, D14), in their own crate on top of the core
+- join with kind, condition, and `USING` as an explicit merged column (D19)
+- write: target, which source feeds each target column, kind (append, overwrite, update matched, delete)
+- extension: column flow and row behaviour read from what the dialect declared (D21, D23)
+- types reached through references to the semantic model, never copied (D20); IR facts carry certainty; the IR is per environment and engine
 
 ## Done when
 
 Tests first (conventions.md).
 
-- test: the same summary for a query written as a CTE, a subquery and a `USING` join
+- test: a single-use, non-recursive, non-materialised CTE and the same subquery give the same IR
+- test: `USING` gives one merged output column, `ON` gives two
 - test: filter attribution to the right source
+- test: an `INSERT ... SELECT` records which source column feeds each target column
+- test: a consumer written against the IR handles a test dialect's construct lowered to an `Extension` without change
 
 ## Notes
 
-- Each part of the summary records which step produced it (CTE name, subquery alias or position) and equality ignores that record, like spans; lineage reads the steps from it, because CTE steps are persisted and compared between commits ([design.md, identity in the semantic model](../../../rust/crates/chronicle/design.md#identity-in-the-semantic-model)).
-
-## Needs scoping
-
-- Whether the summary includes types. The facts above (sources, joins, filters, output columns, grouping) need only resolved names (M7). The question is whether each output column should also carry its data type, for example `revenue: numeric`. If yes, this ticket waits for type checking (M8). If no, anything that needs types, such as the planner door check (06), reads them from the semantic model instead. To scope: which checks over the summary (M12 statistics, lineage) need types.
+- Each part records which step produced it (CTE name, subquery alias or position); equality ignores that record (D19).
+- Normalisation only where SQL defines sameness; no reordering or rewriting (D19).
+- Settled (D20): the IR does not carry its own types and does not wait for M8.
 
 ## Out of scope
 
-- statistics checks (M12)
+- derived properties: nullability, keys, fan-out, row bounds (a crate on top, D20)
+- statistics (D16)
 
 ## Docs
 
 - design.md building a planner
+- roadmap.md relational IR

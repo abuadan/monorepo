@@ -15,7 +15,7 @@ Most broken models read a column that no longer exists. Resolve column reference
 ## Touches
 
 - owned AST: `Expr::Column { qualifier, name }`, joins, aliases, select-list items
-- catalog columns with `DataType`
+- catalog columns with a type *name*, resolved by the binder later (decisions.md D6; M8-05), and nullability as a column property (D7)
 - binder scopes for `FROM` bindings
 - errors `UnknownColumn`, `AmbiguousColumn`, `UnknownQualifier`, `DuplicateAlias`
 

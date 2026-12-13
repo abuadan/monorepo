@@ -15,7 +15,8 @@ Operators need signatures too, and a planner needs to know which casts the check
 ## Touches
 
 - operator signatures per dialect
-- coercion rules
+- coercion rules as cast declarations: applicability (implicit, assignment, explicit), can fail at run time, loses data (decisions.md D5 item 2)
+- literal validation where a literal meets a known type: `'yesterday'` against a Postgres `timestamp` is valid in Postgres; a literal whose validity depends on an unstated setting (`DateStyle`) is `Unknown(SessionSetting)` (D5 item 1)
 - the semantic model records the resolved signature and inserted casts
 
 ## Done when

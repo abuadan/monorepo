@@ -11,6 +11,11 @@
 # --fix for Markdown whitespace.
 # Linters: //bazel/tools/lint (markdownlint, ruff, shellcheck, buildifier, PMD,
 # ktlint, hadolint, helm) and `swift format lint`.
+
+# Git runs this with bash (the line above). Started by hand from another shell
+# (zsh, dash, or macOS `sh`, which is bash in POSIX mode without process
+# substitution), hand it to bash before any bash-only syntax is read.
+if [ -z "${BASH_VERSION:-}" ] || shopt -oq posix 2>/dev/null; then exec bash "$0" "$@"; fi
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 

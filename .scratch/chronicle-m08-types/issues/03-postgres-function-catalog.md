@@ -15,7 +15,8 @@ Common Postgres functions, aggregates and window functions type-check; a non-agg
 ## Touches
 
 - `FunctionCatalog` with `fn_sig!`-style declarations
-- aggregate and window rules
+- aggregate and window rules; `NotAnAggregate` uses meaning equality (M7-14) and the dialect's `GROUP BY` policies: grouping by output name or position, `GROUP BY ALL`, functional dependency on an *enforced* primary key only, `ANY_VALUE`, and settings such as `ONLY_FULL_GROUP_BY` (`Unknown(SessionSetting)` when unknown) (decisions.md D24 item 9)
+- function properties: volatility and null behaviour; table functions declare output columns and row behaviour (D11, D23 item 3)
 
 ## Done when
 
