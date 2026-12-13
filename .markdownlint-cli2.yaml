@@ -1,0 +1,22 @@
+# markdownlint-cli2, run with --fix on staged Markdown by githooks/pre-commit
+# (bazel run //bazel/tools/lint:markdownlint). Only rules that fix themselves
+# are on, and none rewrites text inside a line, so code spans are left alone.
+# Prettier was tried for Markdown (13 December 2026) and rejected: it removed
+# the spaces around code spans that contain backticks (`` `a``b` ``).
+config:
+  default: false
+  MD009: # no trailing spaces, not even two for a line break
+    br_spaces: 0
+  MD010: # no hard tabs outside code blocks
+    code_blocks: false
+  MD012: true # no runs of blank lines
+  MD047: true # end with exactly one newline
+  MD018: true # space after # in a heading
+  MD019: true # one space after # in a heading
+  MD022: true # blank lines around headings
+  MD023: true # headings start at the line's beginning
+  MD031: true # blank lines around fenced code blocks
+  MD032: true # blank lines around lists
+ignores:
+  - "rust/crates/*/tests/**"
+  - "rust/crates/*/data/**"

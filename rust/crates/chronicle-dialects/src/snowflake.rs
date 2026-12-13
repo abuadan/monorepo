@@ -3,9 +3,9 @@
 //! `FROM`, and reads `$$...$$` as a string. Each addition is covered by the fixture
 //! (`tests/snowflake.sql`).
 
-use chronicle::operator_form::Word;
-use chronicle::spec::{self, Anchor, ClauseSpec, CoreClause, NodeRef, Role, SourceSpec};
-use chronicle::{Dialect, DollarQuotes, name, node_name};
+use chronicle_authoring::operator_form::Word;
+use chronicle_authoring::spec::{self, Anchor, ClauseSpec, CoreClause, NodeRef, Role, SourceSpec};
+use chronicle_authoring::{Dialect, DollarQuotes, name, node_name};
 use std::sync::LazyLock;
 
 /// The Snowflake dialect. Cheap to call: it is built once.
@@ -41,8 +41,8 @@ fn build() -> Dialect {
 #[cfg(test)]
 mod tests {
     use super::dialect;
-    use chronicle::spec::{NodeRef, Role};
-    use chronicle::{Dialect, DollarQuotes, KeywordClass, SyntaxKind};
+    use chronicle_authoring::spec::{NodeRef, Role};
+    use chronicle_authoring::{Dialect, DollarQuotes, KeywordClass, SyntaxKind};
 
     #[test]
     fn has_dollar_quoted_strings() {

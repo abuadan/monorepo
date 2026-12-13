@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use chronicle_ast::{Ident, ObjectName};
+use chronicle_ast::{Ident, ObjectName, Quote};
 use chronicle_dialect::{Dialect, Fold};
 
 /// A name after folding: unquoted names are folded by the dialect, quoted names are kept exact.
@@ -20,10 +20,10 @@ impl Name {
     /// lower case, `Upper` to upper case, `None` as written), a quoted one is kept exact. Only
     /// ASCII letters fold, as in PostgreSQL: `Ärger` and `ärger` stay different names.
     pub fn fold(ident: &Ident, fold: Fold) -> Name {
-        if ident.quoted {
-            return Name(ident.value.clone());
+        match ident.quote {
+            Quote::Delimited(_) => Name(ident.value.clone()),
+            Quote::Unquoted => Name::fold_text(&ident.value, fold),
         }
-        Name::fold_text(&ident.value, fold)
     }
 
     fn fold_text(text: &str, fold: Fold) -> Name {
@@ -184,6 +184,21 @@ mod tests {
                 "Orders"
             ))
         );
+    }
+
+    #[test]
+    fn every_spelling_of_a_quoted_path_has_one_key() {
+        use chronicle_dialect::IdentifierQuote;
+        let bigquery = Dialect::builder("bq")
+            .identifier_quotes([IdentifierQuote::Backtick])
+            .quoted_path(IdentifierQuote::Backtick)
+            .fold(Fold::None)
+            .build()
+            .unwrap();
+        let expected = key("`my-project.analytics.orders`", &bigquery);
+        assert!(expected.is_ok());
+        assert_eq!(key("`my-project`.analytics.orders", &bigquery), expected);
+        assert_eq!(key("`my-project`.`analytics`.orders", &bigquery), expected);
     }
 
     #[test]

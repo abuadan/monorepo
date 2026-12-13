@@ -14,11 +14,11 @@
 //!
 //! ```
 //! let postgres = chronicle_dialects::postgres::dialect();
-//! let parsed = chronicle::parse("SELECT $$it's$$, a::int FROM t WHERE id = $1", &postgres);
+//! let parsed = chronicle_authoring::parse("SELECT $$it's$$, a::int FROM t WHERE id = $1", &postgres);
 //! assert!(parsed.errors().is_empty());
 //! ```
 
-use chronicle::{Dialect, DollarQuotes, Fold, ParameterStyles};
+use chronicle_authoring::{Dialect, DollarQuotes, Fold, ParameterStyles};
 use std::sync::LazyLock;
 
 /// The PostgreSQL dialect. Cheap to call: it is built once.
@@ -44,7 +44,7 @@ fn build() -> Dialect {
 #[cfg(test)]
 mod tests {
     use super::dialect;
-    use chronicle::{Dialect, Fold, Lexer, SourceText, TokenKind};
+    use chronicle_authoring::{Dialect, Fold, Lexer, SourceText, TokenKind};
 
     fn kinds(source: &str, dialect: &Dialect) -> Vec<TokenKind> {
         Lexer::with_config(

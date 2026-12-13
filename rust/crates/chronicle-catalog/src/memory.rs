@@ -79,9 +79,23 @@ pub trait Catalog {
     ///
     /// The catalog decides how far it looks, and the order it returns is the order ties are
     /// broken in, so it must be the same on every run. [`InMemoryCatalog`] returns every stored
-    /// relation in key order; a live connector might return only the relations in the same
-    /// schema or dataset as `near`, to avoid listing a whole warehouse.
+    /// relation in key order. A catalog that lists everything in [`Catalog::relations`] can
+    /// return the same here; one that does not list (a live connector) can narrow it to, say,
+    /// the relations in the same schema or dataset as `near`.
     fn candidates(&self, near: &ObjectKey) -> Vec<&RelationInfo>;
+
+    /// Every relation the catalog holds. A catalog should list everything it can; one
+    /// that cannot must say so with [`Listing::NotListed`], never return part of them.
+    fn relations(&self) -> Listing<'_>;
+}
+
+/// What a catalog can say about every relation it holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Listing<'a> {
+    /// Every stored relation, in key order, each definition once.
+    All(Vec<&'a RelationInfo>),
+    /// The catalog looks relations up on demand and does not list them.
+    NotListed,
 }
 
 /// Whether a catalog lists every relation that exists.
@@ -228,6 +242,10 @@ impl Catalog for InMemoryCatalog {
             .filter_map(|infos| infos.first())
             .collect()
     }
+
+    fn relations(&self) -> Listing<'_> {
+        Listing::All(self.relations.values().flatten().collect())
+    }
 }
 
 #[cfg(test)]
@@ -261,9 +279,10 @@ mod tests {
         ObjectName {
             parts: vec![chronicle_ast::Ident {
                 value: name.as_str().to_owned(),
-                quoted: false,
+                quote: chronicle_ast::Quote::Unquoted,
                 loc: loc.clone(),
             }],
+            written: name.as_str().to_owned(),
             loc,
         }
     }
@@ -393,5 +412,20 @@ mod tests {
             catalog.relation(&key(Some("db"), Some("s"), "t")),
             Lookup::Unknown(UnknownReason::SessionCatalog)
         );
+    }
+
+    #[test]
+    fn relations_lists_every_definition_in_key_order() {
+        let b_y = key(None, Some("b"), "y");
+        let a_z = key(None, Some("a"), "z");
+        let catalog = catalog_with(
+            Completeness::Complete,
+            &[b_y.clone(), a_z.clone(), a_z.clone()],
+        );
+        let Listing::All(infos) = catalog.relations() else {
+            panic!("an in-memory catalog lists its relations");
+        };
+        let keys: Vec<&ObjectKey> = infos.into_iter().map(RelationInfo::key).collect();
+        assert_eq!(keys, [&a_z, &a_z, &b_y]);
     }
 }

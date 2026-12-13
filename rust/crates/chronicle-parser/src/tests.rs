@@ -3005,6 +3005,28 @@ fn an_error_inside_a_subquery_stays_inside_it() {
 }
 
 #[test]
+fn stray_punctuation_before_a_statement_is_skipped_up_to_the_next_statement() {
+    let parsed = recovered("SELECT 1; ) ) SELECT 2");
+    assert_eq!(parsed.errors().len(), 1, "{:?}", parsed.errors());
+    let error = &parsed.errors()[0];
+    assert_eq!(error.expected(), Some(&Expectation::Statement));
+    assert_eq!(error.span().start(), TextSize::from(10));
+    assert_eq!(nodes(&parsed, SyntaxKind::Query), ["SELECT 1", "SELECT 2"]);
+    let errors: Vec<String> = nodes(&parsed, SyntaxKind::Error)
+        .iter()
+        .map(|text| text.trim_end().to_owned())
+        .collect();
+    assert_eq!(errors, [") )"]);
+}
+
+#[test]
+fn an_unknown_statement_is_not_split_at_a_keyword_inside_it() {
+    let parsed = recovered("GRANT SELECT ON t TO u; SELECT 2");
+    assert_eq!(parsed.errors().len(), 1, "{:?}", parsed.errors());
+    assert_eq!(nodes(&parsed, SyntaxKind::Query), ["SELECT 2"]);
+}
+
+#[test]
 fn junk_after_a_statement_and_unknown_statements_are_skipped_to_the_next_semicolon() {
     let parsed = recovered("SELECT 1 junk junk2; SELECT 2");
     // `junk` is an alias; `junk2` is not part of the statement.
@@ -3716,4 +3738,38 @@ fn a_rule_naming_an_unregistered_extension_is_rejected_at_build() {
         result,
         Err(chronicle_dialect::DialectError::UnknownExtension { .. })
     ));
+}
+
+#[test]
+fn the_standard_dialect_adds_no_constructs() {
+    assert!(super::added_constructs(&Dialect::standard()).is_empty());
+}
+
+#[test]
+fn added_constructs_list_what_a_dialect_adds_with_the_kinds_parse_produces() {
+    use super::{DialectForm, added_constructs};
+    let dialect = qualify_and_stage();
+    let added = added_constructs(&dialect);
+
+    let summary: Vec<(&str, DialectForm)> = added
+        .iter()
+        .map(|construct| (construct.name.as_str(), construct.form))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("qualify", DialectForm::Clause),
+            ("stage_reference", DialectForm::TableSource),
+        ]
+    );
+
+    let root = parse("SELECT a FROM @stage QUALIFY a > 1", &dialect).syntax();
+    for construct in &added {
+        assert!(
+            root.descendants().any(|node| node.kind() == construct.kind),
+            "no {} node for `{}`",
+            construct.name,
+            construct.name
+        );
+    }
 }

@@ -13,4 +13,6 @@ mod memory;
 
 pub use change::{SchemaChange, schema_changes};
 pub use key::{Name, ObjectKey, Qualifier, TooManyNameParts};
-pub use memory::{Catalog, Completeness, InMemoryCatalog, Lookup, RelationInfo, UnknownReason};
+pub use memory::{
+    Catalog, Completeness, InMemoryCatalog, Listing, Lookup, RelationInfo, UnknownReason,
+};

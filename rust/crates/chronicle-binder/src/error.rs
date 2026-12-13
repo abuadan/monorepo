@@ -27,12 +27,32 @@ pub(crate) struct DefaultSchema {
     pub(crate) dialect: String,
 }
 
+/// Other tables with the written table's name, for an unknown table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SameName {
+    /// The catalog lists its tables; these have the same name (may be empty), each written as a
+    /// suggestion would be, in key order, one per key.
+    Listed(Vec<String>),
+    /// The catalog does not list its tables, so none were looked for.
+    NotListed,
+}
+
+/// What the binder found to say about an unknown table besides the name itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Alternatives {
+    /// The stored table close to the one written, as it would be written.
+    pub(crate) suggestion: Option<String>,
+    /// Similar or same-named tables that no spelling in the dialect can name, as stored.
+    pub(crate) cannot_be_written: Vec<String>,
+    pub(crate) same_name: SameName,
+    /// The reference's last name part as written, for the same-name notes.
+    pub(crate) last_part: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Detail {
     UnknownTable {
-        /// The stored table that is close to the one written, in the form it would be written;
-        /// it replaces the whole name.
-        suggestion: Option<String>,
+        alternatives: Alternatives,
         /// Set when the name had no schema and the dialect's default schema was used.
         default_schema: Option<DefaultSchema>,
     },
@@ -55,14 +75,14 @@ impl BindError {
     pub(crate) fn unknown_table(
         span: Span,
         name: String,
-        suggestion: Option<String>,
+        alternatives: Alternatives,
         default_schema: Option<DefaultSchema>,
     ) -> Self {
         BindError {
             span,
             name,
             detail: Detail::UnknownTable {
-                suggestion,
+                alternatives,
                 default_schema,
             },
         }
@@ -99,8 +119,8 @@ impl BindError {
         self.span
     }
 
-    /// The name as written: parts joined with `.`, a quoted part wrapped in `"` with inner `"`
-    /// doubled.
+    /// The name as written in the source: its tokens without whitespace or comments, quotes
+    /// included (`[my tabl]`, `"a""b"`).
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -110,9 +130,56 @@ impl BindError {
     /// part as the definition spelled it, quoted only where it must be.
     pub fn suggestion(&self) -> Option<&str> {
         match &self.detail {
-            Detail::UnknownTable { suggestion, .. } => suggestion.as_deref(),
+            Detail::UnknownTable { alternatives, .. } => alternatives.suggestion.as_deref(),
             Detail::TooManyNameParts { .. } => None,
         }
+    }
+
+    /// Other tables with the written table's name, for an unknown table; any other error has
+    /// none. Tables that no spelling in the dialect can name are not here; they are reported in
+    /// the diagnostic's notes.
+    pub fn same_name(&self) -> SameName {
+        match &self.detail {
+            Detail::UnknownTable { alternatives, .. } => alternatives.same_name.clone(),
+            Detail::TooManyNameParts { .. } => SameName::Listed(Vec::new()),
+        }
+    }
+
+    /// The notes about other tables: those with the same name, then similar ones that cannot be
+    /// written in this dialect.
+    fn alternative_notes(&self) -> Vec<String> {
+        let Detail::UnknownTable { alternatives, .. } = &self.detail else {
+            return Vec::new();
+        };
+        let last = &alternatives.last_part;
+        let mut notes = Vec::new();
+        match &alternatives.same_name {
+            SameName::Listed(tables) => match tables.as_slice() {
+                [] => {}
+                [only] => notes.push(format!("a table named `{last}` exists as `{only}`.")),
+                several => notes.push(format!(
+                    "a table named `{last}` is defined in {} places: {}. Tables that share a \
+                     name across schemas are easy to confuse; give them distinct names or \
+                     always write them fully qualified.",
+                    several.len(),
+                    several
+                        .iter()
+                        .map(|table| format!("`{table}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )),
+            },
+            SameName::NotListed => notes.push(format!(
+                "the catalog does not list its tables, so other tables named `{last}` were not \
+                 looked for."
+            )),
+        }
+        notes.extend(alternatives.cannot_be_written.iter().map(|table| {
+            format!(
+                "a similar table `{table}` exists, but its name cannot be written in this dialect."
+            )
+        }));
+        notes
     }
 
     /// For an unknown table whose name had no schema, a sentence saying which default schema the
@@ -139,13 +206,16 @@ impl BindError {
     /// This error as a diagnostic for rendering.
     pub fn to_diagnostic(&self) -> Diagnostic {
         match &self.detail {
-            Detail::UnknownTable { suggestion, .. } => {
+            Detail::UnknownTable { alternatives, .. } => {
                 let mut diagnostic = Diagnostic::error(UNKNOWN_TABLE, self.to_string())
                     .with_label(Label::primary(self.span.range, "not in the catalog"));
                 if let Some(note) = self.default_schema_note() {
                     diagnostic = diagnostic.with_note(note);
                 }
-                match suggestion {
+                for note in self.alternative_notes() {
+                    diagnostic = diagnostic.with_note(note);
+                }
+                match &alternatives.suggestion {
                     Some(best) => diagnostic.with_suggestion(Suggestion::new(
                         format!("did you mean `{best}`?"),
                         Applicability::MaybeIncorrect,

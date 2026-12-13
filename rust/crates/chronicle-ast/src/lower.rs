@@ -1,12 +1,13 @@
 use chronicle_lexer::{TextRange, TextSize, unquote_identifier};
-use chronicle_parser::{Dialect, Parse, node_kind as dialect_node_kind};
+use chronicle_parser::QuotedName;
+use chronicle_parser::{AddedConstruct, Dialect, Parse, added_constructs};
 use chronicle_source::{FileId, Span};
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
 use chronicle_views::{self as views, AstNode};
 
 use crate::{
-    ColumnDef, CreateTable, DialectForm, FromItem, Ident, Loc, NotChecked, NotCheckedReason,
-    ObjectName, Query, Select, Statement, StatementKind, TableBody, TableConstraint,
+    ColumnDef, CreateTable, FromItem, Ident, Loc, NotChecked, NotCheckedReason, ObjectName, Query,
+    Quote, Select, Statement, StatementKind, TableBody, TableConstraint,
 };
 
 /// Lower every statement of `parse`. Never fails: a broken statement becomes
@@ -31,18 +32,43 @@ pub fn lower(parse: &Parse, file: FileId) -> Vec<Statement> {
             *slot = true;
         }
     }
-    nodes
-        .iter()
-        .zip(broken)
-        .map(|(statement, broken)| {
-            let loc = loc_of(statement.syntax(), file);
-            if broken || has_error_node(statement.syntax()) {
-                return Statement::Error(loc);
+    let mut lowered = nodes.iter().zip(broken).map(|(statement, broken)| {
+        let loc = loc_of(statement.syntax(), file);
+        if broken || has_error_node(statement.syntax()) {
+            return Statement::Error(loc);
+        }
+        lower_statement(statement, &dialect, file)
+            .unwrap_or(Statement::Error(loc_of(statement.syntax(), file)))
+    });
+    let mut out = Vec::with_capacity(nodes.len());
+    let mut stray: Option<TextRange> = None;
+    let flush = |stray: &mut Option<TextRange>, out: &mut Vec<Statement>| {
+        if let Some(range) = stray.take() {
+            out.push(Statement::Error(Loc(Span { file, range })));
+        }
+    };
+    for element in root.syntax().children_with_tokens() {
+        match element {
+            SyntaxElement::Node(node) if views::Statement::cast(node.clone()).is_some() => {
+                flush(&mut stray, &mut out);
+                out.extend(lowered.next());
             }
-            lower_statement(statement, &dialect, file)
-                .unwrap_or(Statement::Error(loc_of(statement.syntax(), file)))
-        })
-        .collect()
+            SyntaxElement::Token(token)
+                if matches!(
+                    token.kind(),
+                    SyntaxKind::Whitespace | SyntaxKind::LineComment | SyntaxKind::BlockComment
+                ) => {}
+            SyntaxElement::Token(token) if token.kind() == SyntaxKind::Semicolon => {
+                flush(&mut stray, &mut out);
+            }
+            other => {
+                let range = other.text_range();
+                stray = Some(stray.map_or(range, |so_far| so_far.cover(range)));
+            }
+        }
+    }
+    flush(&mut stray, &mut out);
+    out
 }
 
 /// The statement a parse error at `at` belongs to: the last one that starts at or before `at`,
@@ -76,65 +102,31 @@ fn error_owner(root: &views::Root, nodes: &[views::Statement], at: TextSize) -> 
     only_trivia.then_some(index)
 }
 
-/// The node kinds a dialect adds to the grammar, with the names it declared for them. A kind the
-/// standard dialect also produces is left out, so a core node is never reported as dialect syntax.
+/// The node kinds a dialect adds to the grammar, with the names it declared for them (see
+/// `chronicle_parser::added_constructs`).
 struct DialectNodes {
     dialect: String,
-    constructs: Vec<(SyntaxKind, String, DialectForm)>,
+    /// For reading the text of a quoted name.
+    names: Dialect,
+    constructs: Vec<AddedConstruct>,
 }
 
 impl DialectNodes {
     fn of(dialect: &Dialect) -> Self {
-        let standard = Dialect::standard();
-        let all = |dialect: &Dialect| {
-            let mut found: Vec<(SyntaxKind, String, DialectForm)> = Vec::new();
-            let mut add = |node, name: &str, form| {
-                found.push((dialect_node_kind(dialect, node), name.to_owned(), form));
-            };
-            for slot in dialect.select_clauses() {
-                if let Some(spec) = &slot.spec {
-                    add(&spec.node, spec.name.as_str(), DialectForm::Clause);
-                }
-            }
-            for slot in dialect.table_sources() {
-                add(
-                    &slot.spec.node,
-                    slot.spec.name.as_str(),
-                    DialectForm::TableSource,
-                );
-            }
-            let forms = [
-                (dialect.statement_forms(), DialectForm::Statement),
-                (dialect.join_forms(), DialectForm::Join),
-                (dialect.expression_forms(), DialectForm::Expression),
-            ];
-            for (slots, form) in forms {
-                for slot in slots {
-                    add(&slot.spec.node, slot.spec.name.as_str(), form);
-                }
-            }
-            found
-        };
-        let core: Vec<SyntaxKind> = all(&standard).into_iter().map(|(kind, ..)| kind).collect();
-        let constructs = all(dialect)
-            .into_iter()
-            .filter(|(kind, name, _)| {
-                !core.contains(kind) && *kind != SyntaxKind::Error && !name.is_empty()
-            })
-            .collect();
         Self {
             dialect: dialect.name().to_owned(),
-            constructs,
+            names: dialect.clone(),
+            constructs: added_constructs(dialect),
         }
     }
 
     /// Why a node of `kind` is not checked, if the dialect added that kind.
     fn reason(&self, kind: SyntaxKind) -> Option<NotCheckedReason> {
-        let (_, construct, form) = self.constructs.iter().find(|(k, ..)| *k == kind)?;
+        let added = self.constructs.iter().find(|added| added.kind == kind)?;
         Some(NotCheckedReason::DialectSyntax {
             dialect: self.dialect.clone(),
-            construct: construct.clone(),
-            form: *form,
+            construct: added.name.clone(),
+            form: added.form,
         })
     }
 
@@ -172,7 +164,7 @@ fn lower_statement(
         views::Statement::Create(create) => match create.kind()? {
             views::CreateKind::View => not_checked(NotCheckedReason::View),
             views::CreateKind::Table => {
-                let name = lower_path(&create.path()?, file)?;
+                let name = lower_path(&create.path()?, dialect, file)?;
                 let body = match create.query() {
                     None => TableBody::Columns,
                     Some(query) => match lower_query(&query, dialect, file)? {
@@ -182,11 +174,11 @@ fn lower_statement(
                 };
                 let columns = create
                     .columns()
-                    .map(|column| lower_column(&column, file))
+                    .map(|column| lower_column(&column, dialect, file))
                     .collect::<Option<Vec<_>>>()?;
                 let constraints = create
                     .constraints()
-                    .map(|constraint| lower_table_constraint(&constraint, file))
+                    .map(|constraint| lower_table_constraint(&constraint, dialect, file))
                     .collect();
                 Some(Statement::CreateTable(CreateTable {
                     name,
@@ -215,7 +207,11 @@ fn lower_statement(
     }
 }
 
-fn lower_column(column: &views::ColumnDef, file: FileId) -> Option<ColumnDef> {
+fn lower_column(
+    column: &views::ColumnDef,
+    dialect: &DialectNodes,
+    file: FileId,
+) -> Option<ColumnDef> {
     let name = column.name()?;
     let name = lower_ident(name.text()?, name.syntax(), file);
     let data_type = column
@@ -225,7 +221,7 @@ fn lower_column(column: &views::ColumnDef, file: FileId) -> Option<ColumnDef> {
     let mut references = Vec::new();
     let mut not_checked = Vec::new();
     for constraint in column.constraints() {
-        let parts = lower_constraint(&constraint, file)?;
+        let parts = lower_constraint(&constraint, dialect, file)?;
         references.extend(parts.references);
         not_checked.extend(parts.not_checked);
     }
@@ -248,9 +244,13 @@ fn lower_column(column: &views::ColumnDef, file: FileId) -> Option<ColumnDef> {
     })
 }
 
-fn lower_table_constraint(constraint: &views::Constraint, file: FileId) -> TableConstraint {
+fn lower_table_constraint(
+    constraint: &views::Constraint,
+    dialect: &DialectNodes,
+    file: FileId,
+) -> TableConstraint {
     let loc = loc_of(constraint.syntax(), file);
-    match lower_constraint(constraint, file) {
+    match lower_constraint(constraint, dialect, file) {
         Some(parts) => TableConstraint {
             references: parts.references,
             not_checked: parts.not_checked,
@@ -284,12 +284,16 @@ struct ConstraintParts {
 /// plain constraints (`PRIMARY KEY`, `UNIQUE`, `NOT NULL`, `NULL`) have nothing to check until M8.
 /// A constraint of any other shape is kept whole as [`NotCheckedReason::Other`]. `None` when a
 /// reference target cannot be read.
-fn lower_constraint(constraint: &views::Constraint, file: FileId) -> Option<ConstraintParts> {
+fn lower_constraint(
+    constraint: &views::Constraint,
+    dialect: &DialectNodes,
+    file: FileId,
+) -> Option<ConstraintParts> {
     let node = constraint.syntax();
     let references = node
         .children()
         .filter_map(views::Path::cast)
-        .map(|path| lower_path(&path, file))
+        .map(|path| lower_path(&path, dialect, file))
         .collect::<Option<Vec<_>>>()?;
     let significant: Vec<SyntaxElement> = node
         .children_with_tokens()
@@ -393,7 +397,7 @@ fn lower_query(query: &views::Query, dialect: &DialectNodes, file: FileId) -> Op
                     select: inner.select,
                     loc,
                 })),
-                part @ Lowered::NotChecked(_) => Some(part),
+                Lowered::NotChecked(part) => Some(Lowered::NotChecked(NotChecked { loc, ..part })),
             }
         }
         views::QueryBody::Set(_) => not_checked(NotCheckedReason::SetOperation),
@@ -519,7 +523,7 @@ fn lower_from_item(
     file: FileId,
 ) -> Option<FromItem> {
     if let Some(path) = reference.path() {
-        return Some(FromItem::Table(lower_path(&path, file)?));
+        return Some(FromItem::Table(lower_path(&path, dialect, file)?));
     }
     Some(match reference.subquery() {
         Some(subquery) => from_not_checked(
@@ -555,38 +559,92 @@ fn from_not_checked(
     })
 }
 
-fn lower_path(path: &views::Path, file: FileId) -> Option<ObjectName> {
+fn lower_path(path: &views::Path, dialect: &DialectNodes, file: FileId) -> Option<ObjectName> {
     let segments: Vec<views::NameRef> = path.segments().collect();
-    let parts = if segments.is_empty() {
+    let names: Vec<(String, SyntaxNode)> = if segments.is_empty() {
         path.defined_segments()
-            .map(|name| Some(lower_ident(name.text()?, name.syntax(), file)))
+            .map(|name| Some((name.text()?, name.syntax().clone())))
             .collect::<Option<Vec<_>>>()?
     } else {
         segments
             .iter()
-            .map(|name| Some(lower_ident(name.text()?, name.syntax(), file)))
+            .map(|name| Some((name.text()?, name.syntax().clone())))
             .collect::<Option<Vec<_>>>()?
     };
+    let parts: Vec<Ident> = names
+        .into_iter()
+        .flat_map(|(text, node)| lower_name_part(text, &node, dialect, file))
+        .collect();
     if parts.is_empty() {
         return None;
     }
     Some(ObjectName {
         parts,
+        written: written_text(path.syntax()),
         loc: loc_of(path.syntax(), file),
     })
 }
 
-fn lower_ident(text: String, node: &SyntaxNode, file: FileId) -> Ident {
+/// The tokens of `node` in source order, whitespace and comments left out.
+fn written_text(node: &SyntaxNode) -> String {
+    node.descendants_with_tokens()
+        .filter_map(SyntaxElement::into_token)
+        .filter(|token| {
+            !matches!(
+                token.kind(),
+                SyntaxKind::Whitespace | SyntaxKind::LineComment | SyntaxKind::BlockComment
+            )
+        })
+        .map(|token| token.text().to_owned())
+        .collect()
+}
+
+/// One written name part: a single [`Ident`], or several when the dialect reads the text inside
+/// its quote as a dotted path (every part has the whole token's location).
+fn lower_name_part(
+    text: String,
+    node: &SyntaxNode,
+    dialect: &DialectNodes,
+    file: FileId,
+) -> Vec<Ident> {
     let loc = loc_of(node, file);
     match unquote_identifier(&text) {
-        Some(value) => Ident {
-            value: value.into_owned(),
-            quoted: true,
+        Some(name) => match dialect.names.quoted_name(name.quote) {
+            QuotedName::OnePart => vec![Ident {
+                value: name.value.into_owned(),
+                quote: Quote::Delimited(name.quote),
+                loc,
+            }],
+            QuotedName::Path => name
+                .value
+                .split('.')
+                .map(|segment| Ident {
+                    value: segment.to_owned(),
+                    quote: Quote::Delimited(name.quote),
+                    loc: loc.clone(),
+                })
+                .collect(),
+        },
+        None => vec![ident_of(text, loc)],
+    }
+}
+
+/// A name that is always one part (a column's).
+fn lower_ident(text: String, node: &SyntaxNode, file: FileId) -> Ident {
+    ident_of(text, loc_of(node, file))
+}
+
+/// `text` as one part: a quoted identifier keeps its quote, anything else is unquoted.
+fn ident_of(text: String, loc: Loc) -> Ident {
+    match unquote_identifier(&text) {
+        Some(name) => Ident {
+            value: name.value.into_owned(),
+            quote: Quote::Delimited(name.quote),
             loc,
         },
         None => Ident {
             value: text,
-            quoted: false,
+            quote: Quote::Unquoted,
             loc,
         },
     }
@@ -595,6 +653,7 @@ fn lower_ident(text: String, node: &SyntaxNode, file: FileId) -> Ident {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chronicle_lexer::IdentifierQuote;
     use chronicle_parser::{Dialect, parse};
 
     fn lowered(sql: &str) -> Vec<Statement> {
@@ -681,7 +740,102 @@ mod tests {
         };
         assert_eq!(name.parts.len(), 1);
         assert_eq!(name.parts[0].value, "Orders");
-        assert!(name.parts[0].quoted);
+        assert_eq!(
+            name.parts[0].quote,
+            Quote::Delimited(IdentifierQuote::DoubleQuote)
+        );
+    }
+
+    fn bigquery_like() -> Dialect {
+        Dialect::builder("bq")
+            .identifier_quotes([IdentifierQuote::Backtick])
+            .quoted_path(IdentifierQuote::Backtick)
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_dialect_reads_quoted_text_as_a_path_and_each_spelling_has_equal_parts() {
+        let dialect = bigquery_like();
+        let spellings = [
+            "`my-project.analytics.orders`",
+            "`my-project`.analytics.orders",
+            "`my-project`.`analytics`.orders",
+        ];
+        for sql in spellings {
+            let source = format!("SELECT * FROM {sql}");
+            let statements = lower(&parse(&source, &dialect), FileId(0));
+            let [Statement::Query(query)] = statements.as_slice() else {
+                panic!("{source}: {statements:?}");
+            };
+            let name = first_table(query);
+            let values: Vec<&str> = name.parts.iter().map(|p| p.value.as_str()).collect();
+            assert_eq!(values, ["my-project", "analytics", "orders"], "{sql}");
+            assert_eq!(name.written, sql);
+        }
+    }
+
+    #[test]
+    fn a_path_quote_keeps_empty_segments_as_empty_parts() {
+        let dialect = bigquery_like();
+        let statements = lower(&parse("SELECT * FROM `a..b`", &dialect), FileId(0));
+        let [Statement::Query(query)] = statements.as_slice() else {
+            panic!("{statements:?}");
+        };
+        let values: Vec<&str> = first_table(query)
+            .parts
+            .iter()
+            .map(|p| p.value.as_str())
+            .collect();
+        assert_eq!(values, ["a", "", "b"]);
+    }
+
+    #[test]
+    fn standard_reads_a_quoted_name_with_a_dot_as_one_part() {
+        let q = only_query("SELECT * FROM \"a.b\"");
+        let name = first_table(&q);
+        assert_eq!(name.parts.len(), 1);
+        assert_eq!(name.parts[0].value, "a.b");
+        assert_eq!(
+            name.parts[0].quote,
+            Quote::Delimited(IdentifierQuote::DoubleQuote)
+        );
+        assert_eq!(name.written, "\"a.b\"");
+    }
+
+    #[test]
+    fn spellings_of_the_same_path_are_equal() {
+        let dialect = bigquery_like();
+        let name = |sql: &str| {
+            let source = format!("SELECT * FROM {sql}");
+            let statements = lower(&parse(&source, &dialect), FileId(0));
+            let [Statement::Query(query)] = statements.as_slice() else {
+                panic!("{source}: {statements:?}");
+            };
+            first_table(query).clone()
+        };
+        assert_eq!(name("`a.b`"), name("`a`.`b`"));
+        assert_eq!(hash_of(&name("`a.b`")), hash_of(&name("`a`.`b`")));
+    }
+
+    #[test]
+    fn a_quoted_dot_is_not_a_path_where_the_dialect_says_so() {
+        let one = first_table(&only_query("SELECT * FROM \"a.b\"")).clone();
+        let two = first_table(&only_query("SELECT * FROM \"a\".\"b\"")).clone();
+        assert_ne!(one, two);
+    }
+
+    fn hash_of(name: &ObjectName) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        name.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    #[test]
+    fn written_leaves_out_whitespace_and_comments() {
+        let q = only_query("SELECT * FROM s /*c*/ . t");
+        assert_eq!(first_table(&q).written, "s.t");
     }
 
     #[test]
@@ -689,7 +843,7 @@ mod tests {
         let q = only_query("SELECT * FROM ORDERS");
         let part = &first_table(&q).parts[0];
         assert_eq!(part.value, "ORDERS");
-        assert!(!part.quoted);
+        assert_eq!(part.quote, Quote::Unquoted);
     }
 
     #[test]
@@ -811,9 +965,10 @@ mod tests {
             "SELECT * FROM nope, LATERAL (SELECT 1) x",
             "SELECT * FROM t1 x y z",
         ] {
+            // The statement is the error; the text the parser could not place is kept after it.
             let out = lowered(sql);
             assert!(
-                matches!(out.as_slice(), [Statement::Error(_)]),
+                matches!(out.as_slice(), [Statement::Error(_), Statement::Error(_)]),
                 "{sql}: {out:?}"
             );
         }
@@ -872,14 +1027,94 @@ mod tests {
     }
 
     #[test]
-    fn a_bracketed_set_operation_keeps_the_inner_location() {
-        let sql = "((SELECT 1 UNION SELECT 2))";
+    fn stray_text_between_statements_is_an_error_and_the_next_statement_is_checked() {
+        let sql = "SELECT 1; ) SELECT 2";
         let out = lowered(sql);
-        let [Statement::NotChecked(n)] = out.as_slice() else {
+        let [
+            Statement::Query(_),
+            Statement::Error(stray),
+            Statement::Query(_),
+        ] = out.as_slice()
+        else {
             panic!("{out:?}");
         };
-        assert_eq!(n.reason, NotCheckedReason::SetOperation);
-        assert_eq!(text(sql, &n.loc), "SELECT 1 UNION SELECT 2");
+        assert_eq!(text(sql, stray).trim_end(), ")");
+    }
+
+    #[test]
+    fn stray_text_at_either_end_is_kept() {
+        let out = lowered(") SELECT 1");
+        assert!(
+            matches!(out.as_slice(), [Statement::Error(_), Statement::Query(_)]),
+            "{out:?}"
+        );
+        let sql = "SELECT 1; )";
+        let out = lowered(sql);
+        let [Statement::Query(_), Statement::Error(stray)] = out.as_slice() else {
+            panic!("{out:?}");
+        };
+        assert_eq!(text(sql, stray), ")");
+    }
+
+    #[test]
+    fn stray_text_in_a_row_is_one_error_statement() {
+        let sql = "SELECT 1; ) ) SELECT 2";
+        let out = lowered(sql);
+        let [
+            Statement::Query(_),
+            Statement::Error(stray),
+            Statement::Query(_),
+        ] = out.as_slice()
+        else {
+            panic!("{out:?}");
+        };
+        assert_eq!(text(sql, stray).trim_end(), ") )");
+    }
+
+    fn not_checked_text(sql: &str) -> (NotCheckedReason, String) {
+        let part = match lowered(sql).as_slice() {
+            [Statement::NotChecked(n)] => n.clone(),
+            [Statement::CreateTable(create)] => match &create.body {
+                TableBody::NotChecked(n) => n.clone(),
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        };
+        (part.reason, text(sql, &part.loc).to_owned())
+    }
+
+    #[test]
+    fn a_bracketed_set_operation_reports_its_brackets() {
+        for (sql, whole) in [
+            (
+                "(SELECT a FROM t UNION SELECT a FROM u)",
+                "(SELECT a FROM t UNION SELECT a FROM u)",
+            ),
+            ("((SELECT 1 UNION SELECT 2))", "((SELECT 1 UNION SELECT 2))"),
+            (
+                "CREATE TABLE r AS (SELECT a FROM t UNION SELECT a FROM u)",
+                "(SELECT a FROM t UNION SELECT a FROM u)",
+            ),
+            (
+                "CREATE TABLE r AS ((SELECT 1 UNION SELECT 2))",
+                "((SELECT 1 UNION SELECT 2))",
+            ),
+        ] {
+            assert_eq!(
+                not_checked_text(sql),
+                (NotCheckedReason::SetOperation, whole.to_owned()),
+                "{sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bracketed_with_clause_reports_its_brackets() {
+        let sql = "(WITH c AS (SELECT 1) SELECT * FROM c)";
+        assert_eq!(
+            not_checked_text(sql),
+            (NotCheckedReason::WithClause, sql.to_owned())
+        );
     }
 
     fn select_not_checked(sql: &str) -> Vec<(NotCheckedReason, String)> {

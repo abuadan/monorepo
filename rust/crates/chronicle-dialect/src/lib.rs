@@ -23,7 +23,7 @@ pub mod type_catalog;
 pub use chronicle_lexer::{
     DollarQuotes, IdentifierQuote, LexicalConfig, ParameterStyles, StringPrefix,
 };
-pub use dialect::{Construct, Dialect, DialectBuilder, DialectError, Fold};
+pub use dialect::{Construct, Dialect, DialectBuilder, DialectError, Fold, QuotedName};
 pub use keywords::{Keyword, KeywordClass};
 
 #[cfg(test)]

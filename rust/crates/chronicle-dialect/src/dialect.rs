@@ -97,6 +97,8 @@ struct DialectConfig {
     fold: Fold,
     default_schema: Option<Box<str>>,
     name_parts: u8,
+    /// The identifier quotes whose text is a dotted path.
+    quoted_paths: Vec<chronicle_lexer::IdentifierQuote>,
     syntax: SyntaxConfig,
 }
 
@@ -110,6 +112,15 @@ pub enum Fold {
     Lower,
     /// Unquoted names are kept as written, so `orders` and `ORDERS` differ.
     None,
+}
+
+/// How a dialect reads the text inside one identifier quote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum QuotedName {
+    /// The quoted text is one name part, dots included (`"a.b"` in PostgreSQL).
+    OnePart,
+    /// The quoted text is a dotted path of name parts (`` `my-project.test.table` `` in BigQuery).
+    Path,
 }
 
 /// A SQL dialect. Cheap to clone (it is reference counted) and `Send + Sync`.
@@ -127,6 +138,7 @@ impl Dialect {
             fold: None,
             default_schema: None,
             name_parts: None,
+            quoted_paths: Vec::new(),
             input: SyntaxInput::default(),
         }
     }
@@ -140,6 +152,7 @@ impl Dialect {
                 fold: Fold::Upper,
                 default_schema: None,
                 name_parts: 3,
+                quoted_paths: Vec::new(),
                 syntax: syntax::standard(),
             }))
         });
@@ -243,6 +256,16 @@ impl Dialect {
     /// The most parts a relation name may have: `catalog.schema.name` is 3 (the baseline).
     pub fn name_parts(&self) -> u8 {
         self.0.name_parts
+    }
+
+    /// How the text inside `quote` is read: one name part unless the dialect declared it a path
+    /// with [`DialectBuilder::quoted_path`].
+    pub fn quoted_name(&self, quote: chronicle_lexer::IdentifierQuote) -> QuotedName {
+        if self.0.quoted_paths.contains(&quote) {
+            QuotedName::Path
+        } else {
+            QuotedName::OnePart
+        }
     }
 
     fn rule(&self, word: &str) -> Option<WordRule> {
@@ -439,6 +462,11 @@ pub enum DialectError {
     InvalidNameParts {
         parts: u8,
     },
+    /// [`DialectBuilder::quoted_path`] named a quote the dialect does not declare as an
+    /// identifier quote.
+    QuotedPathForUndeclaredQuote {
+        quote: chronicle_lexer::IdentifierQuote,
+    },
 }
 
 impl fmt::Display for DialectError {
@@ -448,6 +476,11 @@ impl fmt::Display for DialectError {
             Self::InvalidNameParts { parts } => write!(
                 f,
                 "a relation name has 1 to 3 parts (catalog, schema, name), not {parts}"
+            ),
+            Self::QuotedPathForUndeclaredQuote { quote } => write!(
+                f,
+                "{} is declared as a quoted path but is not one of the dialect's identifier quotes",
+                quote.quote("name")
             ),
             Self::InvalidWord { word } => write!(
                 f,
@@ -539,6 +572,7 @@ pub struct DialectBuilder {
     fold: Option<Fold>,
     default_schema: Option<String>,
     name_parts: Option<u8>,
+    quoted_paths: Vec<chronicle_lexer::IdentifierQuote>,
     input: SyntaxInput,
 }
 
@@ -662,6 +696,16 @@ impl DialectBuilder {
     /// [`build`](Self::build) rejects a value outside 1 to 3 with [`DialectError::InvalidNameParts`].
     pub fn name_parts(mut self, parts: u8) -> Self {
         self.name_parts = Some(parts);
+        self
+    }
+
+    /// Read the text inside `quote` as a dotted path of name parts rather than one part (BigQuery:
+    /// `` `my-project.test.table` `` is `` `my-project`.test.table ``). Adds to the base's paths.
+    ///
+    /// [`build`](Self::build) rejects a quote the dialect does not declare as an identifier quote
+    /// with [`DialectError::QuotedPathForUndeclaredQuote`].
+    pub fn quoted_path(mut self, quote: chronicle_lexer::IdentifierQuote) -> Self {
+        self.quoted_paths.push(quote);
         self
     }
 
@@ -796,6 +840,22 @@ impl DialectBuilder {
             None => keywords::classify(word).is_some(),
         };
         let syntax = syntax::compile(&base.0.syntax, self.input, &declared)?;
+        // A base's path rule has nothing to apply to when the child no longer declares its quote.
+        let mut quoted_paths: Vec<_> = base
+            .0
+            .quoted_paths
+            .iter()
+            .copied()
+            .filter(|quote| syntax.lexical.has_quote(*quote))
+            .collect();
+        for quote in self.quoted_paths {
+            if !syntax.lexical.has_quote(quote) {
+                return Err(DialectError::QuotedPathForUndeclaredQuote { quote });
+            }
+            if !quoted_paths.contains(&quote) {
+                quoted_paths.push(quote);
+            }
+        }
         Ok(Dialect(Arc::new(DialectConfig {
             name: self.name.into_boxed_str(),
             words,
@@ -805,6 +865,7 @@ impl DialectBuilder {
                 .map(String::into_boxed_str)
                 .or_else(|| base.0.default_schema.clone()),
             name_parts: self.name_parts.unwrap_or(base.0.name_parts),
+            quoted_paths,
             syntax,
         })))
     }
@@ -942,6 +1003,47 @@ mod tests {
         for parts in 1..=3 {
             assert!(Dialect::builder("d").name_parts(parts).build().is_ok());
         }
+    }
+
+    #[test]
+    fn a_quote_reads_as_one_part_unless_declared_a_path() {
+        use chronicle_lexer::IdentifierQuote::{Backtick, Bracket, DoubleQuote};
+        let bigquery = Dialect::builder("bq")
+            .identifier_quotes([Backtick])
+            .quoted_path(Backtick)
+            .build()
+            .unwrap();
+        assert_eq!(bigquery.quoted_name(Backtick), QuotedName::Path);
+        assert_eq!(bigquery.quoted_name(DoubleQuote), QuotedName::OnePart);
+        assert_eq!(
+            Dialect::standard().quoted_name(DoubleQuote),
+            QuotedName::OnePart
+        );
+        let child = Dialect::builder("child").extends(bigquery).build().unwrap();
+        assert_eq!(child.quoted_name(Backtick), QuotedName::Path);
+        assert_eq!(
+            Dialect::builder("d")
+                .quoted_path(Bracket)
+                .build()
+                .unwrap_err(),
+            DialectError::QuotedPathForUndeclaredQuote { quote: Bracket }
+        );
+    }
+
+    #[test]
+    fn an_inherited_quoted_path_is_dropped_when_the_child_replaces_the_quotes() {
+        use chronicle_lexer::IdentifierQuote::{Backtick, DoubleQuote};
+        let base = Dialect::builder("bq")
+            .identifier_quotes([Backtick])
+            .quoted_path(Backtick)
+            .build()
+            .unwrap();
+        let child = Dialect::builder("child")
+            .extends(base)
+            .identifier_quotes([DoubleQuote])
+            .build()
+            .unwrap();
+        assert_eq!(child.quoted_name(Backtick), QuotedName::OnePart);
     }
 
     #[test]

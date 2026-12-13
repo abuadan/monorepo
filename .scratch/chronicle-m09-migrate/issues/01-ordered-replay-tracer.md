@@ -41,3 +41,7 @@ Tests first (conventions.md).
 
 - README.md crates table
 - roadmap.md
+
+## Note (12 December 2026): where a migration runs
+
+Migration SQL rarely says where it runs: `CREATE TABLE orders` lands in whatever database and schema the migration tool's connection points at (Flyway `defaultSchema`/`schemas`, Liquibase `defaultSchemaName`, Alembic's connection URL and `search_path`, a framework's database settings). The same migration set is usually applied to several environments (dev, staging, prod). Following the user's decision that the environment is always stated (decisions.md, M7-07): `--migrations PATH` needs its own stated environment, separate from `--project`'s, since migrations often build one schema (`raw`) that models read from another. A migration set is checked against one stated environment at a time. Unqualified names take it; fully qualified ones keep their own levels. Open for the M9 plan: whether `SET search_path`/`USE` inside one migration carries into the next (depends on the tool's session per migration), and reading the tool's own config to fill the environment (comes with config files).

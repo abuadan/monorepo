@@ -187,8 +187,16 @@ name = "chronicle"
 version = "0.1.0"
 dependencies = [
  "chronicle-ast",
- "chronicle-diagnostics",
+ "chronicle-authoring",
+ "chronicle-binder",
+ "chronicle-catalog",
  "chronicle-dialects",
+]
+
+[[package]]
+name = "chronicle-ast"
+version = "0.1.0"
+dependencies = [
  "chronicle-lexer",
  "chronicle-parser",
  "chronicle-source",
@@ -197,9 +205,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "chronicle-ast"
+name = "chronicle-authoring"
 version = "0.1.0"
 dependencies = [
+ "chronicle-diagnostics",
  "chronicle-lexer",
  "chronicle-parser",
  "chronicle-source",
@@ -284,7 +293,7 @@ dependencies = [
 name = "chronicle-dialects"
 version = "0.1.0"
 dependencies = [
- "chronicle",
+ "chronicle-authoring",
  "chronicle-dialect-testing",
 ]
 

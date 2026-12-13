@@ -205,16 +205,9 @@ fn check_project(project: &str, dialect: &Dialect) -> Result<bool, CliError> {
     }
 }
 
-/// The one-line result of `--project`.
+/// The one-line result of `--project`: always every count.
 fn project_summary(errors: usize, not_checked: usize) -> String {
-    match (errors, not_checked) {
-        (0, 0) => "checked 1 file(s): no problems found".to_owned(),
-        (0, parts) => format!("checked 1 file(s): no errors, {parts} part(s) not checked"),
-        (errors, 0) => format!("checked 1 file(s): {errors} error(s)"),
-        (errors, parts) => {
-            format!("checked 1 file(s): {errors} error(s), {parts} part(s) not checked")
-        }
-    }
+    format!("checked 1 file(s): {errors} error(s), {not_checked} part(s) not checked")
 }
 
 fn read_source(path: &Path) -> Result<String, CliError> {

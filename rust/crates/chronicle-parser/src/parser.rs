@@ -178,6 +178,12 @@ impl<'a> Parser<'a> {
         self.nth_is_keyword(0, keyword)
     }
 
+    /// Whether the next token is a word (a keyword or an unquoted name).
+    pub(crate) fn at_word(&self) -> bool {
+        self.peek()
+            .is_some_and(|token| token.kind() == TokenKind::Word)
+    }
+
     pub(crate) fn at_kind(&self, kind: SyntaxKind) -> bool {
         self.peek()
             .is_some_and(|token| self.input.syntax_kind(token) == kind)

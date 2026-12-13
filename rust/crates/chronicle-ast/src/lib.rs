@@ -1,17 +1,22 @@
 //! The owned AST: what the catalog and the binder read, instead of the syntax tree.
 //!
 //! [`lower`] turns a parse into [`Statement`]s. Every type here owns its data, and equality and
-//! hashing ignore source locations ([`Loc`]), so two spellings of the same query are equal.
+//! hashing ignore how the source was laid out: locations ([`Loc`]) and a name's written text
+//! ([`ObjectName::written`]) do not count, so `` `a.b` `` and `` `a`.`b` `` under a path quote are
+//! equal. How a part was quoted counts, because a dialect may fold quoted and unquoted parts
+//! differently; whether two names mean the same table is the binder's question.
 
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 mod lower;
 
+pub use chronicle_parser::DialectForm;
 pub use lower::lower;
 
 use std::hash::{Hash, Hasher};
 
+use chronicle_lexer::IdentifierQuote;
 use chronicle_source::Span;
 
 /// Where a value came from. It always compares equal and hashes to nothing, so deriving
@@ -31,25 +36,51 @@ impl Hash for Loc {
     fn hash<H: Hasher>(&self, _: &mut H) {}
 }
 
+/// How a name part was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Quote {
+    /// A plain word.
+    Unquoted,
+    /// Between this quote's delimiters.
+    Delimited(IdentifierQuote),
+}
+
 /// One name part. `value` has its quotes removed and is not case-folded: folding is the binder's
 /// job.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Ident {
     /// The text, unquoted.
     pub value: String,
-    /// Whether it was written as a quoted identifier.
-    pub quoted: bool,
+    /// How it was written.
+    pub quote: Quote,
     /// The part's source location.
     pub loc: Loc,
 }
 
-/// A possibly qualified name, such as `schema.table`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// A possibly qualified name, such as `schema.table`. Equality and hashing read only `parts`.
+#[derive(Debug, Clone)]
 pub struct ObjectName {
     /// The name's parts in order, schema first.
     pub parts: Vec<Ident>,
+    /// The name's tokens in source order, whitespace and comments left out (`` `p`.s.t ``), for
+    /// messages. It does not take part in equality.
+    pub written: String,
     /// The whole name's source location.
     pub loc: Loc,
+}
+
+impl PartialEq for ObjectName {
+    fn eq(&self, other: &Self) -> bool {
+        self.parts == other.parts
+    }
+}
+
+impl Eq for ObjectName {}
+
+impl Hash for ObjectName {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.parts.hash(state);
+    }
 }
 
 /// One statement of a file.
@@ -164,21 +195,6 @@ pub enum NotCheckedReason {
     },
 }
 
-/// Where a dialect added a construct, so a tool can say "clause", "table source" and so on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DialectForm {
-    /// A clause of a `SELECT`, such as `QUALIFY`.
-    Clause,
-    /// A table in `FROM`, such as `@stage`.
-    TableSource,
-    /// A whole statement.
-    Statement,
-    /// A kind of join.
-    Join,
-    /// A kind of expression.
-    Expression,
-}
-
 /// The kinds of statement that are lowered as [`NotChecked`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StatementKind {
@@ -244,7 +260,7 @@ mod tests {
     fn ident(start: u32) -> Ident {
         Ident {
             value: "t".into(),
-            quoted: false,
+            quote: Quote::Unquoted,
             loc: loc(start, start + 1),
         }
     }

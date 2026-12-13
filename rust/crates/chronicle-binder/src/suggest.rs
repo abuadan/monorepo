@@ -1,9 +1,9 @@
 //! Choosing the "did you mean" table and writing it the way the dialect would.
 
-use chronicle_ast::{Ident, Loc, ObjectName};
+use chronicle_ast::{Ident, Loc, ObjectName, Quote};
 use chronicle_catalog::{Name, ObjectKey, Qualifier, RelationInfo};
 use chronicle_diagnostics::closest_match;
-use chronicle_dialect::{Dialect, IdentifierQuote};
+use chronicle_dialect::{Dialect, IdentifierQuote, QuotedName};
 use chronicle_source::{FileId, Span};
 
 /// How far from the looked-up key a candidate may be. Tiers are tried in order and the first one
@@ -135,23 +135,95 @@ fn closest_index(wanted: &ObjectKey, candidates: &[&ObjectKey], written: usize) 
     })
 }
 
-/// The written form of the table `wanted` was probably meant to be, among `candidates`. Only a
-/// candidate that has a written form that keys back to it can be suggested.
+/// What is said about the table `wanted` was probably meant to be.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Similar {
+    /// Nothing is close enough.
+    Nothing,
+    /// The table, written the way the dialect would.
+    Written(String),
+    /// The table is close, but no spelling in the dialect reads back as its name; it is shown as
+    /// stored.
+    CannotBeWritten(String),
+}
+
+/// The table closest to `wanted` among `candidates`. A candidate with a written form that keys back
+/// to it is suggested in that form; one that no spelling in the dialect can name is reported as
+/// such (and not suggested); one that is unreachable for another reason is passed over.
 pub(crate) fn suggest(
     wanted: &ObjectKey,
     candidates: &[&RelationInfo],
     written: usize,
     dialect: &Dialect,
-) -> Option<String> {
-    let renderable: Vec<(&ObjectKey, String)> = candidates
+) -> Similar {
+    let usable: Vec<(&ObjectKey, Similar)> = candidates
         .iter()
-        .filter_map(|info| Some((info.key(), written_form(info, written, dialect)?)))
+        .filter_map(|info| {
+            let key = info.key();
+            match written_form(info, written, dialect) {
+                Some(form) => Some((key, Similar::Written(form))),
+                None if !can_be_written(key, dialect) => {
+                    Some((key, Similar::CannotBeWritten(text(key, 3))))
+                }
+                None => None,
+            }
+        })
         .collect();
-    let keys: Vec<&ObjectKey> = renderable.iter().map(|(key, _)| *key).collect();
-    let (_, form) = renderable
+    let keys: Vec<&ObjectKey> = usable.iter().map(|(key, _)| *key).collect();
+    closest_index(wanted, &keys, written)
+        .and_then(|index| usable.into_iter().nth(index))
+        .map_or(Similar::Nothing, |(_, similar)| similar)
+}
+
+/// The same-named tables found by [`same_named`].
+pub(crate) struct SameNamed {
+    /// Each written as a suggestion would be.
+    pub(crate) written: Vec<String>,
+    /// The ones no spelling in the dialect can name, as stored.
+    pub(crate) cannot_be_written: Vec<String>,
+}
+
+/// The tables in `candidates` named like `wanted` (the name level is equal, whatever the schema
+/// or catalog), one per key, in candidate order.
+pub(crate) fn same_named(
+    wanted: &ObjectKey,
+    candidates: &[&RelationInfo],
+    dialect: &Dialect,
+) -> SameNamed {
+    let wanted_name = levels(wanted).name;
+    let mut seen: Vec<&ObjectKey> = Vec::new();
+    let mut found = SameNamed {
+        written: Vec::new(),
+        cannot_be_written: Vec::new(),
+    };
+    for info in candidates {
+        let key = info.key();
+        if levels(key).name != wanted_name || key == wanted || seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        // The shortest form that keys back: a reference with more levels than the key still
+        // lists it.
+        match written_form(info, 1, dialect) {
+            Some(form) => found.written.push(form),
+            None if !can_be_written(key, dialect) => found.cannot_be_written.push(text(key, 3)),
+            None => {}
+        }
+    }
+    found
+}
+
+/// Whether every named level of `key` has a spelling in the dialect that reads as that one part.
+fn can_be_written(key: &ObjectKey, dialect: &Dialect) -> bool {
+    let Levels {
+        catalog,
+        schema,
+        name,
+    } = levels(key);
+    [named(catalog), named(schema), Some(name.as_str())]
         .into_iter()
-        .nth(closest_index(wanted, &keys, written)?)?;
-    Some(form)
+        .flatten()
+        .all(|level| render_part(&part(level, level, dialect), dialect).is_some())
 }
 
 /// How `info` would be written so that it keys back, under `dialect`, to exactly its own key: as
@@ -193,12 +265,11 @@ fn written_form(info: &RelationInfo, written: usize, dialect: &Dialect) -> Optio
             // A session-decided level is in the way, and every longer form includes it.
             return None;
         };
-        let candidate = ObjectName {
-            parts: idents,
-            loc: no_loc(),
+        let Some(candidate) = object_name(idents, dialect) else {
+            continue;
         };
         if ObjectKey::relation(&candidate, dialect).as_ref() == Ok(key) {
-            return Some(render(&candidate, dialect));
+            return Some(candidate.written);
         }
     }
     None
@@ -216,40 +287,64 @@ fn no_loc() -> Loc {
 fn part(spelling: &str, key_text: &str, dialect: &Dialect) -> Ident {
     let bare = is_plain(spelling)
         && !dialect.is_reserved_as_name(spelling)
-        && Name::fold(&ident(spelling, false), dialect.fold()).as_str() == key_text;
+        && Name::fold(&ident(spelling, Quote::Unquoted), dialect.fold()).as_str() == key_text;
     if bare {
-        ident(spelling, false)
+        ident(spelling, Quote::Unquoted)
     } else {
-        ident(key_text, true)
+        ident(key_text, Quote::Delimited(writing_quote(dialect)))
     }
 }
 
-fn ident(value: &str, quoted: bool) -> Ident {
+fn ident(value: &str, quote: Quote) -> Ident {
     Ident {
         value: value.to_owned(),
-        quoted,
+        quote,
         loc: no_loc(),
     }
 }
 
-fn render(name: &ObjectName, dialect: &Dialect) -> String {
-    let quote = dialect
-        .lexical()
-        .identifier_quotes
-        .first()
-        .copied()
-        .unwrap_or(IdentifierQuote::DoubleQuote);
-    name.parts
+/// The quote the dialect writes a name part with: its first identifier quote that reads the
+/// quoted text as one part, else its first quote of any kind.
+fn writing_quote(dialect: &Dialect) -> IdentifierQuote {
+    let quotes = &dialect.lexical().identifier_quotes;
+    quotes
         .iter()
-        .map(|part| {
-            if part.quoted {
-                quote.quote(&part.value)
-            } else {
-                part.value.clone()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(".")
+        .copied()
+        .find(|quote| dialect.quoted_name(*quote) == QuotedName::OnePart)
+        .or_else(|| quotes.first().copied())
+        .unwrap_or(IdentifierQuote::DoubleQuote)
+}
+
+/// A part of a key written as the dialect would read back to that part: bare when it is a plain,
+/// non-reserved identifier that folds to itself, otherwise quoted.
+pub(crate) fn written_part(key_text: &str, dialect: &Dialect) -> String {
+    render_part(&part(key_text, key_text, dialect), dialect).unwrap_or_else(|| key_text.to_owned())
+}
+
+/// `part` as source text. `None` when its quote reads the text as a dotted path and the text has a
+/// dot, so no spelling in that quote means this one part.
+fn render_part(part: &Ident, dialect: &Dialect) -> Option<String> {
+    match part.quote {
+        Quote::Unquoted => Some(part.value.clone()),
+        Quote::Delimited(quote) => {
+            let one_part = dialect.quoted_name(quote) == QuotedName::OnePart;
+            (one_part || !part.value.contains('.')).then(|| quote.quote(&part.value))
+        }
+    }
+}
+
+/// The name made of `parts`, with `written` the parts as the dialect writes them. `None` when a
+/// part has no written form (see [`render_part`]).
+fn object_name(parts: Vec<Ident>, dialect: &Dialect) -> Option<ObjectName> {
+    let texts: Option<Vec<String>> = parts
+        .iter()
+        .map(|part| render_part(part, dialect))
+        .collect();
+    Some(ObjectName {
+        written: texts?.join("."),
+        parts,
+        loc: no_loc(),
+    })
 }
 
 fn is_plain(part: &str) -> bool {
@@ -286,14 +381,11 @@ mod tests {
         let parts = [catalog, schema, name]
             .into_iter()
             .filter(|part| !part.is_empty())
-            .map(|part| ident(part, false))
+            .map(|part| ident(part, Quote::Unquoted))
             .collect();
         RelationInfo::new(
             key(catalog, schema, name),
-            ObjectName {
-                parts,
-                loc: no_loc(),
-            },
+            object_name(parts, &Dialect::standard()).expect("unquoted parts have a written form"),
             Span {
                 file: FileId(0),
                 range: <_>::default(),
@@ -418,7 +510,10 @@ mod tests {
         assert_eq!(form(&session, 2, &standard), None);
         let wanted = key("", "s", "ordrs");
         let candidates = [&session];
-        assert_eq!(suggest(&wanted, &candidates, 2, &standard), None);
+        assert_eq!(
+            suggest(&wanted, &candidates, 2, &standard),
+            Similar::Nothing
+        );
     }
 
     #[test]
@@ -435,7 +530,7 @@ mod tests {
     fn a_part_is_bare_only_if_the_dialect_folds_it_back() {
         let postgres = chronicle_dialects::postgres::dialect();
         let bare = |spelling: &str, key_text: &str, dialect: &Dialect| {
-            !part(spelling, key_text, dialect).quoted
+            part(spelling, key_text, dialect).quote == Quote::Unquoted
         };
         assert!(bare("orders", "orders", &postgres));
         assert!(bare("Orders", "orders", &postgres));
@@ -448,15 +543,28 @@ mod tests {
         // Quoting doubles an inner quote.
         let quoted = part("a\"b", "a\"b", &postgres);
         assert_eq!(
-            render(
-                &ObjectName {
-                    parts: vec![quoted],
-                    loc: no_loc()
-                },
-                &postgres
-            ),
-            "\"a\"\"b\""
+            object_name(vec![quoted], &postgres).map(|name| name.written),
+            Some("\"a\"\"b\"".to_owned())
         );
+    }
+
+    #[test]
+    fn a_name_is_quoted_with_the_first_quote_that_reads_as_one_part() {
+        let dialect = Dialect::builder("bq")
+            .identifier_quotes([IdentifierQuote::Backtick, IdentifierQuote::DoubleQuote])
+            .quoted_path(IdentifierQuote::Backtick)
+            .build()
+            .unwrap();
+        assert_eq!(written_part("a.b", &dialect), "\"a.b\"");
+        let only_paths = Dialect::builder("paths")
+            .identifier_quotes([IdentifierQuote::Backtick])
+            .quoted_path(IdentifierQuote::Backtick)
+            .build()
+            .unwrap();
+        // A dotted part cannot be written as one part in a path-only dialect.
+        let dotted = part("a.b", "a.b", &only_paths);
+        assert_eq!(render_part(&dotted, &only_paths), None);
+        assert_eq!(written_part("A B", &only_paths), "`A B`");
     }
 
     #[test]
@@ -465,10 +573,10 @@ mod tests {
             .identifier_quotes([IdentifierQuote::Backtick])
             .build()
             .unwrap();
-        let quoted = ObjectName {
-            parts: vec![ident("a`b", true)],
-            loc: no_loc(),
-        };
-        assert_eq!(render(&quoted, &backtick), "`a``b`");
+        let quoted = object_name(
+            vec![ident("a`b", Quote::Delimited(IdentifierQuote::Backtick))],
+            &backtick,
+        );
+        assert_eq!(quoted.map(|name| name.written), Some("`a``b`".to_owned()));
     }
 }

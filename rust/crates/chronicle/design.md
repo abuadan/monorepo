@@ -36,7 +36,7 @@ source ─► lexer ─► parser ─► CST ─► lowering ─► owned AST �
 | Lint (`chronicle-lint`, M13) | lint rules over the CST, AST and semantic model, including rerun-safety lints | CLI, LSP | rules are opinions, not correctness |
 | CLI (`chronicle-cli`) | the `chronicle` binary and `chronicle_cli::run(registry)` | the one entry point: parsing, checking, catalog, lineage, migrations, linting | it depends on every crate, so nothing may depend on it |
 
-Crate dependencies run one way: `chronicle-binder` → `chronicle-catalog` → `chronicle-ast` → `chronicle-views`; `chronicle-migrate` → `chronicle-catalog`; `chronicle-lineage` → `chronicle-catalog`; `chronicle-cli` → everything; nothing depends on `chronicle-cli`. The `chronicle` crate is a library facade only.
+Crate dependencies run one way: `chronicle-binder` → `chronicle-catalog` → `chronicle-ast` → `chronicle-views`; `chronicle-migrate` → `chronicle-catalog`; `chronicle-lineage` → `chronicle-catalog`; `chronicle-cli` → everything; nothing depends on `chronicle-cli`. The `chronicle` crate is a library facade only: the top crate, above `chronicle-authoring`, `chronicle-binder`, `chronicle-catalog` and `chronicle-dialects`.
 
 **Chronicle does not implement a logical planner or optimiser.** The relational summary is a read-only relational decomposition: logical-plan-shaped facts (sources, joins, filters, outputs and their dependencies). What Chronicle does not build is the planner's part: rewrite rules, optimisation, cost and physical choices. The summary and the semantic model are complete and public, so a third-party planner may start from them. See [Building a planner on Chronicle](#building-a-planner-on-chronicle).
 
@@ -141,7 +141,7 @@ pub fn dialect() -> Dialect {
 }
 ```
 
-That rule is the point: a built-in dialect and a user's dialect are the same kind of file, so the built-ins are the worked examples and nothing a built-in does is closed to a user. `chronicle-dialects` depends on the facade, not the reverse, so the parser never knows about any particular dialect.
+That rule is the point: a built-in dialect and a user's dialect are the same kind of file, so the built-ins are the worked examples and nothing a built-in does is closed to a user. `chronicle-dialects` depends on `chronicle-authoring` (the dialect-writing API), not the reverse, so the parser never knows about any particular dialect; `chronicle` is the top crate and re-exports the authoring API with the AST, catalog, binder and dialects.
 
 ### Using your own dialect without waiting for a release
 
@@ -188,7 +188,7 @@ What a planner author would do: take Chronicle's semantic model for a query (eve
 **Two identities.**
 
 - **Inside one run:** typed ids (`RelationId`, later `ColumnId`, `LocalId`) index the model's arena, so a lookup compares numbers rather than names. Ids never leave the run that made them: not into the manifest, not across editor edits. They are only obtained from the model that owns them.
-- **Across runs:** every definition stores an `ObjectKey`. The model converts both ways: `key(id)` (an `Option<&ObjectKey>`: ids carry their model's brand, so an id from another model gets `None`, never another relation's key), and `lookup(key)`, which returns `Found`, `Ambiguous` or `NotFound`. `Ambiguous` is for a key held by more than one definition (the same table defined twice, a duplicate CTE, drift between sources). It is a result, never a panic.
+- **Across runs:** every definition stores an `ObjectKey`. The model converts both ways: `key(id)` (a `Result<&ObjectKey, ForeignId>`: ids carry their model's brand, so an id from another model is a `ForeignId` error, never another relation's key), and `lookup(key)`, which returns `Found`, `Ambiguous` or `NotFound`. `Ambiguous` is for a key held by more than one definition (the same table defined twice, a duplicate CTE, drift between sources). It is a result, never a panic.
 
 **`ObjectKey` is canonical.** Unquoted names are folded with the dialect's `Fold` and quoted names are kept exact (`"Orders"` and `orders` differ in Postgres). A temporary table's key includes its file.
 
@@ -314,7 +314,7 @@ M5-04, 12 December 2026, at `04c36a5` plus the M5-04 changes. Every type on the 
 | `Scanner` (private), `RawToken`, `RawKind` (crate-private) | lexer | an extent without a category: where a token ends |
 | `Token`, `TokenKind`, `LexError`, `LexErrorKind` | lexer | the category of an exact slice plus any lexical error; a malformed token keeps its category |
 | ~~`TokenClassification`~~ | lexer | **deleted**: the same pair as `Token::kind()` and `Token::error()`; `Token` holds them directly |
-| `LexicalConfig`, `IdentifierQuote`, `StringPrefix`, `ParameterStyles` | lexer | the token shapes a dialect chooses; re-exported by `chronicle-dialect` and the facade, not redefined |
+| `LexicalConfig`, `IdentifierQuote`, `StringPrefix`, `ParameterStyles` | lexer | the token shapes a dialect chooses; re-exported by `chronicle-dialect` and `chronicle-authoring`, not redefined |
 | `Input` | parser (crate-private) | tokens after dialect interpretation; hides trivia from the grammar |
 | `Event` | parser (crate-private) | lets the grammar speak only of significant tokens while one sink places trivia |
 | `SyntaxKind`, `Sql`, `SyntaxNode`/`SyntaxToken`/`SyntaxElement` | syntax | the node and token vocabulary, and the Rowan language marker and aliases for it |
@@ -332,7 +332,7 @@ M5-04, 12 December 2026, at `04c36a5` plus the M5-04 changes. Every type on the 
 | `Level`, `Operator`, `OperatorTable`, `SetOperators` and their placement types | the operator table the Pratt parser reads |
 | `Word`, `Symbol`, `Form`, `Part` (`operator_form`) | the spelling of keywords, operators and multi-token forms |
 | `Name` and `NodeName` | **kept (M6).** Two types on purpose: `lower_snake_case` for clauses, sources and forms, `CamelCase` for node kinds, so one cannot be passed for the other; both are checked when made. They are the string links that M6-03 replaces with typed hooks, so merging them now would be redone |
-| `Symbol` re-export (`chronicle-lexer` → `operator_form`) | **kept (M6).** `Symbol` is defined once, in the lexer, because the scanner reads the same list. `operator_form::Symbol` is the one public path every consumer uses (the parser, `chronicle-dialects` and the facade); no crate imports it from the lexer except the dialect. The path belongs to the operator-form redesign |
+| `Symbol` re-export (`chronicle-lexer` → `operator_form`) | **kept (M6).** `Symbol` is defined once, in the lexer, because the scanner reads the same list. `operator_form::Symbol` is the one public path every consumer uses (the parser, `chronicle-dialects` and `chronicle-authoring`); no crate imports it from the lexer except the dialect. The path belongs to the operator-form redesign |
 | `LevelKey`, `ClauseKey`, `StandardLevel`, `CoreClause` | distinguish a standard item from a dialect's own, so a reference says which it is |
 | `Role`, `NodeRef`, `NameSpec`, `NamePosition`, `Terminal`, `Rule`, `TypeSpec`, `TokenForm`, `ExtensionSlot` | the vocabulary a dialect uses to describe its grammar; replaced or reshaped by the hook model in M6 |
 | `Keyword`, `KeywordClass`, `UnknownKeyword` | the generated reserved-word baseline |

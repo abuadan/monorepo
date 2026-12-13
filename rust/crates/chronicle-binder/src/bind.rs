@@ -1,12 +1,14 @@
 //! Binding table references against a catalog.
 
-use chronicle_ast::{CreateTable, FromItem, NotChecked, ObjectName, Query, Statement, TableBody};
-use chronicle_catalog::{Catalog, Lookup, ObjectKey, Qualifier, TooManyNameParts};
+use chronicle_ast::{
+    CreateTable, FromItem, NotChecked, ObjectName, Query, Quote, Statement, TableBody,
+};
+use chronicle_catalog::{Catalog, Listing, Lookup, ObjectKey, Qualifier, TooManyNameParts};
 use chronicle_dialect::Dialect;
 use chronicle_source::Span;
 
-use crate::error::DefaultSchema;
-use crate::suggest::suggest;
+use crate::error::{Alternatives, DefaultSchema, SameName};
+use crate::suggest::{Similar, same_named, suggest, written_part};
 use crate::{BindError, Model, Resolution};
 
 /// Binds the table references of `statements` against `catalog`. Queries, and the queries of
@@ -70,7 +72,7 @@ fn bind_query(model: &mut Model, query: &Query, catalog: &dyn Catalog, dialect: 
 
 fn bind_reference(model: &mut Model, name: &ObjectName, catalog: &dyn Catalog, dialect: &Dialect) {
     let span = name_span(name);
-    let written = written_name(name);
+    let written = name.written.clone();
     let key = match ObjectKey::relation(name, dialect) {
         Ok(key) => key,
         Err(too_many) => {
@@ -117,11 +119,44 @@ fn unknown_error(
     dialect: &Dialect,
 ) -> BindError {
     let candidates = catalog.candidates(key);
-    let suggestion = suggest(key, &candidates, name.parts.len(), dialect);
+    let parts = name.parts.len();
+    let mut cannot_be_written = Vec::new();
+    let suggestion = match suggest(key, &candidates, parts, dialect) {
+        Similar::Written(form) => Some(form),
+        Similar::CannotBeWritten(shown) => {
+            cannot_be_written.push(shown);
+            None
+        }
+        Similar::Nothing => None,
+    };
+    let same_name = match catalog.relations() {
+        Listing::All(relations) => {
+            let found = same_named(key, &relations, dialect);
+            for shown in found.cannot_be_written {
+                if !cannot_be_written.contains(&shown) {
+                    cannot_be_written.push(shown);
+                }
+            }
+            SameName::Listed(found.written)
+        }
+        Listing::NotListed => SameName::NotListed,
+    };
+    let last_part = name
+        .parts
+        .last()
+        .map_or_else(String::new, |part| match part.quote {
+            Quote::Unquoted => part.value.clone(),
+            Quote::Delimited(quote) => quote.quote(&part.value),
+        });
     BindError::unknown_table(
         span,
         written,
-        suggestion,
+        Alternatives {
+            suggestion,
+            cannot_be_written,
+            same_name,
+            last_part,
+        },
         default_schema(name, key, dialect),
     )
 }
@@ -138,7 +173,11 @@ fn default_schema(name: &ObjectName, key: &ObjectKey, dialect: &Dialect) -> Opti
     };
     dialect.default_schema()?;
     (name.parts.len() == 1).then(|| DefaultSchema {
-        read_as: format!("{schema}.{own}"),
+        read_as: format!(
+            "{}.{}",
+            written_part(schema.as_str(), dialect),
+            written_part(own.as_str(), dialect)
+        ),
         schema: schema.to_string(),
         dialect: dialect.name().to_owned(),
     })
@@ -153,19 +192,4 @@ fn name_span(name: &ObjectName) -> Span {
         },
         (None, _) | (_, None) => name.loc.0,
     }
-}
-
-fn written_name(name: &ObjectName) -> String {
-    let parts: Vec<String> = name
-        .parts
-        .iter()
-        .map(|part| {
-            if part.quoted {
-                format!("\"{}\"", part.value.replace('"', "\"\""))
-            } else {
-                part.value.clone()
-            }
-        })
-        .collect();
-    parts.join(".")
 }

@@ -22,6 +22,8 @@ Comes right before the editor (M14), which shows lints through the same rule swi
 
 Detailed design: `roadmap.md (editor and lint section)`.
 
+Candidate lint (from M7-01, user note): one table name defined in several schemas or catalogs (`staging.orders`, `marts.orders`). Unknown-table suggestions already search every schema and show all of these; a warning would surface the habit, since such tables should usually be named differently or always be written fully qualified.
+
 ## Tickets
 
 - [M13-01 chronicle-lint and DROP without IF EXISTS](issues/01-lint-crate-drop-if-exists.md)

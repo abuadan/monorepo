@@ -96,6 +96,7 @@ members = ["crates/*", "bindings/*"]
 default-members = [
   "crates/chronicle",
   "crates/chronicle-ast",
+  "crates/chronicle-authoring",
   "crates/chronicle-binder",
   "crates/chronicle-catalog",
   "crates/chronicle-views",

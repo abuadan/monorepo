@@ -1,7 +1,10 @@
-//! Public entry point for the Chronicle SQL parsing prototype.
+//! Public entry point for the Chronicle SQL tooling.
 //!
-//! A dialect is built from this crate alone. This one adds a `QUALIFY` clause, a `@stage` table
-//! source and a `|>` operator level, and parses with them:
+//! This crate is the top of the stack. It re-exports the dialect-writing API
+//! (`chronicle-authoring`) with the owned AST ([`ast`]), the [`catalog`], the [`binder`] and the
+//! built-in [`dialects`]. A dialect is built from the writing API alone.
+//! This one adds a `QUALIFY` clause, a `@stage` table source and a `|>` operator level, and parses
+//! with them:
 //!
 //! ```
 //! use chronicle::operator_form::{Symbol, Word};
@@ -37,236 +40,17 @@
 //! assert!(parsed.errors().is_empty());
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
-//!
-//! `parse` is the one parse entry point: it always returns a [`Parse`] (a tree plus its errors),
-//! and `.into_result()` turns that into a `Result`. The event stream and tree builder behind it are
-//! not public:
-//!
-//! ```compile_fail,E0432
-//! use chronicle::parse_events;
-//! ```
-//!
-//! ```compile_fail,E0432
-//! use chronicle::parse_with_recovery;
-//! ```
-//!
-//! ```compile_fail,E0432
-//! use chronicle::{RowanSink, TreeSink};
-//! ```
 
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+pub use chronicle_authoring::*;
+
 /// The owned AST and `lower`, which builds it from a parse. Equality and hashing ignore spans.
 pub use chronicle_ast as ast;
-pub use chronicle_diagnostics::{
-    Applicability, Edit, Label, LabelRole, Severity, Suggestion, closest_match,
-};
-pub use chronicle_lexer::{
-    LexError, LexErrorKind, Lexer, SourceText, SourceTooLarge, TextRange, TextSize, Token,
-    TokenKind,
-};
-pub use chronicle_parser::{
-    Code, Construct, Delimiter, Diagnostic, Dialect, DialectBuilder, DialectError, EmptyErrorList,
-    Expectation, FoundToken, Help, KeywordClass, NamePosition, Parse, ParseError, ParseErrorKind,
-    ParseErrors, RelatedKind, parse,
-};
-// The vocabulary for describing a dialect's syntax: `spec` (rules, clauses, sources, roles) and
-// `operators` (levels and operators). See `Dialect::builder`.
-pub use chronicle_parser::{
-    DollarQuotes, Fold, IdentifierQuote, Keyword, ParameterStyles, extension, name, names,
-    node_name, operator_form, operators, spec,
-};
-pub use chronicle_source::{
-    FileId, LineCol, LineIndex, SourceFile, SourceMap, SourceMapError, Span, Utf16LineCol,
-};
-pub use chronicle_syntax::{GreenNode, Sql, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
-/// Typed, read-only views over the syntax tree.
-pub use chronicle_views as views;
-
-/// One line per error, `file:line:column: severity[code]: message`, for scripts and terminals that
-/// want no source excerpt. The column counts UTF-8 bytes, like the spans themselves, and both are
-/// one-based.
-pub fn render_short<'a>(
-    errors: impl IntoIterator<Item = &'a ParseError>,
-    source_name: &str,
-    source: &str,
-) -> String {
-    chronicle_diagnostics::render_short(&diagnostics(errors, source), source_name, source)
-}
-
-/// The parse errors as diagnostics, each with its labels, notes and suggested fixes.
-pub fn diagnostics<'a>(
-    errors: impl IntoIterator<Item = &'a ParseError>,
-    source: &str,
-) -> Vec<Diagnostic> {
-    errors
-        .into_iter()
-        .map(|error| error.to_diagnostic(source))
-        .collect()
-}
-
-/// Render every error in `errors`, one after another, each with its source excerpt.
-pub fn render_parse_errors(errors: &ParseErrors, source_name: &str, source: &str) -> String {
-    chronicle_diagnostics::render(&diagnostics(errors, source), source_name, source)
-}
-
-/// Render one parse error with its source excerpt, labels, notes and suggested fixes.
-pub fn render_parse_error(error: &ParseError, source_name: &str, source: &str) -> String {
-    chronicle_diagnostics::render(&[error.to_diagnostic(source)], source_name, source)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Dialect, parse, render_parse_error};
-
-    #[test]
-    fn renders_unexpected_token_with_primary_span() {
-        let source = "SELECT FROM t";
-        let error = parse(source, &Dialect::standard())
-            .into_result()
-            .unwrap_err();
-        let rendered = render_parse_error(error.first(), "query.sql", source);
-
-        assert!(rendered.contains("expected a select item"), "{rendered}");
-        assert!(
-            rendered.contains("SELECT list supplies values to return"),
-            "{rendered}"
-        );
-        assert!(rendered.contains("FROM"), "{rendered}");
-        assert!(rendered.contains("query.sql:1:8"), "{rendered}");
-    }
-
-    #[test]
-    fn renders_zero_width_end_of_input_location() {
-        let source = "SELECT x FROM";
-        let error = parse(source, &Dialect::standard())
-            .into_result()
-            .unwrap_err();
-        let rendered = render_parse_error(error.first(), "query.sql", source);
-
-        assert!(
-            rendered.contains("expected a table reference"),
-            "{rendered}"
-        );
-        assert!(rendered.contains("query.sql:1:14"), "{rendered}");
-        assert!(
-            rendered.contains("add the missing syntax here"),
-            "{rendered}"
-        );
-    }
-
-    #[test]
-    fn renders_invalid_character_location() {
-        let source = "SELECT x @ y";
-        let error = parse(source, &Dialect::standard())
-            .into_result()
-            .unwrap_err();
-        let rendered = render_parse_error(error.first(), "query.sql", source);
-
-        assert!(rendered.contains("unexpected character"), "{rendered}");
-        assert!(rendered.contains("@"), "{rendered}");
-        assert!(rendered.contains("query.sql:1:10"), "{rendered}");
-    }
-
-    #[test]
-    fn renders_unterminated_string_range() {
-        let source = "SELECT 'oops";
-        let error = parse(source, &Dialect::standard())
-            .into_result()
-            .unwrap_err();
-        let rendered = render_parse_error(error.first(), "query.sql", source);
-
-        assert!(
-            rendered.contains("unterminated string literal"),
-            "{rendered}"
-        );
-        assert!(
-            rendered.contains("string starts here but is not closed"),
-            "{rendered}"
-        );
-        assert!(rendered.contains("query.sql:1:8"), "{rendered}");
-    }
-
-    #[test]
-    fn renders_unterminated_block_comment_range() {
-        let source = "SELECT x /* open";
-        let error = parse(source, &Dialect::standard())
-            .into_result()
-            .unwrap_err();
-        let rendered = render_parse_error(error.first(), "query.sql", source);
-
-        assert!(
-            rendered.contains("unterminated block comment"),
-            "{rendered}"
-        );
-        assert!(
-            rendered.contains("comment starts here but is not closed"),
-            "{rendered}"
-        );
-        assert!(rendered.contains("/* open"), "{rendered}");
-    }
-
-    #[test]
-    fn renders_byte_span_after_non_ascii_sql_text() {
-        let source = "SELECT 'é', FROM t";
-        let error = parse(source, &Dialect::standard())
-            .into_result()
-            .unwrap_err();
-        let rendered = render_parse_error(error.first(), "query.sql", source);
-
-        assert!(rendered.contains("query.sql:1:"), "{rendered}");
-        assert!(rendered.contains("FROM"), "{rendered}");
-    }
-}
-
-#[cfg(test)]
-mod short_tests {
-    use super::{Dialect, SourceMap, Span, parse, render_short};
-
-    #[test]
-    fn short_form_has_file_line_column_code_and_message() {
-        let source = "SELECT x\nFROM";
-        let errors = parse(source, &Dialect::standard())
-            .into_result()
-            .unwrap_err();
-        assert_eq!(
-            render_short(&errors, "q.sql", source),
-            "q.sql:2:5: error[chronicle::parse::unexpected_eof]: expected a table reference, found end of input\n"
-        );
-    }
-
-    #[test]
-    fn short_form_columns_are_utf8_bytes_and_every_error_gets_a_line() {
-        let source = "SELECT 'é', FROM t £";
-        let errors = parse(source, &Dialect::standard())
-            .into_result()
-            .unwrap_err();
-        let rendered = render_short(&errors, "q.sql", source);
-        let from = source.find("FROM").unwrap() + 1;
-        let pound = source.find('£').unwrap() + 1;
-        assert_eq!(
-            rendered,
-            format!(
-                "q.sql:1:{from}: error[chronicle::parse::unexpected_token]: expected a select item, found keyword `FROM`\n\
-                 q.sql:1:{pound}: error[chronicle::lex::unexpected_character]: unexpected character\n"
-            )
-        );
-    }
-
-    #[test]
-    fn a_source_map_positions_a_parse_error_in_its_file() {
-        let mut map = SourceMap::new();
-        let source = "SELECT x\nFROM t AS u junk";
-        let file = map.add("b.sql", source).unwrap();
-        let errors = parse(source, &Dialect::standard())
-            .into_result()
-            .unwrap_err();
-        let span = Span {
-            file,
-            range: errors.first().span(),
-        };
-        let (line, col) = map.line_col(span).unwrap().one_based();
-        assert_eq!((line, col), (2, 13));
-    }
-}
+/// The binder, which resolves names in a statement against a catalog.
+pub use chronicle_binder as binder;
+/// The catalog of tables and columns a query is bound against.
+pub use chronicle_catalog as catalog;
+/// The built-in dialects and their registry.
+pub use chronicle_dialects as dialects;

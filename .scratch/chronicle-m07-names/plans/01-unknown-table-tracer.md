@@ -5,6 +5,7 @@
 **Goal:** `chronicle --dialect postgres --project f.sql`, where `f.sql` holds `CREATE TABLE orders (...); SELECT * FROM order_lines;`, reports `UnknownTable` at `order_lines` and exits 1. `FROM orders` and `FROM ORDERS` report nothing.
 
 **Architecture:** The thinnest path through every new layer:
+
 - CST → **owned AST** (`chronicle-ast`, a new crate; today's views crate becomes `chronicle-views`),
 - DDL → `SchemaChange` → **catalog** (`chronicle-catalog`),
 - references → **binder and semantic model** (`chronicle-binder`), with typed ids inside a run and an `ObjectKey` on every definition,
@@ -15,6 +16,7 @@ Later M7 tickets widen each layer.
 **Tech Stack:** Rust 2024, Rowan (existing), no new third-party dependencies.
 
 **Spec:**
+
 - `.scratch/chronicle-m07-names/issues/01-unknown-table-tracer.md` (the ticket and its "Scoping" answer),
 - `rust/crates/chronicle/design.md#identity-in-the-semantic-model`,
 - `rust/crates/chronicle/conventions.md` (R1 to R14).
@@ -46,6 +48,7 @@ Later M7 tickets widen each layer.
 ### Task 1: Rename `chronicle-ast` to `chronicle-views`
 
 **Files:**
+
 - Move: `rust/crates/chronicle-ast/` → `rust/crates/chronicle-views/` (`git mv`, so history is kept)
 - Modify: its `Cargo.toml` (`name = "chronicle-views"`) and `BUILD.bazel` (target names, crate name `chronicle_views`)
 - Modify: `rust/Cargo.toml` `default-members`
@@ -53,6 +56,7 @@ Later M7 tickets widen each layer.
 - Modify: docs naming the crate: `chronicle/README.md` crates table, `design.md` layers table and dependency line, `roadmap.md` owned-AST goal line. The dependency line becomes `chronicle-migrate → chronicle-catalog → chronicle-ast → chronicle-views`.
 
 **Interfaces:**
+
 - Produces: crate `chronicle_views` with today's API unchanged, and the facade path `chronicle::views`. The name `chronicle-ast` is free for Task 3.
 
 - [ ] **Step 1:** Make the moves and renames. This is a pure refactor, so no new test: the existing tests are the check.
@@ -62,10 +66,12 @@ Later M7 tickets widen each layer.
 ### Task 2: Unquote identifiers in the lexer
 
 **Files:**
+
 - Modify: `rust/crates/chronicle-lexer/src/lib.rs` (`Quoted::contents`, plus one public function)
 - Test: the same file's `tests` module
 
 **Interfaces:**
+
 - Produces: `pub fn unquote_identifier(text: &str) -> Option<Cow<'_, str>>` in `chronicle_lexer`. Given the text of a `QuotedIdentifier` token, it returns the name with the quotes removed and doubled closers collapsed. It borrows when nothing is escaped. It returns `None` when `text` is not a closed quoted identifier. It needs no `LexicalConfig`: the opener tells the quote, and identifiers always use `Escapes::Doubled`. It is built on a new private `Quoted::contents(self) -> Cow<'src, str>`.
 
 - [ ] **Step 1: Write the failing test** `unquoting_removes_quotes_and_collapses_doubled_closers`:
@@ -84,10 +90,12 @@ Later M7 tickets widen each layer.
 ### Task 3: The owned AST and lowering (`chronicle-ast`)
 
 **Files:**
+
 - Create: `rust/crates/chronicle-ast/{Cargo.toml,BUILD.bazel,src/lib.rs,src/lower.rs}`. Dependencies: `chronicle-views`, `chronicle-syntax`, `chronicle-source`, `chronicle-lexer`. Dev-dependency: `chronicle-parser`.
 - Modify: `rust/Cargo.toml` `default-members`; the facade (`pub use chronicle_ast as ast;`, plus its Cargo/Bazel dependency)
 
 **Interfaces:**
+
 - Produces:
   - `pub struct Loc(pub Span)`: a source location that **always compares equal and hashes to nothing**, so `#[derive(PartialEq, Eq, Hash)]` on AST types ignores spans.
   - `pub struct Ident { pub value: String, pub quoted: bool, pub loc: Loc }`. `value` has its quotes removed (via Task 2) and is **not** folded: folding is the binder's job.
@@ -119,10 +127,12 @@ Later M7 tickets widen each layer.
 ### Task 4: The catalog (`chronicle-catalog`)
 
 **Files:**
+
 - Create: `rust/crates/chronicle-catalog/{Cargo.toml,BUILD.bazel,src/lib.rs,src/key.rs,src/memory.rs,src/change.rs}`. Dependencies: `chronicle-ast`, `chronicle-dialect`, `chronicle-source`.
 - Modify: `rust/crates/chronicle-dialect/src/dialect.rs`: add `DialectBuilder::default_schema(&str)` and `Dialect::default_schema() -> Option<&str>` (`None` means the session decides), and `DialectBuilder::name_parts(u8)` / `Dialect::name_parts() -> u8` (the most parts a relation name may have; baseline 3), all inherited through `extends`. The baseline has no default schema. `postgres.rs` sets `"public"`, `sqlite.rs` sets `"main"` and 2 name parts, and `snowflake.rs` sets `"PUBLIC"`.
 
 **Interfaces:**
+
 - Produces:
   - `pub struct Name(String)`: a name after folding. `Name::fold(ident: &Ident, fold: Fold) -> Name`: unquoted is folded (`Lower` → lowercase, `Upper` → uppercase, `None` → as written), quoted is kept exact. `as_str()`.
   - `pub enum Qualifier { Named(Name), SessionDefault }`
@@ -159,9 +169,11 @@ Later M7 tickets widen each layer.
 ### Task 5: Binder and semantic model (`chronicle-binder`)
 
 **Files:**
+
 - Create: `rust/crates/chronicle-binder/{Cargo.toml,BUILD.bazel,src/lib.rs,src/model.rs,src/error.rs}`. Dependencies: `chronicle-ast`, `chronicle-catalog`, `chronicle-dialect`, `chronicle-source`, `chronicle-diagnostics`.
 
 **Interfaces:**
+
 - Consumes: Task 3's `Statement` and `ObjectName`; Task 4's `ObjectKey`, `Catalog`, `Lookup`, `RelationInfo` and `UnknownReason`.
 - Produces:
   - `pub struct RelationId(u32)`. It is `Copy + Eq + Hash`, has no public constructor, and is only obtained from a `Model`.
@@ -206,12 +218,14 @@ Later M7 tickets widen each layer.
 ### Task 6: `chronicle --project` (CLI) and docs
 
 **Files:**
+
 - Modify: `rust/crates/chronicle-cli/src/lib.rs` (`--project`), `src/error.rs`, `Cargo.toml` and `BUILD.bazel` (dependencies on `chronicle-ast`, `chronicle-catalog`, `chronicle-binder`)
 - Create: `rust/crates/chronicle-cli/tests/fixtures/postgres/unknown_table.sql` (`CREATE TABLE orders (id bigint, amount numeric(10, 2));\nSELECT * FROM order_lines;\n`)
 - Modify: `rust/crates/chronicle-cli/tests/check_command.rs` (or a new `tests/project_command.rs` with its own Bazel `rust_test`)
 - Docs: `chronicle/README.md` (status, "Try it", crates table rows for `chronicle-ast`, `chronicle-views`, `chronicle-catalog` and `chronicle-binder`), `decisions.md` (a 12 December entry: the owned AST is `chronicle-ast`, the views are renamed `chronicle-views`, the binder is `chronicle-binder`), `roadmap.md` (M7 state), `conventions.md` (current test counts), and the ticket's `## Answer` with `Status: resolved`.
 
 **Interfaces:**
+
 - Consumes: `lower`, `schema_changes`, `InMemoryCatalog`, `bind`, `BindError::to_diagnostic`, and the existing `chronicle_diagnostics::render`.
 - Produces: the `--project <PATH|SQL>` flag, which conflicts with `--check`, `--compile` and `--query`. Behaviour:
   - a value naming an existing file is read;

@@ -24,15 +24,19 @@ A multi-stage OCI container image packaging [Renovate](https://github.com/renova
 ## Running with Bazel & rules_oci
 
 ### 1. Build and Load the OCI Image into Local Docker/Podman
+
 ```bash
 bazel run //containers/renovate:load
 ```
+
 This builds the OCI image layers using `rules_oci` (without needing Docker for the build step) and loads the resulting image into your local container daemon as `monorepo-renovate:latest`.
 
 ### 2. Run Renovate Locally
+
 ```bash
 bazel run //containers/renovate:run
 ```
+
 This mounts the workspace root into the container at `/usr/src/app` and runs Renovate in local analysis mode (`--platform=local`).
 
 ---

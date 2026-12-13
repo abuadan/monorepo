@@ -8,6 +8,7 @@
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+mod constructs;
 mod error;
 mod event;
 mod grammar;
@@ -25,8 +26,9 @@ mod tree;
 pub use chronicle_diagnostics::{Code, Diagnostic};
 pub use chronicle_dialect::{
     Construct, Dialect, DialectBuilder, DialectError, DollarQuotes, Fold, IdentifierQuote, Keyword,
-    KeywordClass, LexicalConfig, ParameterStyles,
+    KeywordClass, LexicalConfig, ParameterStyles, QuotedName,
 };
+pub use constructs::{AddedConstruct, DialectForm, added_constructs};
 pub use error::{
     Delimiter, EmptyErrorList, Expectation, FoundToken, Help, NamePosition, ParseError,
     ParseErrorKind, ParseErrors, RelatedKind,
@@ -36,16 +38,6 @@ use input::Input;
 
 use chronicle_lexer::{SourceText, SourceTooLarge};
 use chronicle_syntax::{GreenNode, SyntaxKind, SyntaxNode};
-
-/// The kind of node a dialect's construct produces: the core kind a [`spec::Role`] stands for, or
-/// the dialect's private kind for a [`spec::NodeRef::Private`] one.
-///
-/// Temporary: the owned-AST lowering uses it to find dialect-added nodes until typed syntax hooks
-/// declare their own kinds and lowering (M6-03, M6-04).
-// SCAFFOLD(M6-03): replace with the hook's own kind once dialect syntax is typed hooks.
-pub fn node_kind(dialect: &Dialect, node: &spec::NodeRef) -> SyntaxKind {
-    grammar::node_kind(dialect, node)
-}
 
 /// The result of parsing: a lossless tree plus every error found.
 ///

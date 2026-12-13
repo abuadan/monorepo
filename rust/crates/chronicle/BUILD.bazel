@@ -17,12 +17,10 @@ rust_library(
     lint_config = ":lints",
     deps = [
         "//rust/crates/chronicle-ast",
-        "//rust/crates/chronicle-diagnostics",
-        "//rust/crates/chronicle-lexer",
-        "//rust/crates/chronicle-parser",
-        "//rust/crates/chronicle-source",
-        "//rust/crates/chronicle-syntax",
-        "//rust/crates/chronicle-views",
+        "//rust/crates/chronicle-authoring",
+        "//rust/crates/chronicle-binder",
+        "//rust/crates/chronicle-catalog",
+        "//rust/crates/chronicle-dialects",
     ],
 )
 
@@ -30,6 +28,20 @@ rust_test(
     name = "chronicle_lib_test",
     crate = ":chronicle",
     lint_config = ":lints",
+)
+
+# Cargo integration test: tests/facade.rs (the facade re-exports every layer).
+rust_test(
+    name = "facade_test",
+    srcs = ["tests/facade.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle",
+        "//rust/crates/chronicle-authoring",
+        "//rust/crates/chronicle-binder",
+        "//rust/crates/chronicle-catalog",
+    ],
 )
 
 # Cargo integration test: tests/invariants.rs (generated-input invariants).

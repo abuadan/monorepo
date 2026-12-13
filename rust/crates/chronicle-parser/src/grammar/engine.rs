@@ -157,6 +157,21 @@ pub(super) fn parse_statement_form(parser: &mut Parser<'_>) -> Result<bool, Pars
     Ok(true)
 }
 
+/// Whether one of the dialect's statement forms begins at the next tokens.
+pub(super) fn at_statement_form(parser: &Parser<'_>) -> bool {
+    let dialect = parser.dialect();
+    choose(
+        parser,
+        dialect,
+        dialect
+            .statement_forms()
+            .iter()
+            .map(|form| form.dispatch.as_slice()),
+        Partial::Choose,
+    )
+    .is_some()
+}
+
 /// The index of the expression form that begins at the next tokens, if any. Only a form that
 /// matches in full is chosen, so `cast` on its own is still a column name.
 fn expression_form_at(parser: &Parser<'_>) -> Option<usize> {

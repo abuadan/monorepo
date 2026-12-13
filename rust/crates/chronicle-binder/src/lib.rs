@@ -15,8 +15,8 @@ mod not_checked;
 mod suggest;
 
 pub use bind::bind;
-pub use error::{BindError, BindErrorKind};
-pub use model::{KeyLookup, Model, RelationDef, RelationId, RelationRef, Resolution};
+pub use error::{BindError, BindErrorKind, SameName};
+pub use model::{ForeignId, KeyLookup, Model, RelationDef, RelationId, RelationRef, Resolution};
 pub use not_checked::not_checked_diagnostic;
 
 #[cfg(test)]

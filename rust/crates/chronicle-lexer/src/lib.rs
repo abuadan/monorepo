@@ -652,21 +652,35 @@ fn ends_at_first_closer(body: &str, closer: char, escapes: Escapes) -> bool {
     false
 }
 
+/// A quoted identifier's quote and its text with the quotes removed and escapes undone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuotedIdentifier<'a> {
+    /// The quote the identifier was written with.
+    pub quote: IdentifierQuote,
+    /// The name inside the quotes, with doubled closers collapsed.
+    pub value: Cow<'a, str>,
+}
+
 /// The name inside a quoted identifier token: quotes removed and doubled closers collapsed, so
-/// `"a""b"` and `` `a``b` `` give `a"b` and `` a`b ``. Borrows when nothing is
-/// escaped. `None` when `text` is not a closed quoted identifier (a word, a string, an unterminated
-/// identifier).
+/// `"a""b"` and `` `a``b` `` give `a"b` and `` a`b ``, together with the quote used. Borrows when
+/// nothing is escaped. `None` when `text` is not a closed quoted identifier (a word, a string, an
+/// unterminated identifier).
 ///
 /// ```
-/// use chronicle_lexer::unquote_identifier;
+/// use chronicle_lexer::{IdentifierQuote, unquote_identifier};
 ///
-/// assert_eq!(unquote_identifier("\"a\"\"b\"").as_deref(), Some("a\"b"));
+/// let name = unquote_identifier("\"a\"\"b\"").unwrap();
+/// assert_eq!(name.quote, IdentifierQuote::DoubleQuote);
+/// assert_eq!(name.value, "a\"b");
 /// assert_eq!(unquote_identifier("orders"), None);
 /// ```
-pub fn unquote_identifier(text: &str) -> Option<Cow<'_, str>> {
+pub fn unquote_identifier(text: &str) -> Option<QuotedIdentifier<'_>> {
     let quoted = Quoted::of(text, Escapes::Doubled, DollarQuotes::Unsupported)?;
     match quoted.quoting {
-        Quoting::Identifier(_) if quoted.is_closed() => Some(quoted.contents()),
+        Quoting::Identifier(quote) if quoted.is_closed() => Some(QuotedIdentifier {
+            quote,
+            value: quoted.contents(),
+        }),
         Quoting::Identifier(_) | Quoting::String(_) | Quoting::Dollar { .. } => None,
     }
 }
@@ -1274,16 +1288,23 @@ mod classification_tests {
 
 #[cfg(test)]
 mod unquoting_tests {
-    use super::unquote_identifier;
+    use super::{IdentifierQuote, unquote_identifier};
     use std::borrow::Cow;
 
     #[test]
     fn unquoting_removes_quotes_and_collapses_doubled_closers() {
-        assert_eq!(unquote_identifier("\"a\"\"b\""), Some("a\"b".into()));
-        assert_eq!(unquote_identifier("`a``b`"), Some("a`b".into()));
-        assert_eq!(unquote_identifier("[a]]b]"), Some("a]b".into()));
+        let cases = [
+            ("\"a\"\"b\"", IdentifierQuote::DoubleQuote, "a\"b"),
+            ("`a``b`", IdentifierQuote::Backtick, "a`b"),
+            ("[a]]b]", IdentifierQuote::Bracket, "a]b"),
+        ];
+        for (text, quote, value) in cases {
+            let name = unquote_identifier(text).unwrap();
+            assert_eq!(name.quote, quote, "{text}");
+            assert_eq!(name.value, value, "{text}");
+        }
         assert!(matches!(
-            unquote_identifier("\"Orders\""),
+            unquote_identifier("\"Orders\"").map(|name| name.value),
             Some(Cow::Borrowed("Orders"))
         ));
         assert_eq!(unquote_identifier("orders"), None);

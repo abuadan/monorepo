@@ -48,7 +48,10 @@ fn project_reports_an_unknown_table_and_exits_1() {
     let stderr = stderr(&output);
     assert!(stderr.contains("unknown_table.sql:2:15"), "{stderr}");
     assert!(stderr.contains("no table named `order_lines`"), "{stderr}");
-    assert!(stderr.contains("checked 1 file(s): 1 error(s)"), "{stderr}");
+    assert!(
+        stderr.contains("checked 1 file(s): 1 error(s), 0 part(s) not checked"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -62,7 +65,7 @@ fn project_resolves_a_table_regardless_of_case() {
     assert!(
         String::from_utf8(output.stdout)
             .unwrap()
-            .contains("checked 1 file(s): no problems found")
+            .contains("checked 1 file(s): 0 error(s), 0 part(s) not checked")
     );
 }
 
@@ -147,7 +150,10 @@ fn project_reports_a_name_error_and_the_parse_error_after_a_stray_statement() {
     let stderr = stderr(&output);
     assert!(stderr.contains("no table named `zz`"), "{stderr}");
     assert!(stderr.contains("expected"), "{stderr}");
-    assert!(stderr.contains("checked 1 file(s): 2 error(s)"), "{stderr}");
+    assert!(
+        stderr.contains("checked 1 file(s): 2 error(s), 0 part(s) not checked"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -165,7 +171,7 @@ fn project_reports_not_checked_parts_without_failing() {
     assert!(stderr.contains("M7-04"), "{stderr}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
-        stdout.contains("checked 1 file(s): no errors, 1 part(s) not checked"),
+        stdout.contains("checked 1 file(s): 0 error(s), 1 part(s) not checked"),
         "{stdout}"
     );
 }
@@ -207,7 +213,7 @@ fn project_reports_a_where_subquery_as_not_checked() {
     assert!(stderr.contains("M7-04"), "{stderr}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
-        stdout.contains("checked 1 file(s): no errors, 1 part(s) not checked"),
+        stdout.contains("checked 1 file(s): 0 error(s), 1 part(s) not checked"),
         "{stdout}"
     );
 }
@@ -229,7 +235,7 @@ fn project_names_dialect_syntax_it_does_not_check() {
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
-        stdout.contains("checked 1 file(s): no errors, 1 part(s) not checked"),
+        stdout.contains("checked 1 file(s): 0 error(s), 1 part(s) not checked"),
         "{stdout}"
     );
 }
@@ -246,4 +252,62 @@ fn project_reports_a_foreign_key_to_a_missing_table() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let stderr = stderr(&output);
     assert!(stderr.contains("no table named `customers`"), "{stderr}");
+}
+
+#[test]
+fn project_shows_a_name_as_written_and_quoted_the_dialects_way() {
+    let output = run(&[
+        "--dialect",
+        "sqlite",
+        "--project",
+        "CREATE TABLE [my tab] (x int); SELECT * FROM [my tabl]; SELECT * FROM \"a\"\"b\"",
+    ]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = stderr(&output);
+    assert!(stderr.contains("no table named `[my tabl]`"), "{stderr}");
+    assert!(stderr.contains("no table named `\"a\"\"b\"`"), "{stderr}");
+    assert!(
+        stderr.contains("`\"a\"\"b\"` was read as `MAIN.\"a\"\"b\"`"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn project_names_other_tables_with_the_same_name() {
+    let output = run(&[
+        "--dialect",
+        "postgres",
+        "--project",
+        "CREATE TABLE marts.orders (id int); CREATE TABLE raw.orders (id int); \
+         SELECT * FROM staging.orders",
+    ]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = stderr(&output);
+    assert!(
+        stderr.contains(
+            "a table named `orders` is defined in 2 places: `marts.orders`, `raw.orders`. \
+             Tables that share a name across schemas are easy to confuse; give them distinct \
+             names or always write them fully qualified."
+        ),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn project_names_the_one_other_table_with_the_same_name() {
+    let output = run(&[
+        "--dialect",
+        "postgres",
+        "--project",
+        "CREATE TABLE marts.orders (id int); SELECT * FROM staging.orders",
+    ]);
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = stderr(&output);
+    assert!(
+        stderr.contains("a table named `orders` exists as `marts.orders`."),
+        "{stderr}"
+    );
 }

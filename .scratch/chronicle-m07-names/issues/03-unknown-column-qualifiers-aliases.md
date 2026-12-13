@@ -39,3 +39,7 @@ Tests first (conventions.md).
 ## Docs
 
 - roadmap.md
+
+## Note (from M7-01 follow-ups, 12 December)
+
+Quoting is a dialect rule (`Dialect::quoted_name`): BigQuery reads one backtick pair holding dots as a path for table names (`` `prod.s.test` `` is project `prod`, dataset `s`, table `test`). Column references are not split today. Before deciding, check BigQuery's behaviour for a backticked column path (`` SELECT `t.col` FROM t ``); its column names cannot contain `.`. Backticks and quoting are everywhere in real BigQuery SQL, e.g. the user's example `select COUNT(*) as "count" from `prod.s.test` GROUP BY ALL` (a double-quoted alias, a backticked table path, `GROUP BY ALL`): the BigQuery dialect and this ticket must handle all three.

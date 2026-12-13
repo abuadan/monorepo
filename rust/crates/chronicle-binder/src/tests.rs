@@ -1,12 +1,13 @@
 use chronicle_ast::{DialectForm, FromItem, NotCheckedReason, StatementKind, lower};
 use chronicle_catalog::{
-    Catalog, Completeness, InMemoryCatalog, Lookup, ObjectKey, UnknownReason, schema_changes,
+    Catalog, Completeness, InMemoryCatalog, Listing, Lookup, ObjectKey, RelationInfo,
+    UnknownReason, schema_changes,
 };
 use chronicle_dialect::Dialect;
 use chronicle_parser::parse;
 use chronicle_source::FileId;
 
-use crate::{BindError, BindErrorKind, KeyLookup, Model, Resolution, bind};
+use crate::{BindError, BindErrorKind, KeyLookup, Model, Resolution, SameName, bind};
 
 fn catalog_of(ddl: &str, dialect: &Dialect, completeness: Completeness) -> InMemoryCatalog {
     let statements = lower(&parse(ddl, dialect), FileId(0));
@@ -232,7 +233,7 @@ fn folding_resolves_upper_case_references_under_postgres() {
         &postgres,
     )
     .expect("key");
-    assert_eq!(model.key(*id), Some(&expected));
+    assert_eq!(model.key(*id), Ok(&expected));
 }
 
 #[test]
@@ -243,7 +244,7 @@ fn ids_and_keys_convert_both_ways() {
         &postgres(),
     );
     let (id, def) = model.definitions().next().expect("one definition");
-    assert_eq!(model.key(id), Some(def.key()));
+    assert_eq!(model.key(id), Ok(def.key()));
     assert_eq!(model.lookup(def.key()), KeyLookup::Found(id));
     let other = bind_sql(
         "CREATE TABLE other (id int)",
@@ -255,14 +256,43 @@ fn ids_and_keys_convert_both_ways() {
 }
 
 #[test]
-fn an_id_from_another_model_has_no_key() {
+fn an_id_from_another_model_is_an_error() {
     let ddl = "CREATE TABLE orders (id int)";
     let sql = "SELECT * FROM orders";
     let first = bind_sql(ddl, sql, &postgres());
     let second = bind_sql(ddl, sql, &postgres());
     let (id, _) = first.definitions().next().expect("one definition");
-    assert!(first.key(id).is_some());
-    assert_eq!(second.key(id), None);
+    assert!(first.key(id).is_ok());
+    let Err(error) = second.key(id) else {
+        panic!("the id belongs to another model");
+    };
+    assert_eq!(error.id(), id);
+    assert_eq!(error.to_string(), "relation id from another model");
+}
+
+/// A catalog that looks relations up on demand and does not list them.
+struct UnlistedCatalog;
+
+impl Catalog for UnlistedCatalog {
+    fn relation(&self, _key: &ObjectKey) -> Lookup<'_> {
+        Lookup::NotFound
+    }
+
+    fn candidates(&self, _near: &ObjectKey) -> Vec<&RelationInfo> {
+        Vec::new()
+    }
+
+    fn relations(&self) -> Listing<'_> {
+        Listing::NotListed
+    }
+}
+
+#[test]
+fn a_catalog_that_does_not_list_still_binds() {
+    let sql = "SELECT * FROM order_lines";
+    let model = bind_with(&UnlistedCatalog, sql, &postgres());
+    assert_eq!(model.errors()[0].kind(), BindErrorKind::UnknownTable);
+    assert_eq!(text_of(sql, &model.errors()[0]), "order_lines");
 }
 
 #[test]
@@ -279,7 +309,7 @@ fn a_table_created_twice_resolves_ambiguously_without_an_error() {
     assert_eq!(ids.len(), 2);
     assert_ne!(ids[0], ids[1]);
     assert_eq!(model.key(ids[0]), model.key(ids[1]));
-    let Some(key) = model.key(ids[0]) else {
+    let Ok(key) = model.key(ids[0]) else {
         panic!("the id belongs to this model");
     };
     assert_eq!(model.lookup(key), KeyLookup::Ambiguous(ids.clone()));
@@ -728,4 +758,253 @@ fn column_list_expressions_are_reported_in_source_order() {
         .collect();
     assert_eq!(model.not_checked().len(), 4, "{:?}", model.not_checked());
     assert!(starts.windows(2).all(|w| w[0] < w[1]), "{starts:?}");
+}
+
+#[test]
+fn an_error_shows_the_name_as_written() {
+    let sqlite = chronicle_dialects::sqlite::dialect();
+    let model = bind_sql(
+        "CREATE TABLE [my tab] (x int)",
+        "SELECT * FROM [my tabl]",
+        &sqlite,
+    );
+    assert_eq!(model.errors()[0].name(), "[my tabl]");
+    assert_eq!(model.errors()[0].to_string(), "no table named `[my tabl]`");
+    let model = bind_sql(
+        "CREATE TABLE t (x int)",
+        "SELECT * FROM \"a\"\"b\"",
+        &sqlite,
+    );
+    assert_eq!(model.errors()[0].to_string(), "no table named `\"a\"\"b\"`");
+}
+
+#[test]
+fn the_default_schema_note_writes_the_name_with_the_dialects_quoting() {
+    let sqlite = chronicle_dialects::sqlite::dialect();
+    let model = bind_sql(
+        "CREATE TABLE t (x int)",
+        "SELECT * FROM \"a\"\"b\"",
+        &sqlite,
+    );
+    assert_eq!(
+        model.errors()[0].default_schema_note().as_deref(),
+        Some(
+            "`\"a\"\"b\"` was read as `MAIN.\"a\"\"b\"`; sqlite uses schema `MAIN` when a name has none"
+        )
+    );
+}
+
+#[test]
+fn a_path_quote_dialect_shows_the_name_as_written_and_suggests_the_stored_table() {
+    use chronicle_dialect::{Fold, IdentifierQuote};
+    let bigquery = Dialect::builder("bq")
+        .identifier_quotes([IdentifierQuote::Backtick])
+        .quoted_path(IdentifierQuote::Backtick)
+        .fold(Fold::None)
+        .build()
+        .unwrap();
+    let ddl = "CREATE TABLE `my-project.analytics.orders` (x int)";
+    let model = bind_sql(ddl, "SELECT * FROM `my-project`.analytics.ordrs", &bigquery);
+    let error = &model.errors()[0];
+    assert_eq!(error.name(), "`my-project`.analytics.ordrs");
+    assert_eq!(
+        error.to_string(),
+        "no table named ``my-project`.analytics.ordrs`"
+    );
+    assert_eq!(error.suggestion(), Some("`my-project`.analytics.orders"));
+}
+
+fn same_name_of(ddl: &str, sql: &str) -> SameName {
+    let model = bind_sql(ddl, sql, &postgres());
+    model.errors()[0].same_name()
+}
+
+#[test]
+fn other_tables_with_the_same_name_are_listed_and_the_suggestion_is_unchanged() {
+    let ddl = "CREATE TABLE staging.order_ (id int); CREATE TABLE marts.orders (id int); \
+               CREATE TABLE raw.orders (id int)";
+    let sql = "SELECT * FROM staging.orders";
+    assert_eq!(
+        suggested(ddl, sql, &postgres()).as_deref(),
+        Some("staging.order_")
+    );
+    assert_eq!(
+        same_name_of(ddl, sql),
+        SameName::Listed(vec!["marts.orders".to_owned(), "raw.orders".to_owned()])
+    );
+}
+
+#[test]
+fn a_table_defined_twice_is_listed_once() {
+    let ddl = "CREATE TABLE marts.orders (id int); CREATE TABLE marts.orders (id int)";
+    assert_eq!(
+        same_name_of(ddl, "SELECT * FROM staging.orders"),
+        SameName::Listed(vec!["marts.orders".to_owned()])
+    );
+}
+
+#[test]
+fn no_other_table_with_the_name_is_an_empty_list() {
+    assert_eq!(
+        same_name_of(
+            "CREATE TABLE marts.customers (id int)",
+            "SELECT * FROM orders"
+        ),
+        SameName::Listed(Vec::new())
+    );
+}
+
+#[test]
+fn the_same_name_notes_read_as_the_brief_says() {
+    let sql = "SELECT * FROM staging.orders";
+    let notes = |ddl: &str| {
+        bind_sql(ddl, sql, &postgres()).errors()[0]
+            .to_diagnostic()
+            .notes
+    };
+    assert_eq!(
+        notes("CREATE TABLE marts.orders (id int)"),
+        ["a table named `orders` exists as `marts.orders`."]
+    );
+    assert_eq!(
+        notes("CREATE TABLE marts.orders (id int); CREATE TABLE raw.orders (id int)"),
+        [
+            "a table named `orders` is defined in 2 places: `marts.orders`, `raw.orders`. Tables \
+          that share a name across schemas are easy to confuse; give them distinct names or \
+          always write them fully qualified."
+        ]
+    );
+    assert!(notes("CREATE TABLE marts.customers (id int)").is_empty());
+}
+
+#[test]
+fn a_catalog_that_does_not_list_says_so() {
+    let model = bind_with(&UnlistedCatalog, "SELECT * FROM orders", &postgres());
+    let error = &model.errors()[0];
+    assert_eq!(error.same_name(), SameName::NotListed);
+    assert_eq!(
+        error.to_diagnostic().notes.last().map(String::as_str),
+        Some(
+            "the catalog does not list its tables, so other tables named `orders` were not \
+             looked for."
+        )
+    );
+}
+
+#[test]
+fn too_many_name_parts_has_nothing_listed() {
+    let model = bind_sql("", "SELECT * FROM a.b.c.d.e", &postgres());
+    assert_eq!(model.errors()[0].same_name(), SameName::Listed(Vec::new()));
+}
+
+/// A dialect whose only identifier quote reads its text as a dotted path, and a catalog holding a
+/// table whose name part contains a dot, which no spelling in that dialect reads back as.
+fn dotted_catalog() -> (Dialect, InMemoryCatalog) {
+    use chronicle_ast::{Ident, Loc, ObjectName, Quote};
+    use chronicle_catalog::{Name, Qualifier, SchemaChange};
+    use chronicle_dialect::{Fold, IdentifierQuote};
+    use chronicle_source::Span;
+    let dialect = Dialect::builder("paths")
+        .identifier_quotes([IdentifierQuote::Backtick])
+        .quoted_path(IdentifierQuote::Backtick)
+        .fold(Fold::None)
+        .build()
+        .unwrap();
+    let span = Span {
+        file: FileId(0),
+        range: <_>::default(),
+    };
+    let mut catalog = InMemoryCatalog::new(Completeness::Complete);
+    catalog.apply(&SchemaChange::Create {
+        relation: ObjectKey::Relation {
+            catalog: Qualifier::SessionDefault,
+            schema: Qualifier::SessionDefault,
+            name: Name::new("my.orders"),
+        },
+        written: ObjectName {
+            parts: vec![Ident {
+                value: "my.orders".to_owned(),
+                quote: Quote::Delimited(IdentifierQuote::Backtick),
+                loc: Loc(span),
+            }],
+            written: "`my.orders`".to_owned(),
+            loc: Loc(span),
+        },
+        at: span,
+    });
+    (dialect, catalog)
+}
+
+#[test]
+fn a_similar_table_that_cannot_be_written_is_a_note_not_a_suggestion() {
+    let (dialect, catalog) = dotted_catalog();
+    let model = bind_with(&catalog, "SELECT * FROM my_orders", &dialect);
+    let error = &model.errors()[0];
+    assert_eq!(error.suggestion(), None);
+    assert_eq!(error.same_name(), SameName::Listed(Vec::new()));
+    let diagnostic = error.to_diagnostic();
+    assert!(diagnostic.suggestions.is_empty());
+    assert_eq!(
+        diagnostic.notes,
+        ["a similar table `my.orders` exists, but its name cannot be written in this dialect."]
+    );
+}
+
+#[test]
+fn a_same_named_table_is_listed_when_the_reference_has_more_levels() {
+    let ddl = "CREATE TABLE raw.orders (id int)";
+    assert_eq!(
+        same_name_of(ddl, "SELECT * FROM db.marts.orders"),
+        SameName::Listed(vec!["raw.orders".to_owned()])
+    );
+}
+
+#[test]
+fn a_dotted_schema_part_that_cannot_be_written_is_a_note_once() {
+    use chronicle_ast::{Ident, Loc, ObjectName, Quote};
+    use chronicle_catalog::{Name, Qualifier, SchemaChange};
+    use chronicle_dialect::{Fold, IdentifierQuote};
+    use chronicle_source::Span;
+    let dialect = Dialect::builder("paths")
+        .identifier_quotes([IdentifierQuote::Backtick])
+        .quoted_path(IdentifierQuote::Backtick)
+        .fold(Fold::None)
+        .build()
+        .unwrap();
+    let span = Span {
+        file: FileId(0),
+        range: <_>::default(),
+    };
+    let ident = |value: &str, quote| Ident {
+        value: value.to_owned(),
+        quote,
+        loc: Loc(span),
+    };
+    let mut catalog = InMemoryCatalog::new(Completeness::Complete);
+    catalog.apply(&SchemaChange::Create {
+        relation: ObjectKey::Relation {
+            catalog: Qualifier::SessionDefault,
+            schema: Qualifier::Named(Name::new("my.schema")),
+            name: Name::new("orders"),
+        },
+        written: ObjectName {
+            parts: vec![
+                ident("my.schema", Quote::Delimited(IdentifierQuote::Backtick)),
+                ident("orders", Quote::Unquoted),
+            ],
+            written: "`my.schema`.orders".to_owned(),
+            loc: Loc(span),
+        },
+        at: span,
+    });
+    let model = bind_with(&catalog, "SELECT * FROM other.orders", &dialect);
+    let error = &model.errors()[0];
+    assert_eq!(error.suggestion(), None);
+    assert_eq!(error.same_name(), SameName::Listed(Vec::new()));
+    assert_eq!(
+        error.to_diagnostic().notes,
+        [
+            "a similar table `my.schema.orders` exists, but its name cannot be written in this dialect."
+        ]
+    );
 }

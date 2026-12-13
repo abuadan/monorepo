@@ -1,6 +1,6 @@
 //! The dialects a command line can select by name.
 
-use chronicle::Dialect;
+use chronicle_authoring::Dialect;
 use std::{error::Error, fmt};
 
 /// Dialects by name, in the order they were registered. The command line's `--dialect NAME` looks

@@ -22,6 +22,10 @@ Tests first (conventions.md).
 
 - an integration test drives the server over stdio and asserts the response
 
+## Note (from M7-01, 12 December)
+
+The CLI does not bind a statement that has a parse error: the parse error is shown, and the statement's other problems (an unknown table, say) appear only once it parses. That is acceptable for the command line. An editor should show both while the user types, so this ticket needs the binder to accept partly parsed statements and check the parts that did parse.
+
 ## Out of scope
 
 - type diagnostics (M8) and migration diagnostics (M9): the server shows what the shared checks report once they exist; wiring is a follow-up if it needs new settings

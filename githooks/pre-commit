@@ -7,9 +7,10 @@
 # Skip once with `git commit --no-verify`.
 #
 # Formatters: //bazel/tools/format (Python, Rust, shell, Go, Starlark, Java,
-# Kotlin, C/C++) and `swift format` from the Swift toolchain.
-# Linters: //bazel/tools/lint (ruff, shellcheck, buildifier, PMD, ktlint,
-# hadolint, helm) and `swift format lint`.
+# Kotlin, C/C++), `swift format` from the Swift toolchain, and markdownlint
+# --fix for Markdown whitespace.
+# Linters: //bazel/tools/lint (markdownlint, ruff, shellcheck, buildifier, PMD,
+# ktlint, hadolint, helm) and `swift format lint`.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
@@ -31,6 +32,31 @@ fail() {
 # Quiet `bazel run`: only the tool's own output is shown. Tools are built first
 # with normal output so build errors stay visible.
 bazel_quiet=('--ui_event_filters=-info,-debug,-warning,-stdout,-stderr' --noshow_progress --show_result=0)
+
+################################################################################
+# Markdown: fix whitespace and blank lines first (.markdownlint-cli2.yaml), so a
+# fixable problem is fixed here rather than reported by the check below.
+################################################################################
+markdown=()
+for file in "${files[@]}"; do
+  [[ "$file" =~ $fixture ]] && continue
+  [[ "$file" == *.md ]] && markdown+=(":$PWD/$file")
+done
+if [[ ${#markdown[@]} -gt 0 ]]; then
+  md_paths=("${markdown[@]#:"$PWD"/}")
+  before=$(git diff -- "${md_paths[@]}" | git hash-object --stdin)
+  if ! bazel run "${bazel_quiet[@]}" //bazel/tools/lint:markdownlint -- \
+    --config "$PWD/.markdownlint-cli2.yaml" --fix "${markdown[@]}" >/dev/null; then
+    echo "pre-commit: markdownlint failed (run it without --fix to see why)" >&2
+    exit 1
+  fi
+  after=$(git diff -- "${md_paths[@]}" | git hash-object --stdin)
+  if [[ "$before" != "$after" ]]; then
+    echo "pre-commit: markdownlint fixed these files; review and stage them, then commit again:" >&2
+    git diff --stat -- "${md_paths[@]}" >&2
+    exit 1
+  fi
+fi
 
 ################################################################################
 # Hygiene

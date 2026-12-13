@@ -1,6 +1,6 @@
 //! SQLite, as a dialect built on Chronicle's standard grammar. It is the worked example of what a
 //! dialect file looks like: a function returning a [`Dialect`], assembled with the builder from the
-//! `chronicle` facade's public API alone, and a conformance fixture (`tests/sqlite.sql`). Copy it
+//! `chronicle-authoring` public API alone, and a conformance fixture (`tests/sqlite.sql`). Copy it
 //! to start your own.
 //!
 //! What it adds to the standard:
@@ -15,16 +15,16 @@
 //!
 //! ```
 //! let sqlite = chronicle_dialects::sqlite::dialect();
-//! let parsed = chronicle::parse("SELECT a -> '$.x' FROM t WHERE b GLOB 'a*' AND c = ?", &sqlite);
+//! let parsed = chronicle_authoring::parse("SELECT a -> '$.x' FROM t WHERE b GLOB 'a*' AND c = ?", &sqlite);
 //! assert!(parsed.errors().is_empty());
 //! ```
 
-use chronicle::extension::{ExtensionContext, ExtensionFailed, ParserExtension};
-use chronicle::names::StandardLevel;
-use chronicle::operator_form::{Form, Symbol, Word};
-use chronicle::operators::Operator;
-use chronicle::spec::{self, FormSpec, NodeRef, Primitive};
-use chronicle::{Dialect, IdentifierQuote, Keyword, ParameterStyles, name, node_name};
+use chronicle_authoring::extension::{ExtensionContext, ExtensionFailed, ParserExtension};
+use chronicle_authoring::names::StandardLevel;
+use chronicle_authoring::operator_form::{Form, Symbol, Word};
+use chronicle_authoring::operators::Operator;
+use chronicle_authoring::spec::{self, FormSpec, NodeRef, Primitive};
+use chronicle_authoring::{Dialect, IdentifierQuote, Keyword, ParameterStyles, name, node_name};
 use std::sync::LazyLock;
 
 /// The SQLite dialect. Cheap to call: it is built once.

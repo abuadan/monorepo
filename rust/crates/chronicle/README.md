@@ -90,7 +90,8 @@ Each layer is its own crate and each is useful alone. See [design.md](design.md)
 
 | Crate | Purpose | State |
 |---|---|---|
-| `chronicle` | facade library: one import for parsing, checking and the dialect re-exports; no binary | done for parsing and checking |
+| `chronicle-authoring` | the dialect-writing API: the builder, the syntax vocabulary, `parse` and the render functions | done |
+| `chronicle` | top-level facade library: re-exports `chronicle-authoring` with the AST, catalog, binder and built-in dialects; no binary | done for parsing and checking |
 | `chronicle-cli` | the `chronicle` binary (`--query`, `--compile`, `--check`, `--project`) and `CliError`; later `chronicle_cli::run(registry)`: one entry point for parsing, checking, catalog, lineage, migrations and linting | done for parsing and checking; `--dialect` reads the `chronicle-dialects` registry; `run(registry)` planned (M6) |
 | `chronicle-source` | `FileId`, `Span`, `LineIndex` (line/column and LSP UTF-16 positions), `SourceMap` | done |
 | `chronicle-lexer` | scanner and lexer, `LexicalConfig`, `Symbol` | done |
@@ -102,7 +103,7 @@ Each layer is its own crate and each is useful alone. See [design.md](design.md)
 | `chronicle-types` | logical data types (`DataType`) | done |
 | `chronicle-diagnostics` | one diagnostic model and Rust-style renderer | done |
 | `chronicle-dialect-testing` | fixture-based conformance harness for dialect authors | done |
-| `chronicle-dialects` | built-in dialects, one file each, using only the `chronicle` facade (`standard.rs`, `postgres.rs`, `snowflake.rs`, `sqlite.rs`), and the `Registry` that `--dialect` reads; `sqlite.rs` is the example to copy | done for `standard`, minimal `postgres`, `snowflake` (a small wiring example) and partial `sqlite` |
+| `chronicle-dialects` | built-in dialects, one file each, using only `chronicle-authoring` (`standard.rs`, `postgres.rs`, `snowflake.rs`, `sqlite.rs`), and the `Registry` that `--dialect` reads; `sqlite.rs` is the example to copy | done for `standard`, minimal `postgres`, `snowflake` (a small wiring example) and partial `sqlite` |
 | `chronicle-catalog` | `ObjectKey`, the `Catalog` trait, `InMemoryCatalog`, `SchemaChange`; later columns, types, statistics, sources compared side by side, drift | started (M7-01: relations only) |
 | `chronicle-binder` | resolves names against a catalog into a `Model`; `BindError` with diagnostics | started (M7-01: unknown tables) |
 | `chronicle-lineage` | column-level lineage graph | planned (M10) |

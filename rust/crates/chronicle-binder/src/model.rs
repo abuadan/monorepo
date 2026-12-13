@@ -1,6 +1,7 @@
 //! The semantic model the binder builds.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use chronicle_ast::{NotChecked, ObjectName};
@@ -16,6 +17,27 @@ pub struct RelationId {
     model: u32,
     index: u32,
 }
+
+/// A [`RelationId`] passed to a [`Model`] other than the one that made it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForeignId {
+    id: RelationId,
+}
+
+impl ForeignId {
+    /// The id that was passed.
+    pub fn id(&self) -> RelationId {
+        self.id
+    }
+}
+
+impl fmt::Display for ForeignId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("relation id from another model")
+    }
+}
+
+impl std::error::Error for ForeignId {}
 
 /// A relation definition the model knows: what [`chronicle_catalog::RelationInfo`] says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,12 +153,15 @@ impl Model {
         &self.references
     }
 
-    /// The key of `id`, or `None` if `id` came from another model.
-    pub fn key(&self, id: RelationId) -> Option<&ObjectKey> {
+    /// The key of `id`, or [`ForeignId`] if `id` came from another model.
+    pub fn key(&self, id: RelationId) -> Result<&ObjectKey, ForeignId> {
         if id.model != self.brand {
-            return None;
+            return Err(ForeignId { id });
         }
-        self.definitions.get(id.index as usize).map(|def| &def.key)
+        self.definitions
+            .get(id.index as usize)
+            .map(|def| &def.key)
+            .ok_or(ForeignId { id })
     }
 
     /// The definitions in this model that have `key`.

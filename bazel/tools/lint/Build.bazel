@@ -5,6 +5,7 @@ we don't want to trigger eager fetches of these for builds that don't want to ru
 """
 
 load("@bazel_skylib//rules:native_binary.bzl", "native_binary")
+load("@npm//:markdownlint-cli2/package_json.bzl", markdownlint_cli2 = "bin")
 load("@rules_java//java:java_binary.bzl", "java_binary")
 
 package(default_visibility = ["//:__subpackages__"])
@@ -145,4 +146,10 @@ native_binary(
         },
     ),
     out = "clang_tidy",
+)
+
+# Markdown, pinned in //:package.json. The hook passes --config with the
+# repository's .markdownlint-cli2.yaml and the files as absolute paths.
+markdownlint_cli2.markdownlint_cli2_binary(
+    name = "markdownlint",
 )
