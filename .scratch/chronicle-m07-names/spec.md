@@ -15,7 +15,7 @@ The first checks a user can run: every table and column a project's queries read
 - orders.sql and revenue.sql give the same result whatever order they are listed in
 - a model reading a column absent from the catalog gets one error with labels at the use and the definition
 - CTE rules pass on single files with no catalog
-- `SELECT *` over incomplete metadata is `Unknown` with a reason, never an error (decisions.md D10)
+- `SELECT *` over a relation whose columns no source lists completely (`AtLeast`) is `Unknown` with a reason, never an error (decisions.md D10)
 - every core CST construct has a place in the owned AST (D2), and dialect syntax lowers through its hook (D21)
 
 ## Notes

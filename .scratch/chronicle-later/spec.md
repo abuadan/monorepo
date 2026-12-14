@@ -10,7 +10,7 @@ Work on the roadmap with no tickets yet. Each becomes its own milestone folder w
 - **`CHECK` against literal data:** a `CHECK` evaluated against the literal values an `INSERT ... VALUES` writes (stored in M7-13, typed in M8-02).
 - **Function bodies:** `LANGUAGE sql` and `BEGIN ATOMIC` checked; procedural bodies later.
 - **Lints:** SQL:2023 reserved words; statements that cannot run in a transaction.
-- **Known gaps:** a dialect cannot remove a standard expression form; SQLite `INSERT OR REPLACE`, `ON CONFLICT`, `WITHOUT ROWID`, `@name`/`$name`; the standard lexical reference is not chosen.
+- **Known gaps:** a dialect cannot remove an ANSI expression form; SQLite `INSERT OR REPLACE`, `ON CONFLICT`, `WITHOUT ROWID`, `@name`/`$name`; the ANSI lexical reference is not chosen.
 - **Crates on top of the core** (decisions.md, 13 December 2026, D22; each uses only public API):
   - `chronicle-security`: toxic patterns, privilege-escalation chances, SQL injection paths (D15; research items 7.1 to 7.6 in `.scratch/chronicle-opportunities/research.md`), computed in memory, never written (conventions R16).
   - derived properties (for example `chronicle-properties`): nullability, keys, fan-out, ordering, row bounds from the relational IR, constraints with trust and function null behaviour (D20).

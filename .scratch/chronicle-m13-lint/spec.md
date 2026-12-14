@@ -8,7 +8,7 @@ Habits rules ship in `chronicle-lint`, a crate on top of the core that plugs int
 
 ## What a user can do when it is done
 
-`chronicle --dialect postgres --project models/` warns about `DROP TABLE x` and offers `DROP TABLE IF EXISTS x`; `--allow drop-without-if-exists` hides that rule, and `--no-lint` hides all of them.
+`chronicle --dialect postgres --project models/` warns about `DROP TABLE x` and offers `DROP TABLE IF EXISTS x`; `--allow drop-without-if-exists` hides that rule (the core switch from M7-10), and `--no-lint` hides all habits rules.
 
 ## Done when
 
@@ -19,7 +19,7 @@ Habits rules ship in `chronicle-lint`, a crate on top of the core that plugs int
 
 ## Notes
 
-Comes right before the editor (M14), which shows lints through the same rule switches. Needs only the owned AST for DDL (M7-08), so it can start earlier if wanted.
+Comes right before the editor (M14), which shows lints through the same rule switches. Needs only the owned AST for DDL (M7-08) and the core checks mechanism (M7-10), so it can start earlier if wanted.
 
 Detailed design: `roadmap.md (editor and lint section)`.
 

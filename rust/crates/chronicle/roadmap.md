@@ -27,7 +27,7 @@ Updated 13 December 2026, after grooming (decisions.md, 13 December 2026, D1 to 
 
 Work not yet scheduled (more dialects, `--custom FILE.rs`, placeholders, dynamic SQL, function bodies) is listed in `.scratch/chronicle-later/spec.md`.
 
-M5 must finish before M7, and so must M6's registry and minimal Postgres. M6's hook rewrite then runs alongside M7. M13 Lint sits right before M14 Editor, which shows lints through the same switches; it needs only M7's DDL lowering, so it can start earlier if wanted. Migrations (M9) come before lineage (M10), because broken edges need `SchemaChange` history. Statistics (M12) are a crate on top and no longer block connectors (D16). Milestone order is being reconsidered (grooming item 10).
+M5 must finish before M7, and so must M6's registry and minimal Postgres. M6's hook rewrite then runs alongside M7. M13 Lint sits right before M14 Editor, which shows lints through the same switches; it needs only the owned AST (M7-08) and the core checks mechanism (M7-10), so it can start earlier if wanted. Migrations (M9) come before lineage (M10), because broken edges need `SchemaChange` history. Statistics (M12) are a crate on top and no longer block connectors (D16). Milestone order is being reconsidered (grooming item 10).
 
 **Not on the roadmap: a logical planner or optimiser.** Chronicle says what is true; an optimiser decides what is better (D14). Chronicle does not implement one. Every milestone from M7 on must keep the constraints in [design.md, building a planner on Chronicle](design.md#building-a-planner-on-chronicle), so a third party can write one on top.
 
@@ -84,7 +84,7 @@ If any is missing, `--custom` stops with an error that says which, and points at
 - `Visit` and `VisitMut` (visitor traversal and in-place rewrite), as in sqlparser-rs.
 - Lowering from the CST never fails: a broken part becomes `Expr::Error(span)` / `Statement::Error(span)`, so editors keep working on bad input.
 - Keyword and operator identity are recorded: `BinaryOp::Add`, not the token `+`.
-- Dialect constructs lower through the dialect's hook (D21, D23): to core building blocks, which include common non-standard constructs (`QUALIFY`, array-to-rows, `PIVOT`/`UNPIVOT`, `MERGE`, `LATERAL`, path access); new expression syntax to function or operator calls; otherwise to one of three `Extension` kinds (relation-producing, clause, statement) that declare what Chronicle needs to bind them. Statements record their effects: read, write, schema change, session change or none.
+- Dialect constructs lower through the dialect's hook (D21, D23): to core building blocks, which include common non-ANSI constructs (`QUALIFY`, array-to-rows, `PIVOT`/`UNPIVOT`, `MERGE`, `LATERAL`, path access); new expression syntax to function or operator calls; otherwise to one of three `Extension` kinds (relation-producing, clause, statement) that declare what Chronicle needs to bind them. Statements record their effects: read, write, schema change, session change or none.
 - Column constraints (`PRIMARY KEY`, `UNIQUE`, `NOT NULL`, `CHECK`, `REFERENCES`) are kept and become catalog facts with a trust level (D7).
 - Nothing that changes a result is dropped (join type, `ALL`/`DISTINCT`, null ordering, frames, user casts), so a future planner never needs the CST.
 - `Display` prints the AST back as SQL for a target dialect (for autofixes and rewrites).
@@ -95,10 +95,10 @@ If any is missing, `--custom` stops with an error that says which, and points at
 
 **Goal:** every name resolved. Design carried from the earlier semantic-analysis plan (in git history).
 
-- `Catalog` trait: `relation(name) -> Lookup<RelationInfo>` with `Found`, `NotFound` and `Unknown(reason)`. Unknown metadata is never an error, only a definite miss against complete metadata is. This grows into the certainty model (D10, M7-06): every fact is `Known`, `Unknown(reason)` or `Conflicting`, with provenance, held per environment, and every set is `Complete` or `AtLeast`.
+- `Catalog` trait: `relation(name) -> Lookup<RelationInfo>` with `Found`, `NotFound` and `Unknown(reason)`. An unknown schema fact is never an error; only a definite miss against a source that lists everything (`Complete`) is. This grows into the certainty model (D10, M7-06): every fact is `Known`, `Unknown(reason)` or `Conflicting`, with provenance, held per environment, and every set is `Complete` or `AtLeast`.
 - `chronicle-catalog`, its own crate, used by checking, lineage and `chronicle-migrate` and owned by none of them. Data model (no I/O): open object kinds (D11): schemas, relations (tables, views, materialised views, external and temporary tables), columns, types (D6), constraints with trust (D7), functions and operators with volatility and null behaviour, sequences, indexes, descriptions (D17); dialects add their own kinds. No statistics (D16) and no access information (D15).
 - **`SchemaChange`**: create, replace, alter, drop or rename, with file, span and sequence position. The catalog turns owned-AST DDL into `SchemaChange` values; `chronicle-migrate` (M9) produces them for migrations; lineage (M10) reads the history.
-- **Storage sits behind the `Catalog` trait.** Each source may store and fetch its metadata its own way (in memory for project files; a snapshot file; a lazy, possibly unreachable connector). Listing every relation is the default (user decision, 12 December): catalogs built from project files, snapshots (M11) or connector ingestion (M15, crawled ahead of time the way Amundsen and OpenMetadata do, then refreshed) list everything. Not listing is the exception a catalog opts into, for a live catalog that looks relations up on demand, and it says so rather than returning a partial list. The trait asks for lookup by key, suggestion candidates near a key, and `Catalog::relations`, which returns a `Listing` (`All` or `NotListed`). The in-memory catalog keeps relations in key order (catalog, schema, name) so that ids, output and comparisons between commits are the same on every run.
+- **Storage sits behind the `Catalog` trait.** Each source may store and fetch its schema facts its own way (in memory for project files; a snapshot file; a lazy, possibly unreachable connector). Listing every relation is the default (user decision, 12 December): catalogs built from project files, snapshots (M11) or connector ingestion (M15, crawled ahead of time the way Amundsen and OpenMetadata do, then refreshed) list everything. Not listing is the exception a catalog opts into, for a live catalog that looks relations up on demand, and it says so rather than returning a partial list. The trait asks for lookup by key, suggestion candidates near a key, and `Catalog::relations`, which returns a `Listing` (`All` or `NotListed`). The in-memory catalog keeps relations in key order (catalog, schema, name) so that ids, output and comparisons between commits are the same on every run.
 - **Sources, compared side by side:** a schema snapshot (`pg_dump` output, `structure.sql`), the schema from replaying migrations from empty (M9), project definitions (M7) and connectors (M15). No source is assumed to be the truth, and nothing is applied on top of a snapshot. An object in one source only is taken from it.
 - **Drift:** where sources disagree about an object in one environment, the fact is `Conflicting`, naming each source, and is reported as its own finding; anything depending on it is `Unknown(DependsOn)`, not an error (D10).
 - **Snapshot reader** (per dialect):
@@ -109,12 +109,12 @@ If any is missing, `--custom` stops with an error that says which, and points at
 
   **Done when** a real schema-only `pg_dump` loads with no findings. Using a snapshot as a migration baseline is an [open question](#q1-can-a-schema-snapshot-be-a-migration-baseline).
 - Scopes for queries, CTEs (visibility, `RECURSIVE`, shadowing), `FROM` bindings, correlated subqueries, select-list aliases (where the dialect allows them, including BigQuery's left-to-right alias reuse).
-- Name normalisation per dialect (`Fold::Upper | Lower | None`, quoted names case-sensitive). Each dialect declares its `Fold` (M6-02: standard and Snowflake `Upper`, Postgres `Lower`); the binder applies it.
+- Name normalisation per dialect (`Fold::Upper | Lower | None`, quoted names case-sensitive). Each dialect declares its `Fold` (M6-02: ANSI (`standard`) and Snowflake `Upper`, Postgres `Lower`); the binder applies it.
 - The **semantic model**: an arena of definitions (tables, columns, CTEs, aliases) and references with typed ids; references point at definitions; the output schema of every query and subquery. This is the graph that lineage and go-to-definition walk, and the public input a third-party planner would start from.
 - Statement and project labels (`Complete`, `Partial`, `Unresolved`) are derived from the certainty of the facts they rest on (D10 item 18).
 - Errors: `UnknownTable`, `UnknownColumn`, `AmbiguousColumn`, `DuplicateCte`, `CteColumnArity`, `DuplicateAlias`, `UnknownQualifier`, `SetOperationArity`, each with secondary labels and suggestions from in-scope names only.
 
-**Done when:** the CTE rules pass on single files with no catalog; table and column resolution passes with an in-memory catalog; `SELECT *` over incomplete metadata is `Partial`, never an error.
+**Done when:** the CTE rules pass on single files with no catalog; table and column resolution passes with an in-memory catalog; `SELECT *` over a relation whose columns no source lists completely (`AtLeast`) is `Unknown` with a reason, never an error (D10).
 
 ## Types
 
@@ -125,9 +125,9 @@ Types are an open mechanism (D4 to D6): Chronicle defines what a type is (capabi
 - Functions and operators are catalog entries with *built in* provenance (D11), supplied by the dialect: signatures, return-type rules, implicit casts (coercion), aggregates and window functions. Built-ins declared as data in the dialect; a dialect adds its own.
 - Type checking over the bound model; errors such as `NoMatchingSignature`, `CannotCompare`, `NotAnAggregate`.
 - Each call and operator in the model points at the signature it resolved to, and implicit casts are recorded, so a later consumer never re-resolves names.
-- Unknown types propagate as `Unknown`, never as an error (same rule as metadata).
+- Unknown types propagate as `Unknown`, never as an error (same rule as unknown schema facts).
 
-**Done when:** the standard dialect types a corpus of expressions with known expected types; a dialect adds a function with a signature in one call.
+**Done when:** the ANSI dialect types a corpus of expressions with known expected types; a dialect adds a function with a signature in one call.
 
 ## Relational IR
 
@@ -171,7 +171,7 @@ Configured by the command line and the library API (decided 5 December 2026; a c
    - an unknown table or column is an error, with a second label at the definition, or "no file defines `orders`";
    - when `SchemaChange` history is available, a dropped column tells the whole story: "`orders.amount` does not exist: created in `2024/001.sql`, dropped in `2025/007.sql`", with labels at the select, the create and the drop; a renamed column names its new name as the fix;
    - a type mismatch (`SUM(amount)` where `amount` is `TEXT`) is an error naming both the use and the column's definition;
-   - unknown metadata and conflicting facts make results `Unknown`, never an error (D10).
+   - unknown or conflicting schema facts make results `Unknown`, never an error (D10).
 
 **Done when:** two model files (`orders.sql`, `revenue.sql`) give the same result whatever order they are listed in; a model reading a column absent from the catalog gets one error with labels at the use and the definition; a project file with `ALTER TABLE orders ...` gets the "move it into migrations" finding; a file with `DROP TABLE IF EXISTS s; CREATE TABLE s ...` does not.
 
@@ -260,11 +260,11 @@ chronicle --dialect postgres --migrations migrations --snapshot prod_schema.sql 
 
 - A reference that matches a table only by assuming the session's database or schema (`prod.analytics.orders` against `CREATE TABLE analytics.orders`) passes silently today. Decided (user, 12 December): the environment is always stated and every catalog and checked project is fully qualified (M7-07), which removes this case. Until then it is unreported. A catalog that does not list its relations can still leave a lookup unknown; how to report that is open.
 - A project often reads tables that other projects define (`prod-looker` builds on `prod-analytics` and `prod-machinelearning`), so checking one project's files alone reports those tables as unknown. Open, with M7-07: see the note there.
-- A dialect cannot remove a standard expression form (`STRUCT(..)`, `DATE '..'`).
+- A dialect cannot remove an ANSI expression form (`STRUCT(..)`, `DATE '..'`).
 - SQLite example lacks `INSERT OR REPLACE`, `ON CONFLICT`, `WITHOUT ROWID`, `@name`/`$name` parameters.
-- The lexical reference for standard SQL (number, identifier, quote and comment rules) is not chosen; current rules are provisional (`LEXING.md`).
+- The lexical reference for ANSI SQL (number, identifier, quote and comment rules) is not chosen; current rules are provisional (`LEXING.md`).
 - Corpus acceptance counts are stale; rerun the report before quoting them.
-- The standard grammar accepts PostgreSQL's `x::type` cast in every dialect, and `$` is a word character everywhere, so `$a$x$a$` is a valid name outside Postgres and Snowflake. Neither is standard SQL; gate them when the operator table and lexical options are reshaped (M6-04).
+- The ANSI grammar accepts PostgreSQL's `x::type` cast in every dialect, and `$` is a word character everywhere, so `$a$x$a$` is a valid name outside Postgres and Snowflake. Neither is ANSI SQL; gate them when the operator table and lexical options are reshaped (M6-04).
 - The catalog has no statement order yet: `DROP TABLE t; CREATE TABLE t ...` in one project gives two definitions of `t`, so references are `Ambiguous` rather than resolving to the later one; `SchemaChange` sequence positions and `DROP` come with M7-02.
 - A query with a `WITH` clause (at top level and after `CREATE TABLE ... AS`) is reported as not checked until CTE scopes arrive with M7-04; without this, every CTE name would be reported as an unknown table.
 - A query with a set operation (`UNION`, ...), a subquery in `FROM` and a subquery anywhere else in a `SELECT`, at top level or after `CREATE TABLE ... AS`, is reported as not checked, so their tables are not checked until M7-04.

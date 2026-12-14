@@ -1,6 +1,6 @@
 # SQL keyword baseline
 
-`data/keywords.txt` contains the SQL standard **reserved-word** list, rather
+`data/keywords.txt` contains the ANSI SQL (ISO/IEC 9075) **reserved-word** list, rather
 than every contextual word that can appear in SQL grammar. The current baseline
 is [ISO/IEC 9075-2:2023](https://www.iso.org/standard/76584.html), clause 5.2,
 so these reserved words apply from SQL:2023. As of 25 November 2026, the
@@ -39,7 +39,7 @@ case-insensitive spelling lookup. This follows the useful data-file → generate
 macro → enum pattern in [LakeSail's SQL parser build script](https://github.com/lakehq/sail/blob/main/crates/sail-sql-parser/build.rs),
 which reads its [`data/keywords.txt`](https://github.com/lakehq/sail/blob/main/crates/sail-sql-parser/data/keywords.txt)
 and emits macros used by [`token.rs`](https://github.com/lakehq/sail/blob/main/crates/sail-sql-parser/src/token.rs).
-Chronicle keeps its baseline list standards-only; dialect additions such as
+Chronicle keeps its baseline list ANSI-only; dialect additions such as
 Snowflake's `QUALIFY` belong to the dialect definition (`chronicle-dialect` today, one file per dialect in `chronicle-dialects` from M6).
 
 LakeSail's 2025 parser article describes its `TreeParser` procedural macro and

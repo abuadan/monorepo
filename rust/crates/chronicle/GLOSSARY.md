@@ -4,6 +4,8 @@ Terms as Chronicle uses them. Decisions are numbered as in [decisions.md](decisi
 
 ## Syntax
 
+- **ANSI SQL**: SQL as standardised in ISO/IEC 9075 (SQL:2023 today), which ANSI adopts. It is Chronicle's baseline grammar and baseline dialect; in code the dialect is still named `standard` (`--dialect standard`, `Dialect::standard()`) until ticket M6-06 renames it to `ansi`. Anything outside it is **dialect syntax** (non-ANSI), parsed by that dialect's hooks.
+- **ANSI SQL, dialect syntax and core building blocks are different things.** ANSI SQL and dialect syntax are about *spelling*: which words a dialect accepts. A core building block is about *meaning*, which Chronicle defines once (see Meaning below). A building block may have an ANSI spelling (`GRANT`), only dialect spellings (`QUALIFY`, `COMMENT ON`), or both, and each dialect binds its spellings to it (D23).
 - **Token**: a piece of source text with a kind (`Identifier`, `Number`, `Operator`, ...) and a byte span.
 - **Trivia**: tokens with no grammar meaning that must be kept so the tree reproduces the source: whitespace, line comments and block comments. The grammar never sees them; the tree builder puts them back. Source comments stay trivia; they are not catalog facts.
 - **CST (concrete syntax tree)**: a tree that keeps every byte of the source. Chronicle's is a Rowan tree. It answers *what was written*.
@@ -16,7 +18,7 @@ Terms as Chronicle uses them. Decisions are numbered as in [decisions.md](decisi
 
 - **AST (owned AST)**: Rust types per construct, keeping meaning (`Add(a, b)`), not layout. It answers *what was written*, in a form that is easy to work with.
 - **Lowering**: converting the CST into the owned AST. It happens once and dialect hooks own it for their syntax (D21). Nothing else is called lowering.
-- **Building block**: something Chronicle defines once and ships, which dialects use, wrap or bind their own spelling to: types (D4), catalog object kinds (D11), views (D13), core constructs including common non-standard ones such as `QUALIFY` (D23).
+- **Building block**: something Chronicle defines once and ships, which dialects use, wrap or bind their own spelling to: types (D4), catalog object kinds (D11), views (D13), core constructs including common non-ANSI ones such as `QUALIFY` (D23).
 - **`Extension`**: an AST node for dialect syntax with no core building block. Three kinds: relation-producing, clause and statement; each declares what Chronicle needs to bind it (D23).
 - **Statement effect**: what a statement does, declared or derived: read, write, schema change, session change (`USE`, `SET search_path`) or none (D23).
 - **Binding**: resolving each name to what it refers to (a table, column, CTE, alias, type, function). It adds meaning; it is not lowering.
@@ -28,6 +30,7 @@ Terms as Chronicle uses them. Decisions are numbered as in [decisions.md](decisi
 
 - **Fact**: something Chronicle holds as true, possibly unknown: a table exists, a column's type, which column feeds another. Every fact has a state and a provenance (D10).
 - **Known / Unknown / Conflicting**: a fact's state. `Unknown` carries a typed reason (`SyntaxError`, `NoSource`, `IncompleteSource`, `SessionSetting`, `NotChecked`, `DependsOn`); `Conflicting` lists the values and the sources that disagree within one environment.
+- **Schema facts**: what a source says about objects: which schemas, tables, views, columns, types, constraints, functions and descriptions exist, and their shape. The catalog holds schema facts. They are never data (row values) and never statistics (row counts, distributions), which belong to a crate on top (D16). Chronicle's docs say "schema facts" rather than "metadata", which could mean any of these.
 - **Provenance**: how a fact is known: observed from a source (with a time), inferred, asserted by a user (with a reason), or built in.
 - **Source**: where facts come from: project files, replayed migrations, a snapshot, a connector.
 - **Environment**: a place SQL runs (dev, prod, ...), which may span several engines (D12). Facts are held per environment; comparing environments gives differences, not conflicts.

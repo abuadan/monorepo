@@ -28,9 +28,14 @@ Tests first (conventions.md).
 - test: `DATE '12-12-12-12-12'` is an error naming the type and the rule, without the literal
 - test: a date literal whose format depends on an unstated `DateStyle` is `Unknown(SessionSetting)`
 
+## Notes
+
+- Comes before operators and casts (M8-02), which use the cast and literal-validation declarations made here, so nothing after the tracer (M8-01) is built on the closed `DataType` (ownership clarified 14 December 2026).
+
 ## Out of scope
 
 - SQL-defined types (05)
+- Postgres's operator signatures and cast table (02)
 
 ## Docs
 

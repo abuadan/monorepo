@@ -25,5 +25,5 @@ Detailed design: `roadmap.md (statistics section)`.
 
 ## Tickets
 
-- [M12-01 Statistics crate and skewed-join warning](issues/01-catalog-statistics.md)
-- [M12-02 Cross join and scan estimate](issues/02-partition-and-cross-join-warnings.md)
+- [M12-01 Statistics crate and skewed-join warning](issues/01-stats-crate-skewed-join.md)
+- [M12-02 Cross join and scan estimate](issues/02-cross-join-and-scan-estimate.md)

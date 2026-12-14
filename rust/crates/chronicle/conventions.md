@@ -19,10 +19,10 @@ Rules every change follows. Code comments cite them as `conventions.md R4` and s
 The verification rule above is met (12 December 2026, ticket M5-01), in the real repository workspace with Rust 1.100.1:
 
 - `cargo build --locked --all-targets`: no warnings; `rust/Cargo.lock` is current.
-- `cargo test --locked`: 411 tests in 37 test binaries (unit, integration and doc tests) pass (12 December 2026, M7-01).
+- `cargo test --locked`: 450 tests in 42 test binaries (unit, integration and doc tests) pass (14 December 2026, after the M7-01 follow-ups).
 - `cargo clippy --locked --all-targets -- -D warnings`: clean, with the workspace lints inherited.
 - `cargo doc --locked --no-deps`: no warnings (added to the rule after M5-02, 12 December 2026).
-- `bazel test //rust/crates/...`: 23 test targets pass, with clippy and the same lints. They cover everything Cargo runs (unit, integration and doc tests).
+- `bazel test //rust/crates/...`: 26 test targets pass (14 December 2026), with clippy and the same lints. They cover everything Cargo runs (unit, integration and doc tests).
 
 Known gap: Bazel's clippy check does not cover `cargo_build_script` targets (`chronicle-dialect/build.rs`); `cargo clippy` does.
 

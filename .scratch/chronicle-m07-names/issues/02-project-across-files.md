@@ -24,7 +24,7 @@ Tests first (conventions.md).
 
 - test: the same diagnostics for file lists in both orders
 - test: "defined twice" with labels in both files, including `CREATE OR REPLACE`
-- test: an `UnknownTable` diagnostic has a second label pointing into the defining file
+- test: an `UnknownTable` diagnostic whose "did you mean" suggestion is defined in another file has a second label pointing into that file
 
 ## Notes
 

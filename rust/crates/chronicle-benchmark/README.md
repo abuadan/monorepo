@@ -36,7 +36,7 @@ cargo check --manifest-path rust/Cargo.toml -p chronicle-benchmark --benches --o
 cargo bench --manifest-path rust/Cargo.toml -p chronicle-benchmark --bench corpus
 ```
 
-The tests assert a small standard-SQL and Snowflake-POC smoke set. The separate
+The tests assert a small ANSI SQL and Snowflake-POC smoke set. The separate
 `corpus_report` command is informational and non-gating: it lists accepted
 examples and rejected case IDs with byte offsets and expectations. It does not
 assert that the full corpus passes. Other dialect examples are counted as

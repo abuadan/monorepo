@@ -16,7 +16,7 @@ Models define views and `CREATE TABLE ... AS`; their columns come from binding t
 
 - catalog: relation columns derived from a bound query
 - binder: on-demand resolution of a view read by another view; cycle detection
-- views as a standard building block with dialect policies (decisions.md D13): a re-resolution policy (what happens when a dependency changes; `*` expansion follows from it) and a drop policy (refuse, cascade, or the view becomes invalid with the cause recorded). This ticket implements the Postgres policies; other engines' policies come with their dialects, each with a corpus case
+- views as a core building block with dialect policies (decisions.md D13): a re-resolution policy (what happens when a dependency changes; `*` expansion follows from it) and a drop policy (refuse, cascade, or the view becomes invalid with the cause recorded). This ticket implements the Postgres policies; other engines' policies come with their dialects, each with a corpus case
 
 ## Done when
 

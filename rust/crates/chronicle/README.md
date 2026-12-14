@@ -8,7 +8,7 @@ Chronicle is the **bottom layer**: it understands SQL, and other tools are built
 
 1. **SQL is checked at compile time.** Parse any dialect losslessly with exact source locations, resolve every table and column against a catalog, type every expression, and report problems the way the Rust compiler does: precise spans, several labels, suggested fixes.
 2. **A CST and an owned AST for tools.** The lossless syntax tree serves formatters, linters and the language server; the owned AST (Rust enums with equality and visitors) serves anything that reasons about meaning.
-3. **A catalog of metadata.** Tables, views, columns, types, constraints, functions and descriptions, filled from your project and, later, from your databases. Every fact records how it is known and is marked unknown or conflicting when it is not certain (D10, D11). Statistics are a crate on top (D16).
+3. **A catalog of schema facts.** What exists and its shape, never data or statistics: tables, views, columns, types, constraints, functions and descriptions, filled from your project and, later, from your databases. Every fact records how it is known and is marked unknown or conflicting when it is not certain (D10, D11). Statistics are a crate on top (D16).
 4. **Lineage.** Column-level lineage from each output column back to its sources, across a whole project, built on top of the core's record of which columns feed which (D21).
 5. **New SQL dialects are cheap.** Someone building a new SQL dialect defines it on Chronicle (one Rust file) without forking it and without writing a parser.
 
@@ -31,7 +31,7 @@ chronicle --query "SELECT t.a + b FROM t"             # print the CST of some SQ
 chronicle --compile path/to/sql                       # print the CST of a file, or every .sql file under a folder
 chronicle --check path/to/sql                         # every syntax diagnostic; non-zero exit on error
 chronicle --check path/to/sql --short                 # one line per diagnostic
-chronicle --check path/to/sql --dialect postgres      # dialects today: standard (default), postgres, snowflake, sqlite
+chronicle --check path/to/sql --dialect postgres      # dialects today: standard (ANSI SQL, the default), postgres, snowflake, sqlite
 chronicle --dialect postgres --project query.sql           # a single file: syntax errors and unknown tables
 chronicle --dialect sqlite   --project "SELECT 1"            # raw SQL in quotes
 ```

@@ -27,7 +27,7 @@ Detailed design: `roadmap.md (relational IR and lineage sections)`.
 
 ## Tickets
 
-- [M10-01 Relational IR per statement](issues/01-relational-summary.md)
+- [M10-01 Relational IR per statement](issues/01-relational-ir.md)
 - [M10-02 Column lineage for a project](issues/02-project-column-lineage.md)
 - [M10-03 Broken edges from SchemaChange history](issues/03-broken-edges-from-history.md)
 - [M10-04 Research: manifest format for Chronicle's outputs](issues/04-research-manifest-format.md)

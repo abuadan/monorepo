@@ -21,7 +21,7 @@ Most broken models read a column that no longer exists. Resolve column reference
 
 ## Notes
 
-- Columns get a typed `ColumnId` and the key `ObjectKey::Column { of, name }`; an unnamed output column is keyed `ColumnName::Position(n)` with a fingerprint beside it ([design.md, identity in the semantic model](../../../rust/crates/chronicle/design.md#identity-in-the-semantic-model)).
+- Columns get a typed `ColumnId` and the key `ObjectKey::Column { of, name }`; an unnamed output column is keyed `ColumnName::Position(n)` ([design.md, identity in the semantic model](../../../rust/crates/chronicle/design.md#identity-in-the-semantic-model)). **Amended 13 December 2026 (decisions.md D24):** the core stores no fingerprint; fingerprints are built on top.
 
 ## Done when
 

@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m08-types/01, chronicle-m07-names/13
+Blocked by: chronicle-m08-types/01, chronicle-m08-types/04, chronicle-m07-names/13
 
 ## Goal
 
@@ -15,8 +15,8 @@ Operators need signatures too, and a planner needs to know which casts the check
 ## Touches
 
 - operator signatures per dialect
-- coercion rules as cast declarations: applicability (implicit, assignment, explicit), can fail at run time, loses data (decisions.md D5 item 2)
-- literal validation where a literal meets a known type: `'yesterday'` against a Postgres `timestamp` is valid in Postgres; a literal whose validity depends on an unstated setting (`DateStyle`) is `Unknown(SessionSetting)` (D5 item 1)
+- coercion: the type checker applies the cast declarations from M8-04 (applicability, can fail, loses data; decisions.md D5 item 2) and declares Postgres's casts with them; it defines no cast model of its own (ownership clarified 14 December 2026)
+- literal validation, run wherever a literal meets a known type, using the capability from M8-04: `'yesterday'` against a Postgres `timestamp` is valid in Postgres; a literal whose validity depends on an unstated setting (`DateStyle`) is `Unknown(SessionSetting)` (D5 item 1)
 - the semantic model records the resolved signature and inserted casts
 - constraint and default expressions stored by M7-12 and M7-13: a `CHECK` must be boolean and a `DEFAULT` must cast to its column's type by assignment; each problem is reported at the expression's span
 

@@ -2,7 +2,7 @@
 
 This document specifies Chronicle's current lexical pipeline and the boundaries between its stages. It is
 an implementation contract for source preservation and stage ownership; it is
-not yet a claim that every rule matches a selected SQL-standard edition. The
+not yet a claim that every rule matches a selected ANSI SQL edition. The
 authoritative SQL lexical reference and conformance method remain open in
 `../chronicle/roadmap.md` (known gaps).
 
@@ -73,7 +73,7 @@ These describe the current code, not verified SQL conformance:
   candidate; continuation accepts Unicode alphanumeric characters, `_`, and
   `$`. This intentionally lets the `Lexer` see complete forms such as
   `1eg3` and `$ign`, but the exact SQL identifier grammar still needs a
-  standard-backed decision.
+  ANSI-backed decision.
 - Known punctuation/operators use the scanner's punctuation table, with
   longest-match selection for operators. Unknown ASCII punctuation is returned
   as generic punctuation for the parser adapter to interpret; unknown
@@ -86,7 +86,7 @@ These describe the current code, not verified SQL conformance:
   backtick-quoted, or bracket-quoted candidate is `QuotedIdentifier`.
 - Dollar quoting exists only where the dialect declares it
   (`LexicalConfig::dollar_quotes`, `DollarQuotes::Strings`: PostgreSQL and
-  Snowflake). Without it (standard SQL, SQLite) the scanner never starts a
+  Snowflake). Without it (ANSI SQL, SQLite) the scanner never starts a
   dollar-quoted candidate and classification never reads one, so `$a$x$a$` is
   a word with no error. Both stages read the same option.
 - With dollar quoting, a complete dollar-delimited candidate is `String`. A `$tag$` opener with no

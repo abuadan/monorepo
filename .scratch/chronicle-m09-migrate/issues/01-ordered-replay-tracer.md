@@ -15,7 +15,7 @@ Migrations are ordered, models are not. Build the temporary running state and th
 ## Touches
 
 - new crate `chronicle-migrate`: version ordering (`V2` before `V10`, `2024/` before `2025/`), running state from catalog types
-- `SchemaChange` alter, drop and rename
+- `SchemaChange` alter, drop and rename (**Open, grooming item 6:** M7-02 also needs `Drop` for in-file ordering; which ticket owns it is not settled)
 - `chronicle-cli --migrations`
 
 ## Notes

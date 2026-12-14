@@ -30,3 +30,4 @@ Detailed design: `roadmap.md#m6-dialect-model-v2`.
 - [M6-03 SyntaxHook tracer with SQLite PRAGMA](issues/03-syntax-hook-tracer.md)
 - [M6-04 Port all rules and delete the interpreter](issues/04-port-rules-delete-interpreter.md)
 - [M6-05 chronicle_cli::run(registry) for user dialects](issues/05-cli-run-registry.md)
+- [M6-06 Rename the `standard` dialect to `ansi`](issues/06-rename-standard-to-ansi.md)

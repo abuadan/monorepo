@@ -6,7 +6,7 @@ Blocked by: chronicle-m14-lsp/01, chronicle-m07-names/02, chronicle-m07-names/11
 
 ## Goal
 
-Bring the language server with diagnostics to the editor.
+The editor shows Chronicle's diagnostics as you type.
 
 ## Slice
 
@@ -20,7 +20,9 @@ Editing a model shows syntax, name and lint diagnostics with UTF-16 positions fr
 
 Tests first (conventions.md).
 
-- an integration test drives the server over stdio and asserts the response
+- test over stdio: a diagnostic after a non-ASCII character (`'é'`) has the right UTF-16 column
+- test over stdio: a rule level set in the editor's settings changes or hides that rule's diagnostic, through the same settings value as the CLI (M7-10)
+- test over stdio: editing an unsaved buffer updates its diagnostics without saving
 
 ## Note (from M7-01, 12 December; superseded 13 December by D9)
 

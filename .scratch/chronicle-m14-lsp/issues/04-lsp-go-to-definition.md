@@ -6,7 +6,7 @@ Blocked by: chronicle-m14-lsp/02, chronicle-m07-names/03
 
 ## Goal
 
-Bring the go to definition to the editor.
+Jump from any name to where it is defined, across files.
 
 ## Slice
 
@@ -20,7 +20,8 @@ Go-to-definition on a column jumps to its `CREATE TABLE`, view or CTE, in any fi
 
 Tests first (conventions.md).
 
-- an integration test drives the server over stdio and asserts the response
+- test over stdio: go to definition on a column jumps to its `CREATE TABLE` in another file, on a CTE name to the CTE, on a view to the view
+- test over stdio: an unresolved name returns no location, not an error
 
 ## Docs
 
