@@ -1,5 +1,9 @@
 //! Chronicle's built-in SQL dialects, one file each, and the [`Registry`] the command line looks
 //! names up in.
+//!
+//! `Registry::builtin` lists the ANSI dialect first (`standard`, to be renamed `ansi`), then the
+//! others alphabetically. `Registry::get` matches names ignoring ASCII case; an unknown name is an
+//! `UnknownDialect` error that lists the built-in names.
 
 pub mod postgres;
 mod registry;

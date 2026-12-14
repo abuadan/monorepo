@@ -23,7 +23,7 @@ Comes right before the editor (M14), which shows lints through the same rule swi
 
 Detailed design: `roadmap.md (editor and lint section)`.
 
-Other habits rules planned here: a missing partition or clustering filter (moved from M12; needs no statistics, D16); relying on an unenforced key (D7, D8). **Open (grooming item 8):** data-safety rules, and whether the rerun-safety fix should ever offer `IF EXISTS` on a drop that loses data.
+Other habits rules planned here: a missing partition or clustering filter (M13-05; moved from M12; needs no statistics, D16); relying on an unenforced key (M13-06; D7, D8). **Open (grooming item 8):** data-safety rules, and whether the rerun-safety fix should ever offer `IF EXISTS` on a drop that loses data.
 
 Candidate lint (from M7-01, user note): one table name defined in several schemas or catalogs (`staging.orders`, `marts.orders`). Unknown-table suggestions already search every schema and show all of these; a warning would surface the habit, since such tables should usually be named differently or always be written fully qualified.
 
@@ -33,3 +33,5 @@ Candidate lint (from M7-01, user note): one table name defined in several schema
 - [M13-02 CREATE and ALTER guards, declared per dialect](issues/02-create-alter-guards.md)
 - [M13-03 Turning lint rules on and off](issues/03-rule-switches.md)
 - [M13-04 Name unnamed subqueries and columns](issues/04-name-unnamed-lineage-steps.md)
+- [M13-05 Missing partition or clustering filter](issues/05-missing-partition-filter.md)
+- [M13-06 Research: what counts as relying on an unenforced key](issues/06-relying-on-unenforced-key.md)

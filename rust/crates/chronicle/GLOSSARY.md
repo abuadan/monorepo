@@ -1,45 +1,277 @@
-# Chronicle glossary
+# Chronicle
 
-Terms as Chronicle uses them. Decisions are numbered as in [decisions.md](decisions.md) (13 December 2026, D1 to D24).
+Chronicle is a SQL compiler front end that other tools build on: it understands, binds, types and checks SQL across dialects and exposes the results as public building blocks. The rules behind these terms are in [decisions.md](decisions.md).
 
-## Syntax
+## Layers
 
-- **ANSI SQL**: SQL as standardised in ISO/IEC 9075 (SQL:2023 today), which ANSI adopts. It is Chronicle's baseline grammar and baseline dialect; in code the dialect is still named `standard` (`--dialect standard`, `Dialect::standard()`) until ticket M6-06 renames it to `ansi`. Anything outside it is **dialect syntax** (non-ANSI), parsed by that dialect's hooks.
-- **ANSI SQL, dialect syntax and core building blocks are different things.** ANSI SQL and dialect syntax are about *spelling*: which words a dialect accepts. A core building block is about *meaning*, which Chronicle defines once (see Meaning below). A building block may have an ANSI spelling (`GRANT`), only dialect spellings (`QUALIFY`, `COMMENT ON`), or both, and each dialect binds its spellings to it (D23).
-- **Token**: a piece of source text with a kind (`Identifier`, `Number`, `Operator`, ...) and a byte span.
-- **Trivia**: tokens with no grammar meaning that must be kept so the tree reproduces the source: whitespace, line comments and block comments. The grammar never sees them; the tree builder puts them back. Source comments stay trivia; they are not catalog facts.
-- **CST (concrete syntax tree)**: a tree that keeps every byte of the source. Chronicle's is a Rowan tree. It answers *what was written*.
-- **Green tree / red tree (Rowan)**: the green tree is the immutable data (kind, text, children; no parents, no positions; shareable across threads). The red tree (`SyntaxNode`) is a cursor over it with parent pointers and offsets, built on demand.
-- **Event**: one instruction from the grammar to the tree builder: start a node of kind K, take the next significant token as kind K, finish the node.
-- **Role**: a construct whose meaning the core knows (`Where`, `Join`, `WindowFilter`); a dialect supplies the words, the core owns the node kind, so one rule or lowering covers it in every dialect.
-- **Private kind**: a node kind a dialect invents (`Pragma`); the core treats it as opaque unless the dialect lowers it.
+**Base**:
+The part of Chronicle that only understands SQL text: from source text through tokens, CST and owned AST to the semantic model.
+_Avoid_: engine, front end
+
+**Core**:
+Everything Chronicle's own aims need: the base, the catalog and the checks mechanism with its correctness rules.
+
+**Crate on top**:
+A crate that builds on the core through its public API only, such as `chronicle-inspect`, `chronicle-lint` or `chronicle-migrations`; the core never depends on it.
+_Avoid_: plugin, add-on
+
+**Side crate**:
+A crate that depends on no Chronicle layer and may be used by any of them, such as `chronicle-connect`.
+
+**Front end**:
+A crate that presents results to people and only presents: the CLI and the language server.
+_Avoid_: client
+
+**Crate map**:
+The one table, in design.md, that fixes each crate's category, aim, ownership and limits.
+
+## Syntax and dialects
+
+**ANSI SQL**:
+SQL as standardised in ISO/IEC 9075; Chronicle's default dialect and baseline grammar.
+_Avoid_: standard SQL
+
+**Dialect**:
+One SQL language's rules: its words, lexing, grammar hooks, type spellings, name folding and built-in objects.
+_Avoid_: flavour
+
+**Dialect syntax**:
+Any spelling a dialect accepts that is not ANSI SQL; parsed by that dialect's hooks.
+
+**Dialect hook**:
+Typed Rust code a dialect supplies for one construct: how it parses, how it lowers and, for an `Extension`, how it binds.
+
+**Engine**:
+A running SQL system in an environment, with one dialect and a version, such as the `warehouse` Postgres 16.
+_Avoid_: database (when the running system is meant)
+
+**Token**:
+A piece of source text with a kind and a span.
+
+**Trivia**:
+Whitespace and comments: kept in the CST so it reproduces the source, ignored by the grammar.
+
+**CST**:
+The concrete syntax tree: every byte of a source, comments included, as written.
+_Avoid_: parse tree
+
+**Source set**:
+Where the base reads text from: files on disk, editor buffers, fixtures, generated files or an adapter.
+_Avoid_: workspace, input
+
+**Logical source**:
+Text an adapter builds from several files, such as ordered migrations, read by the base as one source.
+
+**Mapped span**:
+A location in produced text that points back to the place in the original file it came from.
 
 ## Meaning
 
-- **AST (owned AST)**: Rust types per construct, keeping meaning (`Add(a, b)`), not layout. It answers *what was written*, in a form that is easy to work with.
-- **Lowering**: converting the CST into the owned AST. It happens once and dialect hooks own it for their syntax (D21). Nothing else is called lowering.
-- **Building block**: something Chronicle defines once and ships, which dialects use, wrap or bind their own spelling to: types (D4), catalog object kinds (D11), views (D13), core constructs including common non-ANSI ones such as `QUALIFY` (D23).
-- **`Extension`**: an AST node for dialect syntax with no core building block. Three kinds: relation-producing, clause and statement; each declares what Chronicle needs to bind it (D23).
-- **Statement effect**: what a statement does, declared or derived: read, write, schema change, session change (`USE`, `SET search_path`) or none (D23).
-- **Binding**: resolving each name to what it refers to (a table, column, CTE, alias, type, function). It adds meaning; it is not lowering.
-- **Semantic model**: the result of binding and typing: definitions and references with typed ids, a type for every expression, the output columns of every query, and **column derivation** (which columns feed each output column, and which only filter or join). It answers *what names and expressions mean*.
-- **Written equality / meaning equality**: two expressions written the same way (AST, spans ignored) versus two expressions that mean the same thing after binding (resolved names, folded spelling, operator identity). Neither assumes commutativity (D24).
-- **Relational IR**: a layer on top of the semantic model that says *what a statement does to data* (scan, filter, join, write, ...) independent of dialect syntax (D18 to D21). Lineage does not need it; optimisers, comparisons and duplicate detection use it.
+**Lowering**:
+Turning the CST into the owned AST; the only step where dialect differences are resolved.
+_Avoid_: desugaring
+
+**Owned AST**:
+The statement as Rust values per construct, with layout dropped and every clause in its place.
+
+**Building block**:
+Something Chronicle defines once and dialects use or bind their spelling to: a construct, a type, an object kind.
+_Avoid_: role, private kind
+
+**`Extension`**:
+An AST node for dialect syntax with no building block behind it, declaring what Chronicle needs to bind it.
+
+**Statement effect**:
+What a statement does: read, write, schema change, session change or none.
+
+**Binding**:
+Connecting each name in a statement to what it refers to, and each expression to its type; the step that produces the semantic model.
+_Avoid_: resolution pass, lowering
+
+**Semantic model**:
+What a statement means: the side tables plus the operator tree.
+
+**Side tables**:
+The part of the semantic model that records what each name resolves to, each expression's type and which columns feed each output column.
+
+**Operator tree**:
+What a statement does to rows, as logical operators (scan, filter, join, aggregate, write, ...) in SQL's logical order, never rewritten.
+_Avoid_: relational IR, relational summary, plan, logical plan
+
+**Written equality**:
+Two expressions spelled the same way, ignoring layout.
+
+**Meaning equality**:
+Two expressions that mean the same thing after binding, without assuming commutativity.
 
 ## Facts and certainty
 
-- **Fact**: something Chronicle holds as true, possibly unknown: a table exists, a column's type, which column feeds another. Every fact has a state and a provenance (D10).
-- **Known / Unknown / Conflicting**: a fact's state. `Unknown` carries a typed reason (`SyntaxError`, `NoSource`, `IncompleteSource`, `SessionSetting`, `NotChecked`, `DependsOn`); `Conflicting` lists the values and the sources that disagree within one environment.
-- **Schema facts**: what a source says about objects: which schemas, tables, views, columns, types, constraints, functions and descriptions exist, and their shape. The catalog holds schema facts. They are never data (row values) and never statistics (row counts, distributions), which belong to a crate on top (D16). Chronicle's docs say "schema facts" rather than "metadata", which could mean any of these.
-- **Provenance**: how a fact is known: observed from a source (with a time), inferred, asserted by a user (with a reason), or built in.
-- **Source**: where facts come from: project files, replayed migrations, a snapshot, a connector.
-- **Environment**: a place SQL runs (dev, prod, ...), which may span several engines (D12). Facts are held per environment; comparing environments gives differences, not conflicts.
-- **`Complete` / `AtLeast`**: whether a source lists everything in a set or only some of it. Under `Complete`, absence is a known fact; under `AtLeast`, a miss is `Unknown`.
-- **Finding**: a rule's report about facts, with a level, evidence and a fix where possible. A **heuristic** ("`orders` and `_orders` are probably the same") is always a finding, never a fact.
-- **Unknown is not wrong**: the default for correctness rules. Safety rules may treat unknown as risky (D10).
+**Fact**:
+Something Chronicle holds about an object or statement, in one of three states, with a provenance.
 
-## Layers and crates
+**Known / Unknown / Conflicting**:
+A fact's state: a value, no value with a reason, or several values from sources of the same kind that disagree.
 
-- **Core**: what Chronicle's own aims need: parsing, lowering, AST, catalog, binder, semantic model, types, certainty, the checks mechanism and correctness rules (D22).
-- **Crate on top**: anything else, using only public API: lineage, the relational IR, safety and habits rules, security, statistics, derived properties, the CLI and LSP.
-- **No amplification**: an artifact holds nothing its inputs did not (conventions R16).
+**Reason**:
+Why a fact is unknown: a syntax error, no source, an incomplete source, a session setting, not checked yet, or depending on another unknown fact.
+
+**Provenance**:
+How a fact is known: observed from a source at a time, inferred by Chronicle, asserted by a user with a reason, or built in.
+
+**Complete / AtLeast**:
+Whether a source lists all of a set or only some of it; under `Complete` an absence is a known fact.
+
+**Unknown is not wrong**:
+The rule that correctness checks never report an error on facts they cannot know.
+
+**No amplification**:
+The rule that nothing Chronicle produces holds more than its inputs, and nothing it fetches is more than it needs.
+
+## Catalog
+
+**Catalog**:
+Chronicle's store of facts about named objects, per environment, built from semantic models and sources.
+_Avoid_: metastore, schema registry
+
+**Object kind**:
+A kind of catalog object: schema, relation, column, type, constraint, function, sequence, index, or one a dialect adds.
+
+**`ObjectKey`**:
+An object's fully qualified identity, stable across runs.
+_Avoid_: id (ids live inside one run)
+
+**Schema facts**:
+What the catalog knows about objects' existence and shape; never data values.
+_Avoid_: metadata
+
+**Property**:
+One fact about an object, such as a column's type, a table's row count or a view's dependencies.
+_Avoid_: attribute, metadata field
+
+**Property definition**:
+The declaration of a property: what it is, how its values compare, whether it is sensitive, and how it is derived or retrieved.
+
+**Statistics**:
+Properties that describe the data in aggregate (row count, null fraction, distinct count), never its values.
+
+**Schema change**:
+A create, alter, drop, rename or replace of a catalog object, with where it happened.
+
+**Lineage**:
+What feeds what, held as catalog properties: *depends on*, *derived from* and *written by*, kept apart from *references* (a constraint, along which no data flows).
+_Avoid_: data flow
+
+## Project and sources
+
+**Project**:
+A set of SQL files checked together, described by one project description.
+
+**Project description**:
+The `chronicle.toml` file: environments, engines, folder rules, sources, upstream projects and rule levels.
+_Avoid_: config, settings file
+
+**Environment**:
+A named place the project's SQL is meant to run, such as `dev` or `prod`, holding one or more engines.
+
+**Data group**:
+A label shared by environments whose data is comparable, so their statistics may be compared.
+
+**Resolution context**:
+The stated default database or catalog and schema search path used to qualify names, built up in layers.
+_Avoid_: default schema, session default
+
+**Folder rule**:
+A rule in the project description assigning files under a path to an engine, and optionally a context or a migration tool.
+
+**Upstream project**:
+Another project whose objects this one reads, listed by path or by published declarations.
+
+**Source**:
+Somewhere facts come from: project SQL, migrations, generated declarations, a schema dump, an upstream project or an assertion.
+_Avoid_: connection
+
+**Ingestion**:
+Fetching facts from a live engine and writing them out as declarations and property values.
+
+**Refresh**:
+The explicit command that re-runs ingestion and regenerates the committed declarations.
+
+**Declaration**:
+SQL that states an object's shape without creating it in the project: generated by ingestion, published by an upstream project, or asserted by a user.
+
+**Schema dump**:
+A committed `pg_dump --schema-only` or `structure.sql`, read as an observed source.
+_Avoid_: snapshot (a dbt snapshot is a table of history)
+
+**Intended / Observed**:
+What a database should be (project SQL, models, migrations) versus what it is (declarations from ingestion, schema dumps, upstream declarations).
+
+**Migration sequence**:
+Migration files under a folder rule that names their tool, applied in the tool's order.
+
+**Applied migrations**:
+The list of migrations an environment has run, read from the tool's history table.
+
+**Placeholder**:
+A tool variable in a migration file, such as `${schema}`, given a value per environment.
+
+## Checks
+
+**Check**:
+A run of the rules over a project against one environment.
+
+**Rule**:
+A named test over facts with a default level, evidence and, where possible, a fix.
+
+**Rule family**:
+A group of rules switched together: correctness, habits, data safety, operational, security.
+
+**Level**:
+What a rule's findings do: off, warn or error.
+
+**Finding**:
+A rule's report on one place, with a level, evidence and a fix where possible.
+_Avoid_: lint, diagnostic (for findings in general)
+
+**Heuristic**:
+A guess with confidence and evidence, always a finding and never a fact.
+
+**Fix**:
+A change to a file that resolves a finding; never a change to a database.
+
+**Acceptance**:
+A comment next to SQL that accepts one finding with a reason, warning when it goes stale.
+_Avoid_: suppression, ignore
+
+**Baseline**:
+The committed list of findings that existed when a project adopted Chronicle, burned down over time.
+
+**Ratchet**:
+The CI rule that fails only on findings that are new against the baseline or the base branch.
+
+## Comparison
+
+**Comparison**:
+Setting two states side by side, property by property, and reporting how they differ.
+
+**Conflict / Difference**:
+Disagreement between sources of the same kind in one environment, versus disagreement between environments, builds or observed and intended sources.
+
+**Pending**:
+A difference a repository change explains, such as an unapplied migration.
+
+**Drift**:
+A difference nothing in the repository explains.
+
+**Orphan**:
+An object observed in a database that nothing defines.
+
+**State file**:
+Chronicle's full output for one commit, produced on purpose and compared against later.
+_Avoid_: manifest
+
+**Build identity**:
+Everything that could make two Chronicle builds give different results from the same SQL: Chronicle, dialect and extension versions, property definitions and settings.
+
+**Rename**:
+A fact that an object changed name, known only from a rename statement, a stable engine identity or an assertion; anything else is a possible rename, which is a finding.

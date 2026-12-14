@@ -2,6 +2,14 @@
 //!
 //! This crate is what a dialect author depends on. It does not depend on the parser, so a dialect
 //! crate and the parser meet only through this crate's types.
+//!
+//! - Operators, names and words are types: a `Form` of `Word` and `Symbol` parts, `Name` and
+//!   `NodeName` checked at compile time by macros, `ClauseKey` and `LevelKey`; errors carry these
+//!   instead of strings.
+//! - `name_parts` is validated as 1 to 3 in `DialectBuilder::build`
+//!   (`DialectError::InvalidNameParts`); an object key has no room for more or fewer.
+//! - The caller chooses the dialect. Lexical options are data about token shapes; the scanner holds
+//!   no dialect policy.
 
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]

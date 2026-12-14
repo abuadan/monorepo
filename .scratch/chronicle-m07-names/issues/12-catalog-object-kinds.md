@@ -14,7 +14,7 @@ An ANSI SQL file with `CREATE SEQUENCE`, `CREATE FUNCTION` and `GRANT SELECT ON 
 
 ## Touches
 
-- core kinds: schema, relation (table, view, materialised view, external, temporary), column (ordinal, type name, nullability, default, generated or identity, collation), type, constraint, function and operator (signature, volatility, null behaviour, and for table functions output columns and row behaviour, D23 item 3), sequence, index
+- core kinds: schema, relation (table, view, materialised view, external, temporary; partitioning and clustering keys as relation properties, D16, whose spellings such as Postgres `PARTITION BY` or BigQuery `CLUSTER BY` are dialect syntax), column (ordinal, type name, nullability, default, generated or identity, collation), type, constraint, function and operator (signature, volatility, null behaviour, and for table functions output columns and row behaviour, D23 item 3), sequence, index
 - a way for a dialect to add a kind and to bind a core kind to its own spelling (a BigQuery dataset is a schema)
 - `ObjectKey` and `SchemaChange` create, alter, drop and rename for every kind; certainty per property (M7-06)
 - two core building blocks (meaning, defined once): **description** of any object (D17; error messages never quote it) and **access statement** (binds the object and column names it mentions, stores nothing about principals or privileges, D15)
@@ -31,7 +31,7 @@ Tests first (conventions.md).
 
 ## Notes
 
-- `CREATE INDEX` is not ANSI SQL, although today's ANSI grammar accepts it (like `x::type`, roadmap.md known gaps). The core `index` kind is filled by dialect spellings; gating the ANSI grammar is M6-04.
+- `CREATE INDEX` is not ANSI SQL, and no grammar parses it today (checked 14 December 2026). The core `index` kind is filled by dialect spellings (Postgres `CREATE INDEX` as a Postgres syntax hook), so this ticket tests the index kind through the catalog API.
 
 ## Out of scope
 

@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m11-snapshots/01, chronicle-m09-migrate/01, chronicle-m07-names/06
+Blocked by: chronicle-m11-snapshots/01, chronicle-m09-migrate/01, chronicle-m07-names/06, chronicle-m08-types/05
 
 ## Goal
 
@@ -16,6 +16,7 @@ A column whose type differs between the snapshot and the replayed migrations is 
 
 - catalog sources compared side by side
 - drift finding
+- column types compared as resolved types, not as written (`int4` and `integer` agree in Postgres), so this needs M8-05 and through it M8-04; project definitions are already reached through M9-01 → M7-05 → M7-02
 - the `Conflicting` state from M7-06; optional source precedence per environment settles a conflict while keeping the losing value visible (D10 item 5)
 
 ## Done when

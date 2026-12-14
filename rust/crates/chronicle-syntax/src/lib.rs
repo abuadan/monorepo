@@ -4,6 +4,9 @@
 //! grammar and the rest is available to dialects, so a dialect can add node kinds without editing
 //! this crate. Converting a raw number to a kind never fails, so a tree built by one dialect cannot
 //! make another panic.
+//!
+//! The CamelCase constants were kept when `SyntaxKind` became a newtype, to avoid renaming about a
+//! hundred call sites; dialect kinds start at `SyntaxKind::CORE_END`.
 
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]

@@ -2,6 +2,10 @@
 //!
 //! Library crates never print (conventions.md R12); this crate does, through [`run`]. Failures
 //! are [`CliError`] values until the last moment, when [`run`] prints one and exits non-zero.
+//!
+//! Dialect names are looked up in `chronicle_dialects::Registry`. An unknown name is
+//! `CliError::UnknownDialect` (exit 1, not clap's exit 2), with a `help:` line pointing at
+//! `sqlite.rs` as the example for writing a dialect.
 
 mod error;
 

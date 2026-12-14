@@ -5,6 +5,17 @@
 //! ([`ObjectName::written`]) do not count, so `` `a.b` `` and `` `a`.`b` `` under a path quote are
 //! equal. How a part was quoted counts, because a dialect may fold quoted and unquoted parts
 //! differently; whether two names mean the same table is the binder's question.
+//!
+//! # Lowering rules
+//!
+//! - `lower` takes the whole `Parse`, not a root node, because not every parse error leaves an
+//!   `Error` node in the tree.
+//! - Bracketed query bodies are unwrapped at any depth: `((SELECT ...))` lowers like the bare
+//!   `SELECT`, at top level and after `CREATE TABLE ... AS`.
+//! - A subquery's location includes its parentheses, also for `EXISTS (SELECT ...)`, whose syntax
+//!   node is a bare query: the location is widened to the enclosing `(` and `)`.
+//! - A bracketed part that is not checked (a set operation, a `WITH`) is reported at the location
+//!   of the whole bracketed part, brackets included.
 
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]

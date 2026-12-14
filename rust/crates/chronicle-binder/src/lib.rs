@@ -4,6 +4,9 @@
 //! with the [`Resolution`] the catalog gave, plus the [`BindError`]s found on the way. Ids
 //! ([`RelationId`]) belong to the model that made them; an [`chronicle_catalog::ObjectKey`] is what
 //! survives from one run to the next.
+//!
+//! `Model::key` returns `Result<&ObjectKey, ForeignId>`: ids carry their model's brand, so an id
+//! from another model is a `ForeignId` error, never another relation's key or a silent `None`.
 
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]

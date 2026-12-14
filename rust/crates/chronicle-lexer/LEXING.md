@@ -2,9 +2,8 @@
 
 This document specifies Chronicle's current lexical pipeline and the boundaries between its stages. It is
 an implementation contract for source preservation and stage ownership; it is
-not yet a claim that every rule matches a selected ANSI SQL edition. The
-authoritative SQL lexical reference and conformance method remain open in
-`../chronicle/roadmap.md` (known gaps).
+not yet a claim that every rule matches a selected ANSI SQL edition. The authoritative SQL lexical reference and conformance method remain open:
+[roadmap.md, Q2](../chronicle/roadmap.md#q2-the-lexical-reference-for-ansi-sql-before-m20-ends).
 
 ## The pipeline
 
@@ -47,10 +46,23 @@ It decides keyword or identifier, joins a word prefix such as `@` to the word af
 the token to a `SyntaxKind`. Dialect configuration reaches the pipeline in two places: the
 dialect's `LexicalConfig` shapes the scanner (which quote forms, parameters and operators exist),
 and the dialect's words and forms drive `Input`. Neither the scanner nor the lexer knows a
-dialect; this does not settle the future dialect extension API (M6).
+dialect: the caller chooses the dialect, and lexical options are data about token shapes, never
+policy. How dialects extend the grammar is decided separately (decisions.md D73).
 
-The type list for the whole path, with the reason each type exists, is in
-[design.md, type audit](../chronicle/design.md#type-audit).
+## Types on this path
+
+| Type | Crate | Why it exists |
+|---|---|---|
+| `SourceText`, `SourceTooLarge` | lexer | prove once that the source fits Rowan's `u32` offsets, so no span can overflow |
+| `Scanner` (private), `RawToken`, `RawKind` (crate-private) | lexer | an extent without a category: where a token ends |
+| `Token`, `TokenKind`, `LexError`, `LexErrorKind` | lexer | the category of an exact slice plus any lexical error; a malformed token keeps its category |
+| `LexicalConfig`, `IdentifierQuote`, `StringPrefix`, `ParameterStyles`, `DollarQuotes` | lexer | the token shapes a dialect chooses; re-exported by `chronicle-dialect` and `chronicle-authoring`, not redefined |
+| `Input` | parser (crate-private) | tokens after dialect interpretation; hides trivia from the grammar |
+| `Event` | parser (crate-private) | lets the grammar speak only of significant tokens while one tree builder places trivia |
+
+The scanner/lexer split came from the `1eg3` and `$ign` bugs, where *where a token ends* and
+*what it is* were tangled. A separate `TokenClassification` type was deleted: it held the same two
+facts as `Token::kind()` and `Token::error()`.
 
 ## Current scanner extent rules
 
@@ -95,13 +107,17 @@ These describe the current code, not verified SQL conformance:
   that merely contains `$` (for example `ab$ab$`) is never a dollar-quoted
   string: the text must begin with `$`.
 - A candidate matching the current decimal/scientific-number recognizer is
-  `Number`.
+  `Number`. Leading- and trailing-dot numbers are numbers (`.5`, `5.`, `.5E3`), following the
+  SQL:1999 and SQL:2016 `<exact numeric literal>`; a `.` after a name, quote, `)`, `]` or digit is
+  a qualifier.
 - Any other candidate is `Word`. An unterminated quote is currently
   word-classified **and** carries an unterminated-quote error fact; parser
   adapters report that fact before grammar consumes the token.
 - `Word` means only this context-free lexical category. It does not establish
   that the spelling is a valid unquoted SQL identifier, column, alias, or name
   in its current grammar position.
+- In the tree, names are always identifier tokens, even when spelled like a reserved word;
+  `Keyword` tokens appear only where the grammar parsed a keyword.
 
 ## Required invariants
 
@@ -128,5 +144,5 @@ SQL lexical reference and validate numeric, identifier, quoting, comment, and
 operator boundaries against it. Add dialect-specific lexical variation only
 after separating universally shared rules from documented dialect rules. The
 rustc_lexer comparison is architectural only: preserve token extent and error
-facts, then use parser context for diagnostics. Rust literal suffix rules do
-not define Chronicle's SQL behavior.
+facts, then use parser context for diagnostics. Rust-specific behaviour such as
+rustc's literal suffixes is not adopted for SQL.

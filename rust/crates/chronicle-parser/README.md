@@ -15,15 +15,25 @@ Concatenating every token in the tree reproduces the source exactly, including f
 - `ParseError` / `ParseErrors`: typed errors with exact spans (conventions R8, R9). `ParseError::to_diagnostic(source)` converts to the one diagnostic model in `chronicle-diagnostics`, which also renders it. The `chronicle` facade has `render_parse_errors` and `render_short`.
 - The dialect types are re-exported from `chronicle-dialect`.
 
-Nothing else is public: the event stream and the tree builder are internal ([roadmap.md](../chronicle/roadmap.md#m5-simplify), M5-02).
+- `added_constructs(&Dialect)` lists the node kinds a dialect adds beyond ANSI, so lowering can report dialect syntax it does not handle by name.
 
-## Glossary
+Nothing else is public: the event stream and the tree builder are internal.
+
+## Terms
+
+These are implementation terms; Chronicle's domain terms are in [GLOSSARY.md](../chronicle/GLOSSARY.md).
 
 - **Trivia**: whitespace and comments. The tree keeps them, the grammar never sees them.
 - **Event**: one step of the flat stream the grammar emits: `Start(kind)`, `Token { kind }` (consume the next significant token) or `Finish`. Events carry no text and no spans. They exist so that trivia is placed by one rule in one place (`build_tree`), not by every grammar rule.
 - **Input**: the dialect-classified tokens, trivia included, that events refer to.
 - **Green tree**: Rowan's immutable, shareable tree (`GreenNode`). `build_tree` replays events into one.
-- **Parse**: a green tree, its errors and its dialect. `syntax()` makes a navigable red tree from it.
+- **Parse**: a green tree, its errors and its dialect. Storing the dialect makes it `Send + Sync` and lets it name dialect kinds. `syntax()` makes a navigable red tree from it.
+
+## Why the tree looks the way it does
+
+- **Events.** The grammar speaks only of significant tokens; `build_tree` places trivia by one rule: trivia before a node belongs to the enclosing node, a node never ends in trivia, and leading and trailing trivia belong to `Root`. Before this, 27 call sites inserted trivia by hand, with bugs. Events also keep productions from building unbalanced trees and make the parse easy to test.
+- **A homogeneous tree.** Every node is a kind plus ordered children, not a typed struct: `BinaryExpression` has five children (two are whitespace), not `lhs`/`op`/`rhs` fields. That is what makes the tree lossless and lets dialects add node kinds, and why meaning lives in the owned AST (`chronicle-ast`).
+- **`ColumnRef > Path > NameRef > Identifier`.** Each level says something binding needs: `ColumnRef` (a column, not a function or table), `Path` (dotted parts belong together), `NameRef` (a use, to be looked up, as against `Name`, a definition), and the token (spelling and quoting). rust-analyzer uses the same shape. In the owned AST `t.a` is one value.
 
 ## What parses today
 
@@ -33,12 +43,22 @@ Nothing else is public: the event stream and the tree builder are internal ([roa
 - Multi-statement files.
 - Clauses, statements and expression forms a dialect declares, plus registered extensions.
 
-The built-in dialects (`standard`, the ANSI SQL baseline; `snowflake`, a wiring example rather than full Snowflake, and `sqlite`) live in `chronicle-dialects`; parser tests build their own small dialects. None of this is a claim of SQL-standard conformance.
+The built-in dialects (`standard`, the ANSI SQL baseline, to be renamed `ansi`; a minimal `postgres`; `snowflake`, a wiring example rather than full Snowflake; and `sqlite`) live in `chronicle-dialects`; parser tests build their own small dialects. None of this is a claim of SQL-standard conformance.
 
 ## Recovery
 
-The parser never gives up. After an error it resynchronises at statement, clause and list boundaries, so later independent errors are still reported. Bad input is kept in `Error` nodes, and a token with a lexical error stays in the tree, so no source byte is lost.
+The parser never gives up. After an error it resynchronises at statement, clause and list boundaries, so later independent errors are still reported. Bad input is kept in `Error` nodes, and a token with a lexical error stays in the tree inside an `Error` node, its error reported once, so no source byte is lost.
+
+Between statements (decisions.md D78): stray punctuation before a statement gives one error and the parser skips to the next `;` or a word that starts a statement the dialect knows, so the statement after it is still parsed. A statement starting with an unknown word is skipped whole to the `;`. A parse error belongs to a statement only if it starts inside it, or right after it with only whitespace and comments between; text between statements that is no statement is kept as `Statement::Error` by lowering.
+
+## Limits
+
+Nesting deeper than `MAX_DEPTH` (256) is the error `NestingTooDeep`; lookahead is two tokens; modules aim at about 300 lines. These were chosen, not derived. A left-associative chain of 128,000 operators parses in about 2.4 s including printing; the O(n) wrap insert matters only above about 100,000 operators.
 
 ## Layout
 
 Grammar is organised by production family in `src/grammar/` (`statement.rs`, `query.rs`, `select.rs`, `from.rs`, `expr.rs`, `name.rs`, and `engine.rs` for dialect-declared syntax). Errors are in `src/error/`.
+
+## Changes coming
+
+`engine.rs` interprets dialect `Rule` values linked by name strings. Typed hooks replace it (decisions.md D73, roadmap M20): a dialect's syntax hook parses its own construct through a parser API and emits the same lossless events.

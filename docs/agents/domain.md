@@ -9,7 +9,7 @@ This is a **multi-context** repo: `GLOSSARY-MAP.md` at the root lists each conte
 - **`GLOSSARY-MAP.md`** at the repo root: it points at one `GLOSSARY.md` per context. Read each one relevant to the topic.
 - **`docs/adr/`** at the repo root: system-wide decisions.
 - **Context-scoped decisions**: `<context>/docs/adr/` for the context you're working in.
-- **Chronicle** (any `rust/crates/chronicle*` crate): also read `rust/crates/chronicle/decisions.md` (the existing decision log; treat its entries as ADRs), `design.md` and `conventions.md` in the same directory.
+- **Chronicle** (any `rust/crates/chronicle*` crate): also read `rust/crates/chronicle/decisions.md` (the current record of every decision, numbered D1 onwards; a new decision is added there as the next D-number, never as an ADR file), `design.md` (the crate map), `roadmap.md` and `conventions.md` in the same directory.
 
 If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
 
@@ -21,8 +21,7 @@ If any of these files don't exist, **proceed silently**. Don't flag their absenc
 ├── docs/adr/                              ← system-wide decisions
 └── rust/crates/chronicle/
     ├── GLOSSARY.md
-    ├── decisions.md                       ← Chronicle's existing decision log; treat as ADRs
-    └── docs/adr/                          ← new Chronicle ADRs
+    └── decisions.md                       ← Chronicle's decision record (D-numbers)
 ```
 
 When a new context gets its own glossary, add a row to `GLOSSARY-MAP.md`.
@@ -35,6 +34,6 @@ If the concept you need isn't in the glossary yet, that's a signal: either you'r
 
 ## Flag ADR conflicts
 
-If your output contradicts an existing ADR (or an entry in Chronicle's `decisions.md`), surface it explicitly rather than silently overriding:
+If your output contradicts an existing ADR (or an entry in Chronicle's `decisions.md`, cited by its D-number), surface it explicitly rather than silently overriding:
 
 > _Contradicts ADR-0007 (event-sourced orders), but worth reopening because…_

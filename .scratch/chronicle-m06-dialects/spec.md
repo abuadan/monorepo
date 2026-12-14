@@ -8,7 +8,7 @@ Defining a SQL dialect is easy and typed, built-in dialects live one file each i
 
 ## What a user can do when it is done
 
-`chronicle-cli --dialect postgres|sqlite|standard|snowflake` works; a user can build their own binary with their own dialect registered.
+`chronicle-cli --dialect postgres|sqlite|ansi|snowflake` works (`standard` is renamed `ansi` in M6-06); a user can build their own binary with their own dialect registered.
 
 ## Done when
 

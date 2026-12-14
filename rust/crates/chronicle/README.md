@@ -1,143 +1,124 @@
 # Chronicle
 
-Chronicle is a SQL compiler front end, written in Rust: it reads SQL in any dialect and tells you, before anything runs, whether it is correct, what it means, and where its data comes from. It is both a **library** (crates you build on) and a **standalone application** (the `chronicle` binary, and later a language server).
+Chronicle is a SQL compiler front end, written in Rust. It reads SQL in any dialect and tells you, before anything runs, whether it is correct, what it means and where its data comes from, and it says plainly when it cannot know. It is both a **library** (crates you build on) and an **application** (the `chronicle` binary, and later a language server).
 
-Chronicle is the **bottom layer**: it understands SQL, and other tools are built on it the way programs are built on Rust (decisions.md, 13 December 2026, D1). Safety checks, drift between environments, duplicate definitions, validating a dbt build, custom dialects and custom optimisers all sit on top of it. The core holds only what understanding SQL needs; everything else is a crate on top that uses the same public API anyone can (D22).
+Chronicle is the bottom layer: it understands SQL, and other tools are built on it the way programs are built on Rust (D1). Its core holds only what understanding and checking SQL needs; rule families, comparison between environments, migrations and editor support are crates on top that use the same public API anyone can (D22). Decision numbers such as D1 refer to [decisions.md](decisions.md).
 
-## What Chronicle is for
+## What it is for
 
-1. **SQL is checked at compile time.** Parse any dialect losslessly with exact source locations, resolve every table and column against a catalog, type every expression, and report problems the way the Rust compiler does: precise spans, several labels, suggested fixes.
-2. **A CST and an owned AST for tools.** The lossless syntax tree serves formatters, linters and the language server; the owned AST (Rust enums with equality and visitors) serves anything that reasons about meaning.
-3. **A catalog of schema facts.** What exists and its shape, never data or statistics: tables, views, columns, types, constraints, functions and descriptions, filled from your project and, later, from your databases. Every fact records how it is known and is marked unknown or conflicting when it is not certain (D10, D11). Statistics are a crate on top (D16).
-4. **Lineage.** Column-level lineage from each output column back to its sources, across a whole project, built on top of the core's record of which columns feed which (D21).
-5. **New SQL dialects are cheap.** Someone building a new SQL dialect defines it on Chronicle (one Rust file) without forking it and without writing a parser.
+1. **SQL checked before it runs.** Every table, column and expression in a project is resolved and typed, and problems are reported the way the Rust compiler reports them: exact spans, several labels, suggested fixes. Where Chronicle cannot know something, such as a table defined nowhere it can see, it says *unknown*, gives the reason and how to fix it, and never reports it as wrong (D10).
+2. **Building blocks for tools.** A lossless syntax tree for formatters and editors, an owned AST for anything that reasons about meaning, and a semantic model that says what every name and expression means and what each statement does to rows (D28).
+3. **A catalog of what your databases hold.** Objects, their columns, types and constraints, their lineage (what feeds what) and, if you ask for them, statistics, per environment, each fact recording how it is known (D26, D30).
+4. **Checks, comparison and migrations on top.** Rules beyond correctness (habits, data safety, locking), comparison of environments and builds (drift, renames, orphans), and migration sequences checked in order.
+5. **New dialects are cheap.** A dialect is one Rust file written against a public API, with no fork and no parser to write (D74).
 
-**Not a goal: logical planning or optimisation.** Chronicle says what is true; an optimiser decides what is better (D14). Chronicle does not implement a planner and does not need one. Its design keeps the door open for others: the semantic model is complete, typed and public, so a dialect or engine author can build their own planner on Chronicle (see [design.md](design.md#building-a-planner-on-chronicle)).
+**Not goals.** Chronicle does not plan or optimise queries: it says what is true, and an optimiser decides what is better (D14); its semantic model is complete and public so others can build a planner on it. Chronicle never changes a database: it checks, compares and plans, and runners apply (D65).
 
 ### Who uses it
 
 | User | Uses Chronicle to |
 |---|---|
-| Analytics or data engineer | check a SQL project before running it, see lineage, get editor help (application, LSP) |
-| Tool author (linters, formatters, catalogs) | read the syntax tree, AST or semantic model of any dialect (library) |
-| SQL dialect or engine author | define a dialect; later, build their own planner or engine on Chronicle's semantic model (library) |
+| Analytics or data engineer | check a SQL project before running it, see lineage and drift, get editor help |
+| Tool author (linters, formatters, catalogs) | read the syntax tree, AST or semantic model of any dialect |
+| SQL dialect or engine author | define a dialect; build a planner or engine on Chronicle's semantic model |
 
-### Using it
+## Today
 
-**Today** (parsing, syntax checking, and unknown-table checking of one file or one piece of SQL):
+The parser half is complete, and name checking has started: an owned AST, a catalog and a binder report unknown tables. Columns, types, project descriptions, lineage and everything on top are not built yet; [roadmap.md](roadmap.md) says where things stand and what comes next.
 
-```sh
-chronicle --query "SELECT t.a + b FROM t"             # print the CST of some SQL
-chronicle --compile path/to/sql                       # print the CST of a file, or every .sql file under a folder
-chronicle --check path/to/sql                         # every syntax diagnostic; non-zero exit on error
-chronicle --check path/to/sql --short                 # one line per diagnostic
-chronicle --check path/to/sql --dialect postgres      # dialects today: standard (ANSI SQL, the default), postgres, snowflake, sqlite
-chronicle --dialect postgres --project query.sql           # a single file: syntax errors and unknown tables
-chronicle --dialect sqlite   --project "SELECT 1"            # raw SQL in quotes
-```
-
-**Planned** (the commands below do not exist yet; see [roadmap.md](roadmap.md)):
+The `chronicle-cli` package builds the `chronicle` binary. From `rust/`:
 
 ```sh
-chronicle --dialect bigquery --project ~/code/bq_project     # a folder or whole repository: every .sql file
-chronicle --dialect postgres --migrations ~/code/migrations --project ~/code/models
-chronicle --custom ./new_dialect.rs --project some_folder/   # a dialect you wrote, not built in
-chronicle-migrate --dialect postgres --migrations ~/code/migrations   # migrations alone, e.g. a migrations repo's CI
+cargo run -p chronicle-cli -- --query "SELECT t.a + b FROM t"            # print the CST of some SQL
+cargo run -p chronicle-cli -- --compile path/to/sql                      # the CST of a file, or of every .sql file under a folder
+cargo run -p chronicle-cli -- --check path/to/sql                        # every syntax diagnostic; non-zero exit on error
+cargo run -p chronicle-cli -- --check path/to/sql --short                # one line per diagnostic
+cargo run -p chronicle-cli -- --check path/to/sql --dialect postgres     # built-in: standard (ANSI SQL, the default), postgres, snowflake, sqlite
+cargo run -p chronicle-cli -- --dialect postgres --project crates/chronicle-cli/tests/fixtures/postgres/unknown_table.sql
 ```
 
-The options naming the environment a project runs in (database, schema, per folder, several engines) are being designed (decisions.md, 12 December 2026; grooming item 3), so the planned commands above will change.
+The last command checks one file for unknown tables (`--project` takes a file or quoted SQL; folders come with M21):
 
-`chronicle` is the one entry point and accepts everything. `chronicle-migrate` is a small binary that does only what its crate does (validate migrations), for projects that have nothing else to check. It takes built-in dialects only; with a custom dialect, use `chronicle --custom ... --migrations ...`.
+```text
+error[chronicle::bind::unknown_table]: no table named `order_lines`
+ --> crates/chronicle-cli/tests/fixtures/postgres/unknown_table.sql:2:15
+  |
+2 | SELECT * FROM order_lines;
+  |               ^^^^^^^^^^^ not in the catalog
+  = note: `order_lines` was read as `public.order_lines`; postgres uses schema `public` when a name has none
+```
 
-`--project` takes a folder, a repository, a single file or quoted SQL. `--dialect` picks a built-in dialect; an unknown name stops with an error that lists the built-in dialects and points at the example for writing your own, which you then pass with `--custom`. `--placeholder name=value` will supply values for templated SQL (`${x}`). You can also write your own Rust program using Chronicle as a library.
+The note shows behaviour that is going away: Chronicle will never assume `public`; it will use the search path you state (D50, M21).
 
-**Models are checked together, in any order.** A file can be correct on its own and still be broken in context: `orders.sql` creates a table, `revenue.sql` reads `orders.amount`. If someone drops `amount` from `orders.sql`, `revenue.sql` breaks, which no single-file check can see. Chronicle checks a project in three passes, and the order of files does not matter:
+## How a project will be checked
 
-1. every file must be valid SQL;
-2. every table and view defined in any file goes into the catalog;
-3. every query is checked against that catalog: `orders` exists, it has a column `amount`, and `amount` has a type that fits how `revenue.sql` uses it (an `int` or `numeric` if it is summed).
+*Planned.* Each part links to the design that explains it.
 
-The broken reference in `revenue.sql` is reported with a second label pointing at `orders.sql`.
+**Describe the project once.** A `chronicle.toml` at the project root says where your SQL runs and which files go where ([design.md](design.md#project-description)):
 
-**Migrations are ordered, and handled separately.** Migrations are the files you pass with `--migrations`; Chronicle does not guess which files are migrations. `chronicle-migrate` puts them in version order (`V2` before `V10`, `2024/` before `2025/`) and checks each statement against the schema at that step. Its changes feed the catalog and lineage, so a model selecting a dropped column gets "`orders.amount` does not exist: created in `2024/001.sql`, dropped in `2025/007.sql`", and lineage shows that edge as broken.
+```toml
+[project]
+name = "analytics"
+default_env = "dev"
 
-A project file that alters, drops or renames an object it does not define gets a finding asking you to move that change into your migrations, because otherwise the schema's history cannot be traced. A file may freely change objects it defines itself, so `DROP TABLE IF EXISTS staging; CREATE TABLE staging ...` stays a project file. A file of plain `CREATE`s is fine in either place.
+[[files]]
+path = "models/**"
+engine = "warehouse"
 
-**Snapshots and drift.** A schema dump (`pg_dump`, `structure.sql`) describes what the database looks like now. Chronicle compares it with the schema the migrations produce and the objects the project defines; it never applies migrations on top of it. Where they disagree, Chronicle reports the drift: the fact is *conflicting*, naming each source, and anything that depends on it is unknown until it is fixed (D10).
+[[files]]
+path = "migrations/**"
+engine = "warehouse"
+migrations = "flyway"
 
-Rules beyond correctness, such as warnings about statements that fail when a script runs twice (`DROP TABLE` without `IF EXISTS`), ship as rule crates on top of the core and plug into the same checks, so every rule can be switched on, off or made an error (D8, D22).
+[env.dev.engines.warehouse]
+dialect = "postgres"
+version = "16"
+database = "analytics_dev"
+search_path = ["analytics"]
+```
+
+```sh
+chronicle --env dev                 # check the project against dev
+chronicle --env prod --format sarif # the same against prod, for CI code scanning
+```
+
+**Models are checked together, in any order.** A file can be correct on its own and broken in context: `orders.sql` creates a table and `revenue.sql` reads `orders.amount`. Drop `amount` from `orders.sql` and `revenue.sql` breaks, which no single-file check can see. Chronicle binds every file against everything the project defines, whatever the file order, and reports the broken reference with a second label pointing at `orders.sql`.
+
+**Migrations are checked in order.** Files under a `migrations` folder rule are ordered by their tool's rules, placeholders filled per environment, and each statement checked against the schema at that step ([design.md](design.md#migrations)). A model that reads a dropped column gets "`orders.amount` does not exist: created in `V1__init.sql`, dropped in `V7__orders.sql`". A project file that alters or drops an object it does not define is asked to move that change into the migrations (D89).
+
+**What exists outside the project arrives as SQL.** Tables defined elsewhere are declared in generated SQL files, refreshed explicitly from a database and committed, so CI works offline ([design.md](design.md#sources-and-ingestion)). Where a database disagrees with the project, comparison says whether a repository change explains it (*pending*, such as an unapplied migration) or nothing does (*drift*) (D34).
+
+**Findings come with fixes, and you choose how strict to be.** Every rule can be switched off, made a warning or made an error, in `chronicle.toml` or with `--allow` and `--deny`. A finding you accept is marked next to the SQL with a reason:
+
+```sql
+-- chronicle: expect(habits.select-star, reason = "exploratory view, columns change weekly")
+CREATE VIEW scratch.events AS SELECT * FROM raw.events;
+```
 
 ## How it works
 
 ```text
-source text
-  │  lexer           bytes → tokens (dialect lexical options: quotes, escapes, parameters, operators)
-  ▼
-  │  parser          tokens → lossless CST (every byte, comments, exact spans); never gives up on bad input
-  ▼
-CST ───────────────► formatting, linting, editor features (need layout and comments)
-  │  lowering        CST → owned AST (meaning only; equality; visitors)                 [planned]
-  ▼
-AST
-  │  binder          names → catalog objects; scopes; types of every expression       [planned]
-  ▼
-semantic model ────► correctness checks (unknown table/column, ambiguity, types), go-to-definition
-  │
-  ├─► lineage        which columns feed which, across a project                       [planned, on top]
-  ├─► rule crates    habits and safety rules through the core checks mechanism         [planned, on top]
-  └─► relational IR  what each statement does to data, independent of dialect          [planned, on top]
-                     (optimisers, comparisons and duplicate detection start here)
+text ──lex──► tokens ──parse──► CST ──lower──► owned AST ──bind──► semantic model ──► catalog
+                                     (dialect                       names, types,       facts per
+                                      hooks)                        operator tree       environment
+                                                                                           │
+             checks mechanism and correctness rules ◄──────────────────────────────────────┘
+                                     │
+   on top: chronicle-lint · chronicle-inspect · chronicle-migrations · chronicle-cli · language server
 ```
 
-Each layer is its own crate and each is useful alone. See [design.md](design.md) for why the layers are shaped this way.
-
-## Crates
-
-| Crate | Purpose | State |
-|---|---|---|
-| `chronicle-authoring` | the dialect-writing API: the builder, the syntax vocabulary, `parse` and the render functions | done |
-| `chronicle` | top-level facade library: re-exports `chronicle-authoring` with the AST, catalog, binder and built-in dialects; no binary | done for parsing and checking |
-| `chronicle-cli` | the `chronicle` binary (`--query`, `--compile`, `--check`, `--project`) and `CliError`; later `chronicle_cli::run(registry)`: one entry point for parsing, checking, catalog, lineage, migrations and linting | done for parsing and checking; `--dialect` reads the `chronicle-dialects` registry; `run(registry)` planned (M6) |
-| `chronicle-source` | `FileId`, `Span`, `LineIndex` (line/column and LSP UTF-16 positions), `SourceMap` | done |
-| `chronicle-lexer` | scanner and lexer, `LexicalConfig`, `Symbol` | done |
-| `chronicle-syntax` | `SyntaxKind` and the Rowan tree types | done |
-| `chronicle-dialect` | dialect definition: builder, keywords, operator table, clause order, types, extensions | done; typed hooks replace the rule interpreter in M6 ([design.md](design.md#dialect-model)) |
-| `chronicle-parser` | grammar, recovery, events, tree building, parse errors | done |
-| `chronicle-views` | typed read-only views over the CST | done |
-| `chronicle-ast` | owned AST: `Statement`, names, `lower(&Parse, FileId)`; only `CREATE TABLE` and queries over tables so far | started (M7-01) |
-| `chronicle-types` | logical data types (`DataType`); becomes an open type mechanism (D4 to D6) | done for the closed list; open mechanism planned (M8) |
-| `chronicle-diagnostics` | one diagnostic model and Rust-style renderer | done |
-| `chronicle-dialect-testing` | fixture-based conformance harness for dialect authors | done |
-| `chronicle-dialects` | built-in dialects, one file each, using only `chronicle-authoring` (`standard.rs`, `postgres.rs`, `snowflake.rs`, `sqlite.rs`), and the `Registry` that `--dialect` reads; `sqlite.rs` is the example to copy | done for `standard`, minimal `postgres`, `snowflake` (a small wiring example) and partial `sqlite` |
-| `chronicle-catalog` | `ObjectKey`, the `Catalog` trait, `InMemoryCatalog`, `SchemaChange`; later columns, types, constraints, functions, descriptions, sources compared side by side, conflicts between them (no statistics: D16) | started (M7-01: relations only) |
-| `chronicle-binder` | resolves names against a catalog into a `Model`; `BindError` with diagnostics | started (M7-01: unknown tables) |
-| `chronicle-lineage` | column-level lineage graph, on top of the core | planned (M10) |
-| `chronicle-lint` | habits rules (rerun safety and others) on top of the core checks mechanism | planned (M13) |
-| `chronicle-migrate` | crate and binary: migrations in version order, output as `SchemaChange` values | planned (M9) |
-| `chronicle-benchmark` | corpus, reports and Criterion benchmarks | done |
-
-## Status (13 December 2026)
-
-The **parser half is complete** (milestones M0 to M4 in [roadmap.md](roadmap.md)): a lossless, recovering parser for queries, DML and DDL; expressions with dialect-defined precedence; dialects defined outside the parser; Rust-style diagnostics; `chronicle --check`. **Meaning has started (M7-01):** an owned AST, an in-memory catalog and a binder report unknown tables through `chronicle --project`. There is no column resolution, type checker, lineage or LSP yet. That is the roadmap from here. The roadmap was groomed on 13 December 2026 (decisions D1 to D24); open questions are listed in `.scratch/chronicle-grooming/session-2026-12-13.md`.
-
-Try it:
-
-The `chronicle-cli` package builds the `chronicle` binary, so installed or built, you type `chronicle --check ...`.
-
-```sh
-cargo run -p chronicle-cli -- --query "SELECT t.a + b FROM t"        # print the CST
-cargo run -p chronicle-cli -- --check path/to/sql --dialect standard # every diagnostic, non-zero exit on error
-cargo run -p chronicle-cli -- --dialect postgres --project crates/chronicle-cli/tests/fixtures/postgres/unknown_table.sql  # unknown table `order_lines`, exit 1
-```
+Dialect differences end at lowering; everything above it is written once for every dialect (D21). Each crate's aim and limits are in the [crate map](design.md#crate-map).
 
 ## Documents
 
 | File | Read it for |
 |---|---|
-| [roadmap.md](roadmap.md) | milestones, what is done, what is next, known gaps |
+| [decisions.md](decisions.md) | every standing decision, numbered D1 to D89 |
+| [design.md](design.md) | how Chronicle is built and why: the crate map, the structures, the dialect model, the catalog, checks and comparison |
+| [roadmap.md](roadmap.md) | what is built, the milestones, open questions and known gaps |
 | [GLOSSARY.md](GLOSSARY.md) | the terms Chronicle uses |
-| [design.md](design.md) | architecture, why each layer exists, the dialect model proposal, answers to design questions |
-| [decisions.md](decisions.md) | dated record of settled decisions and what was dropped |
-| [conventions.md](conventions.md) | API and error rules (R1 to R16), testing and verification rules |
-| [../chronicle-lexer/LEXING.md](../chronicle-lexer/LEXING.md) | the lexer contract |
-| [../chronicle-dialect/KEYWORDS.md](../chronicle-dialect/KEYWORDS.md) | where the keyword lists come from |
+| [conventions.md](conventions.md) | how work is done: tests, verification, writing |
+| [`chronicle-lexer/LEXING.md`](../chronicle-lexer/LEXING.md) | how SQL text becomes tokens |
+| [`chronicle-dialect/KEYWORDS.md`](../chronicle-dialect/KEYWORDS.md) | the keyword list and reserved words |
+| [`chronicle-parser/README.md`](../chronicle-parser/README.md) | the grammar, recovery and tree building |
+| [`chronicle-benchmark/README.md`](../chronicle-benchmark/README.md) | the corpus, reports and benchmarks |

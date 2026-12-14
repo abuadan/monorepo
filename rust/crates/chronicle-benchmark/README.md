@@ -21,7 +21,15 @@ currently parses. Each case has exactly two fields: `id` and `sql`.
 The ID carries any useful human grouping, such as query shape, expression
 style, malformed input, or relative complexity. We do not record origins,
 expected outcomes, implementation status, or legacy parser verdicts in the
-cases. These examples are a language test corpus, not a parity target.
+cases. These examples are a language test corpus, not a parity target
+(decisions.md D86): the corpus is a baseline, the upstream corpus a ratchet, and
+reference engines, when used, optional test oracles.
+
+**Not yet as decided.** D86 says one file per dialect, and Postgres is the first
+corpus target (D43). Today `postgres.jsonl` is still among the pending dialect
+files that nothing parses, although a minimal Postgres dialect exists, and
+Snowflake has two files (`snowflake_poc.jsonl`, run, and `snowflake.jsonl`,
+pending). Both change in M20.
 
 Add cases by adding an `id` and the exact `sql` to the relevant JSONL file. For
 new dialects, add the examples to that dialect's file; once Chronicle exposes

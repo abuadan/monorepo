@@ -15,6 +15,8 @@ A cross join of two large tables warns; the CLI can show a scan estimate.
 ## Touches
 
 - checks over the relational IR in the statistics crate
+- "large" is a rule setting: a row-count threshold per input of a cross join, with a default chosen and justified in this ticket; unknown row counts never count as large
+- the CLI option that shows a scan estimate is named here; the statistics input format is grooming item 5
 
 ## Done when
 
