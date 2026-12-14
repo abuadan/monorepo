@@ -30,7 +30,7 @@ fn check_reports_a_syntax_error_and_exits_non_zero() {
     let file = temp.path().join("bad.sql");
     fs::write(&file, "SELECT (1 +;\n").unwrap();
 
-    let output = run(&["--check", file.to_str().unwrap(), "--dialect", "standard"]);
+    let output = run(&["--check", file.to_str().unwrap(), "--dialect", "ansi"]);
 
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).unwrap();
@@ -131,7 +131,7 @@ fn an_unknown_dialect_lists_the_built_ins_and_points_at_the_example() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
-        "unknown dialect `oracle`; expected one of: standard, postgres, snowflake, sqlite\n\
+        "unknown dialect `oracle`; expected one of: ansi, postgres, snowflake, sqlite\n\
          help: to define your own dialect, start from the example in \
          rust/crates/chronicle-dialects/src/sqlite.rs\n"
     );
@@ -140,11 +140,20 @@ fn an_unknown_dialect_lists_the_built_ins_and_points_at_the_example() {
 
 #[test]
 fn without_compile_or_query_the_binary_says_what_to_choose() {
-    let output = run(&["--dialect", "standard"]);
+    let output = run(&["--dialect", "ansi"]);
 
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
         "choose either --compile <PATH> or --query <SQL>; see --help\n"
     );
+}
+
+#[test]
+fn the_ansi_dialect_is_accepted_and_is_the_default() {
+    let output = run(&["--query", "SELECT a FROM t", "--dialect", "ansi"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+
+    let help = String::from_utf8(run(&["--help"]).stdout).unwrap();
+    assert!(help.contains("[default: ansi]"), "{help}");
 }

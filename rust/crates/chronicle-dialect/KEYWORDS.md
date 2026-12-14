@@ -40,7 +40,7 @@ macro → enum pattern in [LakeSail's SQL parser build script](https://github.co
 which reads its [`data/keywords.txt`](https://github.com/lakehq/sail/blob/main/crates/sail-sql-parser/data/keywords.txt)
 and emits macros used by [`token.rs`](https://github.com/lakehq/sail/blob/main/crates/sail-sql-parser/src/token.rs).
 Chronicle keeps its baseline list ANSI-only; dialect additions such as
-Snowflake's `QUALIFY` belong to the dialect definition, one file per dialect in `chronicle-dialects`.
+Snowflake's `QUALIFY` belong to the dialect definition, one module per dialect in `chronicle-dialects`.
 
 **What the list is for** (decisions.md D82). The parser reserves only a small structural set of
 words by default; a dialect tightens that with `reserve`. Using a word from this full SQL:2023

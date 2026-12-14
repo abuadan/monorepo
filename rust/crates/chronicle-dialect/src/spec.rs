@@ -476,7 +476,7 @@ pub struct FormSlot {
     pub dispatch: Vec<Vec<Terminal>>,
 }
 
-/// The expression forms of standard SQL that the engine interprets.
+/// The expression forms of ANSI SQL that the engine interprets.
 pub(crate) fn core_forms() -> Vec<FormSpec> {
     let role = |role| NodeRef::Role(role);
     let when = || {
@@ -653,7 +653,7 @@ fn interval_unit() -> Rule {
     )
 }
 
-/// The statements of standard SQL besides a query: `CREATE`, `DROP`, `ALTER TABLE`, `INSERT`,
+/// The statements of ANSI SQL besides a query: `CREATE`, `DROP`, `ALTER TABLE`, `INSERT`,
 /// `UPDATE`, `DELETE` and `MERGE`. A query statement is core grammar.
 pub(crate) fn core_statements() -> Vec<FormSpec> {
     let role = |role| NodeRef::Role(role);
@@ -962,7 +962,7 @@ pub(crate) fn core_statements() -> Vec<FormSpec> {
     ]
 }
 
-/// The joins of standard SQL: `[NATURAL] [INNER | LEFT | RIGHT | FULL [OUTER] | CROSS] JOIN table
+/// The joins of ANSI SQL: `[NATURAL] [INNER | LEFT | RIGHT | FULL [OUTER] | CROSS] JOIN table
 /// [ON expr | USING (columns)]`.
 pub(crate) fn core_joins() -> Vec<FormSpec> {
     let kind = one_of([
@@ -1073,12 +1073,12 @@ pub struct ClauseSlot {
     /// `None` for a clause the parser's own code handles (`FROM`) or does not parse yet (`WINDOW`).
     pub spec: Option<ClauseSpec>,
     /// The ways the clause can begin (see [`Rule::dispatch_keys`]), computed once when the dialect
-    /// is built. A core clause begins with its standard words.
+    /// is built. A core clause begins with its ANSI words.
     pub dispatch: Vec<Vec<Terminal>>,
 }
 
 catalog! {
-/// A clause of a standard SELECT after the select list, in the order they appear. The core
+/// A clause of an ANSI SELECT after the select list, in the order they appear. The core
 /// grammar implements the ones it implements; the names let a dialect place a clause relative to
 /// any of them, and the words stop a dialect clause from shadowing one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

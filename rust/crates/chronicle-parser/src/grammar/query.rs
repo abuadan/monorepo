@@ -2,7 +2,7 @@
 //!
 //! ## What SQL calls a query
 //!
-//! A SQL query describes a table of result rows. In the SQL standard grammar, a *query expression*
+//! A SQL query describes a table of result rows. In the ANSI SQL grammar, a *query expression*
 //! may begin with a `WITH` clause and is followed by a *query expression body*. That body can
 //! combine query terms with set operators such as `UNION`, `INTERSECT`, and `EXCEPT`. A query
 //! term/primary supplies the operands: commonly a `SELECT` query specification, or a parenthesized
@@ -22,7 +22,7 @@
 //! set_expression     = operand (set_operator ["ALL" | "DISTINCT"] set_expression)*   by precedence
 //! operand            = select | parenthesized_query
 //! parenthesized_query = "(" query ")"
-//! set_operator       = a word the dialect declares (standard: "UNION" | "EXCEPT", then the tighter
+//! set_operator       = a word the dialect declares (ANSI: "UNION" | "EXCEPT", then the tighter
 //!                      "INTERSECT"; each level is left-associative)
 //! ```
 //!
@@ -36,7 +36,7 @@
 //! Each function corresponds to a meaningful grammar rule or choice between rules, rather than to an
 //! individual keyword, and emits Rowan-building events as it consumes tokens. Expression precedence
 //! lives in [`super::expr`], driven by the dialect's operator table. Set operators come from the dialect: two
-//! levels by default, written as data, because the SQL standard fixes them.
+//! levels by default, written as data, because ANSI SQL fixes them.
 
 use super::{engine, name, select};
 use crate::error::Delimiter;

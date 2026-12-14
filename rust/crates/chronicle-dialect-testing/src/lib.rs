@@ -261,14 +261,14 @@ SELECT FROM t
     }
 
     #[test]
-    fn the_standard_dialect_meets_the_fixture() {
-        assert_fixture(&Dialect::standard(), FIXTURE);
+    fn the_ansi_dialect_meets_the_fixture() {
+        assert_fixture(&Dialect::ansi(), FIXTURE);
     }
 
     #[test]
     fn failing_cases_are_reported_with_their_line() {
         let failures = run_fixture(
-            &Dialect::standard(),
+            &Dialect::ansi(),
             "--! ok\nSELECT FROM t\n\n--! error\nSELECT 1\n",
         )
         .unwrap();
@@ -279,7 +279,7 @@ SELECT FROM t
 
     #[test]
     fn invariants_hold_for_a_spread_of_broken_inputs() {
-        let dialect = Dialect::standard();
+        let dialect = Dialect::ansi();
         for sql in [
             "SELECT (1 +",
             "SELECT 'é, FROM",

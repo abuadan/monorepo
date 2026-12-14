@@ -385,7 +385,7 @@ mod tests {
             .collect();
         RelationInfo::new(
             key(catalog, schema, name),
-            object_name(parts, &Dialect::standard()).expect("unquoted parts have a written form"),
+            object_name(parts, &Dialect::ansi()).expect("unquoted parts have a written form"),
             Span {
                 file: FileId(0),
                 range: <_>::default(),
@@ -505,15 +505,12 @@ mod tests {
         let session = info("", "", "ORDERS");
         // A dialect without a default schema keys the bare name to it, but a reference that wrote
         // a schema starts from two levels and a session-decided one cannot be written.
-        let standard = Dialect::standard();
-        assert_eq!(form(&session, 1, &standard).as_deref(), Some("ORDERS"));
-        assert_eq!(form(&session, 2, &standard), None);
+        let ansi = Dialect::ansi();
+        assert_eq!(form(&session, 1, &ansi).as_deref(), Some("ORDERS"));
+        assert_eq!(form(&session, 2, &ansi), None);
         let wanted = key("", "s", "ordrs");
         let candidates = [&session];
-        assert_eq!(
-            suggest(&wanted, &candidates, 2, &standard),
-            Similar::Nothing
-        );
+        assert_eq!(suggest(&wanted, &candidates, 2, &ansi), Similar::Nothing);
     }
 
     #[test]
@@ -537,9 +534,9 @@ mod tests {
         assert!(!bare("Orders", "Orders", &postgres));
         assert!(!bare("my orders", "my orders", &postgres));
         assert!(!bare("1st", "1st", &postgres));
-        let standard = Dialect::standard();
-        assert!(bare("orders", "ORDERS", &standard));
-        assert!(!bare("orders", "orders", &standard));
+        let ansi = Dialect::ansi();
+        assert!(bare("orders", "ORDERS", &ansi));
+        assert!(!bare("orders", "orders", &ansi));
         // Quoting doubles an inner quote.
         let quoted = part("a\"b", "a\"b", &postgres);
         assert_eq!(

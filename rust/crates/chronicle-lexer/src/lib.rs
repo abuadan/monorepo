@@ -224,7 +224,7 @@ impl<'src> Token<'src> {
     /// whether a name is permitted at a particular grammar position.
     ///
     /// The shape is intentionally conservative and is not yet claimed to
-    /// conform to a selected SQL standard edition: Unicode alphabetic or `_`
+    /// conform to a selected ISO SQL edition: Unicode alphabetic or `_`
     /// starts, followed by Unicode alphanumeric, `_`, or `$` characters.
     pub fn has_unquoted_name_shape(self) -> bool {
         let mut chars = self.text.chars();
@@ -241,7 +241,7 @@ impl<'src> Token<'src> {
 /// bracket (array subscripts and types such as `int[]`) unless `Bracket` is declared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum IdentifierQuote {
-    /// `"name"`: standard SQL, PostgreSQL, Snowflake, Oracle, SQLite.
+    /// `"name"`: ANSI SQL, PostgreSQL, Snowflake, Oracle, SQLite.
     DoubleQuote,
     /// `` `name` ``: MySQL, BigQuery, Spark, Hive, SQLite.
     Backtick,
@@ -351,7 +351,7 @@ pub struct ParameterStyles {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LexicalConfig {
     /// The ways to quote an identifier, in order of preference (the first is what a fix suggests).
-    /// Standard SQL has `"` only.
+    /// ANSI SQL has `"` only.
     pub identifier_quotes: Vec<IdentifierQuote>,
     /// `[` and `]` are punctuation, for array subscripts and types such as `int[]`. Independent of
     /// `identifier_quotes`: a dialect may declare both (see the scanner for how `[` is then read).
@@ -364,7 +364,7 @@ pub struct LexicalConfig {
     /// ASCII letters and digits only, compared without regard to case.
     pub string_prefixes: Vec<StringPrefix>,
     pub parameters: ParameterStyles,
-    /// Operators beyond the standard ones, such as `->` or `|>`. The longest match wins.
+    /// Operators beyond the ANSI ones, such as `->` or `|>`. The longest match wins.
     pub extra_operators: Vec<Symbol>,
     /// Whether `$tag$...$tag$` is a string.
     pub dollar_quotes: DollarQuotes,
@@ -373,7 +373,7 @@ pub struct LexicalConfig {
 /// What `$tag$ ... $tag$` (and `$$ ... $$`) is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DollarQuotes {
-    /// Not a string: `$` is only a character of a word, as in standard SQL.
+    /// Not a string: `$` is only a character of a word, as in ANSI SQL.
     Unsupported,
     /// A string with no escapes, closed by the next appearance of its delimiter (PostgreSQL,
     /// Snowflake).
@@ -1090,7 +1090,7 @@ mod lexical_config_tests {
             let plain = kinds(source, LexicalConfig::default());
             assert!(
                 !plain.contains(&TokenKind::String),
-                "{source}: standard SQL has no dollar quoting, got {plain:?}"
+                "{source}: ANSI SQL has no dollar quoting, got {plain:?}"
             );
             let quoted = lex(
                 source,

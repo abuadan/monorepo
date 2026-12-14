@@ -43,7 +43,7 @@ These are implementation terms; Chronicle's domain terms are in [GLOSSARY.md](..
 - Multi-statement files.
 - Clauses, statements and expression forms a dialect declares, plus registered extensions.
 
-The built-in dialects (`standard`, the ANSI SQL baseline, to be renamed `ansi`; a minimal `postgres`; `snowflake`, a wiring example rather than full Snowflake; and `sqlite`) live in `chronicle-dialects`; parser tests build their own small dialects. None of this is a claim of SQL-standard conformance.
+The built-in dialects (`ansi`, the ANSI SQL baseline; a minimal `postgres`; `snowflake`, a wiring example rather than full Snowflake; and `sqlite`) live in `chronicle-dialects`; parser tests build their own small dialects. None of this is a claim of ANSI SQL conformance.
 
 ## Recovery
 

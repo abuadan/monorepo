@@ -16,8 +16,8 @@ fn load(source: &str) -> Vec<Case> {
         .collect()
 }
 
-pub fn standard_cases() -> Vec<Case> {
-    load(include_str!("../corpus/standard.jsonl"))
+pub fn ansi_cases() -> Vec<Case> {
+    load(include_str!("../corpus/ansi.jsonl"))
 }
 
 pub fn snowflake_cases() -> Vec<Case> {
@@ -61,11 +61,11 @@ pub fn upstream_cases() -> Vec<(&'static str, Vec<Case>)> {
 }
 
 /// The Chronicle dialect an upstream file is parsed with. Dialects Chronicle does not
-/// configure yet fall back to the standard dialect; switch each one over as it lands.
+/// configure yet fall back to the ANSI dialect; switch each one over as it lands.
 pub fn upstream_dialect(name: &str) -> chronicle::Dialect {
     match name {
         "snowflake" => chronicle_dialects::snowflake::dialect(),
-        _ => chronicle::Dialect::standard(),
+        _ => chronicle::Dialect::ansi(),
     }
 }
 
@@ -89,8 +89,7 @@ pub fn upstream_accepted_ids() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        pending_dialect_cases, snowflake_cases, standard_cases, upstream_accepted_ids,
-        upstream_cases,
+        ansi_cases, pending_dialect_cases, snowflake_cases, upstream_accepted_ids, upstream_cases,
     };
     use chronicle::{Dialect, parse};
     use std::collections::BTreeSet;
@@ -154,7 +153,7 @@ mod tests {
     }
 
     #[test]
-    fn standard_smoke_cases_parse() {
+    fn ansi_smoke_cases_parse() {
         let smoke_ids = [
             "select_literal",
             "select_columns",
@@ -164,13 +163,13 @@ mod tests {
             "set_union",
             "comments_multiline",
         ];
-        let cases = standard_cases();
+        let cases = ansi_cases();
         for id in smoke_ids {
             let case = cases
                 .iter()
                 .find(|case| case.id == id)
                 .expect("smoke case exists");
-            let _ = parse(&case.sql, &Dialect::standard())
+            let _ = parse(&case.sql, &Dialect::ansi())
                 .into_result()
                 .unwrap_or_else(|error| panic!("smoke case {id} failed: {error:?}"));
         }
@@ -189,7 +188,7 @@ mod tests {
 
     #[test]
     fn every_corpus_record_contains_only_id_and_sql() {
-        let all_cases = standard_cases()
+        let all_cases = ansi_cases()
             .into_iter()
             .chain(snowflake_cases())
             .chain(pending_dialect_cases());
@@ -197,7 +196,7 @@ mod tests {
         assert!(count >= 30, "unexpectedly small SQL corpus: {count}");
 
         for line in [
-            include_str!("../corpus/standard.jsonl"),
+            include_str!("../corpus/ansi.jsonl"),
             include_str!("../corpus/snowflake_poc.jsonl"),
             include_str!("../corpus/bigquery.jsonl"),
             include_str!("../corpus/databricks.jsonl"),

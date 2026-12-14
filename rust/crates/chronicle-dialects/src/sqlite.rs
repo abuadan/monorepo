@@ -1,9 +1,9 @@
-//! SQLite, as a dialect built on Chronicle's standard grammar. It is the worked example of what a
+//! SQLite, as a dialect built on Chronicle's ANSI grammar. It is the worked example of what a
 //! dialect file looks like: a function returning a [`Dialect`], assembled with the builder from the
 //! `chronicle-authoring` public API alone, and a conformance fixture (`tests/sqlite.sql`). Copy it
 //! to start your own.
 //!
-//! What it adds to the standard:
+//! What it adds to ANSI:
 //!
 //! - `?` and `:name` parameters,
 //! - the `GLOB`, `REGEXP` and `MATCH` operators (and their `NOT` forms) with the precedence of
@@ -20,7 +20,7 @@
 //! ```
 
 use chronicle_authoring::extension::{ExtensionContext, ExtensionFailed, ParserExtension};
-use chronicle_authoring::names::StandardLevel;
+use chronicle_authoring::names::AnsiLevel;
 use chronicle_authoring::operator_form::{Form, Symbol, Word};
 use chronicle_authoring::operators::Operator;
 use chronicle_authoring::spec::{self, FormSpec, NodeRef, Primitive};
@@ -54,8 +54,8 @@ fn build() -> Dialect {
             question_mark: true,
             ..ParameterStyles::default()
         })
-        .operator(StandardLevel::Additive, Operator::infix(Symbol::Arrow))
-        .operator(StandardLevel::Additive, Operator::infix(Symbol::LongArrow))
+        .operator(AnsiLevel::Additive, Operator::infix(Symbol::Arrow))
+        .operator(AnsiLevel::Additive, Operator::infix(Symbol::LongArrow))
         .extension(name!("pragma_value"), PragmaValue)
         .statement_form(FormSpec::new(
             name!("pragma"),
@@ -82,9 +82,9 @@ fn build() -> Dialect {
         ));
     for text in ["GLOB", "REGEXP", "MATCH"] {
         builder = builder
-            .operator(StandardLevel::Predicate, Operator::infix(word(text)))
+            .operator(AnsiLevel::Predicate, Operator::infix(word(text)))
             .operator(
-                StandardLevel::Predicate,
+                AnsiLevel::Predicate,
                 Operator::infix(Form::words([not.clone(), word(text)])),
             );
     }

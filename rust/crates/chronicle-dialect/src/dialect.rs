@@ -1,8 +1,8 @@
 //! A SQL dialect as data: which words are keywords and which cannot be names, plus the syntax it
-//! adds to the standard one: token forms (a punctuation prefix glued to a word), operator levels,
+//! adds to the ANSI one: token forms (a punctuation prefix glued to a word), operator levels,
 //! select clauses and table sources (see [`crate::spec`] and [`crate::operators`]).
 //!
-//! A [`Dialect`] is built with [`Dialect::builder`], which starts from the standard baseline (or any
+//! A [`Dialect`] is built with [`Dialect::builder`], which starts from the ANSI baseline (or any
 //! other dialect, with [`DialectBuilder::extends`]) and states only the differences:
 //!
 //! ```
@@ -11,9 +11,9 @@
 //! use chronicle_dialect::{Dialect, KeywordClass};
 //!
 //! let acme = Dialect::builder("acme")
-//!     .extends(Dialect::standard())
+//!     .extends(Dialect::ansi())
 //!     .reserve([Word::other("QUALIFY")])       // a new reserved word
-//!     .unreserve([Word::other("USER")])        // a standard word this dialect allows as a name
+//!     .unreserve([Word::other("USER")])        // an ANSI word this dialect allows as a name
 //!     .token_form(name!("stage"), '@')   // `@stage` is one token
 //!     .build()?;
 //!
@@ -82,7 +82,7 @@ const NAME_RESERVED: &[&str] = &[
     "WITH",
 ];
 
-/// How a dialect treats one word, overriding the standard baseline.
+/// How a dialect treats one word, overriding the ANSI baseline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct WordRule {
     class: Option<KeywordClass>,
@@ -92,7 +92,7 @@ struct WordRule {
 #[derive(Debug, PartialEq, Eq)]
 struct DialectConfig {
     name: Box<str>,
-    /// Overrides of the standard baseline, keyed by upper-case spelling.
+    /// Overrides of the ANSI baseline, keyed by upper-case spelling.
     words: BTreeMap<Box<str>, WordRule>,
     fold: Fold,
     default_schema: Option<Box<str>>,
@@ -106,7 +106,7 @@ struct DialectConfig {
 /// written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Fold {
-    /// `orders` and `ORDERS` both mean `ORDERS` (standard SQL, Snowflake).
+    /// `orders` and `ORDERS` both mean `ORDERS` (ANSI SQL, Snowflake).
     Upper,
     /// `orders` and `ORDERS` both mean `orders` (PostgreSQL).
     Lower,
@@ -143,24 +143,24 @@ impl Dialect {
         }
     }
 
-    /// The SQL standard baseline.
-    pub fn standard() -> Self {
-        static STANDARD: LazyLock<Dialect> = LazyLock::new(|| {
+    /// The ANSI SQL baseline (ISO/IEC 9075), the default dialect.
+    pub fn ansi() -> Self {
+        static ANSI: LazyLock<Dialect> = LazyLock::new(|| {
             Dialect(Arc::new(DialectConfig {
-                name: "standard".into(),
+                name: "ansi".into(),
                 words: BTreeMap::new(),
                 fold: Fold::Upper,
                 default_schema: None,
                 name_parts: 3,
                 quoted_paths: Vec::new(),
-                syntax: syntax::standard(),
+                syntax: syntax::ansi(),
             }))
         });
-        STANDARD.clone()
+        ANSI.clone()
     }
 
     /// The operators and their precedence, loosest level first.
-    /// The data types this dialect spells, standard ones first.
+    /// The data types this dialect spells, ANSI ones first.
     pub fn data_types(&self) -> &[TypeSpec] {
         &self.0.syntax.types
     }
@@ -247,7 +247,7 @@ impl Dialect {
     }
 
     /// The schema an unqualified relation name belongs to, or `None` when the session decides (the
-    /// standard baseline). It is stored as declared and folded like an unquoted name when a key is
+    /// ANSI baseline). It is stored as declared and folded like an unquoted name when a key is
     /// made.
     pub fn default_schema(&self) -> Option<&str> {
         self.0.default_schema.as_deref()
@@ -331,7 +331,7 @@ impl fmt::Display for Dialect {
 
 impl Default for Dialect {
     fn default() -> Self {
-        Self::standard()
+        Self::ansi()
     }
 }
 
@@ -577,7 +577,7 @@ pub struct DialectBuilder {
 }
 
 impl DialectBuilder {
-    /// Start from `base` instead of the standard baseline. Its words and prefixes are inherited.
+    /// Start from `base` instead of the ANSI baseline. Its words and prefixes are inherited.
     pub fn extends(mut self, base: Dialect) -> Self {
         self.base = Some(base);
         self
@@ -654,7 +654,7 @@ impl DialectBuilder {
     }
 
     /// Whether `[` and `]` are punctuation, for array subscripts and types such as `int[]` (on in
-    /// standard SQL). It is declared separately from [`identifier_quotes`](Self::identifier_quotes),
+    /// ANSI SQL). It is declared separately from [`identifier_quotes`](Self::identifier_quotes),
     /// so a dialect can have either or both.
     pub fn subscripts(mut self, on: bool) -> Self {
         self.input.subscripts = Some(on);
@@ -667,7 +667,7 @@ impl DialectBuilder {
         self
     }
 
-    /// Whether `$tag$...$tag$` is a string (PostgreSQL, Snowflake). Standard SQL has no dollar
+    /// Whether `$tag$...$tag$` is a string (PostgreSQL, Snowflake). ANSI SQL has no dollar
     /// quoting.
     pub fn dollar_quotes(mut self, quotes: chronicle_lexer::DollarQuotes) -> Self {
         self.input.dollar_quotes = Some(quotes);
@@ -675,7 +675,7 @@ impl DialectBuilder {
     }
 
     /// How unquoted names are normalised; inherited from the base if not given ([`Fold::Upper`] in
-    /// standard SQL).
+    /// ANSI SQL).
     pub fn fold(mut self, fold: Fold) -> Self {
         self.fold = Some(fold);
         self
@@ -683,7 +683,7 @@ impl DialectBuilder {
 
     /// The schema an unqualified relation name belongs to (`"public"` for PostgreSQL, `"PUBLIC"`
     /// for Snowflake), in any case: it is folded with the dialect's [`Fold`] when a key is made.
-    /// Inherited from the base if not given. The standard baseline has none, so the session
+    /// Inherited from the base if not given. The ANSI baseline has none, so the session
     /// decides.
     pub fn default_schema(mut self, schema: &str) -> Self {
         self.default_schema = Some(schema.to_owned());
@@ -691,7 +691,7 @@ impl DialectBuilder {
     }
 
     /// The most parts a relation name may have (SQLite has 2: no catalog level); inherited from
-    /// the base if not given (3 in standard SQL).
+    /// the base if not given (3 in ANSI SQL).
     ///
     /// [`build`](Self::build) rejects a value outside 1 to 3 with [`DialectError::InvalidNameParts`].
     pub fn name_parts(mut self, parts: u8) -> Self {
@@ -800,7 +800,7 @@ impl DialectBuilder {
         let non_reserved = normalized(&self.non_reserved)?;
         let unreserve = normalized(&self.unreserve)?;
 
-        let base = self.base.unwrap_or_else(Dialect::standard);
+        let base = self.base.unwrap_or_else(Dialect::ansi);
         let mut words = base.0.words.clone();
 
         for word in reserve {
@@ -882,7 +882,7 @@ fn is_valid_word(word: &str) -> bool {
 mod tests {
     use super::*;
     use crate::Keyword;
-    use crate::names::{ClauseKey, StandardLevel};
+    use crate::names::{AnsiLevel, ClauseKey};
     use crate::operator_form::{Form, Symbol, Word};
     use crate::operators::{Assoc, OpKind};
     use crate::spec::{self, Anchor, CoreClause, NodeRef};
@@ -890,25 +890,22 @@ mod tests {
     use chronicle_lexer::DollarQuotes;
 
     #[test]
-    fn the_standard_baseline_matches_the_keyword_tables() {
-        let standard = Dialect::standard();
-        assert_eq!(standard.name(), "standard");
+    fn the_ansi_baseline_matches_the_keyword_tables() {
+        let ansi = Dialect::ansi();
+        assert_eq!(ansi.name(), "ansi");
+        assert_eq!(ansi.keyword_class("select"), Some(KeywordClass::Reserved));
         assert_eq!(
-            standard.keyword_class("select"),
-            Some(KeywordClass::Reserved)
-        );
-        assert_eq!(
-            standard.keyword_class("ABSOLUTE"),
+            ansi.keyword_class("ABSOLUTE"),
             Some(KeywordClass::NonReserved)
         );
-        assert_eq!(standard.keyword_class("qualify"), None);
-        assert_eq!(standard.keyword_class("frobnicate"), None);
-        assert!(standard.is_reserved_as_name("From"));
+        assert_eq!(ansi.keyword_class("qualify"), None);
+        assert_eq!(ansi.keyword_class("frobnicate"), None);
+        assert!(ansi.is_reserved_as_name("From"));
         // Reserved in SQL:2023 but allowed as a name here, as before.
-        assert_eq!(standard.keyword_class("date"), Some(KeywordClass::Reserved));
-        assert!(!standard.is_reserved_as_name("date"));
-        assert!(!standard.is_reserved_as_name("qualify"));
-        assert!(standard.token_forms().is_empty());
+        assert_eq!(ansi.keyword_class("date"), Some(KeywordClass::Reserved));
+        assert!(!ansi.is_reserved_as_name("date"));
+        assert!(!ansi.is_reserved_as_name("qualify"));
+        assert!(ansi.token_forms().is_empty());
     }
 
     #[test]
@@ -941,7 +938,7 @@ mod tests {
     #[test]
     fn dollar_quoting_is_declared_and_inherited() {
         assert_eq!(
-            Dialect::standard().lexical().dollar_quotes,
+            Dialect::ansi().lexical().dollar_quotes,
             DollarQuotes::Unsupported
         );
         let quoting = Dialect::builder("quoting")
@@ -955,7 +952,7 @@ mod tests {
 
     #[test]
     fn unquoted_names_fold_to_upper_case_unless_the_dialect_says_otherwise() {
-        assert_eq!(Dialect::standard().fold(), Fold::Upper);
+        assert_eq!(Dialect::ansi().fold(), Fold::Upper);
         let lower = Dialect::builder("lower").fold(Fold::Lower).build().unwrap();
         assert_eq!(lower.fold(), Fold::Lower);
         let child = Dialect::builder("child").extends(lower).build().unwrap();
@@ -970,8 +967,8 @@ mod tests {
 
     #[test]
     fn default_schema_and_name_parts_are_declared_and_inherited() {
-        assert_eq!(Dialect::standard().default_schema(), None);
-        assert_eq!(Dialect::standard().name_parts(), 3);
+        assert_eq!(Dialect::ansi().default_schema(), None);
+        assert_eq!(Dialect::ansi().name_parts(), 3);
         let base = Dialect::builder("base")
             .default_schema("public")
             .name_parts(2)
@@ -1016,7 +1013,7 @@ mod tests {
         assert_eq!(bigquery.quoted_name(Backtick), QuotedName::Path);
         assert_eq!(bigquery.quoted_name(DoubleQuote), QuotedName::OnePart);
         assert_eq!(
-            Dialect::standard().quoted_name(DoubleQuote),
+            Dialect::ansi().quoted_name(DoubleQuote),
             QuotedName::OnePart
         );
         let child = Dialect::builder("child").extends(bigquery).build().unwrap();
@@ -1111,9 +1108,9 @@ mod tests {
     }
 
     #[test]
-    fn a_dialect_prints_its_name_and_the_default_is_standard() {
-        assert_eq!(Dialect::standard().to_string(), "standard");
-        assert_eq!(Dialect::default(), Dialect::standard());
+    fn a_dialect_prints_its_name_and_the_default_is_ansi() {
+        assert_eq!(Dialect::ansi().to_string(), "ansi");
+        assert_eq!(Dialect::default(), Dialect::ansi());
     }
 
     fn names(dialect: &Dialect) -> Vec<&str> {
@@ -1133,17 +1130,17 @@ mod tests {
     }
 
     #[test]
-    fn standard_has_the_core_clause_order_and_operator_levels_and_nothing_private() {
-        let standard = Dialect::standard();
+    fn ansi_has_the_core_clause_order_and_operator_levels_and_nothing_private() {
+        let ansi = Dialect::ansi();
         assert_eq!(
-            names(&standard),
+            names(&ansi),
             [
                 "from", "where", "group_by", "having", "window", "order_by", "limit"
             ]
         );
-        assert!(standard.table_sources().is_empty());
-        assert_eq!(standard.private_kind("StageToken"), None);
-        let levels: Vec<_> = standard
+        assert!(ansi.table_sources().is_empty());
+        assert_eq!(ansi.private_kind("StageToken"), None);
+        let levels: Vec<_> = ansi
             .operators()
             .levels()
             .iter()
@@ -1171,10 +1168,10 @@ mod tests {
         let flux = Dialect::builder("flux")
             .operator_level(
                 pipe_level(),
-                LevelPlacement::TighterThan(StandardLevel::Additive.into()),
+                LevelPlacement::TighterThan(AnsiLevel::Additive.into()),
             )
             .operator(
-                StandardLevel::Comparison,
+                AnsiLevel::Comparison,
                 Operator::infix(Form::words([
                     Word::other("IS"),
                     Word::other("OF"),
@@ -1203,7 +1200,7 @@ mod tests {
         assert_eq!(flux.private_kind("PipeExpr"), Some(SyntaxKind::CORE_END));
         // The base is not changed by a derived dialect.
         assert!(
-            Dialect::standard()
+            Dialect::ansi()
                 .operators()
                 .longest_match(OpKind::Infix, &["|>"])
                 .is_none()
@@ -1219,14 +1216,8 @@ mod tests {
             [Operator::infix(Symbol::ContainedBy)],
         );
         let base = Dialect::builder("base")
-            .operator_level(
-                a,
-                LevelPlacement::TighterThan(StandardLevel::Additive.into()),
-            )
-            .operator_level(
-                b,
-                LevelPlacement::TighterThan(StandardLevel::Additive.into()),
-            )
+            .operator_level(a, LevelPlacement::TighterThan(AnsiLevel::Additive.into()))
+            .operator_level(b, LevelPlacement::TighterThan(AnsiLevel::Additive.into()))
             .build()
             .unwrap();
         let order = |d: &Dialect| -> Vec<String> {
@@ -1245,7 +1236,7 @@ mod tests {
             .extends(base)
             .operator_level(
                 Level::new(name!("c"), Assoc::Right, [Operator::infix(Symbol::Caret)]),
-                LevelPlacement::LooserThan(StandardLevel::Multiplicative.into()),
+                LevelPlacement::LooserThan(AnsiLevel::Multiplicative.into()),
             )
             .build()
             .unwrap();
@@ -1380,15 +1371,14 @@ mod tests {
             }
         );
         assert_eq!(
-            err(Dialect::builder("x")
-                .operator(StandardLevel::Additive, Operator::infix(Symbol::Plus))),
+            err(Dialect::builder("x").operator(AnsiLevel::Additive, Operator::infix(Symbol::Plus))),
             DialectError::DuplicateOperator {
                 form: Symbol::Plus.into()
             }
         );
         assert_eq!(
             err(Dialect::builder("x").operator(
-                StandardLevel::Additive,
+                AnsiLevel::Additive,
                 Operator::infix(Word::other("FROBNICATE"))
             )),
             DialectError::UndeclaredWord {
@@ -1398,7 +1388,7 @@ mod tests {
         );
         assert_eq!(
             err(Dialect::builder("x").operator(
-                StandardLevel::Additive,
+                AnsiLevel::Additive,
                 Operator::prefix(Form::words([Keyword::Is, Keyword::Not]))
             )),
             DialectError::InvalidOperator {
@@ -1594,13 +1584,13 @@ mod tests {
         assert_send_sync::<Dialect>();
         assert_send_sync::<DialectBuilder>();
         assert_send_sync::<DialectError>();
-        let dialect = Dialect::standard();
+        let dialect = Dialect::ansi();
         let name = std::thread::spawn({
             let dialect = dialect.clone();
             move || dialect.name().to_owned()
         })
         .join()
         .unwrap();
-        assert_eq!(name, "standard");
+        assert_eq!(name, "ansi");
     }
 }

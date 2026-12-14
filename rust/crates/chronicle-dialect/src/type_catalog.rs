@@ -43,8 +43,8 @@ impl TypeSpec {
     }
 }
 
-/// The types of standard SQL, plus the array and struct forms most dialects share.
-pub(crate) fn standard_types() -> Vec<TypeSpec> {
+/// The types of ANSI SQL, plus the array and struct forms most dialects share.
+pub(crate) fn ansi_types() -> Vec<TypeSpec> {
     use TypeForm::{Array, Decimal, Fixed, Struct, Text};
     let w = |words: &[&str]| -> Vec<Word> { words.iter().map(|word| Word::other(word)).collect() };
     let fixed = |words: Vec<Word>, data_type: DataType| TypeSpec::new(words, Fixed(data_type));

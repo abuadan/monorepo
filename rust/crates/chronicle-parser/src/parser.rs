@@ -213,7 +213,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Consume a name token. A name is always an `Identifier` or `QuotedIdentifier` in the tree, even
-    /// when its spelling is on the standard reserved word list, so semantic code can find names by kind.
+    /// when its spelling is on the ANSI reserved word list, so semantic code can find names by kind.
     pub(crate) fn bump_name(&mut self) {
         match self.peek() {
             Some(token) if token.kind() == TokenKind::QuotedIdentifier => {

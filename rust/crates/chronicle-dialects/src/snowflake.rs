@@ -16,7 +16,7 @@ pub fn dialect() -> Dialect {
 
 fn build() -> Dialect {
     Dialect::builder("snowflake")
-        .extends(Dialect::standard())
+        .extends(Dialect::ansi())
         .reserve([Word::other("QUALIFY")])
         .dollar_quotes(DollarQuotes::Strings)
         .default_schema("PUBLIC")
@@ -70,7 +70,7 @@ mod tests {
             snowflake.keyword_class("select"),
             Some(KeywordClass::Reserved)
         );
-        assert_ne!(snowflake, Dialect::standard());
+        assert_ne!(snowflake, Dialect::ansi());
     }
 
     #[test]
@@ -109,10 +109,10 @@ mod tests {
         // A glued token's kind is found from its text.
         assert_eq!(snowflake.token_kind("@stage"), Some(SyntaxKind::CORE_END));
         assert_eq!(snowflake.token_kind("stage"), None);
-        assert_eq!(Dialect::standard().token_kind("@stage"), None);
-        // The standard dialect is untouched.
+        assert_eq!(Dialect::ansi().token_kind("@stage"), None);
+        // The ANSI dialect is untouched.
         assert!(
-            !Dialect::standard()
+            !Dialect::ansi()
                 .select_clauses()
                 .iter()
                 .any(|slot| slot.key.as_str() == "qualify")

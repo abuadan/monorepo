@@ -4,10 +4,10 @@ When each part of Chronicle gets built, and where things stand. What Chronicle i
 
 ## Where we are
 
-**Built and verified** (M0 to M5, M6-01, M6-02, M7-01; tickets in `.scratch/chronicle-archive/`):
+**Built and verified** (M0 to M5, M6-01, M6-02, M7-01, M20-01; tickets in `.scratch/chronicle-archive/`):
 
 - the parser half: a lossless Rowan CST with UTF-8 byte spans; a two-stage lexer configured by `LexicalConfig`; a recursive-descent grammar with a Pratt expression parser reading the dialect's operator levels; queries, set operations, CTEs, joins, windows, DML and DDL; multi-statement files with recovery, including after stray punctuation;
-- dialects built with `Dialect::builder` and validated once; `chronicle-dialects` with ANSI (named `standard`), a minimal Postgres, Snowflake and SQLite; the conformance harness in `chronicle-dialect-testing`;
+- dialects built with `Dialect::builder` and validated once; `chronicle-dialects` with ANSI (`ansi`, the default), a minimal Postgres, Snowflake and SQLite; the conformance harness in `chronicle-dialect-testing`;
 - typed CST views, one diagnostic model with suggestions, `chronicle --check`;
 - the first owned AST, catalog and binder: table references in one file or piece of SQL resolve against the tables it creates, with `ObjectKey`s, names compared by folded parts, and "did you mean" help.
 
@@ -17,7 +17,6 @@ Current counts are kept in one place, [conventions.md](conventions.md#current-st
 
 | Today | Decided | Fixed in |
 |---|---|---|
-| the ANSI dialect is named `standard` | `ansi` (D43) | M20 |
 | dialect grammar is a `Rule` interpreter linked by name strings | typed hooks (D73) | M20 |
 | lowering has no dialect hooks | dialect hooks own lowering (D21) | M20 |
 | missing name levels filled from dialect defaults (`public`, `main`) or `Qualifier::SessionDefault` | a stated, layered resolution context; nothing assumed (D46, D48, D50) | M21 |
@@ -143,4 +142,4 @@ Unscheduled work is in `.scratch/chronicle-later/`: more dialects (BigQuery, Duc
 
 ## Not on the roadmap
 
-A logical planner or optimiser. Chronicle says what is true; an optimiser decides what is better (D14). Every milestone keeps the constraints in [design.md, building a planner on Chronicle](design.md#building-a-planner-on-chronicle), so a third party can write one on top.
+A logical planner or optimiser. Chronicle says what is true; an optimiser decides what is better (D14). Every milestone keeps the constraints in [design.md, building a planner on Chronicle](design.md#building-a-planner-on-chronicle-d14), so a third party can write one on top.

@@ -657,7 +657,7 @@ mod tests {
     use chronicle_parser::{Dialect, parse};
 
     fn lowered(sql: &str) -> Vec<Statement> {
-        lower(&parse(sql, &Dialect::standard()), FileId(0))
+        lower(&parse(sql, &Dialect::ansi()), FileId(0))
     }
 
     fn not_checked_reasons(sql: &str) -> Vec<NotCheckedReason> {
@@ -791,7 +791,7 @@ mod tests {
     }
 
     #[test]
-    fn standard_reads_a_quoted_name_with_a_dot_as_one_part() {
+    fn ansi_reads_a_quoted_name_with_a_dot_as_one_part() {
         let q = only_query("SELECT * FROM \"a.b\"");
         let name = first_table(&q);
         assert_eq!(name.parts.len(), 1);
@@ -1177,7 +1177,7 @@ mod tests {
         };
         use chronicle_parser::{name, node_name};
         Dialect::builder("snowflake")
-            .extends(Dialect::standard())
+            .extends(Dialect::ansi())
             .reserve([Word::other("QUALIFY")])
             .token_form(name!("stage"), '@')
             .table_source(SourceSpec::new(
@@ -1252,10 +1252,10 @@ mod tests {
     }
 
     #[test]
-    fn standard_sql_reports_no_dialect_syntax() {
+    fn ansi_sql_reports_no_dialect_syntax() {
         let sql = "SELECT a FROM t JOIN u ON t.x = u.x WHERE a > 1 GROUP BY a HAVING a > 0 \
                    ORDER BY a LIMIT 1";
-        assert!(dialect_syntax(sql, &Dialect::standard()).is_empty());
+        assert!(dialect_syntax(sql, &Dialect::ansi()).is_empty());
         assert!(dialect_syntax(sql, &snowflake_like()).is_empty());
     }
 

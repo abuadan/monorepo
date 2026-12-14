@@ -226,9 +226,9 @@ mod tests {
             key("db.analytics.t", &postgres),
             Ok(relation(named("db"), named("analytics"), "t"))
         );
-        // The standard baseline folds to upper case and has no default schema.
+        // The ANSI baseline folds to upper case and has no default schema.
         assert_eq!(
-            key("t", &Dialect::standard()),
+            key("t", &Dialect::ansi()),
             Ok(relation(
                 Qualifier::SessionDefault,
                 Qualifier::SessionDefault,

@@ -1,5 +1,5 @@
 //! Recursive-descent grammar. The root is a list of statements ([`statement`]); a statement is a
-//! form the dialect declares (the standard one is `CREATE ... AS query`) or a query.
+//! form the dialect declares (the ANSI one is `CREATE ... AS query`) or a query.
 //!
 //! Entry flow: root -> statements -> query -> optional WITH -> set expression -> SELECT or
 //! parenthesized query. Failures are recovered at statement, clause and select-item boundaries (see

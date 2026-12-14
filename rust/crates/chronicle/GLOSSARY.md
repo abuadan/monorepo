@@ -28,7 +28,7 @@ The one table, in design.md, that fixes each crate's category, aim, ownership an
 ## Syntax and dialects
 
 **ANSI SQL**:
-SQL as standardised in ISO/IEC 9075; Chronicle's default dialect and baseline grammar.
+SQL as standardised in ISO/IEC 9075; Chronicle's default dialect and baseline grammar. The dialect is named `ansi` in code (`Dialect::ansi()`, `--dialect ansi`).
 _Avoid_: standard SQL
 
 **Dialect**:

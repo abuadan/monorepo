@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! root      = { ";" | statement [ ";" ] }
-//! statement = a form the dialect declares (the standard one: CREATE ... AS query) | query
+//! statement = a form the dialect declares (the ANSI one: CREATE ... AS query) | query
 //! ```
 //!
 //! A file is a list of statements separated by semicolons; the semicolons are children of the root,

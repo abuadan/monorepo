@@ -89,7 +89,7 @@ mod tests {
         assert_eq!(classify("JSON"), Some(KeywordClass::Reserved));
         assert_eq!(classify("absolute"), Some(KeywordClass::NonReserved));
         assert_eq!(classify("LIMIT"), Some(KeywordClass::NonReserved));
-        // Dialect words and unknown words are not standard keywords.
+        // Dialect words and unknown words are not ANSI keywords.
         assert_eq!(classify("qualify"), None);
         assert_eq!(classify("frobnicate"), None);
         // The two lists are disjoint and sorted, so a word has one class.

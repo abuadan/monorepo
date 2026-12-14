@@ -1,4 +1,4 @@
-//! What a dialect adds to the standard grammar, as a list a tool can walk.
+//! What a dialect adds to the ANSI grammar, as a list a tool can walk.
 
 use chronicle_dialect::Dialect;
 use chronicle_dialect::spec::NodeRef;
@@ -34,11 +34,11 @@ pub struct AddedConstruct {
 }
 
 /// Every construct `dialect` adds, in declaration order: select clauses, table sources, statement
-/// forms, join forms, expression forms. A construct whose kind the standard dialect also produces,
+/// forms, join forms, expression forms. A construct whose kind the ANSI dialect also produces,
 /// whose kind is `Error`, or whose name is empty is left out.
 pub fn added_constructs(dialect: &Dialect) -> Vec<AddedConstruct> {
-    let standard = Dialect::standard();
-    let core: Vec<SyntaxKind> = declared(&standard)
+    let ansi = Dialect::ansi();
+    let core: Vec<SyntaxKind> = declared(&ansi)
         .into_iter()
         .map(|construct| construct.kind)
         .collect();

@@ -136,7 +136,7 @@ mod tests {
     use chronicle_dialect::Dialect;
 
     fn first_select(sql: &str) -> crate::Select {
-        let parse = chronicle_parser::parse(sql, &Dialect::standard())
+        let parse = chronicle_parser::parse(sql, &Dialect::ansi())
             .into_result()
             .unwrap();
         let root = Root::cast(parse.syntax()).unwrap();

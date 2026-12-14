@@ -10,9 +10,9 @@ Chronicle is the bottom layer: it understands SQL, and other tools are built on 
 2. **Building blocks for tools.** A lossless syntax tree for formatters and editors, an owned AST for anything that reasons about meaning, and a semantic model that says what every name and expression means and what each statement does to rows (D28).
 3. **A catalog of what your databases hold.** Objects, their columns, types and constraints, their lineage (what feeds what) and, if you ask for them, statistics, per environment, each fact recording how it is known (D26, D30).
 4. **Checks, comparison and migrations on top.** Rules beyond correctness (habits, data safety, locking), comparison of environments and builds (drift, renames, orphans), and migration sequences checked in order.
-5. **New dialects are cheap.** A dialect is one Rust file written against a public API, with no fork and no parser to write (D74).
+5. **New dialects are cheap.** A dialect is written against a public API, as a module or its own crate, with no fork and no parser to write (D74).
 
-**Not goals.** Chronicle does not plan or optimise queries: it says what is true, and an optimiser decides what is better (D14); its semantic model is complete and public so others can build a planner on it. Chronicle never changes a database: it checks, compares and plans, and runners apply (D65).
+**Not goals.** Chronicle does not plan or optimise queries: it says what is true, and an optimiser decides what is better (D14); its semantic model is complete and public so others can build a planner on it. Chronicle never changes a database: it checks, compares and plans schema changes, and runners apply them (D65).
 
 ### Who uses it
 
@@ -33,7 +33,7 @@ cargo run -p chronicle-cli -- --query "SELECT t.a + b FROM t"            # print
 cargo run -p chronicle-cli -- --compile path/to/sql                      # the CST of a file, or of every .sql file under a folder
 cargo run -p chronicle-cli -- --check path/to/sql                        # every syntax diagnostic; non-zero exit on error
 cargo run -p chronicle-cli -- --check path/to/sql --short                # one line per diagnostic
-cargo run -p chronicle-cli -- --check path/to/sql --dialect postgres     # built-in: standard (ANSI SQL, the default), postgres, snowflake, sqlite
+cargo run -p chronicle-cli -- --check path/to/sql --dialect postgres     # built-in: ansi (ANSI SQL, the default), postgres, snowflake, sqlite
 cargo run -p chronicle-cli -- --dialect postgres --project crates/chronicle-cli/tests/fixtures/postgres/unknown_table.sql
 ```
 

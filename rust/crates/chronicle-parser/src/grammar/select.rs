@@ -8,7 +8,7 @@
 //!
 //! One `Select` node holds the select list and every clause. `from_clause` is owned by `from.rs`
 //! and the clauses after it by `engine.rs`, which interprets what the dialect's spec declares (the
-//! standard `WHERE`, `GROUP BY`, ... and a dialect's own, such as `QUALIFY`). `expr` is owned by
+//! ANSI `WHERE`, `GROUP BY`, ... and a dialect's own, such as `QUALIFY`). `expr` is owned by
 //! `expr.rs`.
 //!
 //! Each select item and each clause is parsed under a recovery guard, so a mistake in one is
@@ -42,7 +42,7 @@ pub(super) fn parse_select(parser: &mut Parser<'_>) -> Result<(), ParseError> {
 }
 
 /// Whether the next token ends what is being parsed in a `SELECT`: the end of the statement, a set
-/// operator, or the start of a clause (a standard one or the dialect's).
+/// operator, or the start of a clause (an ANSI one or the dialect's).
 pub(super) fn at_clause_boundary(parser: &Parser<'_>) -> bool {
     parser.at_kind(SyntaxKind::Semicolon)
         || query::at_set_operator(parser)

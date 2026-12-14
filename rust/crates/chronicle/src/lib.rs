@@ -10,7 +10,7 @@
 //! use chronicle::operator_form::{Symbol, Word};
 //! use chronicle::{name, node_name};
 //! use chronicle::operators::{Assoc, Level, LevelPlacement, Operator};
-//! use chronicle::names::StandardLevel;
+//! use chronicle::names::AnsiLevel;
 //! use chronicle::spec::{self, Anchor, ClauseSpec, CoreClause, NodeRef, Role, SourceSpec};
 //! use chronicle::{Dialect, parse};
 //!
@@ -30,7 +30,7 @@
 //!     ))
 //!     .operator_level(
 //!         Level::new(name!("pipe"), Assoc::Left, [Operator::infix(Symbol::PipeForward)]),
-//!         LevelPlacement::LooserThan(StandardLevel::Additive.into()),
+//!         LevelPlacement::LooserThan(AnsiLevel::Additive.into()),
 //!     )
 //!     .build()?;
 //!

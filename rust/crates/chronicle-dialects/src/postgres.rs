@@ -1,13 +1,13 @@
 //! PostgreSQL, minimal: what the first model and migration checks need, not all of PostgreSQL.
 //!
-//! What it adds to the standard:
+//! What it adds to ANSI:
 //!
 //! - unquoted names fold to lower case ([`Fold::Lower`]), so `Orders` and `orders` are one table,
 //! - `$1`, `$2` parameters,
 //! - `$tag$...$tag$` and `$$...$$` strings,
 //! - nested block comments (`/* a /* b */ c */`).
 //!
-//! The standard grammar already reads `x::type` casts, PostgreSQL type names such as `bigserial`,
+//! The ANSI grammar already reads `x::type` casts, PostgreSQL type names such as `bigserial`,
 //! `timestamptz` and `jsonb`, `DROP ... IF EXISTS` and `CREATE OR REPLACE VIEW`; the fixture
 //! (`tests/postgres.sql`) holds that to account. Not covered yet: `E'..'` strings, functions and
 //! procedural bodies, and `pg_dump` output.
@@ -67,10 +67,10 @@ mod tests {
     }
 
     #[test]
-    fn a_dollar_quoted_string_is_a_string_here_and_not_in_standard_sql() {
+    fn a_dollar_quoted_string_is_a_string_here_and_not_in_ansi_sql() {
         let source = "$a$x$a$";
         assert_eq!(kinds(source, &dialect()), [TokenKind::String]);
-        assert!(!kinds(source, &Dialect::standard()).contains(&TokenKind::String));
+        assert!(!kinds(source, &Dialect::ansi()).contains(&TokenKind::String));
     }
 
     #[test]

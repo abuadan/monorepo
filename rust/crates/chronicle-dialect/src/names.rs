@@ -15,8 +15,8 @@
 //! ```
 //!
 //! A name that is not a literal comes from [`Name::new`] or [`NodeName::new`], which report why it
-//! is not accepted. The standard grammar's own levels and clauses are not names at all but
-//! [`StandardLevel`] and [`crate::spec::CoreClause`], and a [`LevelKey`] or [`ClauseKey`] says
+//! is not accepted. The ANSI grammar's own levels and clauses are not names at all but
+//! [`AnsiLevel`] and [`crate::spec::CoreClause`], and a [`LevelKey`] or [`ClauseKey`] says
 //! which of the two a reference is.
 
 use crate::spec::CoreClause;
@@ -177,9 +177,9 @@ macro_rules! node_name {
     }};
 }
 
-/// The precedence levels of standard SQL, loosest first.
+/// The precedence levels of ANSI SQL, loosest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum StandardLevel {
+pub enum AnsiLevel {
     Or,
     And,
     Not,
@@ -192,7 +192,7 @@ pub enum StandardLevel {
     Cast,
 }
 
-impl StandardLevel {
+impl AnsiLevel {
     pub const ALL: [Self; 10] = [
         Self::Or,
         Self::And,
@@ -222,35 +222,35 @@ impl StandardLevel {
     }
 }
 
-/// A precedence level: one of the standard ones, or one a dialect added.
+/// A precedence level: one of the ANSI ones, or one a dialect added.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum LevelKey {
-    Standard(StandardLevel),
+    Ansi(AnsiLevel),
     Custom(Name),
 }
 
 impl LevelKey {
     pub fn as_str(&self) -> &str {
         match self {
-            Self::Standard(level) => level.name(),
+            Self::Ansi(level) => level.name(),
             Self::Custom(name) => name.as_str(),
         }
     }
 }
 
-impl From<StandardLevel> for LevelKey {
-    fn from(level: StandardLevel) -> Self {
-        Self::Standard(level)
+impl From<AnsiLevel> for LevelKey {
+    fn from(level: AnsiLevel) -> Self {
+        Self::Ansi(level)
     }
 }
 
 impl From<Name> for LevelKey {
-    /// A name that spells a standard level is that level, so one level has one key.
+    /// A name that spells an ANSI level is that level, so one level has one key.
     fn from(name: Name) -> Self {
-        StandardLevel::ALL
+        AnsiLevel::ALL
             .into_iter()
             .find(|level| level.name() == name.as_str())
-            .map_or(Self::Custom(name), Self::Standard)
+            .map_or(Self::Custom(name), Self::Ansi)
     }
 }
 
@@ -322,8 +322,8 @@ mod tests {
     }
 
     #[test]
-    fn keys_say_whether_a_reference_is_standard_or_the_dialects() {
-        assert_eq!(LevelKey::from(StandardLevel::Additive).as_str(), "additive");
+    fn keys_say_whether_a_reference_is_ansi_or_the_dialects() {
+        assert_eq!(LevelKey::from(AnsiLevel::Additive).as_str(), "additive");
         assert_eq!(LevelKey::from(name!("pipe")).as_str(), "pipe");
         assert_eq!(
             ClauseKey::from(CoreClause::Having).core(),

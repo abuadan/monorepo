@@ -578,7 +578,7 @@ mod tests {
     use chronicle_dialect::Dialect;
 
     fn root(sql: &str) -> Root {
-        let parse = chronicle_parser::parse(sql, &Dialect::standard())
+        let parse = chronicle_parser::parse(sql, &Dialect::ansi())
             .into_result()
             .unwrap();
         Root::cast(parse.syntax()).unwrap()
@@ -688,7 +688,7 @@ mod data_type_tests {
 
     /// The logical type of the first `DataType` node in `CAST(a AS <ty>)`.
     fn logical_of(ty: &str) -> Logical {
-        let dialect = Dialect::standard();
+        let dialect = Dialect::ansi();
         let sql = format!("SELECT CAST(a AS {ty})");
         let tree = chronicle_parser::parse(&sql, &dialect)
             .into_result()
@@ -784,7 +784,7 @@ mod window_tests {
     fn windows_are_walked_by_type() {
         let parse = chronicle_parser::parse(
             "SELECT sum(a) OVER (PARTITION BY b ORDER BY c ROWS UNBOUNDED PRECEDING) FROM t WINDOW w AS (ORDER BY a)",
-            &Dialect::standard(),
+            &Dialect::ansi(),
         )
         .into_result()
         .unwrap();
@@ -912,7 +912,7 @@ mod dml_tests {
     use chronicle_types::{DataType as Logical, IntWidth};
 
     fn statements(sql: &str) -> Vec<Statement> {
-        let parse = chronicle_parser::parse(sql, &Dialect::standard())
+        let parse = chronicle_parser::parse(sql, &Dialect::ansi())
             .into_result()
             .unwrap();
         Root::cast(parse.syntax()).unwrap().statements().collect()
@@ -946,10 +946,7 @@ mod dml_tests {
         let columns: Vec<_> = create.columns().collect();
         assert_eq!(columns.len(), 2);
         assert_eq!(
-            columns[0]
-                .data_type()
-                .unwrap()
-                .logical(&Dialect::standard()),
+            columns[0].data_type().unwrap().logical(&Dialect::ansi()),
             Logical::Int(IntWidth::W64)
         );
         assert_eq!(columns[0].constraints().count(), 1);
@@ -984,7 +981,7 @@ mod array_suffix_tests {
     #[test]
     fn a_bracket_suffix_is_an_array_of_the_type_before_it() {
         let dialect = Dialect::builder("pg")
-            .extends(Dialect::standard())
+            .extends(Dialect::ansi())
             .build()
             .unwrap();
         let tree = chronicle_parser::parse("SELECT CAST(a AS bigint[][])", &dialect)

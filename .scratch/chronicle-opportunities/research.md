@@ -1,5 +1,7 @@
 # Opportunities and security
 
+> **Settled, kept as research** (14 December 2026). The data-safety, fix-precedence, operational, retirement and dbt questions this raised are settled by D62 to D67 in [decisions.md](../../rust/crates/chronicle/decisions.md); scheduled work is in [roadmap.md](../../rust/crates/chronicle/roadmap.md) and unscheduled work in `.scratch/chronicle-later/`. Crate names and plans below (`chronicle-lineage`, the relational IR, the manifest) predate D28, D35 and D37.
+
 As of 13 December 2026.
 
 The opportunity is a neutral change-safety layer for data warehouses. Chronicle, the Rust SQL front end in the `abuadan/monorepo` repository (`rust/crates/chronicle*`, branch `chronicle-roadmap`), is the right engine for it once a handful of gaps are closed. This plan records what we learned about the modern data stack, where the market gap sits, what Chronicle is missing, and how it should handle security.

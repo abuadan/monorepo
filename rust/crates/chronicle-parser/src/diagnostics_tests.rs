@@ -5,7 +5,7 @@ use super::{Dialect, parse};
 use chronicle_diagnostics::Diagnostic;
 
 fn diagnose(source: &str) -> Vec<Diagnostic> {
-    parse(source, &Dialect::standard())
+    parse(source, &Dialect::ansi())
         .errors()
         .iter()
         .map(|error| error.to_diagnostic(source))

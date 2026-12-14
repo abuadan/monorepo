@@ -38,8 +38,8 @@ The only place crate responsibilities are fixed (D27). A row comes before a crat
 | `chronicle-binder` | core (base) | binding: build the semantic model | side tables, the operator tree, `*` expansion, unknown-name help, meaning equality (D28, D42, D77) | read the catalog (D29); rewrite or cost | bind and type | exists for relations; today it reads the catalog, which D29 reverses |
 | `chronicle-catalog` | core | facts about named objects per environment | object kinds, `ObjectKey`, property definitions, facts with certainty, `SchemaChange`, lineage properties, ingestion (D11, D26, D30, D31) | parse SQL itself; judge data safety | check correctness; expose | exists (keys, `SchemaChange`, an in-memory store); the rest planned |
 | checks mechanism (crate to be named) | core | one way to run, switch and report rules | rule trait, levels, settings, findings, evidence, fixes, counts; the correctness rules (D8) | hold opinion rules | check correctness | planned |
-| `chronicle-authoring` | core (API) | the dialect-writing API | re-exports and helpers a dialect file uses (D74) | contain a dialect | expose | exists |
-| `chronicle-dialects` | core | the built-in dialects | one file per dialect, the registry (D74) | be imported by layers below | understand | exists (ANSI as `standard`, Postgres, Snowflake, SQLite) |
+| `chronicle-authoring` | core (API) | the dialect-writing API | re-exports and helpers a dialect uses (D74) | contain a dialect | expose | exists |
+| `chronicle-dialects` | core | the built-in dialects | one module per built-in dialect (usually a folder), the registry (D74) | be imported by layers below | understand | exists (ANSI, Postgres, Snowflake, SQLite) |
 | `chronicle` | core (facade) | one crate to depend on | re-exports of the authoring API, AST, catalog, binder and dialects | add behaviour | expose | exists |
 | `chronicle-lint` | on top | rule families beyond correctness | habits, data safety, operational, statistics-based and security rules (D8, D62 to D64, D66) | change core facts | (on top) | planned |
 | `chronicle-inspect` | on top | ask questions of whole states | lineage queries, comparison, state files, renames, orphans, near-duplicate detection (D36 to D41, D66) | write to a database | (on top) | planned |
@@ -219,18 +219,18 @@ A dialect says how unquoted names fold (upper, lower or none, ASCII only). Equal
 
 ### Where dialects live (D74)
 
-Built-in dialects live in `chronicle-dialects`, one file each, written against `chronicle-authoring`:
+A dialect is not limited to one file. Built-in dialects live in `chronicle-dialects`, each as its own module, usually a folder, written against `chronicle-authoring`; a large one may become its own crate. Today they are single files, and full dialects grow into folders:
 
 ```text
 chronicle-dialects/src/
   lib.rs, registry.rs   name → fn() -> Dialect
-  ansi.rs               (today standard.rs)
-  postgres.rs
-  snowflake.rs
-  sqlite.rs             the example to copy
+  ansi.rs               the baseline every dialect extends
+  postgres/             mod.rs, syntax hooks, lowering, functions, types (today postgres.rs)
+  snowflake/
+  sqlite.rs             the small example to copy
 ```
 
-A built-in and a user's dialect are the same kind of file: built-ins import `chronicle_authoring`, a user's file imports the same items through `chronicle`'s re-export. `chronicle-dialects` depends on `chronicle-authoring`, never the reverse, so the parser knows no particular dialect, and `chronicle` can sit above the built-ins.
+A built-in and a user's dialect are written against the same API: built-ins import `chronicle_authoring`, a user's dialect, most likely its own crate, imports the same items through `chronicle`'s re-export. `chronicle-dialects` depends on `chronicle-authoring`, never the reverse, so the parser knows no particular dialect, and `chronicle` can sit above the built-ins.
 
 ### Your own dialect without a release
 
@@ -238,10 +238,10 @@ A built-in and a user's dialect are the same kind of file: built-ins import `chr
 |---|---|---|
 | **B. Custom binary (first)** | a three-line `main` calling `chronicle_cli::run(Registry::builtin().with(acme::dialect()))` | the user manages the build |
 | C. Library | the user's program depends on `chronicle` and passes the dialect directly | for tools, not the CLI |
-| A. Build on demand (later) | `chronicle --custom ./acme.rs` generates a cached cargo project with Chronicle at the CLI's exact version, builds it once and runs it; it also accepts a binary built by option B | needs a Rust toolchain and Chronicle's crates; a full first compile; if anything is missing it says which and points at B |
+| A. Build on demand (later) | `chronicle --custom ./acme.rs` generates a cached cargo project with Chronicle at the CLI's exact version for a single-file dialect, builds it once and runs it; it also accepts a binary built by option B from a dialect crate | needs a Rust toolchain and Chronicle's crates; a full first compile; if anything is missing it says which and points at B |
 | D. Dynamic loading or WebAssembly | load compiled dialects at run time | rejected for now: Rust has no stable ABI, and WebAssembly makes every hook cross a sandbox |
 
-B and C come first; A after several built-in dialects exist and the authoring workflow has been used. A dialect that wants several files, dependencies or tests may be a crate building its own binary through option B; Chronicle never builds a user's crate. A dialect can be upstreamed later by copying its file into `chronicle-dialects`.
+B and C come first; A after several built-in dialects exist and the authoring workflow has been used. A dialect with several files, dependencies or tests, which most will have, is a crate building its own binary through option B; Chronicle never builds a user's crate. A dialect can be upstreamed later as a module of `chronicle-dialects` or kept as its own crate.
 
 ### Function bodies and dynamic SQL (D80, D81)
 
@@ -583,7 +583,7 @@ Chronicle says what is true; an optimiser decides what is better. Chronicle does
 
 ### Never changes a database (D65)
 
-Chronicle checks, compares and plans; runners apply. It never needs write credentials, `--fix` edits files only, and in CI it is the gate before the apply step.
+Chronicle checks, compares and plans schema changes; runners apply them. It never needs write credentials, `--fix` edits files only, and in CI it is the gate before the apply step.
 
 ### No amplification (D15)
 

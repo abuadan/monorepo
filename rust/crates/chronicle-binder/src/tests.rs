@@ -187,7 +187,7 @@ fn a_suggestion_needing_quotes_is_quoted() {
 
 #[test]
 fn another_catalog_is_only_a_last_resort() {
-    let dialect = Dialect::standard();
+    let dialect = Dialect::ansi();
     // Nothing else is near: a different catalog is suggested, fully qualified.
     assert_eq!(
         suggested(
@@ -363,7 +363,7 @@ fn a_quoted_table_is_not_found_by_its_unquoted_name_under_postgres() {
 #[test]
 fn suggestions_use_the_definition_spelling() {
     // The baseline folds to upper case, so the key is `ORDERS`; the definition wrote `orders`.
-    let dialect = Dialect::standard();
+    let dialect = Dialect::ansi();
     assert_eq!(
         suggested(
             "create table orders (id int)",
@@ -403,7 +403,7 @@ fn every_suggestion_keys_back_to_its_table() {
     let postgres = postgres();
     let snowflake = chronicle_dialects::snowflake::dialect();
     let sqlite = chronicle_dialects::sqlite::dialect();
-    let standard = Dialect::standard();
+    let ansi = Dialect::ansi();
     let cases: [(&Dialect, &str, &str); 9] = [
         (
             &postgres,
@@ -441,12 +441,12 @@ fn every_suggestion_keys_back_to_its_table() {
             "SELECT * FROM ordrs",
         ),
         (
-            &standard,
+            &ansi,
             "CREATE TABLE a.b.orders (id int)",
             "SELECT * FROM b.ordrs",
         ),
         (
-            &standard,
+            &ansi,
             "CREATE TABLE \"orders\" (id int)",
             "SELECT * FROM ordrs",
         ),
@@ -464,7 +464,7 @@ fn a_table_no_written_form_reaches_gets_no_suggestion() {
     // A catalog entry whose schema the session decides: under postgres no spelling keys to it.
     let postgres = postgres();
     let mut catalog = InMemoryCatalog::new(Completeness::Complete);
-    let session = chronicle_dialect::Dialect::standard();
+    let session = chronicle_dialect::Dialect::ansi();
     let statements = lower(&parse("CREATE TABLE orders (id int)", &session), FileId(0));
     for change in schema_changes(&statements, &session) {
         catalog.apply(&change);
@@ -504,7 +504,7 @@ fn an_unknown_unqualified_name_says_which_default_schema_it_used() {
     let model = bind_sql(
         "CREATE TABLE t (a int)",
         "SELECT * FROM orders",
-        &Dialect::standard(),
+        &Dialect::ansi(),
     );
     assert_eq!(model.errors()[0].default_schema_note(), None);
 }
@@ -550,7 +550,7 @@ fn quoted_names_must_match_exactly_under_postgres() {
 
 #[test]
 fn a_fully_qualified_bigquery_style_name_resolves() {
-    let dialect = Dialect::standard();
+    let dialect = Dialect::ansi();
     let model = bind_sql(
         "CREATE TABLE analytics.events.page_views (id int)",
         "SELECT * FROM analytics.events.page_views",
@@ -565,7 +565,7 @@ fn a_fully_qualified_bigquery_style_name_resolves() {
 
 #[test]
 fn a_name_qualified_differently_from_its_definition_is_unknown_not_an_error() {
-    let dialect = Dialect::standard();
+    let dialect = Dialect::ansi();
     let model = bind_sql(
         "CREATE TABLE events.page_views (id int)",
         "SELECT * FROM analytics.events.page_views",

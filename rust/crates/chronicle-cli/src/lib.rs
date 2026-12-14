@@ -54,8 +54,8 @@ struct Args {
     #[arg(long, value_name = "PATH|SQL", conflicts_with_all = ["check", "compile", "query"])]
     project: Option<String>,
 
-    /// The SQL dialect: a built-in name such as `standard`, `snowflake` or `sqlite`.
-    #[arg(long, value_name = "NAME", default_value = "standard")]
+    /// The SQL dialect: a built-in name such as `ansi`, `snowflake` or `sqlite`.
+    #[arg(long, value_name = "NAME", default_value = "ansi")]
     dialect: String,
 }
 

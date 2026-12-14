@@ -1,15 +1,15 @@
-//! Chronicle's built-in SQL dialects, one file each, and the [`Registry`] the command line looks
+//! Chronicle's built-in SQL dialects, one module each, and the [`Registry`] the command line looks
 //! names up in.
 //!
-//! `Registry::builtin` lists the ANSI dialect first (`standard`, to be renamed `ansi`), then the
-//! others alphabetically. `Registry::get` matches names ignoring ASCII case; an unknown name is an
-//! `UnknownDialect` error that lists the built-in names.
+//! `Registry::builtin` lists the ANSI dialect first (`ansi`), then the others alphabetically.
+//! `Registry::get` matches names ignoring ASCII case; an unknown name is an `UnknownDialect` error
+//! that lists the built-in names.
 
+pub mod ansi;
 pub mod postgres;
 mod registry;
 pub mod snowflake;
 pub mod sqlite;
-pub mod standard;
 
 pub use registry::{Registry, UnknownDialect};
 
@@ -21,7 +21,7 @@ mod tests {
     fn the_builtin_registry_names_every_built_in_dialect_in_order() {
         assert_eq!(
             Registry::builtin().names().collect::<Vec<_>>(),
-            ["standard", "postgres", "snowflake", "sqlite"]
+            ["ansi", "postgres", "snowflake", "sqlite"]
         );
     }
 
@@ -30,7 +30,8 @@ mod tests {
         let registry = Registry::builtin();
         assert_eq!(registry.get("sqlite"), Ok(crate::sqlite::dialect()));
         assert_eq!(registry.get("SQLite"), Ok(crate::sqlite::dialect()));
-        assert_eq!(registry.get("standard"), Ok(crate::standard::dialect()));
+        assert_eq!(registry.get("ansi"), Ok(crate::ansi::dialect()));
+        assert_eq!(registry.get("ANSI"), Ok(crate::ansi::dialect()));
         assert_eq!(registry.get("postgres"), Ok(crate::postgres::dialect()));
         assert_eq!(registry.get("snowflake"), Ok(crate::snowflake::dialect()));
     }
@@ -39,13 +40,10 @@ mod tests {
     fn an_unknown_name_is_an_error_listing_the_known_names() {
         let error = Registry::builtin().get("oracle").unwrap_err();
         assert_eq!(error.name(), "oracle");
-        assert_eq!(
-            error.known(),
-            ["standard", "postgres", "snowflake", "sqlite"]
-        );
+        assert_eq!(error.known(), ["ansi", "postgres", "snowflake", "sqlite"]);
         assert_eq!(
             error.to_string(),
-            "unknown dialect `oracle`; expected one of: standard, postgres, snowflake, sqlite"
+            "unknown dialect `oracle`; expected one of: ansi, postgres, snowflake, sqlite"
         );
     }
 

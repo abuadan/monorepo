@@ -27,7 +27,7 @@ Rules every change follows. The API and error rules come from Roman Kashitsyn's 
 The verification rule above is met, in the real repository workspace with Rust 1.100.1 (checked 14 December 2026):
 
 - `cargo build --locked --all-targets`: no warnings; `rust/Cargo.lock` is current.
-- `cargo test --locked`: 448 tests in 40 test binaries (unit, integration and doc tests) pass.
+- `cargo test --locked`: 449 tests in 40 test binaries (unit, integration and doc tests) pass.
 - `cargo clippy --locked --all-targets -- -D warnings`: clean, with the workspace lints inherited.
 - `cargo doc --locked --no-deps`: no warnings.
 - `bazel test //rust/crates/...`: 26 test targets pass, with clippy and the same lints. They cover everything Cargo runs.

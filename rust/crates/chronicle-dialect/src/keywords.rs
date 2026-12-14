@@ -1,4 +1,4 @@
-//! The SQL standard keyword enum, generated from the checked-in word list.
+//! The ANSI SQL keyword enum, generated from the checked-in word list.
 //!
 //! `build.rs` reads `data/keywords.txt` and defines `for_all_keywords!` in the
 //! build output. This callback macro turns the source list into the enum and
@@ -7,7 +7,7 @@
 
 macro_rules! keyword_enum {
     ([$(($spelling:literal, $variant:ident),)*]) => {
-        /// SQL standard reserved words in Chronicle's selected baseline.
+        /// ANSI SQL reserved words in Chronicle's selected baseline.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum Keyword {
             $($variant,)*
@@ -17,7 +17,7 @@ macro_rules! keyword_enum {
             /// Every reserved word, in source-list order.
             pub const ALL: &'static [Self] = &[$(Self::$variant,)*];
 
-            /// The standard spelling represented by this keyword.
+            /// The ANSI spelling represented by this keyword.
             pub const fn as_str(self) -> &'static str {
                 match self {
                     $(Self::$variant => $spelling,)*
@@ -94,20 +94,20 @@ impl Keyword {
 
 include!(concat!(env!("OUT_DIR"), "/non_reserved.rs"));
 
-/// How the SQL standard treats a keyword spelling.
+/// How ANSI SQL treats a keyword spelling.
 ///
 /// Reserved words cannot be names without quoting; non-reserved words are keywords only in a
 /// grammar position that expects them and are ordinary names elsewhere. Dialect keywords are not
 /// classified here: they belong to the dialect.
 // SCAFFOLD(M6): the per-dialect word table will answer this question per dialect; until then this
-// is the standard baseline it will be built from.
+// is the ANSI baseline it will be built from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeywordClass {
     Reserved,
     NonReserved,
 }
 
-/// The standard class of `word` (ASCII case-insensitive), or `None` if it is not a standard keyword.
+/// The ANSI class of `word` (ASCII case-insensitive), or `None` if it is not an ANSI keyword.
 pub fn classify(word: &str) -> Option<KeywordClass> {
     if Keyword::from_word(word).is_some() {
         return Some(KeywordClass::Reserved);

@@ -2,7 +2,7 @@
 //!
 //! `IS NOT DISTINCT FROM` is words, `->>` is one symbol. A [`Form`] holds [`Part`]s, each a
 //! [`Word`] or a [`Symbol`], so an operator is never a bag of strings to be compared by text. A
-//! word is a [`Keyword`] of the SQL standard, or a word a dialect adds (`GLOB`). A symbol is one
+//! word is a [`Keyword`] of ANSI SQL, or a word a dialect adds (`GLOB`). A symbol is one
 //! the scanner already knows, one of the common dialect operators, or a validated custom spelling.
 
 use crate::Keyword;
@@ -12,14 +12,14 @@ use std::fmt;
 /// A word in an operator form.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Word {
-    /// A word of the SQL standard.
+    /// A word of ANSI SQL.
     Keyword(Keyword),
     /// A word a dialect adds, such as `GLOB`, stored upper-case.
     Other(Box<str>),
 }
 
 impl Word {
-    /// A dialect's own word. A word that is a standard keyword is read as that keyword, so
+    /// A dialect's own word. A word that is an ANSI keyword is read as that keyword, so
     /// `Word::other("is")` and `Keyword::Is` are the same word.
     pub fn other(text: &str) -> Self {
         text.parse::<Keyword>().map_or_else(
@@ -185,7 +185,7 @@ mod tests {
     }
 
     #[test]
-    fn a_standard_word_is_the_same_whichever_way_it_is_made() {
+    fn an_ansi_word_is_the_same_whichever_way_it_is_made() {
         assert_eq!(Word::other("is"), Word::Keyword(Keyword::Is));
         assert_eq!(Word::other("glob"), Word::Other("GLOB".into()));
     }

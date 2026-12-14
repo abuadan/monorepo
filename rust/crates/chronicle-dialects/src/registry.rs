@@ -15,7 +15,7 @@ impl Registry {
     pub fn builtin() -> Self {
         Self {
             dialects: vec![
-                crate::standard::dialect(),
+                crate::ansi::dialect(),
                 crate::postgres::dialect(),
                 crate::snowflake::dialect(),
                 crate::sqlite::dialect(),

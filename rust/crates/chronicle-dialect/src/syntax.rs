@@ -13,7 +13,7 @@ use crate::spec::{
     Anchor, ClauseSlot, ClauseSpec, CoreClause, FormSlot, FormSpec, LOOKAHEAD, NodeRef, Place,
     Rule, SourceSlot, SourceSpec, Terminal, TokenForm, core_forms, core_joins, core_statements,
 };
-use crate::type_catalog::{TypeSpec, standard_types};
+use crate::type_catalog::{TypeSpec, ansi_types};
 use std::collections::BTreeSet;
 
 /// A dialect's compiled syntax.
@@ -61,12 +61,12 @@ pub(crate) struct SyntaxInput {
     clippy::expect_used,
     reason = "invariant: every core clause name is a snake_case literal"
 )]
-pub(crate) fn standard() -> SyntaxConfig {
+pub(crate) fn ansi() -> SyntaxConfig {
     SyntaxConfig {
-        operators: OperatorTable::new(crate::operators::standard_levels()),
-        set_operators: SetOperators::standard(),
+        operators: OperatorTable::new(crate::operators::ansi_levels()),
+        set_operators: SetOperators::ansi(),
         lexical: chronicle_lexer::LexicalConfig::default(),
-        types: standard_types(),
+        types: ansi_types(),
         clauses: CoreClause::ALL
             .iter()
             .enumerate()

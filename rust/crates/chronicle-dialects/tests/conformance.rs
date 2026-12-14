@@ -3,10 +3,10 @@
 use chronicle_dialect_testing::assert_fixture;
 
 #[test]
-fn standard_meets_its_conformance_fixture() {
+fn ansi_meets_its_conformance_fixture() {
     assert_fixture(
-        &chronicle_dialects::standard::dialect(),
-        include_str!("standard.sql"),
+        &chronicle_dialects::ansi::dialect(),
+        include_str!("ansi.sql"),
     );
 }
 

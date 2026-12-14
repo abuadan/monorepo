@@ -2,13 +2,13 @@
 //!
 //! ```text
 //! from_clause     = "FROM" table_reference { "," table_reference | join }
-//! join            = a form the dialect declares (standard: [NATURAL] [kind] JOIN table_reference [ON expr | USING (names)])
+//! join            = a form the dialect declares (ANSI: [NATURAL] [kind] JOIN table_reference [ON expr | USING (names)])
 //! table_reference = ( dialect_source | path | parenthesized_query ) [ alias ]
 //! dialect_source  = a form the dialect declares, such as the token "@stage"
 //! ```
 //!
 //! `dialect_source` is interpreted by `engine.rs`. `parenthesized_query` is owned by `query.rs`; a subquery in `FROM` is the one place the SELECT
-//! grammar calls back into the query grammar. The standard join form is declared by the dialect spec, so a dialect adds its own (`ASOF JOIN`).
+//! grammar calls back into the query grammar. The ANSI join form is declared by the dialect spec, so a dialect adds its own (`ASOF JOIN`).
 
 use crate::keywords::Keyword;
 use crate::parser::Parser;

@@ -55,7 +55,7 @@ pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Opt
 /// only subscripts never does. A dialect that declares both reads `[` as a subscript when it is
 /// written directly after something that can be subscripted (a name, a quoted name, `)` or `]`),
 /// and as a quoted identifier everywhere else. The declarations are independent, so a dialect can
-/// have both if a standard ever needs it.
+/// have both if an ISO SQL edition ever needs it.
 fn bracket_quotes_here(cursor: &Cursor<'_>, config: &LexicalConfig) -> bool {
     if !config.has_quote(IdentifierQuote::Bracket) {
         return false;
@@ -276,7 +276,7 @@ fn scan_punctuation(
     const OPERATORS: &[&str] = &[
         "<=", ">=", "<>", "!=", "||", "::", "+", "-", "/", "%", "^", "=", "<", ">",
     ];
-    // The standard operators and the dialect's own; the longest spelling at this point wins.
+    // The ANSI operators and the dialect's own; the longest spelling at this point wins.
     let longest = OPERATORS
         .iter()
         .copied()

@@ -116,7 +116,7 @@ impl DataType {
         Self::Array(Box::new(element))
     }
 
-    /// Whether values of this type can be ordered and compared by the standard operators.
+    /// Whether values of this type can be ordered and compared by the ANSI operators.
     /// Arrays, structs, JSON and unknown types are not assumed to be.
     pub fn is_comparable(&self) -> bool {
         !matches!(

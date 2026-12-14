@@ -4,10 +4,10 @@
 //! the operators that live there. A dialect inserts a level relative to an existing one and adds
 //! operators to a level by name; it never writes a number. [`OperatorTable`] turns the order into
 //! binding powers for a Pratt parser, so the parser reads the same table whether the operator is
-//! standard or added by a dialect.
+//! ANSI or added by a dialect.
 
 use crate::Keyword;
-use crate::names::{LevelKey, NodeName, StandardLevel};
+use crate::names::{AnsiLevel, LevelKey, NodeName};
 use crate::operator_form::{Form, Symbol, Word};
 use crate::spec::{NodeRef, Primitive, Role, Rule};
 
@@ -18,7 +18,7 @@ pub enum Assoc {
     Left,
     /// `a ^ b ^ c` is `a ^ (b ^ c)`.
     Right,
-    /// Chaining is an error, as with `a < b < c` in standard SQL.
+    /// Chaining is an error, as with `a < b < c` in ANSI SQL.
     NonAssoc,
 }
 
@@ -208,13 +208,13 @@ pub struct OperatorTable {
     levels: Vec<Level>,
 }
 
-/// The levels of standard SQL, loosest first.
+/// The levels of ANSI SQL, loosest first.
 ///
 /// The order follows common SQL practice: `NOT` binds looser than comparison (`NOT a = b` is
 /// `NOT (a = b)`); `IS` predicates bind looser than comparison (`a = b IS NULL` is
 /// `(a = b) IS NULL`); `BETWEEN`, `IN` and `LIKE` bind tighter than comparison but looser than
 /// arithmetic (`a + 1 IN (2)` is `(a + 1) IN (2)`).
-pub(crate) fn standard_levels() -> Vec<Level> {
+pub(crate) fn ansi_levels() -> Vec<Level> {
     use Keyword as K;
     let is = |tail: &[K]| {
         let mut words = vec![K::Is];
@@ -229,11 +229,11 @@ pub(crate) fn standard_levels() -> Vec<Level> {
             .collect::<Vec<_>>()
     };
     vec![
-        Level::new(StandardLevel::Or, Assoc::Left, [Operator::infix(K::Or)]),
-        Level::new(StandardLevel::And, Assoc::Left, [Operator::infix(K::And)]),
-        Level::new(StandardLevel::Not, Assoc::Right, [Operator::prefix(K::Not)]),
+        Level::new(AnsiLevel::Or, Assoc::Left, [Operator::infix(K::Or)]),
+        Level::new(AnsiLevel::And, Assoc::Left, [Operator::infix(K::And)]),
+        Level::new(AnsiLevel::Not, Assoc::Right, [Operator::prefix(K::Not)]),
         Level::new(
-            StandardLevel::Is,
+            AnsiLevel::Is,
             Assoc::Left,
             [
                 Operator::infix(is(&[K::Distinct, K::From])),
@@ -254,7 +254,7 @@ pub(crate) fn standard_levels() -> Vec<Level> {
             ),
         ),
         Level::new(
-            StandardLevel::Comparison,
+            AnsiLevel::Comparison,
             Assoc::NonAssoc,
             symbols(&[
                 Symbol::Eq,
@@ -267,7 +267,7 @@ pub(crate) fn standard_levels() -> Vec<Level> {
             ]),
         ),
         Level::new(
-            StandardLevel::Predicate,
+            AnsiLevel::Predicate,
             Assoc::NonAssoc,
             [
                 Operator::infix(K::In),
@@ -281,17 +281,17 @@ pub(crate) fn standard_levels() -> Vec<Level> {
             ],
         ),
         Level::new(
-            StandardLevel::Additive,
+            AnsiLevel::Additive,
             Assoc::Left,
             symbols(&[Symbol::Plus, Symbol::Minus, Symbol::Concat]),
         ),
         Level::new(
-            StandardLevel::Multiplicative,
+            AnsiLevel::Multiplicative,
             Assoc::Left,
             symbols(&[Symbol::Star, Symbol::Slash, Symbol::Percent]),
         ),
         Level::new(
-            StandardLevel::Unary,
+            AnsiLevel::Unary,
             Assoc::Right,
             [
                 Operator::prefix(Symbol::Plus),
@@ -300,7 +300,7 @@ pub(crate) fn standard_levels() -> Vec<Level> {
         ),
         // `x::type` takes a data type; `f(x) OVER w` takes a window. Neither is an expression.
         Level::new(
-            StandardLevel::Cast,
+            AnsiLevel::Cast,
             Assoc::Left,
             [
                 Operator::typed(Symbol::Cast, Primitive::DataType),
@@ -406,7 +406,7 @@ mod tests {
 
     #[test]
     fn tighter_levels_get_larger_binding_powers() {
-        let table = OperatorTable::new(standard_levels());
+        let table = OperatorTable::new(ansi_levels());
         let power = |op: &str| table.longest_match(OpKind::Infix, &[op]).unwrap().1;
         assert!(power("OR").left < power("AND").left);
         assert!(power("AND").left < power("=").left);
@@ -416,7 +416,7 @@ mod tests {
 
     #[test]
     fn associativity_shapes_the_two_sides() {
-        let table = OperatorTable::new(standard_levels());
+        let table = OperatorTable::new(ansi_levels());
         let minus = table.longest_match(OpKind::Infix, &["-"]).unwrap().1;
         assert!(
             minus.left < minus.right,
@@ -425,7 +425,7 @@ mod tests {
         assert!(!minus.non_associative);
         let lt = table.longest_match(OpKind::Infix, &["<"]).unwrap().1;
         assert!(lt.non_associative);
-        let mut levels = standard_levels();
+        let mut levels = ansi_levels();
         levels.push(Level::new(
             name!("power"),
             Assoc::Right,
@@ -438,10 +438,10 @@ mod tests {
 
     #[test]
     fn prefix_and_postfix_bind_on_one_side_only() {
-        let table = OperatorTable::new(standard_levels());
+        let table = OperatorTable::new(ansi_levels());
         let neg = table.longest_match(OpKind::Prefix, &["-"]).unwrap().1;
         assert_eq!((neg.left, neg.right > 0), (0, true));
-        let mut levels = standard_levels();
+        let mut levels = ansi_levels();
         levels.push(Level::new(
             name!("factorial"),
             Assoc::Left,
@@ -450,8 +450,8 @@ mod tests {
         let table = OperatorTable::new(levels);
         let bang = table.longest_match(OpKind::Postfix, &["!"]).unwrap().1;
         assert_eq!((bang.right, bang.left > 0), (0, true));
-        let table = OperatorTable::new(standard_levels());
-        // `::` is the tightest standard infix operator.
+        let table = OperatorTable::new(ansi_levels());
+        // `::` is the tightest ANSI infix operator.
         let cast = table.longest_match(OpKind::Infix, &["::"]).unwrap().1;
         let times = table.longest_match(OpKind::Infix, &["*"]).unwrap().1;
         assert!(cast.left > times.right);
@@ -463,10 +463,10 @@ mod tests {
 
     #[test]
     fn the_longest_form_wins_and_matching_ignores_case() {
-        let mut levels = standard_levels();
+        let mut levels = ansi_levels();
         let comparison = levels
             .iter()
-            .position(|l| l.name == StandardLevel::Comparison.into())
+            .position(|l| l.name == AnsiLevel::Comparison.into())
             .unwrap();
         levels[comparison]
             .operators
@@ -520,8 +520,8 @@ impl SetPlacement {
 }
 
 impl SetOperators {
-    /// The standard set operators: `INTERSECT` binds tighter than `UNION` and `EXCEPT`.
-    pub fn standard() -> Self {
+    /// The ANSI set operators: `INTERSECT` binds tighter than `UNION` and `EXCEPT`.
+    pub fn ansi() -> Self {
         Self {
             levels: vec![
                 vec![Keyword::Union.into(), Keyword::Except.into()],
