@@ -1,38 +1,38 @@
-# M20-07 Lowering hooks, Postgres first
+# M20-07 Lowering hooks: the mechanism, with Snowflake `QUALIFY`
 
 Type: task
 Status: open
-Blocked by: chronicle-m20-base/03, chronicle-m20-base/06, chronicle-m20-base/08
+Blocked by: chronicle-m20-base/03, chronicle-m20-base/10, chronicle-m20-base/17
 
 ## Goal
 
-Dialect syntax lowers into the owned AST through the same hook that parses it, so nothing a dialect adds stays unchecked by default (D21, D23). Lowering is where dialect differences end: everything above it is written once for every dialect. Postgres is the first full dialect (D43), so its syntax comes first.
+Dialect syntax lowers into the owned AST through the same hook that parses it, so nothing a dialect adds stays unchecked by default (D21, D23, D90). Lowering is where dialect differences end: everything above it is written once for every dialect. This ticket builds the mechanism with one tracer. Postgres's constructs are 19 to 21. Split on 14 December 2026.
 
 ## Slice
 
-Every Postgres construct in the Postgres corpus that ANSI lacks parses through a Postgres hook and lowers to a core building block, a function or operator call, or a declared `Extension`; none is reported as `DialectSyntax`. Snowflake's `QUALIFY` lowers to the core `QUALIFY` block and `@stage` in `FROM` to a relation-producing `Extension`.
+Snowflake's `QUALIFY` parses through its hook and lowers to the core `QUALIFY` block (17), so it is no longer `DialectSyntax`.
 
 ## Touches
 
-- `LowerHook` on the hook types from 02: one hook per construct holds its parsing and its lowering
-- dialect spellings bound to core building blocks; new expression syntax lowered to function or operator calls resolved later against the catalog (D23)
-- `Extension` declarations per kind: relation-producing (inputs, output columns and how each derives, names added to scope, row behaviour), clause, statement (effects) (D23)
-- `chronicle-dialects/src/postgres.rs`: the Postgres syntax the corpus needs (from 03's Answer and 08's run), such as `x::type`, `DISTINCT ON`, `ILIKE`, `RETURNING`, `ON CONFLICT`, array subscripts and `COMMENT ON`; the exact list is this ticket's first output
-- each hook's lowering recorded in its `added_constructs` entry; an undeclared construct stays `Unknown(NotChecked)`, owned by the dialect (D10 item 15)
+- `chronicle-ast`: `LowerHook` and `Lowering` (node kind to `LowerHook`), validated against the dialect's `Syntax`; `lower(&parse, &lowering, &name_rules)` (D90)
+- one registration per construct: `.statement(P)` and the other places need `P: SyntaxHook + LowerHook`. A construct not lowered yet says so in its `LowerHook`, and is counted as `DialectSyntax` (D90; R15)
+- `added_constructs` and `DialectForm` leave `chronicle-ast`: lowering finds a construct's hook through `Lowering`, and `NotCheckedReason` names the construct by its hook type
+- statement-effect declarations in `chronicle-authoring`, as dialect declarations, not code (D90, D23); a dialect statement with no declaration stays `Unknown(NotChecked)`, owned by the dialect (D10 item 15)
 
 ## Done when
 
 Tests first (conventions.md).
 
-- the Postgres corpus lowers with no `DialectSyntax` reasons; every remaining unanalysed part is counted as `NotChecked` with a reason, and the count is recorded in this ticket's Answer
-- a test dialect adds a clause that lowers to a core building block and a table source that lowers to a declared `Extension`; neither is reported as `DialectSyntax`
+- Snowflake `QUALIFY` lowers to the core block, and is no longer `DialectSyntax`
+- a test dialect adds a clause that lowers to a core building block, and a statement with a declared effect; neither is reported as `DialectSyntax`
 - a construct with no declaration is counted as the dialect's unknown, not Chronicle's
-- Snowflake `QUALIFY` and `@stage` are no longer `DialectSyntax`
+- every hook that already exists (SQLite `PRAGMA` and the ported rules) is registered once, with its `LowerHook`
 
 ## Out of scope
 
-- binding what an `Extension` declares (M22)
-- function bodies and dynamic SQL (later)
+- Postgres's constructs (19, 20, 21)
+- Snowflake `@stage` and the content of relation-producing `Extension` declarations: when the first dialect needs one
+- binding what an `Extension` declares (M22); function bodies and dynamic SQL (later)
 
 ## Docs
 

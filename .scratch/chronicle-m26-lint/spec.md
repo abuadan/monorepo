@@ -20,7 +20,7 @@ The rule families beyond correctness ship in `chronicle-lint`, a crate on top th
 ## Notes
 
 - Carried from the deleted M13 tickets and M12's rules (the statistics crate is gone: statistics are catalog properties, D16).
-- **Guards** (from M13-02, checked 14 December 2026, `standard` and `postgres` alike): `DROP INDEX/SCHEMA IF EXISTS` and `CREATE VIEW IF NOT EXISTS` parse; `ALTER TABLE ... ADD [COLUMN] IF NOT EXISTS`, `CREATE INDEX` and `CREATE SCHEMA` with guards do not. The missing Postgres forms are Postgres syntax hooks; the guards the ANSI grammar accepts today move out of it into each dialect's declaration. Under `ansi`, `DROP TABLE IF EXISTS t` becomes a syntax error.
+- **Guards** (from M13-02, checked 14 December 2026, `ansi` (then `standard`) and `postgres` alike): `DROP INDEX/SCHEMA IF EXISTS` and `CREATE VIEW IF NOT EXISTS` parse; `ALTER TABLE ... ADD [COLUMN] IF NOT EXISTS`, `CREATE INDEX` and `CREATE SCHEMA` with guards do not. The missing Postgres forms are Postgres syntax hooks; the guards the ANSI grammar accepts today move out of it into each dialect's declaration. Under `ansi`, `DROP TABLE IF EXISTS t` becomes a syntax error.
 - Rerun-safety rules fire only where the dialect supports the guard (D63): a dialect without `ADD COLUMN IF NOT EXISTS` gets no warning for it.
 - Statistics-based rules use statistics properties; without values they say size is unknown.
 

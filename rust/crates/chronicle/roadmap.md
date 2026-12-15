@@ -4,10 +4,10 @@ When each part of Chronicle gets built, and where things stand. What Chronicle i
 
 ## Where we are
 
-**Built and verified** (M0 to M5, M6-01, M6-02, M7-01, M20-01; tickets in `.scratch/chronicle-archive/`):
+**Built and verified** (M0 to M5, M6-01, M6-02, M7-01, M20-01, M20-02; tickets in `.scratch/chronicle-archive/`):
 
 - the parser half: a lossless Rowan CST with UTF-8 byte spans; a two-stage lexer configured by `LexicalConfig`; a recursive-descent grammar with a Pratt expression parser reading the dialect's operator levels; queries, set operations, CTEs, joins, windows, DML and DDL; multi-statement files with recovery, including after stray punctuation;
-- dialects built with `Dialect::builder` and validated once; `chronicle-dialects` with ANSI (`ansi`, the default), a minimal Postgres, Snowflake and SQLite; the conformance harness in `chronicle-dialect-testing`;
+- dialects built with `Dialect::builder` and validated once, with typed statement hooks (SQLite `PRAGMA`); `chronicle-dialects` with ANSI (`ansi`, the default), a minimal Postgres, Snowflake and SQLite; the conformance harness in `chronicle-dialect-testing`;
 - typed CST views, one diagnostic model with suggestions, `chronicle --check`;
 - the first owned AST, catalog and binder: table references in one file or piece of SQL resolve against the tables it creates, with `ObjectKey`s, names compared by folded parts, and "did you mean" help.
 
@@ -18,12 +18,14 @@ Current counts are kept in one place, [conventions.md](conventions.md#current-st
 | Today | Decided | Fixed in |
 |---|---|---|
 | dialect grammar is a `Rule` interpreter linked by name strings | typed hooks (D73) | M20 |
+| `chronicle-dialect` holds language data, grammar, hooks and `Dialect` below the parser; ANSI's grammar is inside the parser; crates below authoring take the whole `Dialect` and test with `Dialect::ansi()` | language data in `chronicle-language`, `Syntax` in the parser, `Lowering` in the AST layer, `Dialect` assembled in authoring; ANSI a dialect in `chronicle-dialects` (D90) | M20 |
 | lowering has no dialect hooks | dialect hooks own lowering (D21) | M20 |
 | missing name levels filled from dialect defaults (`public`, `main`) or `Qualifier::SessionDefault` | a stated, layered resolution context; nothing assumed (D46, D48, D50) | M21 |
 | `--project` takes one file or quoted SQL; no folders, no project description | `chronicle.toml` and one environment per run (D49, D52) | M21 |
 | the binder reads the catalog | binding reads only semantic models; the catalog builds on them (D29, D30) | M22 |
 | `SchemaChange` has only `Create`; a file's `DROP` then `CREATE` gives two definitions | statements apply top to bottom within a file (D79, D89) | M22, M24 |
 | queries with `WITH` are reported as not checked | CTE scopes bound | M22 |
+| the owned `Select` keeps only `FROM`: the select list, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY` and `LIMIT` are dropped without a count, so the CLI reports them as checked | every clause has a place; a part not analysed is counted as `NotChecked` (D2, R15) | M20 (13 counts them, 06 gives them places) |
 | `chronicle-types` is a closed `DataType` | an open type mechanism (D4 to D6) | M23 |
 
 ## Milestones
@@ -32,7 +34,7 @@ Numbered from M20 so they never collide with the archived M0 to M15 (D70). Each 
 
 | Milestone | A user can then | Decisions | Tickets | State |
 |---|---|---|---|---|
-| **M20 Base foundations** | parse any Postgres file into a complete owned AST through typed dialect hooks, with `--dialect ansi` | D2, D21, D38, D42, D43, D57 (mapped spans), D72, D73, D74 | `.scratch/chronicle-m20-base/` | planned |
+| **M20 Base foundations** | parse real-world Postgres (95% of a frozen corpus) into a complete owned AST through typed dialect hooks, with `--dialect ansi` | D2, D21, D38, D42, D43, D57 (mapped spans), D72, D73, D74, D90 | `.scratch/chronicle-m20-base/` | in progress: `ansi` renamed (01), statement hooks with SQLite `PRAGMA` (02), the dialect layer groomed (09, D90) |
 | **M21 Project description** | run `chronicle --env dev` against a `chronicle.toml` with environments, engines and folder rules | D46 to D50, D52 | `.scratch/chronicle-m21-project/` | planned |
 | **M22 Binding a project** | see every unknown table, column, CTE and `*` input across a project and the projects it reads, with certainty and fixes, as `text` | D8, D9, D10, D28, D29, D34, D42, D51, D53, D63, D77, D79, D89 | `.scratch/chronicle-m22-binding/` | planned |
 | **M23 Types and constraints** | see type mismatches, invalid literals and invalid `GROUP BY`s | D4 to D7, D24 | `.scratch/chronicle-m23-types/` | planned |
@@ -47,7 +49,7 @@ Numbered from M20 so they never collide with the archived M0 to M15 (D70). Each 
 
 ### M20 Base foundations
 
-The `standard` dialect becomes `ansi`. Typed hooks replace the `Rule` interpreter (D73), then Postgres lowering hooks are written on them. The owned AST gets a place for every clause, including `Wildcard` (D2, D42). The source-set interface (D38) and mapped spans (D72) arrive here because binding (M22), dynamic SQL and migrations (M27) build on them. Done when the Postgres corpus lowers with no construct dropped, every unanalysed part counted as `NotChecked`.
+The `standard` dialect becomes `ansi`. The dialect layer is split by who reads what (D90): language data below the parser, the parser engine with its hook API, `Dialect` assembled in authoring, and ANSI a dialect built like any other. Typed hooks replace the `Rule` interpreter (D73), then Postgres lowering hooks are written on them. The owned AST gets a place for every clause, including `Wildcard` (D2, D42). The source-set interface (D38) and mapped spans (D72) arrive here because binding (M22), dynamic SQL and migrations (M27) build on them. Done when at least 95% of a frozen, real-world Postgres corpus parses with `--dialect postgres`, and every statement that parses lowers with no construct dropped, every unanalysed part counted as `NotChecked`.
 
 ### M21 Project description
 
@@ -133,6 +135,8 @@ Current behaviour that is wrong and not settled by a decision.
 | The ANSI grammar accepts Postgres's `x::type` cast in every dialect, and `$` is a word character everywhere, so `$a$x$a$` is a valid name outside Postgres and Snowflake. | M20 (operator levels and lexical options as dialect data) |
 | The ANSI grammar accepts `IF [NOT] EXISTS` guards in every dialect; they are not ANSI SQL (Postgres calls them an extension; checked 14 December 2026). | M26 (each dialect declares its guard forms) |
 | A dialect cannot remove an ANSI expression form (`STRUCT(..)`, `DATE '..'`). | M20 |
+| A long left-associative chain (`1 + 1 + ...`, 50,000 terms under `--compile`, 100,000 under `--check`) overflows the stack and aborts the process. | M20-15 |
+| A syntax hook can hang the parser: `bump` does nothing at end of input and `ParserApi` has no `at_end`; an unregistered `node::<H>()` silently gives the `Error` kind. | M20-16 |
 | The SQLite example lacks `INSERT OR REPLACE`, `ON CONFLICT`, `WITHOUT ROWID` and `@name`/`$name` parameters. | later |
 | Corpus acceptance counts are stale. | re-run before quoting (conventions.md) |
 

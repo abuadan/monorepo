@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m22-binding/02
+Blocked by: chronicle-m22-binding/02, chronicle-m22-binding/09
 
 ## Goal
 
@@ -18,6 +18,7 @@ Most broken models read a column that no longer exists. Resolve column reference
 - binder scopes for `FROM` bindings, join kinds and `USING`
 - errors `UnknownColumn`, `AmbiguousColumn`, `UnknownQualifier`, `DuplicateAlias`
 - columns get a typed `ColumnId` and the key `ObjectKey::Column { of, name }`; an unnamed output column is `ColumnName::Position(n)` (design.md, identity)
+- `BindingOptions` (created by M21-03) gains select-list alias visibility per clause, with which wins on a clash, and ordinals per clause, each with a test showing the difference between two dialects (D21, D90)
 - "did you mean" over in-scope names only (D77)
 - quoting is a dialect rule (D75): check BigQuery's behaviour for a backticked column path (`` SELECT `t.col` FROM t ``) before deciding how column paths split; real BigQuery SQL mixes a double-quoted alias, a backticked table path and `GROUP BY ALL` in one statement
 

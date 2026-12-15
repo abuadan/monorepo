@@ -24,6 +24,8 @@ A library user asks the catalog for any object's properties, lineage included, w
 
 - Carried from the deleted M7-12, M10-02 and M10-06. The relational IR (M10-01) is gone: the operator tree (M22-11) replaces it.
 - The baseline's file format is sorted JSON Lines (D60); writing other formats is M25.
+- Ticket 2: a dialect adds a kind by declaration (name, key shape, the statement effects that create, alter, drop and rename it, its properties), the catalog implements kinds generically and `ObjectKey` gains an open form; access objects are never kinds (D11, D15, D90).
+- Ticket 1: a retrieved property's engine query is SQL the dialect declares per property and kind, with typed placeholders for the object's key (D30).
 
 ## Tickets (titles; written in full when the milestone starts)
 

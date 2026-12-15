@@ -72,7 +72,7 @@ pub use chronicle_parser::{
 // The vocabulary for describing a dialect's syntax: `spec` (rules, clauses, sources, roles) and
 // `operators` (levels and operators). See `Dialect::builder`.
 pub use chronicle_parser::{
-    DollarQuotes, Fold, IdentifierQuote, Keyword, ParameterStyles, extension, name, names,
+    DollarQuotes, Fold, IdentifierQuote, Keyword, ParameterStyles, extension, hook, name, names,
     node_name, operator_form, operators, spec,
 };
 pub use chronicle_source::{

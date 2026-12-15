@@ -48,8 +48,8 @@ Tests first (conventions.md).
 
 ## Out of scope
 
-- several rules or engines (02), context layers (03), default environment (04), upstream projects (05)
-- sources, data groups, placeholders and `[rules]` keys: read as errors until the milestone that uses them adds them (M24, M27, M28)
+- several rules or engines (02), context layers (03), default environment (04), upstream projects (M22-13)
+- sources, data groups, placeholders and rule keys: read as errors until the ticket that uses them adds them (M24, M27, M28; rule levels with M22-12)
 
 ## Docs
 

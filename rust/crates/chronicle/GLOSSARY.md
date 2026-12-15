@@ -28,18 +28,36 @@ The one table, in design.md, that fixes each crate's category, aim, ownership an
 ## Syntax and dialects
 
 **ANSI SQL**:
-SQL as standardised in ISO/IEC 9075; Chronicle's default dialect and baseline grammar. The dialect is named `ansi` in code (`Dialect::ansi()`, `--dialect ansi`).
+SQL as standardised in ISO/IEC 9075; the CLI's default dialect and the base most dialects extend. A dialect like any other, built with the authoring API in `chronicle-dialects` and named `ansi` in code (`ansi::dialect()`, `--dialect ansi`).
 _Avoid_: standard SQL
 
 **Dialect**:
-One SQL language's rules: its words, lexing, grammar hooks, type spellings, name folding and built-in objects.
+One SQL language, assembled in `chronicle-authoring` from its dialect parts: language data, syntax, lowering and dialect declarations.
 _Avoid_: flavour
+
+**Dialect part**:
+The piece of a dialect one layer reads, and the only piece it receives: language data (many layers), `Syntax` (the parser: syntax hooks and grammar tables), `Lowering` (the AST layer: lowering hooks) and dialect declarations (layers above authoring).
+
+**Language data**:
+The properties of a SQL language that more than the parser reads, as separate validated values: its words, name rules, type spellings and binding options.
+_Avoid_: language facts, dialect facts (a fact is a catalog fact)
+
+**Binding option**:
+A typed choice a dialect makes about how names and outputs resolve, such as where a select-list alias is visible; the only way, besides building blocks and `Extension` declarations, that a dialect affects binding.
+
+**Dialect declaration**:
+Data a dialect states through authoring for a layer above authoring to read: what an `Extension` needs to bind, statement effects, built-in functions and types, object kinds, retrieval queries. Used where code would need types from above authoring.
+_Avoid_: declaration alone (that is declaration SQL)
+
+**Parser engine**:
+The parser without any SQL words: cursor, events, recovery, dispatch and the guarantees every hook gets; it parses only with a dialect's syntax.
+_Avoid_: engine alone (that is a running SQL system)
 
 **Dialect syntax**:
 Any spelling a dialect accepts that is not ANSI SQL; parsed by that dialect's hooks.
 
 **Dialect hook**:
-Typed Rust code a dialect supplies for one construct: how it parses, how it lowers and, for an `Extension`, how it binds.
+Typed Rust code a dialect supplies for one construct: how it parses (`SyntaxHook`) and how it lowers (`LowerHook`), on one type registered once.
 
 **Engine**:
 A running SQL system in an environment, with one dialect and a version, such as the `warehouse` Postgres 16.
@@ -79,7 +97,7 @@ Something Chronicle defines once and dialects use or bind their spelling to: a c
 _Avoid_: role, private kind
 
 **`Extension`**:
-An AST node for dialect syntax with no building block behind it, declaring what Chronicle needs to bind it.
+An AST node for dialect syntax with no building block behind it; what Chronicle needs to bind it is a dialect declaration.
 
 **Statement effect**:
 What a statement does: read, write, schema change, session change or none.
@@ -134,7 +152,7 @@ Chronicle's store of facts about named objects, per environment, built from sema
 _Avoid_: metastore, schema registry
 
 **Object kind**:
-A kind of catalog object: schema, relation, column, type, constraint, function, sequence, index, or one a dialect adds.
+A kind of catalog object: schema, relation, column, type, constraint, function, sequence, index, or one a dialect adds by declaration. Access objects (policies, grants, roles) are never kinds.
 
 **`ObjectKey`**:
 An object's fully qualified identity, stable across runs.

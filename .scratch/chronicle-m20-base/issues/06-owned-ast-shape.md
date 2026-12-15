@@ -1,28 +1,27 @@
-# M20-06 Owned AST shape for core SQL, visitors and printing
+# M20-06 Owned AST shape for core queries and expressions, and visitors
 
 Type: task
 Status: open
+Blocked by: chronicle-m20-base/15
 
 ## Goal
 
-Every core construct has a place in the owned AST, with nothing that changes a result dropped (D2; conventions R15; design.md, planner constraint 1). The shape is complete before binding grows (M22); unanalysed parts are `Unknown(NotChecked)` with a reason.
+Every core query and expression construct has a place in the owned AST, with nothing that changes a result dropped (D2; conventions R15; design.md, planner constraint 1). The shape is complete before binding grows (M22); unanalysed parts are `Unknown(NotChecked)` with a reason. Statements beyond queries (DML, DDL, access, descriptions) and their effects are 17.
 
 ## Slice
 
-A library user lowers any core-SQL file to the owned AST, walks it with `Visit`, rewrites it with `VisitMut` and prints it back with `Display`.
+A library user lowers any core query to the owned AST, walks it with `Visit` and rewrites it with `VisitMut`.
 
 ## Touches
 
-- every core construct: select list, `WHERE`, joins with kind and condition, `GROUP BY`, `HAVING`, set operations with `ALL`/`DISTINCT`, windows and frames, `ORDER BY` with null ordering, `LIMIT`/`OFFSET`, `DISTINCT`/`DISTINCT ON`, casts as written, DML (`INSERT`/`UPDATE`/`DELETE`/`MERGE`), DDL (`CREATE`/`ALTER`/`DROP`, `IF [NOT] EXISTS`), column constraints (`PRIMARY KEY`, `UNIQUE`, `NOT NULL`, `CHECK`, `REFERENCES`; today the column-level ones are dropped in `chronicle-ast/src/lower.rs`), access statements (`GRANT`, `REVOKE`; D15) and descriptions (`COMMENT`; D17)
+- every core query construct: select list, `WHERE`, joins with kind and condition, `GROUP BY`, `HAVING`, set operations with `ALL`/`DISTINCT`, windows and frames, `ORDER BY` with null ordering, `LIMIT`/`OFFSET`, `DISTINCT`/`DISTINCT ON`, casts as written, and expressions, with same-level chains as flat n-ary nodes (15)
 - `Wildcard { qualifier, except, replace }`, the one node for `*` and its dialect spellings; the CST and AST keep `*` as written, and binding expands it later (D42, M22-08)
-- shapes for the core building blocks beyond ANSI (`QUALIFY`, array-to-rows, `PIVOT`/`UNPIVOT`, `LATERAL`, path access), so 07 has somewhere to lower dialect spellings to (D23)
-- the `Extension` node with its three kinds (relation-producing, clause, statement) as shape only; 07 fills it from hooks
-- statement effects recorded for core statements: read, write (target, feeds, kind), schema change, session change, none (D23)
 - operator identity (`BinaryOp::Add`); written equality and hashing that ignore spans and redundant parentheses (D24)
-- `Visit`, `VisitMut` and `Display` for a target dialect
+- `Visit` and `VisitMut`
 
 ## Notes
 
+- Blocked by 15 because flat n-ary chains are part of the AST shape; the no-panic check over the Postgres corpus needs 08's corpus, and runs on it once 08 is resolved.
 - Each `NotCheckedReason` for a missing *shape* disappears here. Parts that have a place but are not analysed yet stay `Unknown(NotChecked)` until the M22 slice that binds them; dialect syntax stays `DialectSyntax` until 07.
 - `Statement::Error` already keeps text between statements that is no statement (D78).
 
@@ -30,15 +29,16 @@ A library user lowers any core-SQL file to the owned AST, walks it with `Visit`,
 
 Tests first (conventions.md).
 
-- lowering every case of the ANSI and Postgres corpora never panics (08 for the Postgres corpus)
+- lowering every case of the ANSI and Postgres corpora never panics (the Postgres corpus once 08 is resolved)
 - `SELECT a + b ... GROUP BY a + b`: the two expressions are equal under written equality (meaning equality is M23)
-- a visitor renames every column in a query, and `Display` prints SQL that re-parses to an equal AST
+- a visitor renames every column in a query, and a second visit finds only the new names
 - `SELECT * EXCEPT (a)` and `SELECT t.*` lower to `Wildcard` with the qualifier and exceptions kept
-- column-level `PRIMARY KEY`, `UNIQUE` and `NOT NULL` are kept (feeds constraints, M23)
 
 ## Out of scope
 
-- dialect lowering hooks (07); binding (M22); typing (M23)
+- statements beyond queries, constraints and effects (17); dialect lowering hooks (07); binding (M22); typing (M23)
+- printing the AST back as SQL (`Display`): moved to later, until a front end needs it
+- `PIVOT`, `UNPIVOT`, array-to-rows and path access: added when a dialect lowers them
 
 ## Docs
 

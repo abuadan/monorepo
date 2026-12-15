@@ -1,7 +1,7 @@
 # M20-02 `SyntaxHook` tracer with SQLite `PRAGMA`
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: chronicle-m20-base/01
 
 ## Goal
@@ -39,3 +39,9 @@ Tests first (conventions.md).
 ## Docs
 
 - design.md dialect model, if the API differs from it
+
+## Answer
+
+Resolved 14 December 2026. SQLite `PRAGMA` parses through `impl SyntaxHook for PragmaStatement`, with its kind from `p.node::<PragmaStatement>()`; the old `PRAGMA` rule and its `ParserExtension` are deleted. Engine guarantees are tested with test hooks in `chronicle-parser/src/hook_tests.rs` (progress, balanced events, exact spans, recovery, a failed `wrap` closing its node); build checks in `chronicle-dialect/src/hook_tests.rs` (undeclared words, duplicate hooks, ambiguity with forms, hooks and query starts). Errors are `Expectation` values (`Number` and `LiteralOrWord` added); a hook that consumes nothing is `HookMadeNoProgress`. Behaviour change: a sign in a pragma value must be followed by a number, and reserved words other than `ON`, `DELETE` and `DEFAULT` are rejected as values.
+
+The placement (the hook API in `chronicle-dialect`, over a public `HookEngine`, `hook::run` and `ErrorId`) is superseded by D90 and moved by 10; the tests carry over.

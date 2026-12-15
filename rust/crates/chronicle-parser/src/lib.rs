@@ -12,9 +12,11 @@ mod constructs;
 mod error;
 mod event;
 mod grammar;
+#[cfg(test)]
+mod hook_tests;
 mod input;
 pub use chronicle_dialect::{
-    extension, keywords, name, names, node_name, operator_form, operators, spec,
+    extension, hook, keywords, name, names, node_name, operator_form, operators, spec,
 };
 #[cfg(test)]
 mod diagnostics_tests;

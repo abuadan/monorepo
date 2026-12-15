@@ -30,23 +30,23 @@ The only place crate responsibilities are fixed (D27). A row comes before a crat
 | `chronicle-lexer` | core (base) | cut text into tokens | scanner, `Token`, `TokenKind`, lexical errors, `LexicalConfig` | decide keywords (the dialect does) | understand | exists |
 | `chronicle-syntax` | core (base) | name the shapes of the CST | `SyntaxKind`, the Rowan language | hold grammar | understand | exists |
 | `chronicle-diagnostics` | core (base) | one way to describe and render a problem | `Diagnostic`, labels, help, rendering (D85) | decide what is a problem | expose | exists |
-| `chronicle-dialect` | core (base) | describe one dialect as validated data and hooks | `Dialect`, the builder, words, operator levels, set operators, type spellings, clause order, name folding (D73, D75) | know any particular dialect | understand | exists; hooks replace the `Rule` interpreter (D73) |
-| `chronicle-types` | core (base) | the open type mechanism | type capability traits, casts, SQL-defined type kinds (D4 to D6) | hold a closed list of types | bind and type | exists as a closed `DataType`; to be rewritten (D4) |
-| `chronicle-parser` | core (base) | turn tokens into a lossless CST | the grammar, events, recovery (D71, D78), dispatch to dialect syntax hooks | lower or bind | understand | exists |
+| `chronicle-language` | core (base) | the words and rules of a SQL language that every layer reads | language data as separate validated types (`Words`, `NameRules`, `TypeSpellings`, `BindingOptions`) and the SQL vocabulary (`Word`, `Keyword`, `Symbol`, `Name`) (D75, D90) | hold grammar; name a dialect | understand | exists as `chronicle-dialect`, which also holds grammar, hooks and `Dialect`; split in M20-10 |
+| `chronicle-types` | core (base) | the open type mechanism | type capability traits, casts, SQL-defined type kinds (D4 to D6); the signature type shared by built-in declarations and catalog entries, and computed return types (D90) | hold a closed list of types | bind and type | exists as a closed `DataType`; to be rewritten (D4) |
+| `chronicle-parser` | core (base) | turn tokens into a lossless CST with a dialect's grammar | the parser engine: events, recovery, dispatch, clause slots, the Pratt loop (D71, D78); `Syntax`, `SyntaxHook`, `ParserApi`, `Expectation` (D90) | hold SQL words; name a dialect; lower or bind | understand | exists; holds ANSI's grammar until M20-12; the hook API is in `chronicle-dialect` until M20-10 |
 | `chronicle-views` | core (base) | typed read-only access to the CST | view structs and enums over `SyntaxNode` | copy the tree | expose | exists |
-| `chronicle-ast` | core (base) | the owned AST and lowering | AST types with spans beside them, written equality, visitors, lowering through dialect hooks (D2, D21, D24, D42) | resolve names | understand | exists; lowering through hooks planned |
-| `chronicle-binder` | core (base) | binding: build the semantic model | side tables, the operator tree, `*` expansion, unknown-name help, meaning equality (D28, D42, D77) | read the catalog (D29); rewrite or cost | bind and type | exists for relations; today it reads the catalog, which D29 reverses |
-| `chronicle-catalog` | core | facts about named objects per environment | object kinds, `ObjectKey`, property definitions, facts with certainty, `SchemaChange`, lineage properties, ingestion (D11, D26, D30, D31) | parse SQL itself; judge data safety | check correctness; expose | exists (keys, `SchemaChange`, an in-memory store); the rest planned |
+| `chronicle-ast` | core (base) | the owned AST and lowering | AST types with spans beside them, written equality, visitors, lowering through dialect hooks: `Lowering`, `LowerHook` (D2, D21, D24, D42, D90) | resolve names; name a dialect | understand | exists; lowering through hooks planned (M20-07) |
+| `chronicle-binder` | core (base) | binding: build the semantic model | side tables, the operator tree, `*` expansion, unknown-name help, meaning equality (D28, D42, D77) | read the catalog (D29); rewrite or cost; take the whole dialect rather than the language data it reads (D21) | bind and type | exists for relations; today it reads the catalog, which D29 reverses, and takes the whole `Dialect` |
+| `chronicle-catalog` | core | facts about named objects per environment | object kinds (core, and dialect kinds built from declarations), `ObjectKey`, property definitions, facts with certainty, `SchemaChange`, lineage properties, ingestion (D11, D26, D30, D31) | parse SQL itself; judge data safety | check correctness; expose | exists (keys, `SchemaChange`, an in-memory store); the rest planned |
 | checks mechanism (crate to be named) | core | one way to run, switch and report rules | rule trait, levels, settings, findings, evidence, fixes, counts; the correctness rules (D8) | hold opinion rules | check correctness | planned |
-| `chronicle-authoring` | core (API) | the dialect-writing API | re-exports and helpers a dialect uses (D74) | contain a dialect | expose | exists |
-| `chronicle-dialects` | core | the built-in dialects | one module per built-in dialect (usually a folder), the registry (D74) | be imported by layers below | understand | exists (ANSI, Postgres, Snowflake, SQLite) |
+| `chronicle-authoring` | core (API) | the toolkit for defining a dialect | `Dialect` and its one builder, `DialectError`; dialect declarations (`Extension` binding needs, statement effects, built-ins, object kinds, retrieval queries); re-exports of the hook traits and language data (D74, D90) | contain a dialect; give a default base | expose | exists as re-exports; assembles `Dialect` from M20-10 |
+| `chronicle-dialects` | core | the built-in dialects | one module per built-in dialect (usually a folder), ANSI included, and the registry (D43, D74) | be imported by layers below | understand | exists (ANSI, Postgres, Snowflake, SQLite); ANSI's grammar moves here from the parser in M20-12 |
 | `chronicle` | core (facade) | one crate to depend on | re-exports of the authoring API, AST, catalog, binder and dialects | add behaviour | expose | exists |
 | `chronicle-lint` | on top | rule families beyond correctness | habits, data safety, operational, statistics-based and security rules (D8, D62 to D64, D66) | change core facts | (on top) | planned |
 | `chronicle-inspect` | on top | ask questions of whole states | lineage queries, comparison, state files, renames, orphans, near-duplicate detection (D36 to D41, D66) | write to a database | (on top) | planned |
 | `chronicle-migrations` | on top | render and order migrations for the base | tool kinds, placeholders, the logical source, the tool's own rules (D54 to D57, D88) | bind SQL itself | (on top) | planned |
 | `chronicle-cli` | on top (front end) | the `chronicle` binary | commands, `chronicle_cli::run(registry)`, output formats (D59) | be depended on | (on top) | exists |
 | language server (crate to be named) | on top (front end) | editor features | hover, go-to-definition, diagnostics, environment switching (D49) | be depended on | (on top) | planned |
-| `chronicle-dialect-testing` | on top | a conformance harness for dialects | fixture files of SQL cases with expected outcomes, `assert_fixture` | be needed at run time | (on top) | exists |
+| `chronicle-dialect-testing` | on top | a conformance harness for dialects | fixture files of SQL cases with expected outcomes, `assert_fixture`; the shape contract per core node kind, checked on every dialect (D90) | be needed at run time | (on top) | exists |
 | `chronicle-benchmark` | on top | measure parsing speed | benchmarks | be published | (on top) | exists |
 | `chronicle-connect` | side | transport to live engines | connections, running given queries, returning rows, refusing writes; one driver per feature flag (D31, D65) | know SQL meaning, the catalog or properties | (side) | planned |
 
@@ -121,6 +121,8 @@ flowchart BT
 
 The catalog's ingestion calls `chronicle-connect`; a side crate may be used by any layer and depends on none. Nothing depends on `chronicle-cli` or the language server.
 
+After the dialect-layer split (D90; M20-10): `chronicle-language` takes `chronicle-dialect`'s place below the parser, and `views` and `ast` depend on it, not on a `Dialect`. `chronicle-authoring` depends on the parser, views, ast, language and types and assembles `Dialect`. `chronicle-binder` and `chronicle-catalog` sit above authoring: they read declarations, so they depend on it, yet take only the parts they read (`&NameRules`, `&Words`, `&BindingOptions`, the declarations, a display-only `DialectLabel`), never `Dialect` (D21). `chronicle-dialects` depends on authoring; the binder and catalog may use it in their own unit tests, while crates below authoring use it only through integration tests.
+
 ## The structures
 
 ### CST
@@ -129,11 +131,12 @@ A Rowan tree built from events emitted by a handwritten recursive-descent gramma
 
 - **Events** let the grammar speak only of significant tokens while one tree builder places trivia by one rule: trivia before a node belongs to the enclosing node, a node never ends in trivia, and leading and trailing trivia belong to `Root`. They also keep productions from building unbalanced trees.
 - **Recovery** (D78): stray punctuation produces one error and the parser skips to the next `;` or statement-starting word the dialect knows; unknown statements are skipped whole; text between statements that is no statement is kept as `Statement::Error`.
+- **Chains** (M20-15): a chain of same-level, left-associative operators (`a + b + c`) is one flat n-ary node, in the CST and the owned AST, so a tree's depth never grows with a chain's length; real nesting (parentheses, subqueries, prefix chains, mixed levels) is bounded by the nesting limit with a typed error at its span. So every later walk can recurse.
 - **Views** (`chronicle-views`) are typed read-only accessors over the CST for editors and lints that need positions; they copy nothing.
 
 ### Owned AST
 
-Rust types per construct, spans beside the values, with written equality and hashing that ignore spans and redundant parentheses (D24), visitors for every type, and printing back to SQL. Lowering, owned by dialect hooks, produces it once from the CST (D21); it is where dialect differences end.
+Rust types per construct, spans beside the values, with written equality and hashing that ignore spans and redundant parentheses (D24), visitors for every type; printing back to SQL comes later, when a front end needs it. Lowering, owned by dialect hooks, produces it once from the CST (D21); it is where dialect differences end.
 
 - **Every clause has a place** (D2). A part not analysed yet is kept with its span as `Unknown(NotChecked)` with a reason; nothing is dropped.
 - **Nothing meaningful is lost**: join type and condition, set quantifier, null ordering, window frames, `LIMIT`/`OFFSET`, `DISTINCT ON`, collation and written casts are all kept, so no consumer goes back to the CST for meaning.
@@ -160,39 +163,66 @@ Why binding and the semantic model are one step: the semantic model is binding's
 
 1. A person building a new SQL dialect can define it on Chronicle without forking it: words and lexing, extra syntax, what the syntax means, and its types and functions.
 2. Easy: a small dialect is tens of lines; nothing is linked by strings; mistakes are compile errors where possible and build-time errors otherwise.
-3. One model for built-in and third-party dialects: built-ins use only the public API.
+3. One model for built-in and third-party dialects: built-ins, ANSI included, use only the public API.
 4. Chronicle works as a library (register dialects in code) and as an application (the CLI ships the built-ins; a custom binary adds more).
 
-### Data for tables, typed hooks for behaviour (D73)
+### Parts of a dialect (D73, D90)
+
+A dialect is assembled in `chronicle-authoring` from parts, each owned by the layer that reads it. No crate below authoring names a dialect; the binder and catalog sit above it, because they read declarations, but take only their parts, never `Dialect`. Every layer takes only its part.
 
 ```rust
+// chronicle-authoring
 pub struct Dialect {
-    tables: DialectTables,            // data: lexing, words, operator levels, set operators, type spellings, clause order, folding
-    syntax: Vec<Arc<dyn SyntaxHook>>, // grammar additions
-    lower: Vec<Arc<dyn LowerHook>>,   // dialect CST nodes → owned AST
-    builtins: Vec<CatalogEntry>,      // built-in functions, operators, types: catalog entries with built-in provenance (D11)
+    name: DialectName,
+    language: LanguageData,     // chronicle-language: Words, NameRules, TypeSpellings, BindingOptions (+ the lexer's LexicalConfig)
+    syntax: Syntax,             // chronicle-parser: syntax hooks, slot sets, operator levels, set operators, separators, kinds
+    lowering: Lowering,         // chronicle-ast: node kind → LowerHook
+    declarations: Declarations, // read above authoring: Extension binding needs, statement effects, built-ins, kinds, retrieval queries
 }
 
 let flux = Dialect::builder("flux")
-    .extends(Dialect::ansi())
+    .extends(ansi::dialect())          // no default base
     .lexical(|l| l.parameters(ParameterStyles::COLON_NAME))
     .reserve([kw!("PRAGMA")])
     .operator(Level::tighter_than(Level::ADDITIVE), Operator::infix(Symbol::Arrow)) // illustrative API
-    .statement(PragmaStatement)        // impl SyntaxHook: typed, no name string
-    .lower(PragmaStatement)            // the same type lowers its own node
-    .function(fn_sig!("json_extract(json, string) -> json"))
-    .build()?;
+    .statement(PragmaStatement)        // impl SyntaxHook + LowerHook: one registration per construct
+    .clause::<AnsiSelect>(Qualify, After(Having)) // a slot set is keyed by the hook type that owns it
+    .function(fn_sig!("json_extract(json, string) -> json"))  // a declaration
+    .build()?;                         // one DialectError, flattening each layer's errors
 ```
 
-| Part | Form | Why |
-|---|---|---|
-| lexical options (dollar quoting included), words, operator levels, set operators, type spellings, clause order, name folding | data on the builder | they are tables; validated once in `build` |
-| statements, clauses at a slot, prefix and infix forms, table factors | `SyntaxHook`: `first_words()` for dispatch and `parse(&mut ParserApi)` | code is easier to write and debug than a rule language; this is sqlparser-rs's model, emitting lossless CST events |
-| dialect node kinds | `p.node::<PragmaStatement>()`: the kind is allocated for the hook's type | no name strings |
-| meaning of new syntax | `LowerHook`: to core AST constructs or an `Extension` | everything above lowering is written once for every dialect (D21) |
-| built-in functions, operators, types | catalog entries with *built in* provenance | one lookup path for built-in and user-defined objects (D11) |
+| Part | Form | Lives in | Read by |
+|---|---|---|---|
+| lexical options (dollar quoting included) | data | `chronicle-lexer` (`LexicalConfig`) | lexer; binder for quoting suggestions |
+| words, name rules (D75), type spellings, binding options (D21) | **language data**: separate validated types | `chronicle-language` | parser, views, lowering, catalog, binder, each only the types it needs |
+| statements, clauses at a slot, expression atoms and prefix forms, infix and postfix forms the table cannot express, table factors, joins, query terms; operator levels, set operators, statement separators | `SyntaxHook` code plus tables, together the **`Syntax`** | `chronicle-parser` | the parser engine |
+| meaning of new syntax | `LowerHook` code, together the **`Lowering`**: to core AST constructs or an `Extension` | `chronicle-ast` | lowering |
+| what binding needs for an `Extension`, statement effects (D23), built-ins (D11), dialect object kinds (D11), retrieval queries (D30) | **dialect declarations** | `chronicle-authoring` | binder, type checker, catalog |
 
-The parser holds only structural words; a dialect tightens the reserved list, and the full SQL:2023 reserved list is a lint (D82). The engine gives the same guarantees for hooks as for its own grammar: a hook that accepted its first words consumes at least one token, events balance, errors carry exact spans, clause order and duplicates are checked by the slot engine, and recovery synchronises on every hook's first words. Accepted loss: tools see a hook's first words, not a full grammar, so completion lists only those.
+How each layer is called:
+
+```rust
+chronicle_parser::parse(source, &syntax) -> Parse              // Parse keeps its Syntax, to name kinds
+chronicle_ast::lower(&parse, &lowering, &name_rules) -> Vec<Statement>
+binder(&name_rules, &words, &binding_options, &label, ..)      // never the dialect (D21)
+dialect.parse(source); dialect.lower(&parse)                    // what a user calls, in authoring
+```
+
+**Code or declaration.** A part may be code, a trait a dialect implements, only if every type in that trait's signature is defined at or below authoring; who calls it does not matter. Syntax hooks (`ParserApi`, `SyntaxKind`) and lowering hooks (CST views, AST types) pass. Anything that would need a binder, type-checker or catalog type is a declaration that authoring defines and that layer reads. There is no code escape hatch: what a declaration cannot say (BigQuery's `ML.PREDICT` output columns, which need the model) is `Unknown(NotChecked)`, owned by the dialect and counted, and the declaration vocabulary grows by real cases.
+
+**Built-ins and types.** The signature type lives in `chronicle-types`, so a built-in declaration (a name and signatures) and a catalog entry (`ObjectKey`, signatures, certainty, provenance) share it. A return type is fixed (`length(text) -> int`), a declared rule kind the type checker interprets with the dialect's casts (`SameAsArg(0)`, `CommonType(..)`, `ArrayOf(0)`), or, only where no rule kind can say it, code in `chronicle-types` returning `Result<DataType, Undetermined>`, which the binder wraps into D10 certainty owned by the dialect. A type's behaviour is code (D4's capability traits); its existence is declared (a catalog entry, D6, and a type spelling). M23 designs these.
+
+### The parser engine (D90)
+
+The parser engine turns a dialect's tokens into a lossless CST with that dialect's grammar. It holds no SQL words and cannot parse without a dialect, since lexing, reserved words and precedence all come from one; ANSI's words are ANSI's (D43), and the full SQL:2023 reserved list is a lint (D82). It owns the token cursor and lookahead, events and the tree, errors with exact spans and `Expectation`, recovery (stop sets built from the dialect's dispatch tables and separators), the nesting limit, dispatch by first words (longest match), the clause-slot engine (order and duplicates), the Pratt loop over the operator table and set-operation precedence. The statement list is grammar: separators and terminators are typed values a dialect enables (`;`; a `GO` batch separator for T-SQL).
+
+Hooks reach the engine's building blocks through entry points whose content the dialect supplies: `p.expr()` runs the Pratt loop over the dialect's operators and atom hooks, `p.query()` dispatches its query-term hooks and set operators, `p.name_path()` uses its name rules, `p.data_type()` its type spellings. Hooks emit core node kinds (`Select`, `WhereClause`) as well as their own (`p.node::<PragmaStatement>()`), so views and lowering read a dialect's spelling of a core construct for free; a shape contract per core kind, checked by the conformance harness on every dialect, keeps those nodes well formed.
+
+The engine gives the same guarantees for every hook: a hook that accepted its first words consumes at least one token, events balance, errors carry exact spans, clause order and duplicates are checked by the slot engine, and recovery synchronises on every hook's first words. Accepted loss: tools see a hook's first words, not a full grammar, so completion lists only those.
+
+How the guarantees are kept. A hook opens nodes only through `ParserApi::wrap`, which closes what it opens whether the inner parse succeeds or fails. It fails only with a `Reported`, which only `ParserApi::expected` (or a failed `expect`) makes, so every failure is a typed `Expectation` at the next token; there is no prose fallback. A hook chosen by its first words that consumes nothing is reported as `HookMadeNoProgress` and skipped. At build, a hook's first words must be declared words, must not clash with another statement form or hook, and must not begin a query (`SELECT`, `WITH`), which the hook would otherwise hide; a hook type is registered once. Hook kinds are numbered after the dialect's private kinds and named after the hook's type.
+
+Where the code is today (M20-02). `SyntaxHook`, `ParserApi` and `Expectation` are in `chronicle-dialect`, with `ParserApi` over a `HookEngine` the parser implements; statement hooks exist (SQLite's `PRAGMA`), and everything else still goes through the `Rule` interpreter. M20-10 moves the hook API into the parser, where `ParserApi` wraps `&mut Parser` and `HookEngine`, `hook::run` and `ErrorId` are deleted, and assembles `Dialect` in authoring; M20-11 adds the other places and entry points; M20-12 makes ANSI a dialect; M20-03 ports the other dialects and deletes the interpreter.
 
 ### Operator precedence
 
@@ -224,10 +254,11 @@ A dialect is not limited to one file. Built-in dialects live in `chronicle-diale
 ```text
 chronicle-dialects/src/
   lib.rs, registry.rs   name → fn() -> Dialect
-  ansi.rs               the baseline every dialect extends
+  ansi.rs               ANSI, a dialect like the others; most dialects extend it
   postgres/             mod.rs, syntax hooks, lowering, functions, types (today postgres.rs)
   snowflake/
   sqlite.rs             the small example to copy
+chronicle-dialects/tests/  ANSI's grammar tests and fixture (M20-12)
 ```
 
 A built-in and a user's dialect are written against the same API: built-ins import `chronicle_authoring`, a user's dialect, most likely its own crate, imports the same items through `chronicle`'s re-export. `chronicle-dialects` depends on `chronicle-authoring`, never the reverse, so the parser knows no particular dialect, and `chronicle` can sit above the built-ins.

@@ -19,7 +19,11 @@ mod keyword_macros {
     include!(concat!(env!("OUT_DIR"), "/keywords.rs"));
 }
 mod dialect;
+mod expectation;
 pub mod extension;
+pub mod hook;
+#[cfg(test)]
+mod hook_tests;
 pub mod keywords;
 pub mod names;
 pub mod operator_form;
@@ -32,6 +36,7 @@ pub use chronicle_lexer::{
     DollarQuotes, IdentifierQuote, LexicalConfig, ParameterStyles, StringPrefix,
 };
 pub use dialect::{Construct, Dialect, DialectBuilder, DialectError, Fold, QuotedName};
+pub use expectation::Expectation;
 pub use keywords::{Keyword, KeywordClass};
 
 #[cfg(test)]

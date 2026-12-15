@@ -17,7 +17,7 @@ Blocked by: chronicle-m22-binding/06, chronicle-m22-binding/09
 - `Wildcard { qualifier, except, replace }` (M20-06) expanded into explicit column references when the inputs' columns are `Complete`
 - `EXCEPT`/`EXCLUDE` naming a column that does not exist is an error; `REPLACE` keeps the replaced expression
 - an `AtLeast` input gives an `AtLeast` output with the known columns; an input with nothing known gives one `Unknown(NoSource)` root with the fix "declare or refresh this source"
-- inside a view, expansion timing follows the dialect's re-resolution policy (D13, 07)
+- outside views; inside a view, when `*` is re-expanded is 07's (D13)
 - the CST and AST keep `*` as written
 
 ## Done when

@@ -2,6 +2,7 @@
 
 Type: task
 Status: open
+Blocked by: chronicle-m20-base/01
 
 ## Goal
 

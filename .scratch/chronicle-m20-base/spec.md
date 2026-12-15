@@ -4,29 +4,33 @@ Part of the Chronicle roadmap ([roadmap.md](../../rust/crates/chronicle/roadmap.
 
 ## Goal
 
-The base is ready for binding a project (M22): the ANSI dialect has its real name, dialects are typed hooks with no string links, every Postgres construct parses and lowers into an owned AST that has a place for every clause, and text can come from a source set with mapped spans back to the original.
+The base is ready for binding a project (M22): the ANSI dialect has its real name, the dialect layer is split by who reads what (D90), dialects (ANSI included) are typed hooks with no string links, real-world Postgres parses (at least 95% of a frozen corpus) and lowers into an owned AST that has a place for every clause, and text can come from a source set with mapped spans back to the original.
 
 ## What a user can do when it is done
 
 ```sh
-chronicle --check models/ --dialect postgres   # every Postgres file parses through typed hooks
+chronicle --check models/ --dialect postgres   # real-world Postgres parses through typed hooks (95% of the frozen corpus)
 chronicle --check models/ --dialect ansi       # `ansi` is the default; `standard` is gone
 ```
 
-A library user lowers any Postgres file to the owned AST, walks it with `Visit`, rewrites it with `VisitMut` and prints it back with `Display`. A user builds their own `chronicle` binary with their own dialect registered.
+A library user lowers a Postgres file that parses to the owned AST, walks it with `Visit` and rewrites it with `VisitMut`; what is not analysed yet is counted as not checked. A user builds their own `chronicle` binary with their own dialect registered.
 
 ## Done when
 
-- the Postgres corpus lowers with no construct dropped: every part not analysed yet is counted as `Unknown(NotChecked)` with a reason, and none is `DialectSyntax` for lack of a lowering (D2, D21; conventions R15)
+- **parse-rate floor:** at least 95% of the statements in the frozen Postgres corpus (18) parse with `--dialect postgres` with no syntax error, measured by `corpus_report`; the upstream sqlparser-rs Postgres rate is reported beside it and never falls below its value when M20 started
+- every statement of the frozen Postgres corpus that parses lowers with no construct dropped: every part not analysed yet is counted as `Unknown(NotChecked)` with a reason, and none is `DialectSyntax` for lack of a lowering (D2, D21; conventions R15)
 - no dialect uses a string name: the `Rule` interpreter is deleted (D73)
+- no crate below `chronicle-authoring`, nor the binder or catalog above it, names a dialect: each takes its part (language data, `Syntax`, `Lowering`), and ANSI is built in `chronicle-dialects` with the same API as every other dialect (D43, D90)
 - `--dialect ansi` is the default and `standard` is an unknown dialect (D43)
 - a test binary outside the Chronicle crates registers its own dialect through `chronicle_cli::run` (D74)
 - a diagnostic in text produced from two files points at the original file and line through a mapped span (D72)
 
 ## Notes
 
-- Order: 01 first (it renames files everything else touches). 02 → 03 is the hook rewrite. 05, 06 and 08 can run alongside it. 07 needs 03, 06 and 08.
+- Order: 01 first (it renames files everything else touches). The hook rewrite is 02 → 09 → 10 → 16 → 11 → 12 → 03 (09 groomed the dialect layer into D90; 16 hardens the hook API before 11 adds places). 13, 14 and 15 (from the 14 December review) can start at once, 13 and 14 first because they make the claims true. 04 follows 10. The AST is 15 → 06 → 17. The corpus is 08 → 18.
+- Postgres, split on 14 December 2026: 19 (statements with new first words) needs only 10, 16 and 18, so it starts early; 20 (clauses, expressions, `ALTER TABLE` forms) follows 03; 07 builds lowering with Snowflake `QUALIFY` after 03 and 17; 21 lowers Postgres and records the floor. 05 runs alongside. Each ticket's `Blocked by` line is the source of truth.
 - Dialect default schemas (`.default_schema("public")`) are removed in M21-03, not here.
+- The floor is a milestone gate on real-world SQL, not a parity target (D86): the frozen corpus (18) is chosen before 19 starts, so the exit cannot be met by choosing what to include. 95% leaves room for genuinely rare syntax; what fails is listed in 21's Answer with a ticket or a reason.
 - Carried from the archived and deleted M6 and M7 tickets: the hook tracer (M6-03), porting and deletion (M6-04), `run(registry)` (M6-05), the rename (M6-06), the AST shape (M7-08) and lowering hooks (M7-15).
 
 ## Tickets
@@ -36,6 +40,19 @@ A library user lowers any Postgres file to the owned AST, walks it with `Visit`,
 - [M20-03 Port every rule to hooks and delete the interpreter](issues/03-port-rules-delete-interpreter.md)
 - [M20-04 `chronicle_cli::run(registry)` for user dialects](issues/04-cli-run-registry.md)
 - [M20-05 Source set and mapped spans](issues/05-source-set-and-mapped-spans.md)
-- [M20-06 Owned AST shape for core SQL, visitors and printing](issues/06-owned-ast-shape.md)
-- [M20-07 Lowering hooks, Postgres first](issues/07-lowering-hooks-postgres.md)
+- [M20-06 Owned AST shape for core queries and expressions, and visitors](issues/06-owned-ast-shape.md)
+- [M20-07 Lowering hooks: the mechanism, with Snowflake `QUALIFY`](issues/07-lowering-hooks-postgres.md)
 - [M20-08 Postgres corpus as the baseline, one file per dialect](issues/08-postgres-corpus-baseline.md)
+- [M20-09 Groom the dialect layer: parser engine, language facts, authoring](issues/09-groom-dialect-layer-split.md)
+- [M20-10 Split the dialect layer: `chronicle-language`, the hook API in the parser, `Dialect` in authoring](issues/10-dialect-layer-split.md)
+- [M20-11 Engine places and building blocks](issues/11-engine-places-and-building-blocks.md)
+- [M20-12 ANSI as a dialect](issues/12-ansi-as-a-dialect.md)
+- [M20-13 Count every clause lowering drops as not checked](issues/13-honest-not-checked-count.md)
+- [M20-14 State measured parse coverage, not "complete"](issues/14-measured-coverage-in-readme.md)
+- [M20-15 No stack overflow on long input](issues/15-no-stack-overflow.md)
+- [M20-16 Harden the hook API: end of input, no hangs, no silent kinds, nesting depth](issues/16-harden-hooks.md)
+- [M20-17 Owned AST shape for statements, constraints and effects](issues/17-owned-ast-statements-and-effects.md)
+- [M20-18 The frozen Postgres corpus](issues/18-frozen-postgres-corpus.md)
+- [M20-19 Postgres statements with new first words](issues/19-postgres-statement-hooks.md)
+- [M20-20 Postgres clauses, expressions and `ALTER TABLE` forms](issues/20-postgres-clause-and-expression-hooks.md)
+- [M20-21 Postgres lowering and M20's floor](issues/21-postgres-lowering-and-floor.md)

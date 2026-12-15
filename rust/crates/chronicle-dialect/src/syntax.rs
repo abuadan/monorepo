@@ -3,6 +3,7 @@
 
 use crate::dialect::{Construct, DialectError};
 use crate::extension::ExtensionSlot;
+use crate::hook::HookSlot;
 use crate::names::{ClauseKey, LevelKey, Name, NodeName};
 use crate::operator_form::{Form, Part, Symbol, Word};
 use crate::operators::{
@@ -14,6 +15,7 @@ use crate::spec::{
     Rule, SourceSlot, SourceSpec, Terminal, TokenForm, core_forms, core_joins, core_statements,
 };
 use crate::type_catalog::{TypeSpec, ansi_types};
+use chronicle_syntax::SyntaxKind;
 use std::collections::BTreeSet;
 
 /// A dialect's compiled syntax.
@@ -32,6 +34,8 @@ pub(crate) struct SyntaxConfig {
     /// Private node names; the name at index `i` has kind `SyntaxKind::CORE_END + i`.
     pub(crate) private_kinds: Vec<NodeName>,
     pub(crate) extensions: Vec<ExtensionSlot>,
+    /// Statement hooks; each has its own kind, numbered after the private kinds.
+    pub(crate) statement_hooks: Vec<HookSlot>,
 }
 
 /// What a builder collected, before validation.
@@ -55,6 +59,7 @@ pub(crate) struct SyntaxInput {
     pub(crate) joins: Vec<FormSpec>,
     pub(crate) statements: Vec<FormSpec>,
     pub(crate) extensions: Vec<ExtensionSlot>,
+    pub(crate) statement_hooks: Vec<HookSlot>,
 }
 
 #[allow(
@@ -125,6 +130,7 @@ pub(crate) fn ansi() -> SyntaxConfig {
         token_forms: Vec::new(),
         private_kinds: Vec::new(),
         extensions: Vec::new(),
+        statement_hooks: Vec::new(),
     }
 }
 
@@ -416,9 +422,11 @@ pub(crate) fn compile(
         }
         config.extensions.push(extension);
     }
+    add_hooks(input.statement_hooks, &mut config.statement_hooks, declared)?;
     check_extensions(&config)?;
     check_dispatch(&config)?;
     config.private_kinds = private_nodes.into_iter().collect();
+    allocate_hook_kinds(&mut config);
     Ok(config)
 }
 
@@ -454,6 +462,56 @@ fn add_forms(
         });
     }
     Ok(())
+}
+
+/// Validate `hooks` and add them to `slots`: each type once, its first words declared, and not
+/// beginning like a query, which the engine would then never reach.
+fn add_hooks(
+    hooks: Vec<HookSlot>,
+    slots: &mut Vec<HookSlot>,
+    declared: &dyn Fn(&str) -> bool,
+) -> Result<(), DialectError> {
+    for hook in hooks {
+        if slots.iter().any(|slot| slot.type_id() == hook.type_id()) {
+            return Err(DialectError::DuplicateHook {
+                hook: hook.name().to_owned(),
+            });
+        }
+        for word in hook.first_words().words() {
+            if !(is_word_token(word.text()) && declared(word.text())) {
+                return Err(DialectError::UndeclaredWord {
+                    word: word.clone(),
+                    used_by: hook.name().to_owned(),
+                });
+            }
+        }
+        if let Some(first) = hook.first_words().words().first()
+            && QUERY_START
+                .iter()
+                .any(|keyword| keyword.as_str() == first.text())
+        {
+            return Err(DialectError::AmbiguousForms {
+                first: "query".to_owned(),
+                second: hook.name().to_owned(),
+                lookahead: first.text().to_owned(),
+            });
+        }
+        slots.push(hook);
+    }
+    Ok(())
+}
+
+/// The words a query begins with. A statement hook beginning with one would be chosen instead.
+const QUERY_START: [crate::Keyword; 2] = [crate::Keyword::Select, crate::Keyword::With];
+
+/// Number each hook's kind after the private kinds. Numbers need not be stable across versions.
+fn allocate_hook_kinds(config: &mut SyntaxConfig) {
+    let first = SyntaxKind::CORE_END
+        .saturating_add(u16::try_from(config.private_kinds.len()).unwrap_or(u16::MAX));
+    for (index, slot) in config.statement_hooks.iter_mut().enumerate() {
+        let index = u16::try_from(index).unwrap_or(u16::MAX);
+        slot.set_kind(SyntaxKind::from_raw(first.saturating_add(index)));
+    }
 }
 
 fn register_node(nodes: &mut Vec<NodeName>, name: &NodeName) -> Result<(), DialectError> {
@@ -671,7 +729,7 @@ fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
         )?;
     }
     // Each set of forms is chosen in its own place, so it only conflicts within itself.
-    for slots in [&config.forms, &config.joins, &config.statements] {
+    for slots in [&config.forms, &config.joins] {
         let mut forms: Forms = Vec::new();
         for slot in slots {
             register(
@@ -680,6 +738,22 @@ fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
                 slot.dispatch.iter().cloned().collect(),
             )?;
         }
+    }
+    // Statement hooks are chosen where statement forms are.
+    let mut statements: Forms = Vec::new();
+    for slot in &config.statements {
+        register(
+            &mut statements,
+            slot.spec.name.as_str(),
+            slot.dispatch.iter().cloned().collect(),
+        )?;
+    }
+    for hook in &config.statement_hooks {
+        register(
+            &mut statements,
+            hook.name(),
+            hook.dispatch().iter().cloned().collect(),
+        )?;
     }
     let mut sources: Forms = Vec::new();
     for source in &config.sources {

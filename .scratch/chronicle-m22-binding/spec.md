@@ -37,9 +37,10 @@ error[unknown-column]: `orders` has no column `amout`
 
 ## Notes
 
-- Order: 01 (research) can start at once. 02 restructures binding; 03, 05 and 09 build on it; 06 to 08 and 10 to 13 follow. 12 can start after 02.
+- Order: 01 (research) can start at once, during M20. 02 restructures binding (after M20-06, M20-17, M20-10 and M21-03); 09, the certainty core, comes next, because every later ticket reports in its states. Then 03 → 04 and 13; 05 → 06 → 08 → 07 (views need `*` expansion, so 08 comes before 07); 10 and 11 after 09; 12 after 02, 09 and M21-01. Each ticket's `Blocked by` line is the source of truth.
 - Carried from the deleted M7 tickets 02 to 07 and 09 to 11, and M13-03 (family switches).
 - Types are M23: until then column types are names, not checked.
+- The binder takes only `&NameRules`, `&Words` and `&BindingOptions`, plus a display-only `DialectLabel` for messages, never the dialect (D21, D90; M20-10 makes the change). `BindingOptions` starts with the schemas an engine always searches, from M21-03 (D50); M22-05 adds select-list alias visibility per clause with which wins on a clash, and ordinals per clause. Path resolution waits for the first dialect with struct paths; each option is added with a test that shows the difference.
 
 ## Tickets
 

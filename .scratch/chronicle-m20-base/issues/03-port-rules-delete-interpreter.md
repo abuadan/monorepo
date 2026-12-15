@@ -2,45 +2,45 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m20-base/02
+Blocked by: chronicle-m20-base/11, chronicle-m20-base/12
 
 ## Goal
 
-One mechanism: typed hooks replace the `Rule` interpreter entirely (D73; about 150 KB in `spec.rs`, `dialect.rs`, `syntax.rs` and `grammar/engine.rs`). Lexical and operator choices that today leak into every dialect become dialect data.
+One mechanism: typed hooks replace the `Rule` interpreter entirely (D73, D90). After 12 the interpreter serves only the Postgres, Snowflake and SQLite rules; this ticket ports those and deletes it. Lexical and operator choices that today leak into every dialect become dialect data.
 
 ## Slice
 
-A dialect author adds a statement, a clause at a slot and an infix form, each with one typed hook or table entry; and the ANSI dialect stops accepting what is not ANSI.
+A dialect author adds a statement, a clause at a slot and an infix form, each with one typed hook or table entry, and removes an inherited form; the ANSI dialect stops accepting what is not ANSI.
 
 ## Touches
 
-- `chronicle-dialect`, the `chronicle-parser` grammar engine, every built-in dialect file
-- operator levels stay relative (a level tighter or looser than another, never a number); prefix and infix forms use the operator table, and a hook is only for forms the table cannot express
+- every rule in `chronicle-dialects` (Postgres, Snowflake, SQLite) becomes a hook at the place 11 provides, or a table entry
 - **gating today's leaks** (roadmap.md known gaps): Postgres's `x::type` cast moves out of the ANSI operator table into the dialects that have it; `$` as a word character becomes a lexical option of Postgres and Snowflake only
-- **removing an ANSI form**: a dialect can drop an inherited expression form (`STRUCT(..)`, `DATE '..'`)
+- **removing an inherited form**: a dialect can drop an expression form it extends from (`STRUCT(..)`, `DATE '..'`)
 - **lexical options as enums**: make the lexer's `Escapes::{Doubled, DoubledOrBackslash}` public and the type of the field that is today `backslash_escapes: bool`, deleting `Escapes::of(&config)`; the same for `nested_block_comments: bool`. `Quoted`, `Quoting` and `Escapes` otherwise stay lexer-private: hooks see `TokenKind::String` and `QuotedIdentifier`, never the quoting.
-- `ParserApi` grows only as ported rules need it
+- deleting the `Rule` interpreter, `spec::seq`, `ParserExtension` and string-named extensions (R14)
 
 ## Notes
 
-- Parsing only. Every dialect construct stays reported as `DialectSyntax` until 07 lowers it; list them in this ticket's Answer so 07 knows what to lower.
+- Parsing only. Every dialect construct stays reported as `DialectSyntax` until it is lowered (07 for the mechanism, 21 for Postgres); list them in this ticket's Answer so 20 and 21 know what to parse and lower.
 - The `IF [NOT] EXISTS` guards also leak into ANSI; they move with the guard rules in M26, not here.
+- Reshaped by 09: the engine's places (11) and ANSI's port (12) were split out of this ticket.
 
 ## Done when
 
 Tests first (conventions.md).
 
 - conformance harness and corpus results unchanged for every built-in dialect, except the gated forms, each with a test showing it rejected in `ansi` and accepted in its dialect
-- a test dialect adds one statement, one clause and one infix form with one hook each, and removes one inherited expression form
-- the `Rule` interpreter, `spec::seq` and string-named extensions are deleted (R14)
+- a test dialect adds one statement, one clause and one infix form with one hook or table entry each, and removes one inherited expression form
+- the `Rule` interpreter, `spec::seq`, `ParserExtension` and string-named extensions are deleted (R14)
 
 ## Out of scope
 
-- lowering, `Extension` declarations and binding needs (07)
+- lowering and declarations (07, 21); Postgres's own syntax (19, 20)
 - built-in function declarations (M23)
 
 ## Docs
 
-- design.md dialect model and operator precedence (remove `::` from the ANSI table)
-- `chronicle-parser/README.md` (Changes coming), `chronicle-lexer/LEXING.md`, `chronicle-dialect/KEYWORDS.md`
+- design.md dialect model ("Where the code is today") and operator precedence (remove `::` from the ANSI table)
+- `chronicle-parser/README.md` (Changes coming), `chronicle-lexer/LEXING.md`, `chronicle-language/KEYWORDS.md`
 - roadmap.md known gaps

@@ -20,9 +20,13 @@ use crate::parser::{Parser, Recover, is_literal, is_quoted_or_literal};
 use crate::{Expectation, ParseError};
 use chronicle_dialect::Dialect;
 use chronicle_dialect::extension::{ExtensionContext, ExtensionFailed};
+use chronicle_dialect::hook::{self, ErrorId, HookEngine, HookSlot};
 use chronicle_dialect::names::{Name, NodeName};
 use chronicle_dialect::operator_form::Symbol;
-use chronicle_dialect::spec::{CoreClause, NodeRef, Primitive, Role, Rule, Terminal};
+use chronicle_dialect::spec::{
+    CoreClause, FormSpec, NamePosition, NameRole, NameShape, NameSpec, NodeRef, Primitive, Role,
+    Rule, Terminal,
+};
 use chronicle_lexer::{TextRange, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
 
@@ -135,41 +139,140 @@ pub(super) fn parse_join(parser: &mut Parser<'_>) -> Result<bool, ParseError> {
     Ok(true)
 }
 
-/// Parse the statement form that begins at the next tokens, if there is one. A statement word on
-/// its own (`CREATE x`) is still chosen, so the error says what the statement needed next.
-pub(super) fn parse_statement_form(parser: &mut Parser<'_>) -> Result<bool, ParseError> {
-    let dialect = parser.dialect();
-    let Some(index) = choose(
-        parser,
-        dialect,
-        dialect
-            .statement_forms()
-            .iter()
-            .map(|form| form.dispatch.as_slice()),
-        Partial::Choose,
-    ) else {
-        return Ok(false);
-    };
-    let form = &dialect.statement_forms()[index].spec;
-    parser.start(node_kind(dialect, &form.node));
-    parse_rule(parser, dialect, &form.rule)?;
-    parser.finish();
-    Ok(true)
+/// What begins a statement other than a query: a form the engine interprets, or a hook.
+enum StatementStart<'d> {
+    Form(&'d FormSpec),
+    Hook(&'d HookSlot),
 }
 
-/// Whether one of the dialect's statement forms begins at the next tokens.
-pub(super) fn at_statement_form(parser: &Parser<'_>) -> bool {
+/// The statement form or hook that begins at the next tokens, if any. A statement word on its own
+/// (`CREATE x`) is still chosen, so the error says what the statement needed next.
+fn statement_at<'d>(parser: &Parser<'d>) -> Option<StatementStart<'d>> {
     let dialect = parser.dialect();
-    choose(
+    let forms = dialect.statement_forms();
+    let hooks = dialect.statement_hooks();
+    let index = choose(
         parser,
         dialect,
-        dialect
-            .statement_forms()
+        forms
             .iter()
-            .map(|form| form.dispatch.as_slice()),
+            .map(|form| form.dispatch.as_slice())
+            .chain(hooks.iter().map(HookSlot::dispatch)),
         Partial::Choose,
-    )
-    .is_some()
+    )?;
+    match index.checked_sub(forms.len()) {
+        None => forms
+            .get(index)
+            .map(|slot| StatementStart::Form(&slot.spec)),
+        Some(hook) => hooks.get(hook).map(StatementStart::Hook),
+    }
+}
+
+/// Parse the statement form or hook that begins at the next tokens, if there is one.
+pub(super) fn parse_statement_form(parser: &mut Parser<'_>) -> Result<bool, ParseError> {
+    let dialect = parser.dialect();
+    match statement_at(parser) {
+        None => Ok(false),
+        Some(StatementStart::Form(form)) => {
+            parser.start(node_kind(dialect, &form.node));
+            parse_rule(parser, dialect, &form.rule)?;
+            parser.finish();
+            Ok(true)
+        }
+        Some(StatementStart::Hook(slot)) => {
+            run_hook(parser, slot)?;
+            Ok(true)
+        }
+    }
+}
+
+/// Whether one of the dialect's statement forms or hooks begins at the next tokens.
+pub(super) fn at_statement_form(parser: &Parser<'_>) -> bool {
+    statement_at(parser).is_some()
+}
+
+/// Run a hook chosen by its first words. A hook that consumed nothing is reported at the token it
+/// was chosen by, so the caller's recovery skips it.
+fn run_hook(parser: &mut Parser<'_>, slot: &HookSlot) -> Result<(), ParseError> {
+    let dialect = parser.dialect();
+    let start = parser.peek();
+    let before = parser.position();
+    let mut cx = HookCx {
+        parser,
+        errors: Vec::new(),
+    };
+    let outcome = hook::run(slot.hook(), &mut cx, dialect);
+    let HookCx { parser, mut errors } = cx;
+    match outcome {
+        Err(ErrorId(id)) if id < errors.len() => Err(errors.swap_remove(id)),
+        // An id this engine did not hand out cannot reach here: `Reported` is only made by the
+        // `ParserApi` over this engine. Report it as the hook making no progress rather than panic.
+        Err(_) => Err(no_progress(parser, slot, start)),
+        Ok(()) if parser.position() == before => Err(no_progress(parser, slot, start)),
+        Ok(()) => Ok(()),
+    }
+}
+
+fn no_progress(parser: &Parser<'_>, slot: &HookSlot, start: Option<Token<'_>>) -> ParseError {
+    match start {
+        Some(token) => ParseError::hook_made_no_progress(slot.name(), token),
+        None => parser.error(Expectation::Statement),
+    }
+}
+
+/// The parser as a hook sees it, through [`hook::ParserApi`]. Errors the hook records are kept
+/// here until it returns; the one it fails with is reported.
+struct HookCx<'p, 'a> {
+    parser: &'p mut Parser<'a>,
+    errors: Vec<ParseError>,
+}
+
+impl HookCx<'_, '_> {
+    fn record(&mut self, error: ParseError) -> ErrorId {
+        self.errors.push(error);
+        ErrorId(self.errors.len() - 1)
+    }
+}
+
+impl HookEngine for HookCx<'_, '_> {
+    fn at(&self, terminal: &Terminal) -> bool {
+        matches_terminal(self.parser, self.parser.dialect(), 0, terminal)
+    }
+
+    fn at_bare_word(&self) -> bool {
+        clean_token(self.parser, 0)
+            .is_some_and(|token| token.kind() == TokenKind::Word && self.parser.is_name(token))
+    }
+
+    fn at_number(&self) -> bool {
+        clean_token(self.parser, 0).is_some_and(|token| token.kind() == TokenKind::Number)
+    }
+
+    fn bump(&mut self) {
+        self.parser.bump();
+    }
+
+    fn bump_keyword(&mut self) {
+        self.parser.bump_as(SyntaxKind::Keyword);
+    }
+
+    fn name_path(&mut self, position: NamePosition) -> Result<(), ErrorId> {
+        let spec = NameSpec::new(NameShape::Path, NameRole::Use, position);
+        name::parse_spec(self.parser, spec).map_err(|error| self.record(error))
+    }
+
+    fn start(&mut self, kind: SyntaxKind) {
+        self.parser.start(kind);
+    }
+
+    fn finish(&mut self) {
+        self.parser.finish();
+    }
+
+    fn expected(&mut self, what: Expectation) -> ErrorId {
+        let error = self.parser.error(what);
+        self.record(error)
+    }
 }
 
 /// The index of the expression form that begins at the next tokens, if any. Only a form that

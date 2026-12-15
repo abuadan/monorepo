@@ -11,11 +11,12 @@
 
 mod diagnose;
 
-use crate::{Input, keywords::Keyword};
+use crate::Input;
 use chronicle_diagnostics::Code;
+pub use chronicle_dialect::Expectation;
 use chronicle_dialect::names::ClauseKey;
 use chronicle_dialect::operator_form::{Form, Symbol, Word};
-pub use chronicle_dialect::spec::{NamePosition, Terminal};
+pub use chronicle_dialect::spec::NamePosition;
 use chronicle_lexer::{
     IdentifierQuote, LexError, LexErrorKind, SourceTooLarge, TextRange, TextSize, Token,
 };
@@ -72,34 +73,12 @@ pub enum ParseErrorKind {
     SourceTooLarge {
         len: usize,
     },
-}
-
-/// What the grammar wanted at this point.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Expectation {
-    /// A statement: a query, or a form the dialect declares.
-    Statement,
-    SelectItem,
-    TableReference,
-    Expression,
-    Name(NamePosition),
-    Keyword(Keyword),
-    /// A word that only some dialect knows (for example `QUALIFY`), spelled as that dialect spells it.
-    Word(Word),
-    /// A specific symbol: punctuation or an operator.
-    Symbol(Symbol),
-    /// A literal value: a number or a string.
-    Literal,
-    /// A size argument of a data type, such as the `10` in `numeric(10)`.
-    TypeSize,
-    /// Any of these words, symbols or tokens, from the first terminals of the alternatives. Empty
-    /// means the alternatives do not begin with a terminal.
-    OneOf(Box<[Terminal]>),
-    /// Something a dialect describes in its own words, such as "a `@` name".
-    Named(Box<str>),
-    /// A `;` or the end of input, after a complete statement.
-    StatementEnd,
+    /// A dialect's syntax hook was chosen by its first words and then consumed nothing. This is a
+    /// fault in the dialect, not in the SQL; the parse goes on past the token.
+    HookMadeNoProgress {
+        /// The hook's type name, such as `PragmaStatement`.
+        hook: Box<str>,
+    },
 }
 
 /// A paired delimiter. More are added as the grammar grows.
@@ -143,41 +122,6 @@ pub enum RelatedKind {
     LaterClause,
     /// The earlier operator that a chained one cannot follow.
     PreviousOperator,
-}
-
-impl fmt::Display for Expectation {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Statement => f.write_str("a statement (such as SELECT, WITH or CREATE)"),
-            Self::SelectItem => f.write_str("a select item"),
-            Self::TableReference => f.write_str("a table reference"),
-            Self::Expression => f.write_str("an expression"),
-            Self::Name(position) => position.fmt(f),
-            Self::Keyword(keyword) => write!(f, "keyword `{keyword}`"),
-            Self::Word(word) => write!(f, "keyword `{}`", word.text()),
-            Self::Symbol(symbol) => write!(f, "`{}`", symbol.text()),
-            Self::Literal => f.write_str("a literal"),
-            Self::TypeSize => f.write_str("a size"),
-            Self::OneOf(terminals) if terminals.is_empty() => f.write_str("a valid alternative"),
-            Self::OneOf(terminals) => {
-                f.write_str("one of ")?;
-                for (index, terminal) in terminals.iter().enumerate() {
-                    if index > 0 {
-                        f.write_str(", ")?;
-                    }
-                    match terminal {
-                        Terminal::Word(word) => write!(f, "`{}`", word.text())?,
-                        Terminal::Symbol(symbol) => write!(f, "`{}`", symbol.text())?,
-                        Terminal::Token(name) => write!(f, "a `{name}` token")?,
-                        Terminal::Literal => f.write_str("a literal")?,
-                    }
-                }
-                Ok(())
-            }
-            Self::Named(description) => f.write_str(description),
-            Self::StatementEnd => f.write_str("`;` or end of input"),
-        }
-    }
 }
 
 /// The token the parser found instead. Literal contents are never kept.
@@ -394,6 +338,18 @@ impl ParseError {
         }
     }
 
+    /// The hook `hook` accepted its first words at `token` and consumed nothing.
+    pub(crate) fn hook_made_no_progress(hook: &str, token: Token<'_>) -> Self {
+        Self {
+            kind: ParseErrorKind::HookMadeNoProgress { hook: hook.into() },
+            span: token.span,
+            help: Some(Help::Static(
+                "this is a fault in the dialect: its hook must consume the words it was chosen by",
+            )),
+            related: None,
+        }
+    }
+
     /// Nesting passed `limit` at `span`.
     pub(crate) fn nesting_too_deep(limit: usize, span: TextRange) -> Self {
         Self {
@@ -497,6 +453,9 @@ impl ParseError {
             ParseErrorKind::OperatorNeedsCall { .. } => "chronicle::parse::operator_needs_call",
             ParseErrorKind::NestingTooDeep { .. } => "chronicle::parse::nesting_too_deep",
             ParseErrorKind::SourceTooLarge { .. } => "chronicle::source::too_large",
+            ParseErrorKind::HookMadeNoProgress { .. } => {
+                "chronicle::dialect::hook_made_no_progress"
+            }
         })
     }
 
@@ -533,6 +492,9 @@ impl ParseError {
             }
             ParseErrorKind::NestingTooDeep { .. } => "nested too deeply".to_owned(),
             ParseErrorKind::SourceTooLarge { .. } => "source is too large to index".to_owned(),
+            ParseErrorKind::HookMadeNoProgress { .. } => {
+                "chosen here, then nothing parsed".to_owned()
+            }
         }
     }
 }
@@ -601,6 +563,9 @@ impl fmt::Display for ParseError {
                     f,
                     "source is {len} bytes, which exceeds the supported maximum"
                 )
+            }
+            ParseErrorKind::HookMadeNoProgress { hook } => {
+                write!(f, "the dialect's `{hook}` hook consumed no input")
             }
         }
     }

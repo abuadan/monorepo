@@ -78,6 +78,11 @@ impl<'a> Parser<'a> {
         self.errors.push(error);
     }
 
+    /// How many significant tokens have been consumed, to tell whether a construct made progress.
+    pub(crate) fn position(&self) -> usize {
+        self.pos
+    }
+
     /// How many nodes are started and not yet finished.
     pub(crate) fn open_nodes(&self) -> usize {
         self.open

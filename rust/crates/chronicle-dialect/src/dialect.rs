@@ -25,8 +25,9 @@
 //! `build` validates, so a typo fails when the dialect is constructed, not in the middle of a parse.
 
 use crate::extension::{ExtensionSlot, ParserExtension};
+use crate::hook::{HookSlot, SyntaxHook};
 use crate::keywords::{self, KeywordClass};
-use crate::names::{ClauseKey, LevelKey, Name, NodeName};
+use crate::names::{ClauseKey, LevelKey, Name};
 use crate::operator_form::{Form, Word};
 use crate::operators::{
     Level, LevelPlacement, Operator, OperatorTable, SetOperators, SetPlacement,
@@ -38,6 +39,7 @@ use crate::syntax::{self, SyntaxConfig, SyntaxInput};
 use crate::type_catalog::TypeSpec;
 use chronicle_lexer::StringPrefix;
 use chronicle_syntax::SyntaxKind;
+use std::any::TypeId;
 use std::{collections::BTreeMap, error::Error, fmt, sync::Arc, sync::LazyLock};
 
 /// Words a name can never be, because a clause or statement begins with them. A dialect adds its own
@@ -231,10 +233,38 @@ impl Dialect {
             .and_then(|index| SyntaxKind::CORE_END.checked_add(index))
     }
 
-    /// The name of a private node kind number, if this dialect allocated it.
+    /// The name of a private node kind number, if this dialect allocated it: a declared node's
+    /// name, or a hook's type name.
     pub fn private_kind_name(&self, raw: u16) -> Option<&str> {
         let index = usize::from(raw.checked_sub(SyntaxKind::CORE_END)?);
-        self.0.syntax.private_kinds.get(index).map(NodeName::as_str)
+        let private = &self.0.syntax.private_kinds;
+        match private.get(index) {
+            Some(name) => Some(name.as_str()),
+            None => self
+                .0
+                .syntax
+                .statement_hooks
+                .iter()
+                .find(|slot| slot.kind().raw() == raw)
+                .map(HookSlot::name),
+        }
+    }
+
+    /// The node kind allocated for hook type `H` when this dialect was built, or `None` if the
+    /// dialect does not register it.
+    pub fn hook_kind<H: SyntaxHook>(&self) -> Option<SyntaxKind> {
+        let id = TypeId::of::<H>();
+        self.0
+            .syntax
+            .statement_hooks
+            .iter()
+            .find(|slot| slot.type_id() == id)
+            .map(HookSlot::kind)
+    }
+
+    /// The statement hooks, in the order they were registered (a base dialect's first).
+    pub fn statement_hooks(&self) -> &[HookSlot] {
+        &self.0.syntax.statement_hooks
     }
 
     pub fn name(&self) -> &str {
@@ -453,6 +483,10 @@ pub enum DialectError {
     TooManyLevels {
         max: usize,
     },
+    /// The same hook type was registered twice. `hook` is its type name.
+    DuplicateHook {
+        hook: String,
+    },
     /// A rule names an extension that was not registered.
     UnknownExtension {
         name: String,
@@ -500,6 +534,9 @@ impl fmt::Display for DialectError {
             ),
             Self::DuplicateName { what, name } => {
                 write!(f, "the {what} name `{name}` is declared more than once")
+            }
+            Self::DuplicateHook { hook } => {
+                write!(f, "the hook `{hook}` is registered more than once")
             }
             Self::UnknownExtension { name } => write!(
                 f,
@@ -752,6 +789,13 @@ impl DialectBuilder {
         self
     }
 
+    /// Add a statement parsed by a [`SyntaxHook`], chosen by its first words. The hook's node kind
+    /// is allocated for its type when the dialect is built.
+    pub fn statement(mut self, hook: impl SyntaxHook) -> Self {
+        self.input.statement_hooks.push(HookSlot::new(hook));
+        self
+    }
+
     /// Register Rust code that a rule can run with [`crate::spec::extension`].
     pub fn extension(mut self, name: Name, extension: impl ParserExtension + 'static) -> Self {
         self.input.extensions.push(ExtensionSlot {
@@ -882,6 +926,7 @@ fn is_valid_word(word: &str) -> bool {
 mod tests {
     use super::*;
     use crate::Keyword;
+    use crate::names::NodeName;
     use crate::names::{AnsiLevel, ClauseKey};
     use crate::operator_form::{Form, Symbol, Word};
     use crate::operators::{Assoc, OpKind};

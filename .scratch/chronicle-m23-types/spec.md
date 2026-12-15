@@ -24,6 +24,7 @@ Every expression has a type from an open type mechanism, literals are validated 
 - Carried from the deleted M8 tickets and M7-13, M7-14: their slices become these tickets' slices.
 - The open mechanism comes before casts and the function catalog (decisions-sort detail): those are declared against it.
 - Settings that change validity (`ONLY_FULL_GROUP_BY`, `DateStyle`) give `Unknown(SessionSetting)` unless stated.
+- Placement and form are fixed by D90: the signature type lives in `chronicle-types`, shared by built-in declarations (written through authoring) and catalog entries; a return type is fixed, a declared rule kind (`SameAsArg(0)`, `CommonType(..)`, `ArrayOf(0)`) or, only where no rule kind can say it, code returning `Result<DataType, Undetermined>`; built-ins, casts and coercion are dialect declarations; a type's behaviour is code (capability traits), its existence declared.
 
 ## Tickets (titles; written in full when the milestone starts)
 

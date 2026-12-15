@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m21-project/02
+Blocked by: chronicle-m21-project/02, chronicle-m20-base/10
 
 ## Goal
 
@@ -17,7 +17,8 @@ The engine's context in the environment says `search_path = ["analytics"]`; the 
 - layers, most specific wins: the environment's engine context, then the folder rule, then the file header; statements inside the file (`SET search_path`, `USE`) are the last layer and come in M22-04
 - every stored `ObjectKey` fully qualified; no level left to the session
 - removed: `default_schema` on dialects and in resolution (`chronicle-catalog/src/key.rs`, `chronicle-binder/src/bind.rs`), `Qualifier::SessionDefault`, the `Unknown(SessionCatalog)`/`Unknown(SessionSchema)` results and the "was read as" note (R14)
-- dialects declare the schemas an engine always searches as resolution rules (Postgres `pg_catalog`, the session's temporary schema); `public`, Snowflake `PUBLIC` and SQLite `main` are used only when a context lists them or a name is qualified with them (D50)
+- `BindingOptions` is created here, in `chronicle-language`, with its first option: the schemas an engine always searches (Postgres `pg_catalog`, the session's temporary schema), validated when the dialect is built (R5); the binder and catalog take `&BindingOptions` from here on (D21, D90); `public`, Snowflake `PUBLIC` and SQLite `main` are used only when a context lists them or a name is qualified with them (D50)
+- **with no description** (`--project FILE|SQL --dialect`, no `chronicle.toml`): the run has one context with no search path. An unqualified name resolves to an object the same run created under the same written name; any other unqualified name is `Unknown(NoSource)` with the fix "state the search path in `chronicle.toml`". A qualified name resolves as written. No new flag
 - each resolved name records which layer filled each level, for "explain" (D10 item 31); the text output shows it in a note when a name is unknown
 
 ## Done when
@@ -28,6 +29,8 @@ Tests first (conventions.md).
 - with no layer stating a schema, `orders` is `Unknown(NoSource)` with "state the search path", never resolved to `public.orders`
 - `public.orders` written in full resolves when a file creates `public.orders`
 - a built-in function in `pg_catalog` would resolve with no context listing it (tested with a dialect-declared always-searched schema)
+- with no `chronicle.toml`, `CREATE TABLE t (a int); SELECT a FROM t` resolves `t`, and an unqualified name the run never created is `Unknown(NoSource)` with the fix above
+- README.md's `--project` demo (`crates/chronicle-cli/tests/fixtures/postgres/unknown_table.sql`) is a CLI test, and its expected output in README.md is updated to match (no "read as `public`" note)
 - `grep -rn default_schema rust/crates` finds nothing
 
 ## Out of scope
@@ -36,4 +39,4 @@ Tests first (conventions.md).
 
 ## Docs
 
-- design.md identity (remove the note about `SessionDefault`), roadmap.md (Where we are), README.md (Today: the "read as `public`" note), `chronicle-catalog` and `chronicle-dialect` `//!` docs
+- design.md identity (remove the note about `SessionDefault`), roadmap.md (Where we are), README.md (Today: the "read as `public`" note), `chronicle-catalog` and `chronicle-language` `//!` docs

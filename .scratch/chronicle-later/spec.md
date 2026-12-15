@@ -23,6 +23,8 @@ Work decided or wanted but not scheduled in M20 to M31. Each item becomes a mile
 
 ## Analysis on top
 
+- **Printing the owned AST back as SQL** (`Display` for a target dialect): moved from M20-06 on 14 December 2026, until a front end (a fix, a rewrite) needs it.
+
 - **Near-duplicate detection** in `chronicle-inspect`, from fingerprints built on top (D24, D35).
 - **Reference engines as test oracles** (D86).
 - **Arrow IPC output**, if a consumer needs it beside Parquet (D59).

@@ -1,0 +1,187 @@
+//! Syntax hooks as the builder sees them: each hook type gets a node kind of its own when the
+//! dialect is built, and its first words are checked like a rule's (D73).
+
+use crate::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
+use crate::operator_form::Word;
+use crate::spec::{self, FormSpec, NodeRef};
+use crate::{Dialect, DialectError, Expectation, name, node_name};
+use chronicle_syntax::SyntaxKind;
+
+/// A hook whose parsing does not matter here: it fails at once.
+macro_rules! hook {
+    ($name:ident, $first:literal $(, $then:literal)*) => {
+        #[derive(Debug)]
+        struct $name;
+
+        impl SyntaxHook for $name {
+            fn first_words(&self) -> FirstWords {
+                FirstWords::word(Word::other($first))$(.then(Word::other($then)))*
+            }
+
+            fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+                Err(p.expected(Expectation::Statement))
+            }
+        }
+    };
+}
+
+hook!(Pragma, "PRAGMA");
+hook!(Vacuum, "VACUUM");
+hook!(ShowTables, "SHOW", "TABLES");
+hook!(ShowColumns, "SHOW", "COLUMNS");
+hook!(Frob, "FROB");
+hook!(NotRegistered, "NEVER");
+
+fn words() -> [Word; 5] {
+    ["PRAGMA", "VACUUM", "SHOW", "TABLES", "COLUMNS"].map(Word::other)
+}
+
+#[test]
+fn each_hook_type_gets_a_kind_after_the_private_kinds() {
+    let dialect = Dialect::builder("hooks")
+        .reserve(words())
+        .statement_form(FormSpec::new(
+            name!("thing"),
+            NodeRef::Private(node_name!("Thing")),
+            spec::seq([spec::word(Word::other("THING")), spec::name()]),
+        ))
+        .reserve([Word::other("THING")])
+        .statement(Pragma)
+        .statement(Vacuum)
+        .build()
+        .unwrap();
+    assert_eq!(dialect.private_kind("Thing"), Some(SyntaxKind::CORE_END));
+    let pragma = dialect.hook_kind::<Pragma>().unwrap();
+    let vacuum = dialect.hook_kind::<Vacuum>().unwrap();
+    assert_eq!(pragma, SyntaxKind::from_raw(SyntaxKind::CORE_END + 1));
+    assert_eq!(vacuum, SyntaxKind::from_raw(SyntaxKind::CORE_END + 2));
+    assert_eq!(dialect.private_kind_name(pragma.raw()), Some("Pragma"));
+    assert_eq!(dialect.private_kind_name(vacuum.raw()), Some("Vacuum"));
+    assert_eq!(dialect.hook_kind::<NotRegistered>(), None);
+    assert_eq!(Dialect::ansi().hook_kind::<Pragma>(), None);
+}
+
+#[test]
+fn a_derived_dialect_keeps_its_bases_hooks_and_adds_its_own() {
+    let base = Dialect::builder("base")
+        .reserve(words())
+        .statement(Pragma)
+        .build()
+        .unwrap();
+    let derived = Dialect::builder("derived")
+        .extends(base)
+        .statement(Vacuum)
+        .build()
+        .unwrap();
+    let pragma = derived.hook_kind::<Pragma>().unwrap();
+    let vacuum = derived.hook_kind::<Vacuum>().unwrap();
+    assert_ne!(pragma, vacuum);
+    assert_eq!(derived.private_kind_name(pragma.raw()), Some("Pragma"));
+    assert_eq!(derived.private_kind_name(vacuum.raw()), Some("Vacuum"));
+}
+
+#[test]
+fn hooks_that_share_a_first_word_but_differ_later_are_not_ambiguous() {
+    let dialect = Dialect::builder("show")
+        .reserve(words())
+        .statement(ShowTables)
+        .statement(ShowColumns)
+        .build()
+        .unwrap();
+    assert_ne!(
+        dialect.hook_kind::<ShowTables>(),
+        dialect.hook_kind::<ShowColumns>()
+    );
+}
+
+#[test]
+fn a_hooks_first_words_must_be_declared() {
+    assert_eq!(
+        Dialect::builder("x").statement(Frob).build(),
+        Err(DialectError::UndeclaredWord {
+            word: Word::other("FROB"),
+            used_by: "Frob".into(),
+        })
+    );
+}
+
+#[test]
+fn a_hook_type_is_registered_once() {
+    assert_eq!(
+        Dialect::builder("x")
+            .reserve(words())
+            .statement(Pragma)
+            .statement(Pragma)
+            .build(),
+        Err(DialectError::DuplicateHook {
+            hook: "Pragma".into()
+        })
+    );
+}
+
+#[test]
+fn a_hook_cannot_begin_like_a_statement_form_or_another_hook() {
+    assert_eq!(
+        Dialect::builder("x")
+            .reserve(words())
+            .statement_form(FormSpec::new(
+                name!("pragma"),
+                NodeRef::Private(node_name!("PragmaForm")),
+                spec::seq([spec::word(Word::other("PRAGMA")), spec::name()]),
+            ))
+            .statement(Pragma)
+            .build(),
+        Err(DialectError::AmbiguousForms {
+            first: "pragma".into(),
+            second: "Pragma".into(),
+            lookahead: "PRAGMA".into(),
+        })
+    );
+    hook!(OtherPragma, "PRAGMA");
+    assert_eq!(
+        Dialect::builder("x")
+            .reserve(words())
+            .statement(Pragma)
+            .statement(OtherPragma)
+            .build(),
+        Err(DialectError::AmbiguousForms {
+            first: "Pragma".into(),
+            second: "OtherPragma".into(),
+            lookahead: "PRAGMA".into(),
+        })
+    );
+}
+
+#[test]
+fn a_hook_cannot_begin_like_a_query() {
+    // The engine would choose the hook on its first word alone, hiding every query.
+    hook!(MySelect, "SELECT", "TOP");
+    hook!(MyWith, "WITH");
+    assert_eq!(
+        Dialect::builder("x")
+            .reserve([Word::other("TOP")])
+            .statement(MySelect)
+            .build(),
+        Err(DialectError::AmbiguousForms {
+            first: "query".into(),
+            second: "MySelect".into(),
+            lookahead: "SELECT".into(),
+        })
+    );
+    assert_eq!(
+        Dialect::builder("x").statement(MyWith).build(),
+        Err(DialectError::AmbiguousForms {
+            first: "query".into(),
+            second: "MyWith".into(),
+            lookahead: "WITH".into(),
+        })
+    );
+}
+
+#[test]
+fn first_words_keep_their_order() {
+    assert_eq!(
+        ShowTables.first_words().words(),
+        [Word::other("SHOW"), Word::other("TABLES")]
+    );
+}

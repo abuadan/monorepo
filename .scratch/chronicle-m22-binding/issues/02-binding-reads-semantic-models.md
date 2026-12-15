@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m20-base/06, chronicle-m21-project/03
+Blocked by: chronicle-m20-base/06, chronicle-m20-base/17, chronicle-m20-base/10, chronicle-m21-project/03
 
 ## Goal
 

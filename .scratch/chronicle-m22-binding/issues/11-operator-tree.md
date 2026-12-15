@@ -18,7 +18,7 @@ The semantic model says what each statement does to rows: a logical operator tre
 - built in the binding walk, not a second pass; SQL's logical order; no rewriting, no cost
 - a single-use CTE and the same subquery give the same tree; each operator records which step produced it, ignored by equality like spans
 - derived from it, with D10 certainty: nullability (through outer joins), unique keys, row behaviour, and write feeds; constraints are used at the trust each property needs once M23 adds them
-- `Extension` operators from relation-producing declarations (M20-07)
+- `Extension` operators from relation-producing declarations, once a dialect declares one (deferred from M20-07)
 
 ## Done when
 

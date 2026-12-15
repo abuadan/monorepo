@@ -113,7 +113,7 @@ Dialect differences end at lowering; everything above it is written once for eve
 
 | File | Read it for |
 |---|---|
-| [decisions.md](decisions.md) | every standing decision, numbered D1 to D89 |
+| [decisions.md](decisions.md) | every standing decision, numbered D1 to D90 |
 | [design.md](design.md) | how Chronicle is built and why: the crate map, the structures, the dialect model, the catalog, checks and comparison |
 | [roadmap.md](roadmap.md) | what is built, the milestones, open questions and known gaps |
 | [GLOSSARY.md](GLOSSARY.md) | the terms Chronicle uses |

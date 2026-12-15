@@ -16,7 +16,7 @@ Rules every change follows. The API and error rules come from Roman Kashitsyn's 
 
 ## Writing documents and tickets
 
-- **Cite decisions by number** (D1 to D89), not by date.
+- **Cite decisions by number** (D1 to D90), not by date.
 - **One purpose per document.** decisions.md says what is decided, design.md how it is built and why, roadmap.md when and what state, GLOSSARY.md what words mean, the README what Chronicle is and what runs today. Only the roadmap and tickets say what is open.
 - **Rewrite, don't patch** (D44): a document that has drifted from the decisions is rewritten from them, not corrected section by section. There are no length targets; remove what is stale or wrong.
 - **Diagrams show structures**, with the step that builds each on the arrow (`text ──lex──► tokens ──parse──► CST`).
@@ -27,7 +27,7 @@ Rules every change follows. The API and error rules come from Roman Kashitsyn's 
 The verification rule above is met, in the real repository workspace with Rust 1.100.1 (checked 14 December 2026):
 
 - `cargo build --locked --all-targets`: no warnings; `rust/Cargo.lock` is current.
-- `cargo test --locked`: 449 tests in 40 test binaries (unit, integration and doc tests) pass.
+- `cargo test --locked`: 477 tests in 40 test binaries (unit, integration and doc tests) pass.
 - `cargo clippy --locked --all-targets -- -D warnings`: clean, with the workspace lints inherited.
 - `cargo doc --locked --no-deps`: no warnings.
 - `bazel test //rust/crates/...`: 26 test targets pass, with clippy and the same lints. They cover everything Cargo runs.

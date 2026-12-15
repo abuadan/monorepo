@@ -14,7 +14,7 @@ Statements inside a file are the last layer of the resolution context (D48): `SE
 
 ## Touches
 
-- session-change effects recorded by lowering (M20-06) applied in file order by binding
+- session-change effects recorded by lowering (M20-17) applied in file order by binding
 - Postgres `SET search_path`, `set_config('search_path', ...)` with a constant argument; Snowflake and others' `USE` come with their dialects through the same effect
 - a session change whose value binding cannot know (a non-constant argument) makes the following unqualified names `Unknown(SessionSetting)`
 - explain (D10 item 31) records the statement that filled a level

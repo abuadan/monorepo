@@ -34,8 +34,9 @@ pub struct AddedConstruct {
 }
 
 /// Every construct `dialect` adds, in declaration order: select clauses, table sources, statement
-/// forms, join forms, expression forms. A construct whose kind the ANSI dialect also produces,
-/// whose kind is `Error`, or whose name is empty is left out.
+/// forms, join forms, expression forms, then statement hooks. A rule-based construct whose kind the
+/// ANSI dialect also produces, whose kind is `Error`, or whose name is empty is left out. A hook
+/// always has a kind of its own, so every hook is listed, named by its type.
 pub fn added_constructs(dialect: &Dialect) -> Vec<AddedConstruct> {
     let ansi = Dialect::ansi();
     let core: Vec<SyntaxKind> = declared(&ansi)
@@ -49,6 +50,11 @@ pub fn added_constructs(dialect: &Dialect) -> Vec<AddedConstruct> {
                 && construct.kind != SyntaxKind::Error
                 && !construct.name.is_empty()
         })
+        .chain(dialect.statement_hooks().iter().map(|slot| AddedConstruct {
+            name: slot.name().to_owned(),
+            form: DialectForm::Statement,
+            kind: slot.kind(),
+        }))
         .collect()
 }
 

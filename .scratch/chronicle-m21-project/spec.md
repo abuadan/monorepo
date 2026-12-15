@@ -24,7 +24,7 @@ chronicle               # uses default_env; with none, stops and lists the envir
 ## Notes
 
 - Each file is checked as `--project` checks one file today; binding across files comes in M22 (M22-03). Upstream projects by path need cross-file binding, so they are M22-13 (moved 14 December 2026).
-- `--project FILE|SQL` keeps working for one file or quoted SQL with `--dialect`, with no description.
+- `--project FILE|SQL` keeps working for one file or quoted SQL with `--dialect`, with no description: names the run created are found unqualified, any other unqualified name is `Unknown(NoSource)`, and qualified names resolve as written (M21-03).
 - `chronicle.toml` will change as capabilities firm up; there is no compatibility promise before the first release (D52).
 - Carried from the deleted M7-02 (folder walking, `rayon`) and M7-07 (stated environment, default schemas removed, projects reading projects).
 

@@ -8,8 +8,8 @@
 //! - `?` and `:name` parameters,
 //! - the `GLOB`, `REGEXP` and `MATCH` operators (and their `NOT` forms) with the precedence of
 //!   `LIKE`, and the `->` and `->>` JSON operators with the precedence of `||`,
-//! - `PRAGMA [schema.]name [= value | (value)]`, whose value is parsed by a [`ParserExtension`]
-//!   because it may be a literal, a signed number or a bare word such as `ON` or `WAL`.
+//! - `PRAGMA [schema.]name [= value | (value)]`, parsed by the [`PragmaStatement`] syntax hook,
+//!   where a value is a literal, a signed number, or a word such as `ON` or `WAL`.
 //!
 //! It does not claim to cover all of SQLite; each addition above is covered by the fixture.
 //!
@@ -19,12 +19,12 @@
 //! assert!(parsed.errors().is_empty());
 //! ```
 
-use chronicle_authoring::extension::{ExtensionContext, ExtensionFailed, ParserExtension};
+use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 use chronicle_authoring::names::AnsiLevel;
 use chronicle_authoring::operator_form::{Form, Symbol, Word};
 use chronicle_authoring::operators::Operator;
-use chronicle_authoring::spec::{self, FormSpec, NodeRef, Primitive};
-use chronicle_authoring::{Dialect, IdentifierQuote, Keyword, ParameterStyles, name, node_name};
+use chronicle_authoring::spec::{NamePosition, Terminal};
+use chronicle_authoring::{Dialect, Expectation, IdentifierQuote, Keyword, ParameterStyles};
 use std::sync::LazyLock;
 
 /// The SQLite dialect. Cheap to call: it is built once.
@@ -56,30 +56,7 @@ fn build() -> Dialect {
         })
         .operator(AnsiLevel::Additive, Operator::infix(Symbol::Arrow))
         .operator(AnsiLevel::Additive, Operator::infix(Symbol::LongArrow))
-        .extension(name!("pragma_value"), PragmaValue)
-        .statement_form(FormSpec::new(
-            name!("pragma"),
-            NodeRef::Private(node_name!("Pragma")),
-            spec::seq([
-                spec::word(word("PRAGMA")),
-                spec::name_of(
-                    spec::NameShape::Path,
-                    spec::NameRole::Use,
-                    spec::NamePosition::Function,
-                ),
-                spec::opt(spec::one_of([
-                    spec::seq([
-                        spec::symbol(Symbol::Eq),
-                        spec::extension(name!("pragma_value")),
-                    ]),
-                    spec::seq([
-                        spec::symbol(Symbol::LParen),
-                        spec::extension(name!("pragma_value")),
-                        spec::symbol(Symbol::RParen),
-                    ]),
-                ])),
-            ]),
-        ));
+        .statement(PragmaStatement);
     for text in ["GLOB", "REGEXP", "MATCH"] {
         builder = builder
             .operator(AnsiLevel::Predicate, Operator::infix(word(text)))
@@ -93,40 +70,298 @@ fn build() -> Dialect {
         .unwrap_or_else(|error| unreachable!("the sqlite dialect is valid: {error}"))
 }
 
-/// The value of a `PRAGMA`: a literal, a signed number, or a bare word.
+/// `PRAGMA [schema.]name [= value | (value)]`, SQLite's statement for reading and setting
+/// settings. Its node kind is allocated for this type when the dialect is built.
 #[derive(Debug)]
-struct PragmaValue;
+pub struct PragmaStatement;
 
-impl ParserExtension for PragmaValue {
-    fn parse(&self, cx: &mut dyn ExtensionContext) -> Result<(), ExtensionFailed> {
-        if cx.at_symbol(0, &Symbol::Minus) || cx.at_symbol(0, &Symbol::Plus) {
-            cx.bump();
-            return cx
-                .parse(Primitive::Literal)
-                .map_err(|_| cx.expected("a number after the sign"));
-        }
-        if cx.at_end() {
-            return Err(cx.expected("a pragma value"));
-        }
-        match cx.peek_text(0) {
-            Some(text) if text.chars().next().is_some_and(char::is_alphabetic) => {
-                cx.bump_keyword();
-                Ok(())
+impl SyntaxHook for PragmaStatement {
+    fn first_words(&self) -> FirstWords {
+        FirstWords::word(Word::other("PRAGMA"))
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        p.wrap(p.node::<Self>(), |p| {
+            p.expect(&Terminal::Word(Word::other("PRAGMA")))?;
+            p.name_path(NamePosition::Function)?;
+            if p.eat(&Terminal::Symbol(Symbol::Eq)) {
+                return pragma_value(p);
             }
-            _ => cx
-                .parse(Primitive::Literal)
-                .map_err(|_| cx.expected("a pragma value (a literal or a word)")),
-        }
+            if p.eat(&Terminal::Symbol(Symbol::LParen)) {
+                pragma_value(p)?;
+                return p.expect(&Terminal::Symbol(Symbol::RParen));
+            }
+            Ok(())
+        })
+    }
+}
+
+/// A value: a signed number, a literal, or a word. A word is one SQLite does not reserve (`WAL`,
+/// `users`), or one of the keywords its grammar takes here: `ON`, `DELETE` and `DEFAULT`.
+fn pragma_value(p: &mut ParserApi<'_>) -> Result<(), Reported> {
+    if p.eat(&Terminal::Symbol(Symbol::Minus)) || p.eat(&Terminal::Symbol(Symbol::Plus)) {
+        return p.expect_number();
+    }
+    let keyword = |keyword: Keyword| Terminal::Word(Word::from(keyword));
+    let accepted = p.eat(&Terminal::Literal)
+        || p.eat_bare_word()
+        || [Keyword::On, Keyword::Delete, Keyword::Default]
+            .into_iter()
+            .any(|word| p.eat(&keyword(word)));
+    if accepted {
+        Ok(())
+    } else {
+        Err(p.expected(Expectation::LiteralOrWord))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::dialect;
+    use super::{PragmaStatement, dialect};
+    use chronicle_authoring::{
+        AddedConstruct, DialectForm, Expectation, Parse, ParseErrorKind, SyntaxElement, TextRange,
+        TextSize, added_constructs, parse,
+    };
 
     #[test]
     fn unqualified_names_are_in_main_and_names_have_two_parts() {
         assert_eq!(dialect().default_schema(), Some("main"));
         assert_eq!(dialect().name_parts(), 2);
+    }
+
+    /// The tree as `Kind@range "text"` lines, private kinds named by the dialect.
+    fn snapshot(source: &str) -> Vec<String> {
+        fn visit(parsed: &Parse, element: SyntaxElement, depth: usize, out: &mut Vec<String>) {
+            let indent = "  ".repeat(depth);
+            match element {
+                SyntaxElement::Node(node) => {
+                    out.push(format!(
+                        "{indent}{}@{:?}",
+                        parsed.kind_name(node.kind()),
+                        node.text_range()
+                    ));
+                    for child in node.children_with_tokens() {
+                        visit(parsed, child, depth + 1, out);
+                    }
+                }
+                SyntaxElement::Token(token) => out.push(format!(
+                    "{indent}{}@{:?} {:?}",
+                    parsed.kind_name(token.kind()),
+                    token.text_range(),
+                    token.text()
+                )),
+            }
+        }
+        let parsed = parse(source, &dialect());
+        assert!(
+            parsed.errors().is_empty(),
+            "{source}: {:?}",
+            parsed.errors()
+        );
+        let mut out = Vec::new();
+        visit(&parsed, SyntaxElement::Node(parsed.syntax()), 0, &mut out);
+        out
+    }
+
+    fn span(start: u32, end: u32) -> TextRange {
+        TextRange::new(TextSize::from(start), TextSize::from(end))
+    }
+
+    // The shapes below are the ones the `Rule` interpreter produced before the port; only the
+    // node's name changed, from the rule's `Pragma` to the hook's type, `PragmaStatement`.
+
+    #[test]
+    fn pragma_assigning_a_number() {
+        assert_eq!(
+            snapshot("PRAGMA foo = 1"),
+            [
+                "Root@0..14",
+                "  PragmaStatement@0..14",
+                "    Keyword@0..6 \"PRAGMA\"",
+                "    Whitespace@6..7 \" \"",
+                "    Path@7..10",
+                "      NameRef@7..10",
+                "        Identifier@7..10 \"foo\"",
+                "    Whitespace@10..11 \" \"",
+                "    Operator@11..12 \"=\"",
+                "    Whitespace@12..13 \" \"",
+                "    Number@13..14 \"1\"",
+            ]
+        );
+    }
+
+    #[test]
+    fn pragma_with_a_schema() {
+        assert_eq!(
+            snapshot("PRAGMA main.user_version = 3"),
+            [
+                "Root@0..28",
+                "  PragmaStatement@0..28",
+                "    Keyword@0..6 \"PRAGMA\"",
+                "    Whitespace@6..7 \" \"",
+                "    Path@7..24",
+                "      NameRef@7..11",
+                "        Identifier@7..11 \"main\"",
+                "      Dot@11..12 \".\"",
+                "      NameRef@12..24",
+                "        Identifier@12..24 \"user_version\"",
+                "    Whitespace@24..25 \" \"",
+                "    Operator@25..26 \"=\"",
+                "    Whitespace@26..27 \" \"",
+                "    Number@27..28 \"3\"",
+            ]
+        );
+    }
+
+    #[test]
+    fn pragma_assigning_a_signed_number() {
+        assert_eq!(
+            snapshot("PRAGMA cache_size = -2000"),
+            [
+                "Root@0..25",
+                "  PragmaStatement@0..25",
+                "    Keyword@0..6 \"PRAGMA\"",
+                "    Whitespace@6..7 \" \"",
+                "    Path@7..17",
+                "      NameRef@7..17",
+                "        Identifier@7..17 \"cache_size\"",
+                "    Whitespace@17..18 \" \"",
+                "    Operator@18..19 \"=\"",
+                "    Whitespace@19..20 \" \"",
+                "    Operator@20..21 \"-\"",
+                "    Number@21..25 \"2000\"",
+            ]
+        );
+    }
+
+    #[test]
+    fn pragma_called_with_a_bare_word() {
+        assert_eq!(
+            snapshot("PRAGMA table_info(users)"),
+            [
+                "Root@0..24",
+                "  PragmaStatement@0..24",
+                "    Keyword@0..6 \"PRAGMA\"",
+                "    Whitespace@6..7 \" \"",
+                "    Path@7..17",
+                "      NameRef@7..17",
+                "        Identifier@7..17 \"table_info\"",
+                "    LParen@17..18 \"(\"",
+                "    Keyword@18..23 \"users\"",
+                "    RParen@23..24 \")\"",
+            ]
+        );
+    }
+
+    #[test]
+    fn pragma_assigning_a_bare_word() {
+        assert_eq!(
+            snapshot("PRAGMA journal_mode = WAL"),
+            [
+                "Root@0..25",
+                "  PragmaStatement@0..25",
+                "    Keyword@0..6 \"PRAGMA\"",
+                "    Whitespace@6..7 \" \"",
+                "    Path@7..19",
+                "      NameRef@7..19",
+                "        Identifier@7..19 \"journal_mode\"",
+                "    Whitespace@19..20 \" \"",
+                "    Operator@20..21 \"=\"",
+                "    Whitespace@21..22 \" \"",
+                "    Keyword@22..25 \"WAL\"",
+            ]
+        );
+    }
+
+    #[test]
+    fn pragma_parses_through_its_hook_with_the_kind_allocated_for_it() {
+        let sqlite = dialect();
+        let kind = sqlite.hook_kind::<PragmaStatement>().unwrap();
+        let parsed = parse("PRAGMA synchronous; PRAGMA foo = 1", &sqlite);
+        assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
+        let statements: Vec<_> = parsed
+            .syntax()
+            .children()
+            .filter(|node| node.kind() == kind)
+            .map(|node| node.text().to_string())
+            .collect();
+        assert_eq!(statements, ["PRAGMA synchronous", "PRAGMA foo = 1"]);
+        assert_eq!(parsed.kind_name(kind), "PragmaStatement");
+    }
+
+    #[test]
+    fn added_constructs_lists_the_pragma_hook() {
+        let sqlite = dialect();
+        let pragma = AddedConstruct {
+            name: "PragmaStatement".to_owned(),
+            form: DialectForm::Statement,
+            kind: sqlite.hook_kind::<PragmaStatement>().unwrap(),
+        };
+        let added = added_constructs(&sqlite);
+        assert_eq!(
+            added
+                .iter()
+                .filter(|construct| **construct == pragma)
+                .count(),
+            1,
+            "{added:?}"
+        );
+    }
+
+    #[test]
+    fn a_missing_pragma_value_is_a_literal_or_a_word_after_the_equals_sign() {
+        let errors = parse("PRAGMA foreign_keys =", &dialect())
+            .into_result()
+            .unwrap_err();
+        assert_eq!(
+            errors.first().kind(),
+            &ParseErrorKind::UnexpectedEof {
+                expected: Expectation::LiteralOrWord
+            }
+        );
+        assert_eq!(errors.first().span(), span(21, 21));
+    }
+
+    #[test]
+    fn a_pragma_value_that_is_not_a_literal_or_a_word_is_reported_at_that_token() {
+        for (source, at) in [
+            ("PRAGMA foreign_keys = (", span(22, 23)),
+            ("PRAGMA x = FROM", span(11, 15)),
+        ] {
+            let errors = parse(source, &dialect()).into_result().unwrap_err();
+            assert!(
+                matches!(
+                    errors.first().kind(),
+                    ParseErrorKind::UnexpectedToken { .. }
+                ),
+                "{source}: {:?}",
+                errors.first()
+            );
+            assert_eq!(
+                errors.first().expected(),
+                Some(&Expectation::LiteralOrWord),
+                "{source}"
+            );
+            assert_eq!(errors.first().span(), at, "{source}");
+        }
+    }
+
+    #[test]
+    fn a_sign_must_be_followed_by_a_number() {
+        let errors = parse("PRAGMA cache_size = -", &dialect())
+            .into_result()
+            .unwrap_err();
+        assert_eq!(
+            errors.first().kind(),
+            &ParseErrorKind::UnexpectedEof {
+                expected: Expectation::Number
+            }
+        );
+        assert_eq!(errors.first().span(), span(21, 21));
+        let errors = parse("PRAGMA cache_size = -'a'", &dialect())
+            .into_result()
+            .unwrap_err();
+        assert_eq!(errors.first().expected(), Some(&Expectation::Number));
+        assert_eq!(errors.first().span(), span(21, 24));
     }
 }

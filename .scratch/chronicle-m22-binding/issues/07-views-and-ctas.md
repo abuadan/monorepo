@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m22-binding/03, chronicle-m22-binding/06
+Blocked by: chronicle-m22-binding/03, chronicle-m22-binding/06, chronicle-m22-binding/08
 
 ## Goal
 
@@ -23,7 +23,7 @@ Models define views and `CREATE TABLE ... AS`; their columns come from binding t
 
 Tests first (conventions.md).
 
-- view columns derived, including aliases and `*` (with 08)
+- view columns derived, including aliases and `*` (expanded by 08); when a view's `*` is re-expanded follows the dialect's re-resolution policy (D13), which this ticket owns
 - views read in either file order
 - a view cycle is one error naming the cycle
 - in one file, `DROP TABLE t` while a view reads `t` follows Postgres's drop policy
