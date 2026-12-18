@@ -76,10 +76,20 @@ impl<'src> Input<'src> {
         self.dialect.is_reserved_as_name(word)
     }
 
-    /// Reports whether a word token has the lexer's current unquoted-name shape. Keyword status and
+    /// Whether `token` is a word the lexer found to be a name under the dialect's repertoire. The
+    /// lexer checks a word's characters once (D91); this reads its verdict. Keyword status and
     /// grammar-position acceptance are separate.
     pub fn is_identifier(&self, token: Token<'src>) -> bool {
-        token.kind() == TokenKind::Word && token.has_unquoted_name_shape()
+        token.kind() == TokenKind::Word && token.error().is_none()
+    }
+
+    /// The significant token directly before `token`, if it is a clean word.
+    pub(crate) fn previous_word(&self, token: Token<'src>) -> Option<Token<'src>> {
+        let position = self
+            .significant
+            .partition_point(|&index| self.all[index].end() <= token.start());
+        let previous = self.nth(position.checked_sub(1)?)?;
+        self.is_identifier(previous).then_some(previous)
     }
 
     pub fn syntax_kind(&self, token: Token<'src>) -> SyntaxKind {
@@ -135,7 +145,7 @@ fn is_trivia(token: Token<'_>) -> bool {
 /// prefix such as `@` glues to an immediately following clean word into one `Custom` token.
 fn retokenize<'src>(source: SourceText<'src>, dialect: &Dialect) -> Vec<Token<'src>> {
     let text = source.as_str();
-    let mut lexer = Lexer::with_config(source, dialect.lexical().clone()).peekable();
+    let mut lexer = Lexer::new(source, dialect.lexical().clone()).peekable();
     let mut tokens = Vec::new();
     while let Some(token) = lexer.next() {
         if token.kind() != TokenKind::Punctuation {

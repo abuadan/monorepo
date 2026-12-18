@@ -256,6 +256,10 @@ impl HookEngine for HookCx<'_, '_> {
         self.parser.bump_as(SyntaxKind::Keyword);
     }
 
+    fn bump_literal(&mut self) {
+        name::bump_literal(self.parser);
+    }
+
     fn name_path(&mut self, position: NamePosition) -> Result<(), ErrorId> {
         let spec = NameSpec::new(NameShape::Path, NameRole::Use, position);
         name::parse_spec(self.parser, spec).map_err(|error| self.record(error))
@@ -617,7 +621,7 @@ pub(super) fn parse_primitive(
         Primitive::Expr => expr::parse_expr(parser),
         Primitive::Literal => match parser.peek() {
             Some(token) if is_literal(token) => {
-                parser.bump();
+                name::bump_literal(parser);
                 Ok(())
             }
             _ => Err(parser.error(Expectation::Literal)),

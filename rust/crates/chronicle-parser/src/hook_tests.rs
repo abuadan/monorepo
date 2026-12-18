@@ -99,7 +99,7 @@ impl SyntaxHook for Tolerant {
 }
 
 fn hooks() -> Dialect {
-    Dialect::builder("hooks")
+    Dialect::builder("hooks", Dialect::ansi().lexical().clone())
         .reserve([
             Word::other("STALL"),
             Word::other("NEST"),
@@ -303,4 +303,21 @@ fn recovery_synchronises_on_a_hooks_first_words() {
 #[test]
 fn a_dialect_without_the_hook_does_not_know_its_words() {
     assert!(parse("NEST (1)", &Dialect::ansi()).into_result().is_err());
+}
+
+#[test]
+fn a_literal_a_hook_expects_takes_its_uescape_clause_and_has_its_escapes_checked() {
+    let dialect = hooks();
+    assert!(
+        parse("NEST (U&'!0041' UESCAPE '!')", &dialect)
+            .errors()
+            .is_empty()
+    );
+    let errors = parse(r"NEST (U&'\00zz')", &dialect)
+        .into_result()
+        .unwrap_err();
+    assert_eq!(
+        errors.first().code().to_string(),
+        "chronicle::parse::invalid_unicode_escape"
+    );
 }

@@ -38,7 +38,7 @@ fn words() -> [Word; 5] {
 
 #[test]
 fn each_hook_type_gets_a_kind_after_the_private_kinds() {
-    let dialect = Dialect::builder("hooks")
+    let dialect = Dialect::builder("hooks", Dialect::ansi().lexical().clone())
         .reserve(words())
         .statement_form(FormSpec::new(
             name!("thing"),
@@ -63,12 +63,12 @@ fn each_hook_type_gets_a_kind_after_the_private_kinds() {
 
 #[test]
 fn a_derived_dialect_keeps_its_bases_hooks_and_adds_its_own() {
-    let base = Dialect::builder("base")
+    let base = Dialect::builder("base", Dialect::ansi().lexical().clone())
         .reserve(words())
         .statement(Pragma)
         .build()
         .unwrap();
-    let derived = Dialect::builder("derived")
+    let derived = Dialect::builder("derived", Dialect::ansi().lexical().clone())
         .extends(base)
         .statement(Vacuum)
         .build()
@@ -82,7 +82,7 @@ fn a_derived_dialect_keeps_its_bases_hooks_and_adds_its_own() {
 
 #[test]
 fn hooks_that_share_a_first_word_but_differ_later_are_not_ambiguous() {
-    let dialect = Dialect::builder("show")
+    let dialect = Dialect::builder("show", Dialect::ansi().lexical().clone())
         .reserve(words())
         .statement(ShowTables)
         .statement(ShowColumns)
@@ -97,7 +97,9 @@ fn hooks_that_share_a_first_word_but_differ_later_are_not_ambiguous() {
 #[test]
 fn a_hooks_first_words_must_be_declared() {
     assert_eq!(
-        Dialect::builder("x").statement(Frob).build(),
+        Dialect::builder("x", Dialect::ansi().lexical().clone())
+            .statement(Frob)
+            .build(),
         Err(DialectError::UndeclaredWord {
             word: Word::other("FROB"),
             used_by: "Frob".into(),
@@ -108,7 +110,7 @@ fn a_hooks_first_words_must_be_declared() {
 #[test]
 fn a_hook_type_is_registered_once() {
     assert_eq!(
-        Dialect::builder("x")
+        Dialect::builder("x", Dialect::ansi().lexical().clone())
             .reserve(words())
             .statement(Pragma)
             .statement(Pragma)
@@ -122,7 +124,7 @@ fn a_hook_type_is_registered_once() {
 #[test]
 fn a_hook_cannot_begin_like_a_statement_form_or_another_hook() {
     assert_eq!(
-        Dialect::builder("x")
+        Dialect::builder("x", Dialect::ansi().lexical().clone())
             .reserve(words())
             .statement_form(FormSpec::new(
                 name!("pragma"),
@@ -139,7 +141,7 @@ fn a_hook_cannot_begin_like_a_statement_form_or_another_hook() {
     );
     hook!(OtherPragma, "PRAGMA");
     assert_eq!(
-        Dialect::builder("x")
+        Dialect::builder("x", Dialect::ansi().lexical().clone())
             .reserve(words())
             .statement(Pragma)
             .statement(OtherPragma)
@@ -158,7 +160,7 @@ fn a_hook_cannot_begin_like_a_query() {
     hook!(MySelect, "SELECT", "TOP");
     hook!(MyWith, "WITH");
     assert_eq!(
-        Dialect::builder("x")
+        Dialect::builder("x", Dialect::ansi().lexical().clone())
             .reserve([Word::other("TOP")])
             .statement(MySelect)
             .build(),
@@ -169,7 +171,9 @@ fn a_hook_cannot_begin_like_a_query() {
         })
     );
     assert_eq!(
-        Dialect::builder("x").statement(MyWith).build(),
+        Dialect::builder("x", Dialect::ansi().lexical().clone())
+            .statement(MyWith)
+            .build(),
         Err(DialectError::AmbiguousForms {
             first: "query".into(),
             second: "MyWith".into(),

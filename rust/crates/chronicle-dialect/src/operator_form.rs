@@ -172,7 +172,7 @@ mod tests {
         for symbol in [
             Symbol::Plus,
             Symbol::Concat,
-            Symbol::Cast,
+            Symbol::DoubleColon,
             Symbol::Arrow,
             Symbol::PipeForward,
         ] {

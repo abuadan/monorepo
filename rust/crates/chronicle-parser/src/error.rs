@@ -12,6 +12,7 @@
 mod diagnose;
 
 use crate::Input;
+use crate::unicode::UnicodeEscapeError;
 use chronicle_diagnostics::Code;
 pub use chronicle_dialect::Expectation;
 use chronicle_dialect::names::ClauseKey;
@@ -78,6 +79,11 @@ pub enum ParseErrorKind {
     HookMadeNoProgress {
         /// The hook's type name, such as `PragmaStatement`.
         hook: Box<str>,
+    },
+    /// An escape in a `U&` string or name, or the escape character its `UESCAPE` clause names, is
+    /// invalid. The span is the bad escape, or the `UESCAPE` value.
+    InvalidUnicodeEscape {
+        error: UnicodeEscapeError,
     },
 }
 
@@ -222,6 +228,9 @@ pub struct ParseError {
     span: TextRange,
     help: Option<Help>,
     related: Option<(TextRange, RelatedKind)>,
+    /// For an unexpected token, the clean word directly before it (`FORM` in `SELECT x FORM t`),
+    /// so a suggestion can name it without reading the source's characters again (D91).
+    previous_word: Option<TextRange>,
 }
 
 impl ParseError {
@@ -239,6 +248,7 @@ impl ParseError {
             span: token.span,
             help: None,
             related: None,
+            previous_word: input.previous_word(token).map(|word| word.span),
         }
     }
 
@@ -252,6 +262,7 @@ impl ParseError {
             span: TextRange::empty(at),
             help: Some(Help::AddMissing),
             related: None,
+            previous_word: None,
         }
     }
 
@@ -271,6 +282,7 @@ impl ParseError {
                 ),
             }),
             related: None,
+            previous_word: None,
         }
     }
 
@@ -288,6 +300,7 @@ impl ParseError {
             span: token.span,
             help: Some(Help::Static("remove one of the two clauses")),
             related: Some((first, RelatedKind::FirstClause)),
+            previous_word: None,
         }
     }
 
@@ -308,6 +321,7 @@ impl ParseError {
                 "move the clause to where the grammar expects it",
             )),
             related: Some((later, RelatedKind::LaterClause)),
+            previous_word: None,
         }
     }
 
@@ -323,6 +337,7 @@ impl ParseError {
                 "add parentheses to say which comparison goes first",
             )),
             related: Some((previous, RelatedKind::PreviousOperator)),
+            previous_word: None,
         }
     }
 
@@ -335,6 +350,25 @@ impl ParseError {
             span,
             help: Some(Help::Static("write a function call before this operator")),
             related: None,
+            previous_word: None,
+        }
+    }
+
+    /// The escape at `span` (or the `UESCAPE` value there) cannot be read.
+    pub(crate) fn invalid_unicode_escape(error: UnicodeEscapeError, span: TextRange) -> Self {
+        Self {
+            kind: ParseErrorKind::InvalidUnicodeEscape { error },
+            span,
+            help: Some(Help::Static(match error {
+                UnicodeEscapeError::InvalidEscapeCharacter => {
+                    "name one character that is not a hex digit, `+`, a quote or whitespace"
+                }
+                UnicodeEscapeError::Malformed | UnicodeEscapeError::NotACharacter => {
+                    "write the escape character, then four hex digits, or `+` and six hex digits, or the escape character again"
+                }
+            })),
+            related: None,
+            previous_word: None,
         }
     }
 
@@ -347,6 +381,7 @@ impl ParseError {
                 "this is a fault in the dialect: its hook must consume the words it was chosen by",
             )),
             related: None,
+            previous_word: None,
         }
     }
 
@@ -359,6 +394,7 @@ impl ParseError {
                 "simplify the query, for example by splitting a deeply nested part into a CTE",
             )),
             related: None,
+            previous_word: None,
         }
     }
 
@@ -381,6 +417,7 @@ impl ParseError {
             span: TextRange::empty(at),
             help: Some(Help::CloseDelimiter(delimiter)),
             related: Some((open, RelatedKind::OpeningDelimiter(delimiter))),
+            previous_word: None,
         }
     }
 
@@ -441,6 +478,10 @@ impl ParseError {
             ParseErrorKind::Lexical(LexErrorKind::UnterminatedDollarString) => {
                 "chronicle::lex::unterminated_dollar_string"
             }
+            ParseErrorKind::Lexical(LexErrorKind::InvalidName) => "chronicle::lex::invalid_name",
+            ParseErrorKind::Lexical(LexErrorKind::MalformedNumber) => {
+                "chronicle::lex::malformed_number"
+            }
             ParseErrorKind::UnexpectedToken { .. } => "chronicle::parse::unexpected_token",
             ParseErrorKind::UnexpectedEof { .. } => "chronicle::parse::unexpected_eof",
             ParseErrorKind::UnclosedDelimiter { .. } => "chronicle::parse::unclosed_delimiter",
@@ -455,6 +496,9 @@ impl ParseError {
             ParseErrorKind::SourceTooLarge { .. } => "chronicle::source::too_large",
             ParseErrorKind::HookMadeNoProgress { .. } => {
                 "chronicle::dialect::hook_made_no_progress"
+            }
+            ParseErrorKind::InvalidUnicodeEscape { .. } => {
+                "chronicle::parse::invalid_unicode_escape"
             }
         })
     }
@@ -471,7 +515,15 @@ impl ParseError {
             ParseErrorKind::Lexical(LexErrorKind::UnterminatedQuotedIdentifier) => {
                 "quoted identifier starts here but is not closed".to_owned()
             }
-            ParseErrorKind::Lexical(_) => "string starts here but is not closed".to_owned(),
+            ParseErrorKind::Lexical(LexErrorKind::InvalidName) => {
+                "not a name in this dialect".to_owned()
+            }
+            ParseErrorKind::Lexical(LexErrorKind::MalformedNumber) => {
+                "not a number in this dialect".to_owned()
+            }
+            ParseErrorKind::Lexical(
+                LexErrorKind::UnterminatedString | LexErrorKind::UnterminatedDollarString,
+            ) => "string starts here but is not closed".to_owned(),
             ParseErrorKind::UnexpectedToken { expected, .. }
             | ParseErrorKind::UnexpectedEof { expected } => format!("expected {expected}"),
             ParseErrorKind::UnclosedDelimiter { delimiter } => {
@@ -495,6 +547,12 @@ impl ParseError {
             ParseErrorKind::HookMadeNoProgress { .. } => {
                 "chosen here, then nothing parsed".to_owned()
             }
+            ParseErrorKind::InvalidUnicodeEscape { error } => match error {
+                UnicodeEscapeError::InvalidEscapeCharacter => "not a valid escape character",
+                UnicodeEscapeError::Malformed => "not a valid escape",
+                UnicodeEscapeError::NotACharacter => "no Unicode character",
+            }
+            .to_owned(),
         }
     }
 }
@@ -506,6 +564,7 @@ impl From<LexError> for ParseError {
             span: error.span,
             help: None,
             related: None,
+            previous_word: None,
         }
     }
 }
@@ -518,6 +577,7 @@ impl From<SourceTooLarge> for ParseError {
             span: TextRange::empty(TextSize::from(0)),
             help: None,
             related: None,
+            previous_word: None,
         }
     }
 }
@@ -566,6 +626,9 @@ impl fmt::Display for ParseError {
             }
             ParseErrorKind::HookMadeNoProgress { hook } => {
                 write!(f, "the dialect's `{hook}` hook consumed no input")
+            }
+            ParseErrorKind::InvalidUnicodeEscape { error } => {
+                write!(f, "invalid Unicode escape: {error}")
             }
         }
     }

@@ -13,11 +13,9 @@ impl<'src> Cursor<'src> {
         self.offset
     }
 
-    /// The byte just before the next one, if any.
-    pub(super) fn previous_byte(&self) -> Option<u8> {
-        self.offset
-            .checked_sub(1)
-            .and_then(|index| self.source.as_bytes().get(index).copied())
+    /// The character just before the next one, if any.
+    pub(super) fn previous_char(&self) -> Option<char> {
+        self.source[..self.offset].chars().next_back()
     }
 
     pub(super) fn peek(&self) -> Option<u8> {
@@ -47,6 +45,15 @@ impl<'src> Cursor<'src> {
                 break;
             }
             self.advance_by(1);
+        }
+    }
+
+    pub(super) fn eat_chars_while(&mut self, predicate: impl Fn(char) -> bool) {
+        while let Some(ch) = self.remaining().chars().next() {
+            if !predicate(ch) {
+                break;
+            }
+            self.advance_by(ch.len_utf8());
         }
     }
 

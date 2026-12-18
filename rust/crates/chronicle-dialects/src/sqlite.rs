@@ -11,6 +11,10 @@
 //! - `PRAGMA [schema.]name [= value | (value)]`, parsed by the [`PragmaStatement`] syntax hook,
 //!   where a value is a literal, a signed number, or a word such as `ON` or `WAL`.
 //!
+//! Its lexing starts from the common lexical set and shares nothing with `ansi`'s (D74, D91): it
+//! is stated in full in [`lexical`], each choice from the classification matrix in
+//! `research-q2-sql-clause-5.md` §3 (sources SQ-TOK, `tokenize.c`, and SQ-PARSE, `parse.y`).
+//!
 //! It does not claim to cover all of SQLite; each addition above is covered by the fixture.
 //!
 //! ```
@@ -20,11 +24,19 @@
 //! ```
 
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
+use chronicle_authoring::lexical::{
+    BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarSign, Escapes,
+    LeadingUnderscore, LengthMultipliers, LineComment, Names, NumberForms, PointNumbers,
+    RadixIntegers, Repertoire, StringContinuation, Whitespace,
+};
 use chronicle_authoring::names::AnsiLevel;
 use chronicle_authoring::operator_form::{Form, Symbol, Word};
 use chronicle_authoring::operators::Operator;
 use chronicle_authoring::spec::{NamePosition, Terminal};
-use chronicle_authoring::{Dialect, Expectation, IdentifierQuote, Keyword, ParameterStyles};
+use chronicle_authoring::{
+    Dialect, DollarQuotes, Expectation, IdentifierQuote, Keyword, LexicalConfig, ParameterStyles,
+    StringPrefix,
+};
 use std::sync::LazyLock;
 
 /// The SQLite dialect. Cheap to call: it is built once.
@@ -33,27 +45,75 @@ pub fn dialect() -> Dialect {
     SQLITE.clone()
 }
 
+/// SQLite's lexical choices. Item IDs are those of `research-q2-sql-clause-5.md` §4.1.
+#[allow(
+    clippy::expect_used,
+    reason = "invariant: the prefix below is a literal that `new` accepts"
+)]
+pub fn lexical() -> LexicalConfig {
+    LexicalConfig {
+        // D4 `->` and `->>` (TK_PTR), and the `!=` operator. S5 `:` alone is illegal (`:name` is
+        // a parameter), S6 `?` is a parameter, S7 `[` quotes, and S10 `{` `}` and D9 `{-` `-}`
+        // are illegal.
+        symbols: vec![Symbol::Arrow, Symbol::LongArrow, Symbol::BangEq],
+        // SQLite accepts all three quote forms for compatibility (S7: `[x]` is a name).
+        identifier_quotes: vec![
+            IdentifierQuote::DoubleQuote,
+            IdentifierQuote::Backtick,
+            IdentifierQuote::Bracket,
+        ],
+        string_escapes: Escapes::Doubled,
+        // L2: `'a'` newline `'b'` is a value with the alias `b` (SQ-PARSE).
+        string_continuation: StringContinuation::Absent,
+        // L6 `X'..'` is a blob. L4 `N'..'` and L5 `U&'..'` are a name then a string.
+        string_prefixes: vec![StringPrefix::new("X").expect("a valid prefix")],
+        // N6: `U&"x"` is `U` `&` `"x"`.
+        identifier_prefixes: Vec::new(),
+        // L3: `_x'..'` is a name then a string alias.
+        charset_introducers: CharsetIntroducers::Absent,
+        dollar_quotes: DollarQuotes::Absent,
+        // P4: "Comments do not nest" (SQ-CMT).
+        block_comments: BlockComment::Flat,
+        line_comments: LineComment::AnyFollower,
+        // P1: every byte from 0x80 is a name byte (SQ-TOK `CC_ID`).
+        whitespace: Whitespace::Ascii,
+        // S11: `$` continues a name.
+        dollar_sign: DollarSign::WordCharacter,
+        names: Names {
+            repertoire: Repertoire::AnyNonAscii,
+            leading_underscore: LeadingUnderscore::Allowed,
+        },
+        numbers: NumberForms {
+            // L7: `.5` and `5.`.
+            leading_point: PointNumbers::Number,
+            trailing_point: PointNumbers::Number,
+            // L9: hex only; L10 `0o17` is TK_ILLEGAL.
+            radix_integers: RadixIntegers::Hex,
+            // L11: SQLITE_DIGIT_SEPARATOR.
+            digit_separators: DigitSeparators::Underscore,
+            // L12: `10K` is TK_ILLEGAL.
+            length_multipliers: LengthMultipliers::Absent,
+            // L13: a digit run followed by name bytes is TK_ILLEGAL.
+            digit_led_run: DigitLedRun::Error,
+        },
+        parameters: ParameterStyles {
+            dollar_number: false,
+            colon_name: true,
+            question_mark: true,
+        },
+    }
+}
+
 fn build() -> Dialect {
     let word = |text: &'static str| Word::other(text);
     let not = Word::from(Keyword::Not);
-    let mut builder = Dialect::builder("sqlite")
+    let mut builder = Dialect::builder("sqlite", lexical())
         .reserve([word("PRAGMA")])
         // `main` is the default database; there is no catalog level above schema.
         .default_schema("main")
         .name_parts(2)
-        // SQLite accepts all three quote forms for compatibility, and has no array subscripts.
-        .identifier_quotes([
-            IdentifierQuote::DoubleQuote,
-            IdentifierQuote::Backtick,
-            IdentifierQuote::Bracket,
-        ])
-        .subscripts(false)
         .non_reserved([word("GLOB"), word("REGEXP"), word("MATCH")])
-        .parameters(ParameterStyles {
-            colon_name: true,
-            question_mark: true,
-            ..ParameterStyles::default()
-        })
+        .operator(AnsiLevel::Comparison, Operator::infix(Symbol::BangEq))
         .operator(AnsiLevel::Additive, Operator::infix(Symbol::Arrow))
         .operator(AnsiLevel::Additive, Operator::infix(Symbol::LongArrow))
         .statement(PragmaStatement);

@@ -45,13 +45,6 @@ pub(crate) struct SyntaxInput {
     pub(crate) level_inserts: Vec<(Level, LevelPlacement)>,
     pub(crate) operator_adds: Vec<(LevelKey, Operator)>,
     pub(crate) set_operator_adds: Vec<(Word, SetPlacement)>,
-    pub(crate) identifier_quotes: Option<Vec<chronicle_lexer::IdentifierQuote>>,
-    pub(crate) subscripts: Option<bool>,
-    pub(crate) backslash_escapes: Option<bool>,
-    pub(crate) nested_block_comments: Option<bool>,
-    pub(crate) dollar_quotes: Option<chronicle_lexer::DollarQuotes>,
-    pub(crate) string_prefixes: Vec<chronicle_lexer::StringPrefix>,
-    pub(crate) parameters: Option<chronicle_lexer::ParameterStyles>,
     pub(crate) types: Vec<TypeSpec>,
     pub(crate) clauses: Vec<ClauseSpec>,
     pub(crate) sources: Vec<SourceSpec>,
@@ -70,7 +63,7 @@ pub(crate) fn ansi() -> SyntaxConfig {
     SyntaxConfig {
         operators: OperatorTable::new(crate::operators::ansi_levels()),
         set_operators: SetOperators::ansi(),
-        lexical: chronicle_lexer::LexicalConfig::default(),
+        lexical: crate::ansi_lexical::lexical(),
         types: ansi_types(),
         clauses: CoreClause::ALL
             .iter()
@@ -145,48 +138,17 @@ fn invalid(what: Construct, name: &str) -> DialectError {
     }
 }
 
-/// Applies `input` on top of `base`. `declared` says whether this dialect declares a word as a
-/// keyword (reserved or not).
+/// Applies `input` on top of `base`, under the dialect's own `lexical` choices: a dialect states
+/// all of its lexing and inherits none (D91). `declared` says whether this dialect declares a word
+/// as a keyword (reserved or not).
 pub(crate) fn compile(
     base: &SyntaxConfig,
+    lexical: chronicle_lexer::LexicalConfig,
     input: SyntaxInput,
     declared: &dyn Fn(&str) -> bool,
 ) -> Result<SyntaxConfig, DialectError> {
     let mut config = base.clone();
-    if let Some(quotes) = input.identifier_quotes {
-        let mut unique = Vec::new();
-        for quote in quotes {
-            if !unique.contains(&quote) {
-                unique.push(quote);
-            }
-        }
-        config.lexical.identifier_quotes = unique;
-    }
-    if let Some(on) = input.subscripts {
-        config.lexical.subscripts = on;
-    }
-    if let Some(on) = input.backslash_escapes {
-        config.lexical.backslash_escapes = on;
-    }
-    if let Some(on) = input.nested_block_comments {
-        config.lexical.nested_block_comments = on;
-    }
-    if let Some(quotes) = input.dollar_quotes {
-        config.lexical.dollar_quotes = quotes;
-    }
-    if let Some(parameters) = input.parameters {
-        config.lexical.parameters = parameters;
-    }
-    for prefix in input.string_prefixes {
-        if !config
-            .lexical
-            .string_prefixes
-            .iter()
-            .any(|p| p.is(prefix.as_str()))
-        {
-            config.lexical.string_prefixes.push(prefix);
-        }
-    }
+    config.lexical = lexical;
     let mut private_nodes = base.private_kinds.clone();
 
     // Token forms.
@@ -291,7 +253,8 @@ pub(crate) fn compile(
                     form: operator.form.clone(),
                 });
             }
-            // A symbol the scanner does not read by itself becomes part of the dialect's lexing.
+            // An operator can only use a symbol the dialect's lexing reads: the common set or one
+            // it declares. Using another is a gap in the dialect, so it is reported, not filled in.
             let separator = match &operator.position {
                 Position::Infix(Operand::Ternary { separator, .. }) => Some(separator),
                 _ => None,
@@ -301,14 +264,11 @@ pub(crate) fn compile(
                 .symbols()
                 .chain(separator.into_iter().flat_map(|form| form.symbols()))
             {
-                if !symbol.is_scanned_by_default()
-                    && !config
-                        .lexical
-                        .extra_operators
-                        .iter()
-                        .any(|existing| existing == symbol)
-                {
-                    config.lexical.extra_operators.push(symbol.clone());
+                if !symbol.is_scanned_by_default() && !config.lexical.declares(symbol) {
+                    return Err(DialectError::UndeclaredSymbol {
+                        symbol: symbol.clone(),
+                        used_by: format!("the operator `{}`", operator.form),
+                    });
                 }
             }
             if let Some(NodeRef::Private(name)) = &operator.node {
@@ -335,6 +295,7 @@ pub(crate) fn compile(
             &clause.rule,
             Place::SelectClause,
             &config.token_forms,
+            &config.lexical,
             declared,
             &mut private_nodes,
         )?;
@@ -371,6 +332,7 @@ pub(crate) fn compile(
             &source.rule,
             Place::TableSource,
             &config.token_forms,
+            &config.lexical,
             declared,
             &mut private_nodes,
         )?;
@@ -387,6 +349,7 @@ pub(crate) fn compile(
         input.forms,
         &mut config.forms,
         &config.token_forms,
+        &config.lexical,
         declared,
         &mut private_nodes,
     )?;
@@ -396,6 +359,7 @@ pub(crate) fn compile(
         input.joins,
         &mut config.joins,
         &config.token_forms,
+        &config.lexical,
         declared,
         &mut private_nodes,
     )?;
@@ -405,6 +369,7 @@ pub(crate) fn compile(
         input.statements,
         &mut config.statements,
         &config.token_forms,
+        &config.lexical,
         declared,
         &mut private_nodes,
     )?;
@@ -437,6 +402,7 @@ fn add_forms(
     specs: Vec<FormSpec>,
     slots: &mut Vec<FormSlot>,
     token_forms: &[TokenForm],
+    lexical: &chronicle_lexer::LexicalConfig,
     declared: &dyn Fn(&str) -> bool,
     private_nodes: &mut Vec<NodeName>,
 ) -> Result<(), DialectError> {
@@ -453,6 +419,7 @@ fn add_forms(
             &spec.rule,
             place,
             token_forms,
+            lexical,
             declared,
             private_nodes,
         )?;
@@ -575,6 +542,7 @@ fn validate_construct(
     rule: &Rule,
     place: Place,
     token_forms: &[TokenForm],
+    lexical: &chronicle_lexer::LexicalConfig,
     declared: &dyn Fn(&str) -> bool,
     private_nodes: &mut Vec<NodeName>,
 ) -> Result<(), DialectError> {
@@ -588,7 +556,7 @@ fn validate_construct(
         NodeRef::Role(_) => {}
         NodeRef::Private(node_name) => register_node(private_nodes, node_name)?,
     }
-    validate_rule(name, rule, token_forms, declared, private_nodes)?;
+    validate_rule(name, rule, token_forms, lexical, declared, private_nodes)?;
     // The engine chooses a form by its first terminal, so every way a rule begins needs one.
     if rule.dispatch_keys().iter().any(Vec::is_empty) {
         return Err(DialectError::RuleMustStartWithTerminal {
@@ -602,6 +570,7 @@ fn validate_rule(
     construct: &str,
     rule: &Rule,
     token_forms: &[TokenForm],
+    lexical: &chronicle_lexer::LexicalConfig,
     declared: &dyn Fn(&str) -> bool,
     private_nodes: &mut Vec<NodeName>,
 ) -> Result<(), DialectError> {
@@ -624,6 +593,18 @@ fn validate_rule(
         Rule::List { sep, .. } if !symbol_is_valid(sep) => Err(DialectError::InvalidSymbol {
             symbol: sep.text().to_owned(),
         }),
+        // A rule can only match a symbol the dialect's lexing reads: the common set or one it
+        // declares. Any other would build and then never match.
+        Rule::List { sep: symbol, .. } | Rule::Symbol(symbol)
+            if symbol_is_valid(symbol)
+                && !symbol.is_scanned_by_default()
+                && !lexical.declares(symbol) =>
+        {
+            Err(DialectError::UndeclaredSymbol {
+                symbol: symbol.clone(),
+                used_by: construct.to_owned(),
+            })
+        }
         Rule::Word(word) => {
             let upper = word.text().to_owned();
             if is_word_token(&upper) && declared(&upper) {

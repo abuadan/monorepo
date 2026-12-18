@@ -15,7 +15,7 @@ fn benchmark_cases(
         let text = SourceText::try_from(case.sql.as_str()).expect("corpus case fits SourceText");
         group.bench_with_input(BenchmarkId::new("lex", &case.id), &case.sql, |b, _sql| {
             b.iter(|| {
-                for token in Lexer::new(black_box(text)) {
+                for token in Lexer::new(black_box(text), dialect.lexical().clone()) {
                     black_box(token);
                 }
             });

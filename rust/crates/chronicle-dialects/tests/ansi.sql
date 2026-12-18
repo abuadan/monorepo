@@ -12,3 +12,12 @@ PRAGMA foreign_keys = ON
 
 --! error
 SELECT a FROM @stage
+
+--! error
+SELECT a FROM t WHERE a != 1
+
+--! ok
+SELECT U&'d!0061ta' UESCAPE '!', a FROM U&"t\0031"
+
+--! error
+SELECT U&'\00ZZ'

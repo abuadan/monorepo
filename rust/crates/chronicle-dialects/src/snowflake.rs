@@ -2,10 +2,25 @@
 //! `QUALIFY` (a clause after `HAVING`), lets `@` begin a stage reference usable as a table in
 //! `FROM`, and reads `$$...$$` as a string. Each addition is covered by the fixture
 //! (`tests/snowflake.sql`).
+//!
+//! Its lexing is stated in full in [`lexical`], each choice from the classification matrix in
+//! `research-q2-sql-clause-5.md` §3 and the Snowflake corroboration. A choice that rests only on
+//! Snowflake's editor grammar is marked unverified, and the lexical fixture
+//! (`tests/lexical.rs`) names the worksheet query that would confirm it.
 
-use chronicle_authoring::operator_form::Word;
+use chronicle_authoring::lexical::{
+    BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarSign, Escapes,
+    LeadingUnderscore, LengthMultipliers, LineComment, Names, NumberForms, PointNumbers,
+    RadixIntegers, Repertoire, StringContinuation, Whitespace,
+};
+use chronicle_authoring::names::AnsiLevel;
+use chronicle_authoring::operator_form::{Symbol, Word};
+use chronicle_authoring::operators::Operator;
 use chronicle_authoring::spec::{self, Anchor, ClauseSpec, CoreClause, NodeRef, Role, SourceSpec};
-use chronicle_authoring::{Dialect, DollarQuotes, name, node_name};
+use chronicle_authoring::{
+    Dialect, DollarQuotes, IdentifierQuote, LexicalConfig, ParameterStyles, StringPrefix, name,
+    node_name,
+};
 use std::sync::LazyLock;
 
 /// The Snowflake dialect. Cheap to call: it is built once.
@@ -14,11 +29,81 @@ pub fn dialect() -> Dialect {
     SNOWFLAKE.clone()
 }
 
+/// Snowflake's lexical choices. Item IDs are those of `research-q2-sql-clause-5.md` §4.1; sources
+/// are Snowflake's documentation (SF-*) and, marked unverified, its editor grammar
+/// (`research-q2-snowflake-corroboration.md` §5).
+#[allow(
+    clippy::expect_used,
+    reason = "invariant: each symbol and prefix below is a literal that `custom` and `new` accept"
+)]
+pub fn lexical() -> LexicalConfig {
+    let symbol = |text: &str| Symbol::custom(text).expect("a standard token");
+    LexicalConfig {
+        symbols: vec![
+            // S5 `:` (`col:path`), S6 `?`, S7 `[` `]`, S10 `{` `}` (object constants), D4 `->`
+            // (lambdas, SF-FILTER), D9 `{-` `-}` (SF-MR), and the `!=` operator (SF-OPS). `@` is
+            // left for the stage token form (M20-23).
+            symbol(":"),
+            symbol("?"),
+            Symbol::LBracket,
+            Symbol::RBracket,
+            symbol("{"),
+            symbol("}"),
+            Symbol::Arrow,
+            symbol("{-"),
+            symbol("-}"),
+            Symbol::BangEq,
+        ],
+        identifier_quotes: vec![IdentifierQuote::DoubleQuote],
+        // L1: backslash escapes in single-quoted strings (SF-TEXT).
+        string_escapes: Escapes::DoubledOrBackslash,
+        // L2: unverified (editor grammar): `'a'` newline `'b'` is two strings.
+        string_continuation: StringContinuation::Absent,
+        // L6 `X'..'` (verified from the docs' examples). L4 `N'..'` and L5 `U&'..'` are absent,
+        // L4 unverified: the docs never mention it.
+        string_prefixes: vec![StringPrefix::new("X").expect("a valid prefix")],
+        // N6: no `U&"x"`; Snowflake has no `&` operator.
+        identifier_prefixes: Vec::new(),
+        // L3: absent, unverified: the docs never mention it.
+        charset_introducers: CharsetIntroducers::Absent,
+        dollar_quotes: DollarQuotes::Strings,
+        // P4: comments do not nest (verified).
+        block_comments: BlockComment::Flat,
+        // P2: `--x` is a comment (editor grammar, agreeing with the docs' examples).
+        line_comments: LineComment::AnyFollower,
+        // P1: unverified (editor grammar): only ASCII whitespace.
+        whitespace: Whitespace::Ascii,
+        // S11: `$` in names (SF-ID).
+        dollar_sign: DollarSign::WordCharacter,
+        // N1: ASCII letters, digits, `_` and `$`; a leading `_` is allowed (SF-ID).
+        names: Names {
+            repertoire: Repertoire::Ascii,
+            leading_underscore: LeadingUnderscore::Allowed,
+        },
+        numbers: NumberForms {
+            // L7: `.5` (SF-NUM); `5.` unverified (editor grammar).
+            leading_point: PointNumbers::Number,
+            trailing_point: PointNumbers::Number,
+            // L9 to L13, unverified (editor grammar): a digit run followed by letters is a number
+            // then a name, so `0x1F` is `0` `x1F` and `1abc` is `1` `abc`.
+            radix_integers: RadixIntegers::Absent,
+            digit_separators: DigitSeparators::Absent,
+            length_multipliers: LengthMultipliers::Absent,
+            digit_led_run: DigitLedRun::NumberThenWord,
+        },
+        parameters: ParameterStyles {
+            dollar_number: false,
+            colon_name: false,
+            question_mark: false,
+        },
+    }
+}
+
 fn build() -> Dialect {
-    Dialect::builder("snowflake")
+    Dialect::builder("snowflake", lexical())
         .extends(Dialect::ansi())
         .reserve([Word::other("QUALIFY")])
-        .dollar_quotes(DollarQuotes::Strings)
+        .operator(AnsiLevel::Comparison, Operator::infix(Symbol::BangEq))
         .default_schema("PUBLIC")
         // `@stage` is one token, usable as a table in FROM.
         .token_form(name!("stage"), '@')

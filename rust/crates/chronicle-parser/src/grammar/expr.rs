@@ -12,8 +12,9 @@
 //!
 //! The tree: an operator wraps its operands in `BinaryExpression`, `PrefixExpression` or
 //! `PostfixExpression` (or a private kind the operator names), and a parenthesised expression is a
-//! `ParenthesizedExpression`. Names and literals stay single tokens. Symbolic operators beyond the
-//! scanner's built-in set come from the dialect's `LexicalConfig::extra_operators`.
+//! `ParenthesizedExpression`. Names and literals stay single tokens. An operator symbol beyond the
+//! common lexical set must be one the dialect declares in `LexicalConfig::symbols`, or the dialect
+//! does not build.
 
 use super::{engine, name, query};
 use crate::error::Delimiter;
@@ -270,7 +271,7 @@ fn prefix_or_atom(
             Ok(())
         }
         Some(token) if is_literal(token) => {
-            parser.bump();
+            name::bump_literal(parser);
             Ok(())
         }
         Some(token) if token.error().is_none() && token.kind() == TokenKind::LParen => {

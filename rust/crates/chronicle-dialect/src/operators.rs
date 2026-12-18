@@ -259,7 +259,6 @@ pub(crate) fn ansi_levels() -> Vec<Level> {
             symbols(&[
                 Symbol::Eq,
                 Symbol::NotEq,
-                Symbol::BangEq,
                 Symbol::Lt,
                 Symbol::LtEq,
                 Symbol::Gt,
@@ -303,7 +302,7 @@ pub(crate) fn ansi_levels() -> Vec<Level> {
             AnsiLevel::Cast,
             Assoc::Left,
             [
-                Operator::typed(Symbol::Cast, Primitive::DataType),
+                Operator::typed(Symbol::DoubleColon, Primitive::DataType),
                 Operator::with_rule(K::Over, crate::spec::window_spec_rule())
                     .after_call()
                     .role_node(Role::WindowCall),

@@ -132,19 +132,9 @@ impl ParseError {
         if !matches!(expected, Expectation::StatementEnd | Expectation::OneOf(_)) {
             return None;
         }
-        let before = source.get(..usize::from(self.span.start()))?.trim_end();
-        let start = before
-            .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
-            .map_or(0, |index| index + 1);
-        let written = &before[start..];
-        if written.is_empty() {
-            return None;
-        }
+        let span = self.previous_word?;
+        let written = source.get(usize::from(span.start())..usize::from(span.end()))?;
         let best = closest_match(written, CLAUSE_WORDS.iter().copied())?;
-        let span = TextRange::new(
-            TextSize::try_from(start).ok()?,
-            TextSize::try_from(before.len()).ok()?,
-        );
         Some(Suggestion::new(
             format!("`{written}` was read as a name; if you meant the keyword, write `{best}`"),
             Applicability::MaybeIncorrect,

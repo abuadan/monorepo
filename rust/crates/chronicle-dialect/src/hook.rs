@@ -133,6 +133,10 @@ pub trait HookEngine {
     /// Consume the next token as a keyword of the construct. Nothing happens at the end of input.
     fn bump_keyword(&mut self);
 
+    /// Consume the next token as a literal, with the `UESCAPE` clause that may follow a `U&`
+    /// string. Nothing happens at the end of input.
+    fn bump_literal(&mut self);
+
     /// Parse a name, or names joined by dots, used in `position`.
     fn name_path(&mut self, position: NamePosition) -> Result<(), ErrorId>;
 
@@ -173,7 +177,8 @@ impl ParserApi<'_> {
         }
         match terminal {
             Terminal::Word(_) => self.engine.bump_keyword(),
-            Terminal::Symbol(_) | Terminal::Token(_) | Terminal::Literal => self.engine.bump(),
+            Terminal::Symbol(_) | Terminal::Token(_) => self.engine.bump(),
+            Terminal::Literal => self.engine.bump_literal(),
         }
         true
     }

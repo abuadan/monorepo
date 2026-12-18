@@ -12,9 +12,49 @@ use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 const ATOMS: &[&str] = &[
-    "SELECT", " ", "\n", "\t", "x", "é", "日", "'", "\"", "`", "[", "]", "$", "$a$", "--", "/*",
-    "*/", "1", "1e", "+", "-", ".", ",", "(", ")", ";", "<", ">", "=", "|", "::", "@", "£",
+    "SELECT",
+    " ",
+    "\n",
+    "\t",
+    "x",
+    "é",
+    "日",
+    "'",
+    "\"",
+    "`",
+    "[",
+    "]",
+    "$",
+    "$a$",
+    "--",
+    "/*",
+    "*/",
+    "1",
+    "1e",
+    "+",
+    "-",
+    ".",
+    ",",
+    "(",
+    ")",
+    ";",
+    "<",
+    ">",
+    "=",
+    "|",
+    "::",
+    "@",
+    "£",
     "\u{00a0}",
+    "U&",
+    "\\",
+    "_",
+    "0x",
+    "!",
+    "&",
+    " UESCAPE ",
+    // A literal in place, so three atoms reach the escape check beside non-ASCII text.
+    "SELECT U&'\\0é",
 ];
 
 /// Every built-in dialect.
@@ -62,7 +102,7 @@ fn check_all(name: &str, mut check: impl FnMut(&str)) {
 /// The tokens of `input` as `dialect` lexes them (its lexical options decide, for example,
 /// whether `->` is one token).
 fn lex_all<'a>(input: &'a str, dialect: &Dialect) -> Vec<chronicle::Token<'a>> {
-    Lexer::with_config(
+    Lexer::new(
         SourceText::try_from(input).unwrap(),
         dialect.lexical().clone(),
     )
@@ -124,6 +164,17 @@ fn error_spans_are_in_bounds_and_token_aligned() {
                     input.is_char_boundary(start) && input.is_char_boundary(end),
                     "span splits a character: {error}"
                 );
+                // R8's one exception: a bad escape is reported at the escape, inside its token.
+                if error.code().as_str() == "chronicle::parse::invalid_unicode_escape" {
+                    assert!(
+                        lex_all(input, &dialect).iter().any(|token| {
+                            token.span.start() <= error.span().start()
+                                && error.span().end() <= token.span.end()
+                        }),
+                        "escape span is not inside one token ({start}..{end}): {error}"
+                    );
+                    continue;
+                }
                 assert!(
                     edges.contains(&start) && edges.contains(&end),
                     "span is not token-aligned ({start}..{end}): {error}"

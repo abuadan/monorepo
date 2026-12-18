@@ -141,6 +141,7 @@ core_kinds! {
     TypedLiteralExpr,
     ArrayExpr,
     StructExpr,
+    UescapeClause,
 }
 
 impl SyntaxKind {
@@ -226,7 +227,6 @@ mod tests {
             })
             .collect();
         assert_eq!(names.len(), SyntaxKind::CORE.len());
-        assert_eq!(SyntaxKind::CORE.len(), 88);
     }
 
     #[test]

@@ -797,12 +797,17 @@ fn the_default_schema_note_writes_the_name_with_the_dialects_quoting() {
 #[test]
 fn a_path_quote_dialect_shows_the_name_as_written_and_suggests_the_stored_table() {
     use chronicle_dialect::{Fold, IdentifierQuote};
-    let bigquery = Dialect::builder("bq")
-        .identifier_quotes([IdentifierQuote::Backtick])
-        .quoted_path(IdentifierQuote::Backtick)
-        .fold(Fold::None)
-        .build()
-        .unwrap();
+    let bigquery = Dialect::builder(
+        "bq",
+        chronicle_dialect::LexicalConfig {
+            identifier_quotes: vec![IdentifierQuote::Backtick],
+            ..Dialect::ansi().lexical().clone()
+        },
+    )
+    .quoted_path(IdentifierQuote::Backtick)
+    .fold(Fold::None)
+    .build()
+    .unwrap();
     let ddl = "CREATE TABLE `my-project.analytics.orders` (x int)";
     let model = bind_sql(ddl, "SELECT * FROM `my-project`.analytics.ordrs", &bigquery);
     let error = &model.errors()[0];
@@ -904,12 +909,17 @@ fn dotted_catalog() -> (Dialect, InMemoryCatalog) {
     use chronicle_catalog::{Name, Qualifier, SchemaChange};
     use chronicle_dialect::{Fold, IdentifierQuote};
     use chronicle_source::Span;
-    let dialect = Dialect::builder("paths")
-        .identifier_quotes([IdentifierQuote::Backtick])
-        .quoted_path(IdentifierQuote::Backtick)
-        .fold(Fold::None)
-        .build()
-        .unwrap();
+    let dialect = Dialect::builder(
+        "paths",
+        chronicle_dialect::LexicalConfig {
+            identifier_quotes: vec![IdentifierQuote::Backtick],
+            ..Dialect::ansi().lexical().clone()
+        },
+    )
+    .quoted_path(IdentifierQuote::Backtick)
+    .fold(Fold::None)
+    .build()
+    .unwrap();
     let span = Span {
         file: FileId(0),
         range: <_>::default(),
@@ -965,12 +975,17 @@ fn a_dotted_schema_part_that_cannot_be_written_is_a_note_once() {
     use chronicle_catalog::{Name, Qualifier, SchemaChange};
     use chronicle_dialect::{Fold, IdentifierQuote};
     use chronicle_source::Span;
-    let dialect = Dialect::builder("paths")
-        .identifier_quotes([IdentifierQuote::Backtick])
-        .quoted_path(IdentifierQuote::Backtick)
-        .fold(Fold::None)
-        .build()
-        .unwrap();
+    let dialect = Dialect::builder(
+        "paths",
+        chronicle_dialect::LexicalConfig {
+            identifier_quotes: vec![IdentifierQuote::Backtick],
+            ..Dialect::ansi().lexical().clone()
+        },
+    )
+    .quoted_path(IdentifierQuote::Backtick)
+    .fold(Fold::None)
+    .build()
+    .unwrap();
     let span = Span {
         file: FileId(0),
         range: <_>::default(),

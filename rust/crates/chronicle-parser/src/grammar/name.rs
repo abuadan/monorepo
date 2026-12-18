@@ -16,11 +16,12 @@ use super::engine;
 use crate::error::Delimiter;
 use crate::keywords::Keyword;
 use crate::parser::Parser;
+use crate::unicode::{DEFAULT_ESCAPE, UnicodeLiteral, unicode_escape_character};
 use crate::{Expectation, NamePosition, ParseError};
 use chronicle_dialect::operator_form::Symbol;
 use chronicle_dialect::spec::{NameRole, NameShape, NameSpec};
 use chronicle_dialect::type_catalog::TypeForm;
-use chronicle_lexer::TokenKind;
+use chronicle_lexer::{Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
 
 /// One or more names joined by dots, each a `NameRef`, inside a `Path`.
@@ -84,10 +85,69 @@ fn parse_name_node(
     if !parser.peek().is_some_and(|token| parser.is_name(token)) {
         return Err(parser.name_error(position));
     }
+    let token = parser.peek();
     parser.start(kind);
     parser.bump_name();
+    if let Some(token) = token {
+        unicode_escapes(parser, token);
+    }
     parser.finish();
     Ok(())
+}
+
+/// A literal token, with the `UESCAPE` clause that may follow a `U&` string.
+pub(super) fn bump_literal(parser: &mut Parser<'_>) {
+    let token = parser.peek();
+    parser.bump();
+    if let Some(token) = token {
+        unicode_escapes(parser, token);
+    }
+}
+
+/// After a `U&'..'` string or `U&".."` name (SQL:2023 5.2 SR14–23, 5.3 SR3): an optional
+/// `UESCAPE 'c'` naming its escape character, then a check of every escape, reported at the bad
+/// one. Only a dialect that declares the `U&` prefix lexes such a token, so this never fires in
+/// another.
+///
+/// ```text
+/// unicode_literal = U&-string-or-name [ "UESCAPE" string ]
+/// ```
+fn unicode_escapes(parser: &mut Parser<'_>, literal: Token<'_>) {
+    let unicode = match literal.kind() {
+        TokenKind::QuotedIdentifier => UnicodeLiteral::identifier(literal.text),
+        TokenKind::String => UnicodeLiteral::string(literal.text, parser.dialect().lexical()),
+        _ => None,
+    };
+    let Some(unicode) = unicode else {
+        return;
+    };
+    let mut escape = DEFAULT_ESCAPE;
+    if parser.nth_is_word(0, "UESCAPE") {
+        parser.start(SyntaxKind::UescapeClause);
+        parser.bump_as(SyntaxKind::Keyword);
+        let value = parser
+            .peek()
+            .filter(|token| token.error().is_none() && token.kind() == TokenKind::String);
+        let Some(value) = value else {
+            let error = parser.error(Expectation::Literal);
+            parser.report(error);
+            parser.finish();
+            return;
+        };
+        parser.bump();
+        parser.finish();
+        match unicode_escape_character(value.text) {
+            Ok(character) => escape = character,
+            Err(error) => {
+                parser.report(ParseError::invalid_unicode_escape(error, value.span));
+                return;
+            }
+        }
+    }
+    if let Err(invalid) = unicode.decode(escape) {
+        let span = invalid.range() + literal.span.start();
+        parser.report(ParseError::invalid_unicode_escape(invalid.error(), span));
+    }
 }
 
 /// An optional alias: `AS name`, or a bare name that cannot be mistaken for something else.
@@ -212,7 +272,7 @@ fn parse_size_args(parser: &mut Parser<'_>) -> Result<(), ParseError> {
             if !parser.peek().is_some_and(crate::parser::is_literal) {
                 return Err(parser.error(Expectation::TypeSize));
             }
-            parser.bump();
+            bump_literal(parser);
             if !parser.at_kind(SyntaxKind::Comma) {
                 return Ok(());
             }

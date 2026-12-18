@@ -1,5 +1,6 @@
-use chronicle_lexer::{TextRange, TextSize, unquote_identifier};
+use chronicle_lexer::{IdentifierQuote, TextRange, TextSize, unquote_identifier};
 use chronicle_parser::QuotedName;
+use chronicle_parser::unicode::{DEFAULT_ESCAPE, UnicodeLiteral, unicode_escape_character};
 use chronicle_parser::{AddedConstruct, Dialect, Parse, added_constructs};
 use chronicle_source::{FileId, Span};
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
@@ -608,38 +609,38 @@ fn lower_name_part(
     file: FileId,
 ) -> Vec<Ident> {
     let loc = loc_of(node, file);
-    match unquote_identifier(&text) {
-        Some(name) => match dialect.names.quoted_name(name.quote) {
+    match unquoted(&text, node) {
+        Some((quote, value)) => match dialect.names.quoted_name(quote) {
             QuotedName::OnePart => vec![Ident {
-                value: name.value.into_owned(),
-                quote: Quote::Delimited(name.quote),
+                value,
+                quote: Quote::Delimited(quote),
                 loc,
             }],
-            QuotedName::Path => name
-                .value
+            QuotedName::Path => value
                 .split('.')
                 .map(|segment| Ident {
                     value: segment.to_owned(),
-                    quote: Quote::Delimited(name.quote),
+                    quote: Quote::Delimited(quote),
                     loc: loc.clone(),
                 })
                 .collect(),
         },
-        None => vec![ident_of(text, loc)],
+        None => vec![Ident {
+            value: text,
+            quote: Quote::Unquoted,
+            loc,
+        }],
     }
 }
 
-/// A name that is always one part (a column's).
+/// A name that is always one part (a column's): a quoted name keeps its quote, anything else is
+/// unquoted.
 fn lower_ident(text: String, node: &SyntaxNode, file: FileId) -> Ident {
-    ident_of(text, loc_of(node, file))
-}
-
-/// `text` as one part: a quoted identifier keeps its quote, anything else is unquoted.
-fn ident_of(text: String, loc: Loc) -> Ident {
-    match unquote_identifier(&text) {
-        Some(name) => Ident {
-            value: name.value.into_owned(),
-            quote: Quote::Delimited(name.quote),
+    let loc = loc_of(node, file);
+    match unquoted(&text, node) {
+        Some((quote, value)) => Ident {
+            value,
+            quote: Quote::Delimited(quote),
             loc,
         },
         None => Ident {
@@ -648,6 +649,32 @@ fn ident_of(text: String, loc: Loc) -> Ident {
             loc,
         },
     }
+}
+
+/// The value of the quoted name `text`, written in the name node `node`, and its quote. A
+/// `U&".."` name is decoded with the escape character its `UESCAPE` clause names, or `\`.
+/// `None` for an unquoted name, and for a `U&` name whose escapes the parser reported invalid
+/// (not reached today: a statement with a parse error lowers to `Statement::Error`).
+fn unquoted(text: &str, node: &SyntaxNode) -> Option<(IdentifierQuote, String)> {
+    if let Some(name) = unquote_identifier(text) {
+        return Some((name.quote, name.value.into_owned()));
+    }
+    let unicode = UnicodeLiteral::identifier(text)?;
+    let escape = match node
+        .children()
+        .find(|child| child.kind() == SyntaxKind::UescapeClause)
+    {
+        Some(clause) => {
+            let value = clause
+                .children_with_tokens()
+                .filter_map(SyntaxElement::into_token)
+                .find(|token| token.kind() == SyntaxKind::String)?;
+            unicode_escape_character(value.text()).ok()?
+        }
+        None => DEFAULT_ESCAPE,
+    };
+    let value = unicode.decode(escape).ok()?;
+    Some((IdentifierQuote::DoubleQuote, value))
 }
 
 #[cfg(test)]
@@ -682,6 +709,38 @@ mod tests {
             FromItem::Table(name) => name,
             other @ FromItem::NotChecked(_) => panic!("not a table: {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_unicode_name_lowers_to_its_decoded_value_with_its_quote() {
+        // SQL:2023 5.2 SR14–23: `\\` is the escape unless `UESCAPE` names another.
+        for sql in [
+            r#"SELECT a FROM U&"d\0061t\+000061""#,
+            r#"SELECT a FROM u&"d!0061t!+000061" UESCAPE '!'"#,
+        ] {
+            let query = only_query(sql);
+            let [FromItem::Table(name)] = query.select.from.as_slice() else {
+                panic!("{sql}: {:?}", query.select.from);
+            };
+            assert_eq!(name.parts.len(), 1, "{sql}");
+            assert_eq!(name.parts[0].value, "data", "{sql}");
+            assert_eq!(
+                name.parts[0].quote,
+                Quote::Delimited(IdentifierQuote::DoubleQuote),
+                "{sql}"
+            );
+        }
+        let create = only_create(r#"CREATE TABLE t (U&"c\0031" int)"#);
+        assert_eq!(create.columns[0].name.value, "c1");
+    }
+
+    #[test]
+    fn a_unicode_name_with_a_bad_escape_is_never_decoded() {
+        // The parser reports the escape, so the statement lowers to an error, with no name.
+        assert!(matches!(
+            lowered(r#"SELECT a FROM U&"\00ZZ""#).as_slice(),
+            [Statement::Error(_)]
+        ));
     }
 
     fn from_values(sql: &str) -> Vec<String> {
@@ -747,11 +806,16 @@ mod tests {
     }
 
     fn bigquery_like() -> Dialect {
-        Dialect::builder("bq")
-            .identifier_quotes([IdentifierQuote::Backtick])
-            .quoted_path(IdentifierQuote::Backtick)
-            .build()
-            .unwrap()
+        Dialect::builder(
+            "bq",
+            chronicle_lexer::LexicalConfig {
+                identifier_quotes: vec![IdentifierQuote::Backtick],
+                ..Dialect::ansi().lexical().clone()
+            },
+        )
+        .quoted_path(IdentifierQuote::Backtick)
+        .build()
+        .unwrap()
     }
 
     #[test]
@@ -1176,7 +1240,7 @@ mod tests {
             self, Anchor, ClauseSpec, CoreClause, NodeRef, Role, SourceSpec,
         };
         use chronicle_parser::{name, node_name};
-        Dialect::builder("snowflake")
+        Dialect::builder("snowflake", Dialect::ansi().lexical().clone())
             .extends(Dialect::ansi())
             .reserve([Word::other("QUALIFY")])
             .token_form(name!("stage"), '@')

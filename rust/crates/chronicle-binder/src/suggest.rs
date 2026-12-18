@@ -547,17 +547,27 @@ mod tests {
 
     #[test]
     fn a_name_is_quoted_with_the_first_quote_that_reads_as_one_part() {
-        let dialect = Dialect::builder("bq")
-            .identifier_quotes([IdentifierQuote::Backtick, IdentifierQuote::DoubleQuote])
-            .quoted_path(IdentifierQuote::Backtick)
-            .build()
-            .unwrap();
+        let dialect = Dialect::builder(
+            "bq",
+            chronicle_dialect::LexicalConfig {
+                identifier_quotes: vec![IdentifierQuote::Backtick, IdentifierQuote::DoubleQuote],
+                ..Dialect::ansi().lexical().clone()
+            },
+        )
+        .quoted_path(IdentifierQuote::Backtick)
+        .build()
+        .unwrap();
         assert_eq!(written_part("a.b", &dialect), "\"a.b\"");
-        let only_paths = Dialect::builder("paths")
-            .identifier_quotes([IdentifierQuote::Backtick])
-            .quoted_path(IdentifierQuote::Backtick)
-            .build()
-            .unwrap();
+        let only_paths = Dialect::builder(
+            "paths",
+            chronicle_dialect::LexicalConfig {
+                identifier_quotes: vec![IdentifierQuote::Backtick],
+                ..Dialect::ansi().lexical().clone()
+            },
+        )
+        .quoted_path(IdentifierQuote::Backtick)
+        .build()
+        .unwrap();
         // A dotted part cannot be written as one part in a path-only dialect.
         let dotted = part("a.b", "a.b", &only_paths);
         assert_eq!(render_part(&dotted, &only_paths), None);
@@ -566,10 +576,15 @@ mod tests {
 
     #[test]
     fn the_dialects_first_identifier_quote_is_used() {
-        let backtick = Dialect::builder("ticks")
-            .identifier_quotes([IdentifierQuote::Backtick])
-            .build()
-            .unwrap();
+        let backtick = Dialect::builder(
+            "ticks",
+            chronicle_dialect::LexicalConfig {
+                identifier_quotes: vec![IdentifierQuote::Backtick],
+                ..Dialect::ansi().lexical().clone()
+            },
+        )
+        .build()
+        .unwrap();
         let quoted = object_name(
             vec![ident("a`b", Quote::Delimited(IdentifierQuote::Backtick))],
             &backtick,

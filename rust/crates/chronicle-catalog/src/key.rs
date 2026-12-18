@@ -189,12 +189,17 @@ mod tests {
     #[test]
     fn every_spelling_of_a_quoted_path_has_one_key() {
         use chronicle_dialect::IdentifierQuote;
-        let bigquery = Dialect::builder("bq")
-            .identifier_quotes([IdentifierQuote::Backtick])
-            .quoted_path(IdentifierQuote::Backtick)
-            .fold(Fold::None)
-            .build()
-            .unwrap();
+        let bigquery = Dialect::builder(
+            "bq",
+            chronicle_dialect::LexicalConfig {
+                identifier_quotes: vec![IdentifierQuote::Backtick],
+                ..Dialect::ansi().lexical().clone()
+            },
+        )
+        .quoted_path(IdentifierQuote::Backtick)
+        .fold(Fold::None)
+        .build()
+        .unwrap();
         let expected = key("`my-project.analytics.orders`", &bigquery);
         assert!(expected.is_ok());
         assert_eq!(key("`my-project`.analytics.orders", &bigquery), expected);
@@ -239,7 +244,7 @@ mod tests {
 
     #[test]
     fn the_default_schema_is_folded_like_an_unquoted_name() {
-        let dialect = Dialect::builder("test")
+        let dialect = Dialect::builder("test", Dialect::ansi().lexical().clone())
             .fold(chronicle_dialect::Fold::Lower)
             .default_schema("Main")
             .build()

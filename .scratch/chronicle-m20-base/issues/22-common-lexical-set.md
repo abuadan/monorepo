@@ -78,3 +78,64 @@ Tests first (conventions.md).
 ## Docs
 
 - `chronicle-lexer/LEXING.md` "Where the code is today" (remove each departure as it is fixed); roadmap.md known gaps (remove the lexer row); D91 if a question above changes it
+
+## Answer
+
+Built 18 December 2026; awaiting review.
+
+**Rulings taken while building** (recorded in D91 where they are decisions):
+
+- **No lexical inheritance.** `LexicalConfig` has no `Default` and every field is public. `Dialect::builder(name, lexical)` takes the whole value, so a missing choice, or a missing config, does not compile. `.extends` inherits syntax, never lexing. Question 3's "Snowflake inherits `X'..'` and `.5` from `ansi`" now means that Snowflake states the same values itself.
+- **An undeclared symbol fails the build** (`DialectError::UndeclaredSymbol`), whether an operator or any grammar rule (a clause, table source, form or statement) uses it. Before, an operator's symbol was silently added to the lexing, and a rule's would build and never match. As a result, `!=` left ANSI's comparison level, and Postgres, Snowflake and SQLite each add it. A declared symbol is matched by spelling.
+- **`UESCAPE` is grammar.** Only the `U&` prefix is lexical. After a `U&` string or name, wherever the grammar or a hook takes a literal (type sizes included), the parser reads an optional `UESCAPE 'c'` (a `UescapeClause` node) and checks every escape with that character, or `\`. A bad escape, or a bad escape character, is `chronicle::parse::invalid_unicode_escape`, placed at the escape: R8 now records this one exception to token-aligned spans. The decoding (`chronicle_parser::unicode::UnicodeLiteral`) lives with the parser, not the lexer, because the lexer never decides what a token means; it reads a string's parts through the lexer's `string_parts`. Lowering decodes a `U&".."` name into its value with a double-quote quote. String values are not lowered yet, so a `U&'..'` string is checked, not decoded.
+- **A surrogate escape is an error,** alone or in a pair (`\D83D\DE00`): the standard's escapes name characters, and a surrogate is none. Postgres accepts a pair and combines it. That is a false error in Postgres, left open below.
+- **String continuation is a declared choice of four:** `Absent`, `AcrossWhitespace`, `AcrossLineComments` and `AcrossComments`. In each, the separator holds a newline, the joined token covers it (comments included), and a part is joined only when it closes, so `'a'`, a newline, then `'b` is two tokens. `ansi` crosses both comment kinds (SQL:2023 5.2 `<separator>`); Postgres crosses only `--` comments (`scan.l`). This replaces the first ruling, that a comment ends a continuation, which misread both sources.
+- **Dependency:** `unicode-properties` (general-category feature only), approved, for the standard repertoire.
+- **New error kinds:** `InvalidName` (`chronicle::lex::invalid_name`), `MalformedNumber` (`chronicle::lex::malformed_number`) and `InvalidUnicodeEscape` (`chronicle::parse::invalid_unicode_escape`). A malformed number keeps the kind `Number`. Only an exponent's `e` takes a sign, so `1date-1` is `1date` `-` `1`.
+
+**Behaviour changes, each with a test.** The lexical fixture (`chronicle-dialects/tests/lexical.rs`) lexes every item outside the set in all four dialects:
+
+- `ansi`:
+  - comments nest;
+  - Unicode whitespace separates;
+  - `$` is its own token;
+  - a leading `_`, or a non-ASCII character outside the standard repertoire, makes a word an `InvalidName`;
+  - `1abc`, `1eg3` and `1e+` are one `MalformedNumber`;
+  - `.5`, `5.`, `0x1F`, `0o17`, `0b101`, `1_000` and `10K` are numbers, so `SELECT 10K` now parses (pending a ruling: the grammar takes any number as a value);
+  - `N'..'`, `X'..'`, `U&'..'`, `U&"x"` and `_charset'..'` are one token;
+  - strings continue across a newline, and across comments;
+  - `:`, `?`, `{` `}`, `->`, `{-` and `-}` are symbols;
+  - `!=` is no longer a symbol or an operator.
+- Postgres:
+  - `N'..'`, `X'..'`, `U&'..'` and `U&"x"` are one token;
+  - strings continue, across `--` comments but not `/* */`;
+  - the new number forms are numbers, and `1abc` and `10K` are `MalformedNumber`;
+  - `$abc` is an `InvalidName`, where it was a parse error;
+  - `:`, `?` and `->` are symbols.
+- Snowflake:
+  - backslash escapes in strings;
+  - `X'..'` is one token;
+  - `1abc` is `1` `abc` and `0x1F` is `0` `x1F` (unverified);
+  - `café` is one `InvalidName`, and `$abc` an `InvalidName` where it was a parse error;
+  - `_utf8'x'` and `N'x'` are a word then a string (unverified);
+  - `:`, `?`, `{` `}`, `->`, `{-` and `-}` are symbols.
+- SQLite:
+  - it no longer starts from `ansi`'s lexing;
+  - `X'..'` is a blob token;
+  - `0x1F` and `1_000` are numbers, and `0o17`, `10K` and `1abc` are `MalformedNumber`;
+  - `$abc` is an `InvalidName`, where it was a parse error.
+- Fixtures: the four conformance fixtures each gain `a != 1`: an error in `ansi`, and ok in Postgres, Snowflake and SQLite. The `ansi` and Postgres fixtures also gain two `U&` cases: a valid string and name with `UESCAPE`, and a bad escape. All other cases are unchanged, and so is the upstream corpus accepted-list. The invariant tests' alphabet gains `U&`, `\`, `_`, `0x`, `!`, `&`, `UESCAPE` and a `U&` escape beside non-ASCII text.
+- Parser:
+  - `SELECT 1eg3` in `ansi` is a lexical `MalformedNumber` at its span, not an unexpected token;
+  - `£` is an `InvalidName`, not an unexpected character;
+  - `Input::is_identifier` reads the token's error;
+  - `misread_clause_word` uses the previous word's span.
+
+**Reviewed 18 December 2026** by two independent reviewers who then marked each other's findings. Fixed from it: the escape span ending inside a character (a renderer panic), `1date-1`, type sizes and hook literals skipping the escape check, an unclosed continued part, symbols matched by name rather than spelling, rule symbols escaping the undeclared check, Snowflake's L3 and L4 marked verified, and these docs.
+
+**Left open:**
+
+- **`10K` as a value** (`SELECT 10K` parses in `ansi`): lexing is as declared; whether the grammar should reject it, or length multipliers get their own token kind, awaits a ruling.
+
+- **Postgres surrogate pairs** (`U&'\D83D\DE00'`) are rejected. Accepting them in Postgres only would be a declared choice, which needs a ruling.
+- **The criterion benchmark does not link on this machine** (`alloca` bitcode, macOS 27). This is independent of this ticket.

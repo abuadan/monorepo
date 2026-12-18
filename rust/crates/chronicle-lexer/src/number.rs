@@ -1,0 +1,203 @@
+//! Numbers: the one rule for where a number ends, shared by the scanner (extent) and the lexer
+//! (whether a candidate is exactly one number).
+//!
+//! In the common set: `1`, `1.5` and `1.5E3`, with `e` in either case. Every other form is declared
+//! in [`NumberForms`].
+
+use crate::config::{DigitSeparators, LengthMultipliers, NumberForms, PointNumbers, RadixIntegers};
+
+/// The length in bytes of the longest number `text` starts with, or 0 if it starts with none.
+pub(crate) fn number_len(text: &str, forms: NumberForms) -> usize {
+    let bytes = text.as_bytes();
+    if let Some(len) = radix_integer_len(bytes, forms) {
+        return len;
+    }
+    let integer = digits_len(bytes, 0, Radix::Decimal, forms.digit_separators);
+    let mut end = integer;
+    if integer > 0
+        && forms.length_multipliers == LengthMultipliers::Present
+        && bytes.get(end).is_some_and(|byte| {
+            matches!(byte.to_ascii_uppercase(), b'K' | b'M' | b'G' | b'T' | b'P')
+        })
+    {
+        return end + 1;
+    }
+    if bytes.get(end) == Some(&b'.') {
+        let fraction = digits_len(bytes, end + 1, Radix::Decimal, forms.digit_separators);
+        let after_point = bytes.get(end + 1).copied();
+        if fraction > 0 && (integer > 0 || forms.leading_point == PointNumbers::Number) {
+            end += 1 + fraction;
+        } else if fraction == 0
+            && integer > 0
+            && forms.trailing_point == PointNumbers::Number
+            // `1..2` is `1` `..` `2`: a number never takes a point that starts `..`.
+            && after_point != Some(b'.')
+        {
+            end += 1;
+        }
+    }
+    if end == 0 {
+        return 0;
+    }
+    if bytes
+        .get(end)
+        .is_some_and(|byte| byte.eq_ignore_ascii_case(&b'e'))
+    {
+        let mut exponent = end + 1;
+        if matches!(bytes.get(exponent), Some(b'+' | b'-')) {
+            exponent += 1;
+        }
+        let digits = digits_len(bytes, exponent, Radix::Decimal, forms.digit_separators);
+        if digits > 0 {
+            end = exponent + digits;
+        }
+    }
+    end
+}
+
+/// The length of a `0x`, `0o` or `0b` integer at the start of `bytes`, if the dialect declares it
+/// and digits follow the prefix.
+fn radix_integer_len(bytes: &[u8], forms: NumberForms) -> Option<usize> {
+    if bytes.first() != Some(&b'0') {
+        return None;
+    }
+    let radix = match (forms.radix_integers, bytes.get(1)?.to_ascii_lowercase()) {
+        (RadixIntegers::Hex | RadixIntegers::HexOctalBinary, b'x') => Radix::Hex,
+        (RadixIntegers::HexOctalBinary, b'o') => Radix::Octal,
+        (RadixIntegers::HexOctalBinary, b'b') => Radix::Binary,
+        _ => return None,
+    };
+    // An `_` may follow the prefix directly: `0x_FF`.
+    let start = match (forms.digit_separators, bytes.get(2)) {
+        (DigitSeparators::Underscore, Some(b'_'))
+            if bytes.get(3).is_some_and(|byte| radix.is_digit(*byte)) =>
+        {
+            3
+        }
+        _ => 2,
+    };
+    let digits = digits_len(bytes, start, radix, forms.digit_separators);
+    (digits > 0).then_some(start + digits)
+}
+
+#[derive(Clone, Copy)]
+enum Radix {
+    Binary,
+    Octal,
+    Decimal,
+    Hex,
+}
+
+impl Radix {
+    fn is_digit(self, byte: u8) -> bool {
+        match self {
+            Self::Binary => matches!(byte, b'0' | b'1'),
+            Self::Octal => matches!(byte, b'0'..=b'7'),
+            Self::Decimal => byte.is_ascii_digit(),
+            Self::Hex => byte.is_ascii_hexdigit(),
+        }
+    }
+}
+
+/// How many bytes of digits start at `start`, with single `_` between digits where declared.
+fn digits_len(bytes: &[u8], start: usize, radix: Radix, separators: DigitSeparators) -> usize {
+    let mut end = start;
+    while let Some(&byte) = bytes.get(end) {
+        // An `_` counts only between two digits.
+        let separator = byte == b'_'
+            && separators == DigitSeparators::Underscore
+            && end > start
+            && bytes.get(end + 1).is_some_and(|next| radix.is_digit(*next));
+        if !radix.is_digit(byte) && !separator {
+            break;
+        }
+        end += 1;
+    }
+    end - start
+}
+
+#[cfg(test)]
+mod tests {
+    use super::number_len;
+    use crate::config::{
+        DigitLedRun, DigitSeparators, LengthMultipliers, NumberForms, PointNumbers, RadixIntegers,
+    };
+
+    const COMMON_ONLY: NumberForms = NumberForms {
+        leading_point: PointNumbers::Separate,
+        trailing_point: PointNumbers::Separate,
+        radix_integers: RadixIntegers::Absent,
+        digit_separators: DigitSeparators::Absent,
+        length_multipliers: LengthMultipliers::Absent,
+        digit_led_run: DigitLedRun::Error,
+    };
+
+    const EVERY_FORM: NumberForms = NumberForms {
+        leading_point: PointNumbers::Number,
+        trailing_point: PointNumbers::Number,
+        radix_integers: RadixIntegers::HexOctalBinary,
+        digit_separators: DigitSeparators::Underscore,
+        length_multipliers: LengthMultipliers::Present,
+        digit_led_run: DigitLedRun::Error,
+    };
+
+    #[test]
+    fn the_common_forms_are_numbers_under_any_declaration() {
+        for forms in [COMMON_ONLY, EVERY_FORM] {
+            for text in ["1", "12.5", "1e10", "1.5e-3", "2E+4"] {
+                assert_eq!(number_len(text, forms), text.len(), "{text}");
+            }
+            // The longest number, then whatever follows.
+            assert_eq!(number_len("1.2.3", forms), 3);
+            assert_eq!(number_len("1e", forms), 1);
+            assert_eq!(number_len("1e+", forms), 1);
+            assert_eq!(number_len("1eg3", forms), 1);
+            assert_eq!(number_len("12.5x", forms), 4);
+            assert_eq!(number_len("1..2", forms), 1);
+            assert_eq!(number_len("x", forms), 0);
+        }
+    }
+
+    #[test]
+    fn declared_forms_extend_the_number() {
+        let cases = [
+            (".5", 0, 2),
+            ("5.", 1, 2),
+            ("5.e3", 1, 4),
+            ("0x1F", 1, 4),
+            ("0X1f", 1, 4),
+            ("0o17", 1, 4),
+            ("0b101", 1, 5),
+            ("0b2", 1, 1),
+            ("0x", 1, 1),
+            ("0x_FF", 1, 5),
+            ("1_000", 1, 5),
+            ("1__0", 1, 1),
+            ("1_", 1, 1),
+            ("1_000.000_1", 1, 11),
+            ("10K", 2, 3),
+            ("2g", 1, 2),
+            ("10Kb", 2, 3),
+            ("1.5K", 3, 3),
+        ];
+        for (text, common, every) in cases {
+            assert_eq!(
+                number_len(text, COMMON_ONLY),
+                common,
+                "{text} (common only)"
+            );
+            assert_eq!(number_len(text, EVERY_FORM), every, "{text} (every form)");
+        }
+    }
+
+    #[test]
+    fn hex_alone_leaves_octal_and_binary_out() {
+        let hex = NumberForms {
+            radix_integers: RadixIntegers::Hex,
+            ..COMMON_ONLY
+        };
+        assert_eq!(number_len("0x1F", hex), 4);
+        assert_eq!(number_len("0o17", hex), 1);
+        assert_eq!(number_len("0b1", hex), 1);
+    }
+}

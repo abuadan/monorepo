@@ -10,7 +10,7 @@ Put each part of a dialect with the layer that reads it (D90). `chronicle-dialec
 
 ## Slice
 
-A dialect is built with `chronicle_authoring::Dialect::builder("acme").extends(ansi::dialect())`; the parser is called as `parse(source, &syntax)`; SQLite's `PRAGMA` hook compiles unchanged apart from its imports; a dialect built with no base has none of ANSI's parts.
+A dialect is built with `chronicle_authoring::Dialect::builder("acme", acme_lexical()).extends(ansi::dialect())` (the whole `LexicalConfig`, since 22); the parser is called as `parse(source, &syntax)`; SQLite's `PRAGMA` hook compiles unchanged apart from its imports; a dialect built with no base has none of ANSI's parts.
 
 ## Touches
 

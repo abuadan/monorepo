@@ -12,3 +12,6 @@ SELECT a FROM t QUALIFY
 
 --! error
 SELECT a FROM t ORDER BY a QUALIFY a > 0
+
+--! ok
+SELECT a FROM t WHERE a != 1

@@ -24,6 +24,7 @@ mod parser;
 #[cfg(test)]
 mod tests;
 mod tree;
+pub mod unicode;
 
 pub use chronicle_diagnostics::{Code, Diagnostic};
 pub use chronicle_dialect::{

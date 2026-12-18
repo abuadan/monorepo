@@ -57,3 +57,6 @@ SELECT x ] FROM t
 
 --! error chronicle::parse::reserved_word_as_name
 SELECT 1 AS select
+
+--! ok
+SELECT a FROM t WHERE a != 1

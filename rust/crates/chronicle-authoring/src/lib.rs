@@ -9,9 +9,15 @@
 //! use chronicle_authoring::operators::{Assoc, Level, LevelPlacement, Operator};
 //! use chronicle_authoring::names::AnsiLevel;
 //! use chronicle_authoring::spec::{self, Anchor, ClauseSpec, CoreClause, NodeRef, Role, SourceSpec};
-//! use chronicle_authoring::{Dialect, parse};
+//! use chronicle_authoring::{Dialect, LexicalConfig, parse};
 //!
-//! let acme = Dialect::builder("acme")
+//! // A dialect states its whole lexing. This one reads `|>` too, and takes `ansi`'s other choices.
+//! let ansi = Dialect::ansi().lexical().clone();
+//! let lexical = LexicalConfig {
+//!     symbols: [ansi.symbols.clone(), vec![Symbol::PipeForward]].concat(),
+//!     ..ansi
+//! };
+//! let acme = Dialect::builder("acme", lexical)
 //!     .reserve([Word::other("QUALIFY")])
 //!     .token_form(name!("stage"), '@')
 //!     .table_source(SourceSpec::new(
@@ -60,9 +66,11 @@
 pub use chronicle_diagnostics::{
     Applicability, Edit, Label, LabelRole, Severity, Suggestion, closest_match,
 };
+/// The lexical choices a dialect declares, all of them, with no defaults (D91).
+pub use chronicle_lexer::config as lexical;
 pub use chronicle_lexer::{
-    LexError, LexErrorKind, Lexer, QuotedIdentifier, SourceText, SourceTooLarge, TextRange,
-    TextSize, Token, TokenKind,
+    LexError, LexErrorKind, Lexer, LexicalConfig, QuotedIdentifier, SourceText, SourceTooLarge,
+    StringPrefix, TextRange, TextSize, Token, TokenKind,
 };
 pub use chronicle_parser::{
     AddedConstruct, Code, Construct, Delimiter, Diagnostic, Dialect, DialectBuilder, DialectError,
@@ -231,7 +239,7 @@ mod short_tests {
             rendered,
             format!(
                 "q.sql:1:{from}: error[chronicle::parse::unexpected_token]: expected a select item, found keyword `FROM`\n\
-                 q.sql:1:{pound}: error[chronicle::lex::unexpected_character]: unexpected character\n"
+                 q.sql:1:{pound}: error[chronicle::lex::invalid_name]: invalid name\n"
             )
         );
     }

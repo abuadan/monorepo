@@ -30,3 +30,12 @@ CREATE OR REPLACE VIEW revenue AS SELECT customer_id, sum(amount)::numeric(12, 2
 
 --! error
 SELECT a:: FROM t
+
+--! ok
+SELECT a FROM t WHERE a != 1
+
+--! ok
+SELECT U&'d!0061ta' UESCAPE '!', a FROM U&"t\0031"
+
+--! error
+SELECT U&'\00ZZ'

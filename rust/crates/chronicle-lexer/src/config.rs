@@ -1,0 +1,363 @@
+//! The lexical choices a dialect declares (D91): every lexical fact outside the common lexical set.
+//!
+//! There are no defaults. [`LexicalConfig`] has no `Default`, and every field is public, so a
+//! dialect writes the whole value, and a new choice is a compile error in every dialect that writes
+//! every field, as the built-in ones do, until it is stated. A dialect that copies another's value
+//! with `..other` takes the other's new choices silently, so only examples and tests do that. Each choice is named for its behaviour, never for a dialect. Where a choice comes from,
+//! the standard or a counted dialect, is recorded in the dialects' docs and tests, not here.
+
+use crate::symbol::Symbol;
+use std::fmt;
+
+/// Every lexical choice a dialect makes beyond the common lexical set.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LexicalConfig {
+    /// Symbols beyond the common set, such as `[` `]`, `:`, `?`, `{` `}`, `->` or `!=`. Where
+    /// spellings overlap, the longest one at a point wins.
+    pub symbols: Vec<Symbol>,
+    /// The ways to quote an identifier, in order of preference (the first is what a fix suggests).
+    pub identifier_quotes: Vec<IdentifierQuote>,
+    /// What escapes a `'` inside a `'..'` string besides `''`.
+    pub string_escapes: Escapes,
+    /// Whether `'a'`, a separator with a newline, then `'b'` is one string, and which comments
+    /// that separator may hold.
+    pub string_continuation: StringContinuation,
+    /// Prefixes that, written directly before a `'`, belong to the string: `N'..'`, `X'..'`,
+    /// `U&'..'`.
+    pub string_prefixes: Vec<StringPrefix>,
+    /// Prefixes that, written directly before a `"`, belong to the quoted identifier: `U&"x"`.
+    pub identifier_prefixes: Vec<StringPrefix>,
+    /// Whether `_charset'..'` is one string.
+    pub charset_introducers: CharsetIntroducers,
+    /// Whether `$tag$...$tag$` is a string.
+    pub dollar_quotes: DollarQuotes,
+    /// Whether `/* */` comments nest.
+    pub block_comments: BlockComment,
+    /// Whether `--` must be followed by whitespace to start a comment.
+    pub line_comments: LineComment,
+    /// Which characters are whitespace.
+    pub whitespace: Whitespace,
+    /// What `$` is when it starts no parameter or dollar-quoted string.
+    pub dollar_sign: DollarSign,
+    /// Which words are names.
+    pub names: Names,
+    /// Which number forms exist beyond `1`, `1.5` and `1.5E3`.
+    pub numbers: NumberForms,
+    /// Which parameter placeholders exist.
+    pub parameters: ParameterStyles,
+}
+
+impl LexicalConfig {
+    pub fn has_quote(&self, quote: IdentifierQuote) -> bool {
+        self.identifier_quotes.contains(&quote)
+    }
+
+    /// Whether the dialect declares `symbol` (the common set is not declared: it is always there).
+    /// Symbols are compared by spelling, as the scanner reads them, so `Symbol::custom("->")`
+    /// and `Symbol::Arrow` are the same declaration.
+    pub fn declares(&self, symbol: &Symbol) -> bool {
+        self.symbols
+            .iter()
+            .any(|declared| declared.text() == symbol.text())
+    }
+}
+
+/// A way to quote an identifier. A dialect declares the ones it has, and the scanner reads only
+/// those: `"x"` is a quoted identifier only where `DoubleQuote` is declared, and `[` opens a quoted
+/// identifier only where `Bracket` is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum IdentifierQuote {
+    /// `"name"`.
+    DoubleQuote,
+    /// `` `name` ``.
+    Backtick,
+    /// `[name]`. Where `[` is also a declared symbol, the scanner reads `[` as a symbol directly
+    /// after something that can be subscripted, and as a quote everywhere else.
+    Bracket,
+}
+
+impl IdentifierQuote {
+    pub const fn open(self) -> char {
+        match self {
+            Self::DoubleQuote => '"',
+            Self::Backtick => '`',
+            Self::Bracket => '[',
+        }
+    }
+
+    pub const fn close(self) -> char {
+        match self {
+            Self::DoubleQuote => '"',
+            Self::Backtick => '`',
+            Self::Bracket => ']',
+        }
+    }
+
+    /// `name` quoted this way, with a closing character inside the name doubled.
+    pub fn quote(self, name: &str) -> String {
+        let close = self.close();
+        let escaped = name.replace(close, &format!("{close}{close}"));
+        format!("{}{escaped}{close}", self.open())
+    }
+}
+
+/// What escapes a closer inside a `'..'` string, so it does not end it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Escapes {
+    /// Only a doubled closer: `'it''s'`.
+    Doubled,
+    /// A doubled closer, or a backslash before any character: `'it\'s'`.
+    DoubledOrBackslash,
+}
+
+/// Whether a string continues across a newline, and across which comments. In every form the
+/// separator between two parts holds a newline, and only a part that closes is joined: `'a'`, a
+/// newline, then an unclosed `'b` is two tokens. The joined token covers the separator, comments
+/// included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StringContinuation {
+    /// `'a'` and `'b'` are two strings, whatever separates them.
+    Absent,
+    /// `'a'`, whitespace that holds a newline, then `'b'` is one string token. A comment between
+    /// the parts ends it.
+    AcrossWhitespace,
+    /// As [`Self::AcrossWhitespace`], and the separator may also hold `--` comments.
+    AcrossLineComments,
+    /// As [`Self::AcrossWhitespace`], and the separator may also hold `--` and `/* */` comments.
+    AcrossComments,
+}
+
+/// Whether `_charset'..'` is one string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CharsetIntroducers {
+    /// `_utf8'x'` is the word `_utf8` then the string `'x'`.
+    Absent,
+    /// `_` and a character-set name (an ASCII letter, then ASCII letters, digits and `_`),
+    /// directly before a `'`, belong to the string.
+    Present,
+}
+
+/// What `$tag$ ... $tag$` (and `$$ ... $$`) is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DollarQuotes {
+    /// Not a string.
+    Absent,
+    /// A string with no escapes, closed by the next appearance of its delimiter. The tag is empty
+    /// or a name, without `$`, under the dialect's [`Names`].
+    Strings,
+}
+
+/// Whether bracketed comments nest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BlockComment {
+    /// The first `*/` ends the comment.
+    Flat,
+    /// `/* a /* b */ c */` is one comment.
+    Nested,
+}
+
+/// What `--` must be followed by to start a comment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LineComment {
+    /// `--` always starts a comment: `5--3` is `5` and a comment.
+    AnyFollower,
+    /// `--` starts a comment only before whitespace, a control character or the end of the input:
+    /// `5--3` is `5 - -3`.
+    NeedsSpace,
+}
+
+/// Which characters are whitespace. ASCII space, tab, newline, carriage return and form feed are
+/// whitespace in every dialect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Whitespace {
+    /// Only ASCII whitespace. Other spaces, such as U+00A0, are word characters.
+    Ascii,
+    /// Every character with the Unicode `White_Space` property.
+    Unicode,
+}
+
+/// What `$` is outside a parameter or a dollar-quoted string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DollarSign {
+    /// A word character: `a$b` is one word. A word cannot start with it.
+    WordCharacter,
+    /// A token of its own: `a$b` is `a` `$` `b`.
+    Symbol,
+}
+
+/// Which words are names. A name that starts with an ASCII letter and continues with ASCII
+/// letters, digits and `_` is a name in every dialect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Names {
+    /// Which non-ASCII characters a name may hold.
+    pub repertoire: Repertoire,
+    /// Whether a name may start with `_`.
+    pub leading_underscore: LeadingUnderscore,
+}
+
+/// Which non-ASCII characters a name may hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Repertoire {
+    /// None: `café` is a malformed word.
+    Ascii,
+    /// The standard's: a name starts with a character of general category Lu, Ll, Lt, Lm, Lo or
+    /// Nl, and continues with those, U+00B7, Mn, Mc, Nd, Pc or Cf.
+    UnicodeStandard,
+    /// Every non-ASCII character that is not whitespace, anywhere in a name.
+    AnyNonAscii,
+}
+
+/// Whether a name may start with `_`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LeadingUnderscore {
+    Allowed,
+    /// `_x` is a malformed word.
+    Rejected,
+}
+
+/// The number forms beyond `1`, `1.5` and `1.5E3`, and what a digit-led run that is no number is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct NumberForms {
+    /// Whether `.5` is a number.
+    pub leading_point: PointNumbers,
+    /// Whether `5.` is a number.
+    pub trailing_point: PointNumbers,
+    /// Which `0x`, `0o` and `0b` integers exist.
+    pub radix_integers: RadixIntegers,
+    /// Whether `_` may stand between digits: `1_000`.
+    pub digit_separators: DigitSeparators,
+    /// Whether a large-object length such as `10K` is one token.
+    pub length_multipliers: LengthMultipliers,
+    /// What a run that starts with a digit but is no number is (`1abc`).
+    pub digit_led_run: DigitLedRun,
+}
+
+/// Whether a number may start (`.5`) or end (`5.`) with its point.
+///
+/// One extent rule applies wherever a form is declared: a number takes a trailing `.` only if the
+/// next character is not another `.`, so `1..2` is `1` `..` `2`; and a `.` starts a number only if
+/// it does not directly follow a name, quote, `)`, `]` or digit, so `t.5` is `t` `.` `5`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PointNumbers {
+    /// The point is a `.` token of its own.
+    Separate,
+    /// The point belongs to the number.
+    Number,
+}
+
+/// Which integers with a radix prefix exist. The prefix's letter may be either case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RadixIntegers {
+    Absent,
+    /// `0x1F` only.
+    Hex,
+    /// `0x1F`, `0o17` and `0b101`.
+    HexOctalBinary,
+}
+
+/// Whether `_` may stand between digits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DigitSeparators {
+    Absent,
+    /// One `_` between two digits, or after a radix prefix: `1_000`, `0x_FF`.
+    Underscore,
+}
+
+/// Whether a large-object length (`10K`, `2G`) is one token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LengthMultipliers {
+    Absent,
+    /// An unsigned integer directly followed by `K`, `M`, `G`, `T` or `P`, in either case.
+    Present,
+}
+
+/// What a run that starts with a digit, or a number's `.`, but is no number is: `1abc`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DigitLedRun {
+    /// One malformed `Number` token over the whole run.
+    Error,
+    /// One word.
+    Word,
+    /// The number ends where the declared number forms end, and the rest is scanned again:
+    /// `1abc` is `1` then `abc`, and `0x1F` without radix integers is `0` then `x1F`.
+    NumberThenWord,
+}
+
+/// Which parameter placeholders the dialect has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ParameterStyles {
+    /// `$1`, `$2`.
+    pub dollar_number: bool,
+    /// `:name`.
+    pub colon_name: bool,
+    /// `?` and `?2`.
+    pub question_mark: bool,
+}
+
+/// Letters written directly before a quote that make it a prefixed literal (`N'..'`, `X'..'`,
+/// `U&'..'`). ASCII letters and digits, optionally ending in `&`, kept in the case written and
+/// compared without regard to case.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StringPrefix(Box<str>);
+
+/// A prefix that is empty or is not ASCII letters and digits with an optional final `&`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidStringPrefix(pub String);
+
+impl fmt::Display for InvalidStringPrefix {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "`{}` is not a valid literal prefix (ASCII letters and digits, optionally ending in `&`)",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for InvalidStringPrefix {}
+
+impl StringPrefix {
+    pub fn new(text: &str) -> Result<Self, InvalidStringPrefix> {
+        let letters = text.strip_suffix('&').unwrap_or(text);
+        if letters.is_empty() || !letters.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+            return Err(InvalidStringPrefix(text.to_owned()));
+        }
+        Ok(Self(text.into()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Whether `text` is this prefix, in any case.
+    pub fn is(&self, text: &str) -> bool {
+        self.0.eq_ignore_ascii_case(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+
+    #[test]
+    fn a_declared_symbol_matches_by_spelling() {
+        let mut config = crate::test_config();
+        use crate::Symbol;
+        config.symbols = vec![Symbol::Arrow];
+        assert!(config.declares(&Symbol::Custom("->".into())));
+        assert!(config.declares(&Symbol::custom("->").unwrap()));
+        assert!(!config.declares(&Symbol::LongArrow));
+    }
+
+    use super::StringPrefix;
+
+    #[test]
+    fn a_prefix_is_ascii_letters_and_digits_with_an_optional_final_ampersand() {
+        for valid in ["N", "x", "U&", "e2"] {
+            assert!(StringPrefix::new(valid).is_ok(), "{valid}");
+        }
+        for invalid in ["", "&", "U&&", "&U", "é", "a b", "_x"] {
+            assert!(StringPrefix::new(invalid).is_err(), "{invalid}");
+        }
+        assert!(StringPrefix::new("U&").unwrap().is("u&"));
+    }
+}

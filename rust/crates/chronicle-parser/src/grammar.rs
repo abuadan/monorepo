@@ -83,6 +83,7 @@ pub(crate) const NODE_KIND_OWNERS: &[(&str, &[SyntaxKind])] = &[
             SyntaxKind::Name,
             SyntaxKind::Alias,
             SyntaxKind::DataType,
+            SyntaxKind::UescapeClause,
         ],
     ),
     // Emitted for the clauses a dialect declares: the kind comes from the dialect's spec.

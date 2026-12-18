@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 rowan = "0.17"
+unicode-properties = { version = "0.1.5", default-features = false, features = ["general-category"] }
 
 
 [lints]

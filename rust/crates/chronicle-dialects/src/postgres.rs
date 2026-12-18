@@ -5,7 +5,10 @@
 //! - unquoted names fold to lower case ([`Fold::Lower`]), so `Orders` and `orders` are one table,
 //! - `$1`, `$2` parameters,
 //! - `$tag$...$tag$` and `$$...$$` strings,
-//! - nested block comments (`/* a /* b */ c */`).
+//! - the `!=` comparison.
+//!
+//! Its lexing is stated in full in [`lexical`], each choice from the classification matrix in
+//! `research-q2-sql-clause-5.md` §3 (sources PG-LEX, PostgreSQL 19 §4.1, and PG-SCAN, `scan.l`).
 //!
 //! The ANSI grammar already reads `x::type` casts, PostgreSQL type names such as `bigserial`,
 //! `timestamptz` and `jsonb`, `DROP ... IF EXISTS` and `CREATE OR REPLACE VIEW`; the fixture
@@ -18,7 +21,17 @@
 //! assert!(parsed.errors().is_empty());
 //! ```
 
-use chronicle_authoring::{Dialect, DollarQuotes, Fold, ParameterStyles};
+use chronicle_authoring::lexical::{
+    BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarSign, Escapes,
+    LeadingUnderscore, LengthMultipliers, LineComment, Names, NumberForms, PointNumbers,
+    RadixIntegers, Repertoire, StringContinuation, Whitespace,
+};
+use chronicle_authoring::names::AnsiLevel;
+use chronicle_authoring::operator_form::Symbol;
+use chronicle_authoring::operators::Operator;
+use chronicle_authoring::{
+    Dialect, DollarQuotes, Fold, IdentifierQuote, LexicalConfig, ParameterStyles, StringPrefix,
+};
 use std::sync::LazyLock;
 
 /// The PostgreSQL dialect. Cheap to call: it is built once.
@@ -27,16 +40,74 @@ pub fn dialect() -> Dialect {
     POSTGRES.clone()
 }
 
+/// PostgreSQL's lexical choices. Item IDs are those of `research-q2-sql-clause-5.md` §4.1.
+#[allow(
+    clippy::expect_used,
+    reason = "invariant: each symbol and prefix below is a literal that `custom` and `new` accept"
+)]
+pub fn lexical() -> LexicalConfig {
+    let prefix = |text: &str| StringPrefix::new(text).expect("a valid prefix");
+    LexicalConfig {
+        symbols: vec![
+            // S5 `:` (array slices), S6 `?` (an operator character), S7 `[` `]`, D4 `->`, and the
+            // `!=` operator. S10 `{` `}` and D9 `{-` `-}` are no tokens of PostgreSQL's.
+            Symbol::custom(":").expect("a standard token"),
+            Symbol::custom("?").expect("a standard token"),
+            Symbol::LBracket,
+            Symbol::RBracket,
+            Symbol::Arrow,
+            Symbol::BangEq,
+        ],
+        identifier_quotes: vec![IdentifierQuote::DoubleQuote],
+        // L1: PostgreSQL 19 has no `standard_conforming_strings = off`: `''` only.
+        string_escapes: Escapes::Doubled,
+        // L2: PG-LEX 4.1.2.1, and `scan.l`, whose gap between parts allows `{comment}`, a `--`
+        // comment only: narrower than the standard, which also allows `/* */`.
+        string_continuation: StringContinuation::AcrossLineComments,
+        // L4 `N'..'`, L6 `X'..'` (a bit string, lexically one token), L5 `U&'..'`.
+        string_prefixes: vec![prefix("N"), prefix("X"), prefix("U&")],
+        // N6 `U&"x"` (PG-LEX 4.1.1).
+        identifier_prefixes: vec![prefix("U&")],
+        // L3: `_x'..'` is the name `_x` then a string, the `type 'string'` form.
+        charset_introducers: CharsetIntroducers::Absent,
+        dollar_quotes: DollarQuotes::Strings,
+        // P4: comments nest (PG-LEX 4.1.5).
+        block_comments: BlockComment::Nested,
+        line_comments: LineComment::AnyFollower,
+        // P1: only ASCII whitespace; every byte from 0x80 is a name byte (PG-SCAN `ident_cont`).
+        whitespace: Whitespace::Ascii,
+        // S11: `$` continues a name (PG-LEX 4.1.1).
+        dollar_sign: DollarSign::WordCharacter,
+        names: Names {
+            repertoire: Repertoire::AnyNonAscii,
+            leading_underscore: LeadingUnderscore::Allowed,
+        },
+        numbers: NumberForms {
+            // L7: `.5` and `5.` (PG-LEX 4.1.2.6).
+            leading_point: PointNumbers::Number,
+            trailing_point: PointNumbers::Number,
+            // L9, L10, L11: PostgreSQL 16 and later.
+            radix_integers: RadixIntegers::HexOctalBinary,
+            digit_separators: DigitSeparators::Underscore,
+            // L12: `10K` is trailing junk after a number.
+            length_multipliers: LengthMultipliers::Absent,
+            // L13: PostgreSQL 15 and later reject trailing junk (PG-SCAN `integer_junk`).
+            digit_led_run: DigitLedRun::Error,
+        },
+        parameters: ParameterStyles {
+            dollar_number: true,
+            colon_name: false,
+            question_mark: false,
+        },
+    }
+}
+
 fn build() -> Dialect {
-    Dialect::builder("postgres")
+    Dialect::builder("postgres", lexical())
+        .extends(Dialect::ansi())
         .fold(Fold::Lower)
         .default_schema("public")
-        .parameters(ParameterStyles {
-            dollar_number: true,
-            ..ParameterStyles::default()
-        })
-        .dollar_quotes(DollarQuotes::Strings)
-        .nested_block_comments(true)
+        .operator(AnsiLevel::Comparison, Operator::infix(Symbol::BangEq))
         .build()
         .unwrap_or_else(|error| unreachable!("the postgres dialect is valid: {error}"))
 }
@@ -47,7 +118,7 @@ mod tests {
     use chronicle_authoring::{Dialect, Fold, Lexer, SourceText, TokenKind};
 
     fn kinds(source: &str, dialect: &Dialect) -> Vec<TokenKind> {
-        Lexer::with_config(
+        Lexer::new(
             SourceText::try_from(source).unwrap(),
             dialect.lexical().clone(),
         )

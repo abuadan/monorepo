@@ -15,9 +15,8 @@ A dialect author adds a statement, a clause at a slot and an infix form, each wi
 ## Touches
 
 - every rule in `chronicle-dialects` (Postgres, Snowflake, SQLite) becomes a hook at the place 11 provides, or a table entry
-- **gating today's leaks** (roadmap.md known gaps): Postgres's `x::type` cast moves out of the ANSI operator table into the dialects that have it; `$` as a word character becomes a lexical option of Postgres and Snowflake only
+- **gating today's leaks** (roadmap.md known gaps): Postgres's `x::type` cast moves out of the ANSI operator table into the dialects that have it. (`$` as a word character is done: a declared choice since 22.)
 - **removing an inherited form**: a dialect can drop an expression form it extends from (`STRUCT(..)`, `DATE '..'`)
-- **lexical options as enums**: make the lexer's `Escapes::{Doubled, DoubledOrBackslash}` public and the type of the field that is today `backslash_escapes: bool`, deleting `Escapes::of(&config)`; the same for `nested_block_comments: bool`. `Quoted`, `Quoting` and `Escapes` otherwise stay lexer-private: hooks see `TokenKind::String` and `QuotedIdentifier`, never the quoting.
 - deleting the `Rule` interpreter, `spec::seq`, `ParserExtension` and string-named extensions (R14)
 
 ## Notes

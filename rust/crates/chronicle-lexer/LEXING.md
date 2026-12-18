@@ -51,7 +51,7 @@ An item is split where dialects disagree: the agreed part is in the set, and the
 
 ### 2. Declared by the dialect (`LexicalConfig`)
 
-Every other lexical choice is data that each dialect states. There are no defaults: a dialect that says nothing about a choice does not build. Each choice is named for its behaviour, never for a dialect (`LineComment::NeedsSpace`, not `MySqlComments`). Each one traces to the standard or to a counted dialect, recorded in docs and tests. The lexer's code never names a dialect (D91). `ansi` states the standard's reading of every Clause 5 item outside the set, and other dialects state their own.
+Every other lexical choice is data that each dialect states. There are no defaults: `LexicalConfig` has no `Default` and every field is public, so a dialect writes the whole value, and a choice it leaves out does not compile. A dialect states its whole lexing even when it extends another: `Dialect::builder` takes the `LexicalConfig`, and `.extends` inherits syntax, never lexing. An operator that uses a symbol outside the set and the dialect's declared `symbols` fails the build, rather than being added to the lexing silently. Each choice is named for its behaviour, never for a dialect (`LineComment::NeedsSpace`, not `MySqlComments`). Each one traces to the standard or to a counted dialect, recorded in docs and tests. The lexer's code never names a dialect (D91). `ansi` states the standard's reading of every Clause 5 item outside the set, and other dialects state their own.
 
 - symbols beyond the set, such as `[` `]`, `:`, `?`, `{` `}`, `->`, `!=` and `@`
 - quote characters for names: `"`, `` ` ``, `[ ]`
@@ -61,7 +61,7 @@ Every other lexical choice is data that each dialect states. There are no defaul
 - whitespace: ASCII only, or Unicode `White_Space`
 - number forms: `.5` and `5.`, `0x`/`0o`/`0b` integers, `_` between digits, `10K`, and what a digit-led run like `1abc` is: an error (`ansi`), one word, or a number then a word (Snowflake: `1 AS abc`). The scanner reads this choice when ending the number, so the lexer still never splits a token.
 - prefixed literals: `_charset'..'`, `N'..'`, `U&'..'`, `U&"x"`, `X'..'`
-- string continuation across a newline
+- string continuation across a newline, and whether across `--` or all comments
 - parameter styles: `?`, `$1`, `:name`
 - token shapes: word prefixes, where a declared symbol directly followed by a word is one token (`@stage`). A shape applies everywhere in the text, so a dialect declares one only where the spelling can mean nothing else.
 - dollar-quoted strings `$tag$..$tag$`
@@ -97,24 +97,13 @@ The test, from D91. A dialect contradicts an item when, under its default settin
 | `SourceText`, `SourceTooLarge` | lexer | prove once that the source fits Rowan's `u32` offsets |
 | `Scanner` (private), `RawToken`, `RawKind` (crate-private) | lexer | an extent without a kind: where a token ends |
 | `Token`, `TokenKind`, `LexError`, `LexErrorKind` | lexer | the kind of an exact slice, and any lexical error |
-| `LexicalConfig` and its option types | lexer | the lexical choices a dialect declares; re-exported by the dialect crates, not redefined (D90) |
+| `LexicalConfig` and its option types (module `config`) | lexer | the lexical choices a dialect declares; re-exported by the dialect crates, not redefined (D90) |
+| `string_parts`, `unquote_identifier` | lexer | where the quoted parts of a string token are, and an ordinary quoted name's text: the token's own structure, not a meaning |
+| `UnicodeLiteral`, `UnicodeEscapeError` (module `unicode`) | parser | what a `U&` literal's escapes mean, which depends on the `UESCAPE` clause after it: grammar, so not the lexer's |
 
 ## Where the code is today
 
-These are the departures from the above. Each is fixed in M20-22 unless a line says otherwise.
+These are the departures from the above, each with the ticket that fixes it.
 
-- `LexicalConfig::default()` exists and holds ANSI's quoting. `Lexer::new` uses it.
-- The built-in tables are not the set:
-  - they build in `!=`;
-  - `[` `]` are a flag (`subscripts`) rather than declared symbols;
-  - they lack `&`, `|`, `..` and `=>`;
-  - `..`, `{-`, `-}`, `{\` and `\}` cannot be declared through `Symbol::custom`;
-  - `Symbol::Cast` names a meaning rather than a spelling.
-- `$` is a word character in every dialect.
-- Word extent and name validity both use Rust's `is_alphanumeric`, which matches neither the standard nor any dialect. The parser checks a word's characters again (`Input::is_identifier` through `has_unquoted_name_shape`, and `diagnose.rs` walking back over characters).
-- `.5` and `5.` are not numbers. `0x1F`, `1_000`, `10K` and `1abc` each lex as one `Word` with no error.
-- Prefixed literals exist only through `string_prefixes`, and `U&` cannot be one.
-- Whitespace is ASCII only, so non-ASCII spaces become `Unknown` tokens with an error.
-- Comments do not nest unless `nested_block_comments` is set. `--` always starts a comment.
 - An ASCII character with no defined meaning becomes a `Punctuation` token with no error. The parser then either glues it to a word as a token form (`TokenKind::Custom`, for `@stage`) or reports it as an unexpected character. Fixed in M20-23: word prefixes become a declared shape in the lexer, and undeclared characters become error tokens.
 - Two stages decide whether a word is a keyword or a name. The parser's `Input` maps reserved words to `Keyword`, and the grammar then decides the tree kind where it consumes the word (`bump_name`, `bump_keyword`). Fixed in M20-16.

@@ -980,7 +980,7 @@ mod array_suffix_tests {
 
     #[test]
     fn a_bracket_suffix_is_an_array_of_the_type_before_it() {
-        let dialect = Dialect::builder("pg")
+        let dialect = Dialect::builder("pg", Dialect::ansi().lexical().clone())
             .extends(Dialect::ansi())
             .build()
             .unwrap();

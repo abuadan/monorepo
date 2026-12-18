@@ -1,13 +1,25 @@
 //! Shared SQL scanner and context-free lexer classification.
+//!
+//! The lexer knows exactly the common lexical set (D91). Every other lexical choice is a
+//! [`LexicalConfig`] the dialect declares, with no defaults. See `LEXING.md`.
 
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4). The few
 // `expect`s that remain guard invariants in this crate's own code and carry an `allow` with the reason.
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+pub mod config;
 mod cursor;
+mod names;
+mod number;
 mod scanner;
 mod symbol;
 
+pub use config::{
+    BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarQuotes, DollarSign,
+    Escapes, IdentifierQuote, InvalidStringPrefix, LeadingUnderscore, LengthMultipliers,
+    LexicalConfig, LineComment, Names, NumberForms, ParameterStyles, PointNumbers, RadixIntegers,
+    Repertoire, StringContinuation, StringPrefix, Whitespace,
+};
 pub use symbol::{InvalidSymbol, Symbol};
 
 use std::borrow::Cow;
@@ -22,6 +34,12 @@ pub enum LexErrorKind {
     UnterminatedQuotedIdentifier,
     UnterminatedBlockComment,
     UnterminatedDollarString,
+    /// A word that is not a name under the dialect's [`Names`]: `café` where names are ASCII, or
+    /// `_x` where a name may not start with `_`. The error covers the whole word.
+    InvalidName,
+    /// A run that starts like a number but is none, where the dialect reads such a run as an error
+    /// ([`DigitLedRun::Error`]): `1abc`, `0x`. The error covers the whole run.
+    MalformedNumber,
 }
 
 impl fmt::Display for LexErrorKind {
@@ -32,10 +50,11 @@ impl fmt::Display for LexErrorKind {
             Self::UnterminatedQuotedIdentifier => "unterminated quoted identifier",
             Self::UnterminatedBlockComment => "unterminated block comment",
             Self::UnterminatedDollarString => "unterminated dollar-quoted string",
+            Self::InvalidName => "invalid name",
+            Self::MalformedNumber => "malformed number",
         })
     }
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LexError {
     pub kind: LexErrorKind,
@@ -218,166 +237,6 @@ impl<'src> Token<'src> {
     pub fn end(self) -> TextSize {
         self.span.end()
     }
-
-    /// Whether this word-shaped token matches Chronicle's current provisional
-    /// unquoted-name shape. This is lexical evidence only: it does not decide
-    /// whether a name is permitted at a particular grammar position.
-    ///
-    /// The shape is intentionally conservative and is not yet claimed to
-    /// conform to a selected ISO SQL edition: Unicode alphabetic or `_`
-    /// starts, followed by Unicode alphanumeric, `_`, or `$` characters.
-    pub fn has_unquoted_name_shape(self) -> bool {
-        let mut chars = self.text.chars();
-        let Some(first) = chars.next() else {
-            return false;
-        };
-        (first.is_alphabetic() || first == '_')
-            && chars.all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '$')
-    }
-}
-
-/// A way to quote an identifier. A dialect declares the ones it has, and the scanner reads only
-/// those: `"x"` is a quoted identifier only where `DoubleQuote` is declared, and `[` is an opening
-/// bracket (array subscripts and types such as `int[]`) unless `Bracket` is declared.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum IdentifierQuote {
-    /// `"name"`: ANSI SQL, PostgreSQL, Snowflake, Oracle, SQLite.
-    DoubleQuote,
-    /// `` `name` ``: MySQL, BigQuery, Spark, Hive, SQLite.
-    Backtick,
-    /// `[name]`: SQL Server, SQLite. A dialect with this has no `[` for subscripts.
-    Bracket,
-}
-
-impl IdentifierQuote {
-    pub const fn open(self) -> char {
-        match self {
-            Self::DoubleQuote => '"',
-            Self::Backtick => '`',
-            Self::Bracket => '[',
-        }
-    }
-
-    pub const fn close(self) -> char {
-        match self {
-            Self::DoubleQuote => '"',
-            Self::Backtick => '`',
-            Self::Bracket => ']',
-        }
-    }
-
-    /// `name` quoted this way, with a closing character inside the name doubled.
-    pub fn quote(self, name: &str) -> String {
-        let close = self.close();
-        let escaped = name.replace(close, &format!("{close}{close}"));
-        format!("{}{escaped}{close}", self.open())
-    }
-}
-
-impl Default for LexicalConfig {
-    fn default() -> Self {
-        Self {
-            identifier_quotes: vec![IdentifierQuote::DoubleQuote],
-            subscripts: true,
-            backslash_escapes: false,
-            nested_block_comments: false,
-            string_prefixes: Vec::new(),
-            parameters: ParameterStyles::default(),
-            extra_operators: Vec::new(),
-            dollar_quotes: DollarQuotes::Unsupported,
-        }
-    }
-}
-
-impl LexicalConfig {
-    pub fn has_quote(&self, quote: IdentifierQuote) -> bool {
-        self.identifier_quotes.contains(&quote)
-    }
-}
-
-/// Letters written directly before a `'` that make it a prefixed string (`E'..'`, `X'..'`).
-/// ASCII letters and digits only, kept in the case it was written in and compared without regard
-/// to case.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct StringPrefix(Box<str>);
-
-/// A string prefix that is empty or has a character other than an ASCII letter or digit.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InvalidStringPrefix(pub String);
-
-impl fmt::Display for InvalidStringPrefix {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "`{}` is not a valid string prefix (ASCII letters and digits only)",
-            self.0
-        )
-    }
-}
-
-impl std::error::Error for InvalidStringPrefix {}
-
-impl StringPrefix {
-    pub fn new(text: &str) -> Result<Self, InvalidStringPrefix> {
-        if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
-            return Err(InvalidStringPrefix(text.to_owned()));
-        }
-        Ok(Self(text.into()))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// Whether `word` is this prefix, in any case.
-    pub fn is(&self, word: &str) -> bool {
-        self.0.eq_ignore_ascii_case(word)
-    }
-}
-
-/// Which parameter placeholders the dialect has. Each style is off by default.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct ParameterStyles {
-    /// `$1`, `$2` (PostgreSQL).
-    pub dollar_number: bool,
-    /// `:name` (Oracle, SQLite).
-    pub colon_name: bool,
-    /// `?` (SQLite, MySQL, JDBC).
-    pub question_mark: bool,
-}
-
-/// The lexical choices a dialect makes: which forms exist, not what they mean. The default is the
-/// scanner's behaviour before dialects could choose.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct LexicalConfig {
-    /// The ways to quote an identifier, in order of preference (the first is what a fix suggests).
-    /// ANSI SQL has `"` only.
-    pub identifier_quotes: Vec<IdentifierQuote>,
-    /// `[` and `]` are punctuation, for array subscripts and types such as `int[]`. Independent of
-    /// `identifier_quotes`: a dialect may declare both (see the scanner for how `[` is then read).
-    pub subscripts: bool,
-    /// `\'` and `\n` inside a `'...'` string (MySQL, BigQuery, Hive); otherwise only `''` escapes.
-    pub backslash_escapes: bool,
-    /// `/* a /* b */ c */` is one comment (PostgreSQL).
-    pub nested_block_comments: bool,
-    /// Letters that, written directly before a `'`, belong to the string: `E'..'`, `X'..'`.
-    /// ASCII letters and digits only, compared without regard to case.
-    pub string_prefixes: Vec<StringPrefix>,
-    pub parameters: ParameterStyles,
-    /// Operators beyond the ANSI ones, such as `->` or `|>`. The longest match wins.
-    pub extra_operators: Vec<Symbol>,
-    /// Whether `$tag$...$tag$` is a string.
-    pub dollar_quotes: DollarQuotes,
-}
-
-/// What `$tag$ ... $tag$` (and `$$ ... $$`) is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DollarQuotes {
-    /// Not a string: `$` is only a character of a word, as in ANSI SQL.
-    Unsupported,
-    /// A string with no escapes, closed by the next appearance of its delimiter (PostgreSQL,
-    /// Snowflake).
-    Strings,
 }
 
 /// Reads source extents only: where the next token ends, never what it is. Private so `Lexer` is
@@ -388,7 +247,7 @@ struct Scanner<'src> {
 }
 
 impl<'src> Scanner<'src> {
-    fn with_config(source: &'src str, config: LexicalConfig) -> Self {
+    fn new(source: &'src str, config: LexicalConfig) -> Self {
         Self {
             cursor: cursor::Cursor::new(source),
             config,
@@ -400,23 +259,21 @@ impl<'src> Scanner<'src> {
     }
 }
 
-/// Classifies scanner extents into SQL lexical categories without grammar
-/// position or dialect configuration.
+/// Classifies scanner extents into SQL lexical categories, under the dialect's lexical choices and
+/// without grammar position.
 pub struct Lexer<'src> {
     source: &'src str,
     scanner: Scanner<'src>,
 }
 
 impl<'src> Lexer<'src> {
-    pub fn new(source: SourceText<'src>) -> Self {
-        Self::with_config(source, LexicalConfig::default())
-    }
-
-    pub fn with_config(source: SourceText<'src>, config: LexicalConfig) -> Self {
+    /// A lexer for `source` under `config`. There is no lexer without a configuration: every
+    /// lexical choice outside the common set is the dialect's (D91).
+    pub fn new(source: SourceText<'src>, config: LexicalConfig) -> Self {
         let source = source.as_str();
         Self {
             source,
-            scanner: Scanner::with_config(source, config),
+            scanner: Scanner::new(source, config),
         }
     }
 
@@ -427,13 +284,7 @@ impl<'src> Lexer<'src> {
         let end = start + raw.len;
         let text = &self.source[start..end];
         let (kind, error) = if raw.kind == RawKind::Candidate {
-            // An unterminated quoted spelling is still a token: it becomes a `Word` with the
-            // error, so the tree keeps its text and the parser can recover.
-            let config = &self.scanner.config;
-            match classify_candidate(text, Escapes::of(config), config.dollar_quotes) {
-                Ok(kind) => (kind, None),
-                Err(error) => (TokenKind::Word, Some(error)),
-            }
+            classify_candidate(text, &self.scanner.config)
         } else {
             (classify_raw_kind(raw.kind), raw.error)
         };
@@ -461,22 +312,39 @@ impl<'src> Iterator for Lexer<'src> {
 
 impl std::iter::FusedIterator for Lexer<'_> {}
 
-/// The category of one scanner candidate: a quoted spelling, a number or a word. A quoted
-/// spelling that is not closed is an error, named for its quoting.
-fn classify_candidate(
-    text: &str,
-    escapes: Escapes,
-    dollar_quotes: DollarQuotes,
-) -> Result<TokenKind, LexErrorKind> {
-    match Quoted::of(text, escapes, dollar_quotes) {
-        Some(quoted) if quoted.is_closed() => Ok(quoted.quoting.kind()),
-        Some(quoted) => Err(quoted.quoting.unterminated()),
-        None if is_number(text) => Ok(TokenKind::Number),
-        None => Ok(TokenKind::Word),
+/// The category of one scanner candidate, and its error if it is malformed: a quoted spelling, a
+/// number, a digit-led run or a word. A malformed token keeps its full extent (D91).
+fn classify_candidate(text: &str, config: &LexicalConfig) -> (TokenKind, Option<LexErrorKind>) {
+    if let Some(quoted) = Quoted::of(text, config) {
+        // An unterminated quoted spelling is still a token: it becomes a `Word` with the error, so
+        // the tree keeps its text and the parser can recover.
+        return if quoted.is_closed(config) {
+            (quoted.quoting.kind(), None)
+        } else {
+            (TokenKind::Word, Some(quoted.quoting.unterminated()))
+        };
+    }
+    if text.starts_with(|ch: char| ch.is_ascii_digit() || ch == '.') {
+        if number::number_len(text, config.numbers) == text.len() {
+            return (TokenKind::Number, None);
+        }
+        return match config.numbers.digit_led_run {
+            DigitLedRun::Word => (TokenKind::Word, None),
+            // The scanner ends a number where its forms end, so a run reaches here only as one
+            // number; anything else is malformed all the same.
+            DigitLedRun::Error | DigitLedRun::NumberThenWord => {
+                (TokenKind::Number, Some(LexErrorKind::MalformedNumber))
+            }
+        };
+    }
+    if names::is_name(text, config.names, config.dollar_sign) {
+        (TokenKind::Word, None)
+    } else {
+        (TokenKind::Word, Some(LexErrorKind::InvalidName))
     }
 }
 
-/// The quoted part of a candidate, from its opener to its end (a string prefix such as `E` is not
+/// The quoted part of a candidate, from its opener to its end (a prefix such as `N` or `U&` is not
 /// part of it), and how it is quoted. One value, so the text is always checked against its own
 /// quoting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -488,81 +356,57 @@ struct Quoted<'src> {
 /// How a spelling is quoted. Each quoting knows its opener, what closes it and what it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Quoting<'src> {
-    /// `'text'`, or `E'text'` after a prefix the dialect declares.
-    String(Escapes),
+    /// `'text'`, after a prefix the dialect declares, with any parts it continues with.
+    String,
     /// `"name"`, `` `name` `` or `[name]`. A doubled closer is an escaped one.
     Identifier(IdentifierQuote),
     /// `$tag$text$tag$`. There are no escapes: the delimiter's next appearance closes it.
     Dollar { delimiter: &'src str },
 }
 
-/// What escapes a closer inside a quoted spelling, so it does not end it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Escapes {
-    /// Only a doubled closer: `'it''s'`, `"a""b"`, `[a]]b]`.
-    Doubled,
-    /// A doubled closer, or a backslash before any character: `'it\'s'` (dialects with backslash
-    /// escapes).
-    DoubledOrBackslash,
-}
-
-impl Escapes {
-    /// The escapes a dialect's strings have.
-    fn of(config: &LexicalConfig) -> Self {
-        if config.backslash_escapes {
-            Self::DoubledOrBackslash
-        } else {
-            Self::Doubled
-        }
-    }
-}
+const IDENTIFIER_QUOTES: [IdentifierQuote; 3] = [
+    IdentifierQuote::DoubleQuote,
+    IdentifierQuote::Backtick,
+    IdentifierQuote::Bracket,
+];
 
 impl<'src> Quoted<'src> {
-    /// The quoted spelling `text` holds, or `None` for a number or a word.
-    fn of(text: &'src str, escapes: Escapes, dollar_quotes: DollarQuotes) -> Option<Self> {
-        // The scanner joins letters to a `'` only for a prefix the dialect declares.
-        if let Some(quote) = text.find('\'')
-            && text[..quote]
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric())
+    /// The quoted spelling `text` holds, or `None` for a number or a word. The scanner joins a
+    /// prefix to a quote only where the dialect declares it, so any text before the first quote
+    /// is a prefix.
+    fn of(text: &'src str, config: &LexicalConfig) -> Option<Self> {
+        if config.dollar_quotes == DollarQuotes::Strings
+            && let Some(delimiter) = dollar_delimiter(text, config)
         {
             return Some(Self {
-                text: &text[quote..],
-                quoting: Quoting::String(escapes),
+                text,
+                quoting: Quoting::Dollar { delimiter },
             });
         }
-        let identifier_quotes = [
-            IdentifierQuote::DoubleQuote,
-            IdentifierQuote::Backtick,
-            IdentifierQuote::Bracket,
-        ];
-        let quoting = match identifier_quotes
+        let opener = text.find(['\'', '"', '`', '['])?;
+        let quoted = &text[opener..];
+        let quoting = match IDENTIFIER_QUOTES
             .into_iter()
-            .find(|quote| text.starts_with(quote.open()))
+            .find(|quote| quoted.starts_with(quote.open()))
         {
             Some(quote) => Quoting::Identifier(quote),
-            None => match dollar_quotes {
-                DollarQuotes::Strings => Quoting::Dollar {
-                    delimiter: dollar_delimiter(text)?,
-                },
-                DollarQuotes::Unsupported => return None,
-            },
+            None => Quoting::String,
         };
-        Some(Self { text, quoting })
+        Some(Self {
+            text: quoted,
+            quoting,
+        })
     }
 
-    /// Whether the text is one complete spelling: its first unescaped closer is its last
-    /// character.
-    fn is_closed(self) -> bool {
+    /// Whether the text is one complete spelling: it ends at its closer (for a string, at the
+    /// closer of its last part).
+    fn is_closed(self, config: &LexicalConfig) -> bool {
         match self.quoting {
-            Quoting::String(escapes) => self
-                .text
-                .strip_prefix('\'')
-                .is_some_and(|body| ends_at_first_closer(body, '\'', escapes)),
+            Quoting::String => scanner::string_extent(self.text, config) == (self.text.len(), true),
             Quoting::Identifier(quote) => self
                 .text
                 .strip_prefix(quote.open())
-                .is_some_and(|body| ends_at_first_closer(body, quote.close(), Escapes::Doubled)),
+                .is_some_and(|body| ends_at_first_closer(body, quote.close())),
             Quoting::Dollar { delimiter } => self
                 .text
                 .strip_prefix(delimiter)
@@ -572,55 +416,11 @@ impl<'src> Quoted<'src> {
     }
 }
 
-impl<'src> Quoted<'src> {
-    /// The text between the opener and the closer, with escapes resolved: a doubled closer is one
-    /// closer and, where a backslash escapes, a backslash drops out and keeps the next character.
-    /// Borrows when nothing is escaped. Meant for a closed spelling; an unclosed one yields what
-    /// follows its opener.
-    fn contents(self) -> Cow<'src, str> {
-        let (body, closer, escapes) = match self.quoting {
-            Quoting::String(escapes) => (self.text.strip_prefix('\''), '\'', escapes),
-            Quoting::Identifier(quote) => (
-                self.text.strip_prefix(quote.open()),
-                quote.close(),
-                Escapes::Doubled,
-            ),
-            Quoting::Dollar { delimiter } => {
-                let body = self.text.strip_prefix(delimiter);
-                return Cow::Borrowed(
-                    body.and_then(|body| body.strip_suffix(delimiter))
-                        .unwrap_or(""),
-                );
-            }
-        };
-        let body = body.unwrap_or("");
-        let body = body.strip_suffix(closer).unwrap_or(body);
-        let escaped =
-            |ch: char| ch == closer || (ch == '\\' && escapes == Escapes::DoubledOrBackslash);
-        if !body.chars().any(escaped) {
-            return Cow::Borrowed(body);
-        }
-        let mut out = String::with_capacity(body.len());
-        let mut chars = body.chars();
-        while let Some(ch) = chars.next() {
-            if ch == '\\' && escapes == Escapes::DoubledOrBackslash {
-                out.extend(chars.next());
-            } else {
-                out.push(ch);
-                if ch == closer && chars.as_str().starts_with(closer) {
-                    chars.next();
-                }
-            }
-        }
-        Cow::Owned(out)
-    }
-}
-
 impl Quoting<'_> {
     /// The category of a closed spelling.
     fn kind(self) -> TokenKind {
         match self {
-            Self::String(_) | Self::Dollar { .. } => TokenKind::String,
+            Self::String | Self::Dollar { .. } => TokenKind::String,
             Self::Identifier(_) => TokenKind::QuotedIdentifier,
         }
     }
@@ -628,21 +428,19 @@ impl Quoting<'_> {
     /// The error for a spelling that is not closed.
     fn unterminated(self) -> LexErrorKind {
         match self {
-            Self::String(_) => LexErrorKind::UnterminatedString,
+            Self::String => LexErrorKind::UnterminatedString,
             Self::Identifier(_) => LexErrorKind::UnterminatedQuotedIdentifier,
             Self::Dollar { .. } => LexErrorKind::UnterminatedDollarString,
         }
     }
 }
 
-/// Whether the first unescaped `closer` in `body` (the text after the opener) is its last
+/// Whether the first undoubled `closer` in `body` (the text after the opener) is its last
 /// character.
-fn ends_at_first_closer(body: &str, closer: char, escapes: Escapes) -> bool {
+fn ends_at_first_closer(body: &str, closer: char) -> bool {
     let mut chars = body.chars();
     while let Some(ch) = chars.next() {
-        if ch == '\\' && escapes == Escapes::DoubledOrBackslash {
-            chars.next();
-        } else if ch == closer {
+        if ch == closer {
             if !chars.as_str().starts_with(closer) {
                 return chars.as_str().is_empty();
             }
@@ -663,8 +461,9 @@ pub struct QuotedIdentifier<'a> {
 
 /// The name inside a quoted identifier token: quotes removed and doubled closers collapsed, so
 /// `"a""b"` and `` `a``b` `` give `a"b` and `` a`b ``, together with the quote used. Borrows when
-/// nothing is escaped. `None` when `text` is not a closed quoted identifier (a word, a string, an
-/// unterminated identifier).
+/// nothing is escaped. `None` when `text` is not a closed, unprefixed quoted identifier (a word, a
+/// string, an unterminated identifier, or `U&"x"`, which
+/// `chronicle_parser::unicode` reads).
 ///
 /// ```
 /// use chronicle_lexer::{IdentifierQuote, unquote_identifier};
@@ -675,14 +474,37 @@ pub struct QuotedIdentifier<'a> {
 /// assert_eq!(unquote_identifier("orders"), None);
 /// ```
 pub fn unquote_identifier(text: &str) -> Option<QuotedIdentifier<'_>> {
-    let quoted = Quoted::of(text, Escapes::Doubled, DollarQuotes::Unsupported)?;
-    match quoted.quoting {
-        Quoting::Identifier(quote) if quoted.is_closed() => Some(QuotedIdentifier {
-            quote,
-            value: quoted.contents(),
-        }),
-        Quoting::Identifier(_) | Quoting::String(_) | Quoting::Dollar { .. } => None,
+    let quote = IDENTIFIER_QUOTES
+        .into_iter()
+        .find(|quote| text.starts_with(quote.open()))?;
+    let close = quote.close();
+    let body = &text[quote.open().len_utf8()..];
+    if !ends_at_first_closer(body, close) {
+        return None;
     }
+    let body = &body[..body.len() - close.len_utf8()];
+    let value = if body.contains(close) {
+        Cow::Owned(body.replace(&format!("{close}{close}"), &close.to_string()))
+    } else {
+        Cow::Borrowed(body)
+    };
+    Some(QuotedIdentifier { quote, value })
+}
+
+/// The quoted parts of the string token `text`, quotes included, as ranges of `text`: one for
+/// `'a'`, two for `'a'`, a newline, then `'b'` where `config` continues strings. Any prefix before
+/// the first quote (`N`, `U&`, `_utf8`) is left out. `None` unless `text` is one closed string
+/// under `config`.
+pub fn string_parts(text: &str, config: &LexicalConfig) -> Option<Vec<TextRange>> {
+    let start = text.find('\'')?;
+    let (parts, closed) = scanner::string_part_ranges(&text[start..], config);
+    let end = start + parts.last()?.end;
+    (closed && end == text.len()).then(|| {
+        parts
+            .into_iter()
+            .map(|part| text_range(start + part.start, start + part.end))
+            .collect()
+    })
 }
 
 fn text_range(start: usize, end: usize) -> TextRange {
@@ -719,65 +541,68 @@ fn classify_raw_kind(kind: RawKind) -> TokenKind {
 /// The delimiter (`$tag$`, or `$$`) that `text` starts with, if any. The scanner uses it to start a
 /// dollar-quoted candidate and classification to check its end, so both read the same rule.
 ///
-/// The tag is letters, digits or `_`, and the text must begin with `$`, so identifiers such as
+/// The tag is empty or a name under the dialect's [`Names`], without `$`, so identifiers such as
 /// `ab$ab$` are never mistaken for dollar-quoted strings.
 /// This does not slice by byte index, so it cannot split a multibyte character.
-fn dollar_delimiter(text: &str) -> Option<&str> {
+fn dollar_delimiter<'t>(text: &'t str, config: &LexicalConfig) -> Option<&'t str> {
     let (tag, _) = text.strip_prefix('$')?.split_once('$')?;
-    if !tag.chars().all(|ch| ch.is_alphanumeric() || ch == '_') {
+    if !tag.is_empty() && !names::is_name(tag, config.names, DollarSign::Symbol) {
         return None;
     }
     text.get(..tag.len() + 2)
 }
 
-/// Whether `text` is exactly one unsigned numeric literal: `digits [. digits] [e [+|-] digits]`,
-/// with `e` in either case.
-///
-/// `.5` and `1.` are not numbers here: the scanner starts a number only at a digit and takes a
-/// `.` only when a digit follows it, so neither spelling reaches the classifier.
-fn is_number(text: &str) -> bool {
-    after_number(text).is_some_and(str::is_empty)
-}
-
-/// The text after the numeric literal that `text` starts with, or `None` if it starts with none.
-fn after_number(text: &str) -> Option<&str> {
-    let mut rest = after_digits(text)?;
-    if let Some(fraction) = rest.strip_prefix('.') {
-        rest = after_digits(fraction)?;
+/// The configuration the lexer's own tests run under: every quote form, dollar quoting and every
+/// declared choice that widens what is read, so the tests cover each form.
+#[cfg(test)]
+pub(crate) fn test_config() -> LexicalConfig {
+    LexicalConfig {
+        symbols: vec![Symbol::LBracket, Symbol::RBracket],
+        identifier_quotes: vec![
+            IdentifierQuote::DoubleQuote,
+            IdentifierQuote::Backtick,
+            IdentifierQuote::Bracket,
+        ],
+        string_escapes: Escapes::Doubled,
+        string_continuation: StringContinuation::Absent,
+        string_prefixes: Vec::new(),
+        identifier_prefixes: Vec::new(),
+        charset_introducers: CharsetIntroducers::Absent,
+        dollar_quotes: DollarQuotes::Strings,
+        block_comments: BlockComment::Flat,
+        line_comments: LineComment::AnyFollower,
+        whitespace: Whitespace::Ascii,
+        dollar_sign: DollarSign::WordCharacter,
+        names: Names {
+            repertoire: Repertoire::AnyNonAscii,
+            leading_underscore: LeadingUnderscore::Allowed,
+        },
+        numbers: NumberForms {
+            leading_point: PointNumbers::Separate,
+            trailing_point: PointNumbers::Separate,
+            radix_integers: RadixIntegers::Absent,
+            digit_separators: DigitSeparators::Absent,
+            length_multipliers: LengthMultipliers::Absent,
+            digit_led_run: DigitLedRun::Error,
+        },
+        parameters: ParameterStyles {
+            dollar_number: false,
+            colon_name: false,
+            question_mark: false,
+        },
     }
-    if let Some(exponent) = rest.strip_prefix(['e', 'E']) {
-        rest = after_digits(exponent.strip_prefix(['+', '-']).unwrap_or(exponent))?;
-    }
-    Some(rest)
-}
-
-/// The text after the ASCII digits `text` starts with, or `None` if it starts with no digit.
-fn after_digits(text: &str) -> Option<&str> {
-    let rest = text.trim_start_matches(|ch: char| ch.is_ascii_digit());
-    (rest.len() < text.len()).then_some(rest)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        DollarQuotes, IdentifierQuote, LexError, LexErrorKind, Lexer, LexicalConfig, RawKind,
-        Scanner, SourceText, SourceTooLarge, TextRange, TextSize, TokenKind,
+        LexError, LexErrorKind, Lexer, RawKind, Scanner, SourceText, SourceTooLarge, TextRange,
+        TextSize, TokenKind, test_config,
     };
 
-    /// Single construction point for test lexers.
-    /// Every quote form (dollar quoting included) and subscripts together, so the tests cover each
-    /// form and the rule for `[`.
+    /// Single construction point for test lexers, under the named test configuration.
     fn lex(source: &str) -> Lexer<'_> {
-        let config = LexicalConfig {
-            identifier_quotes: vec![
-                IdentifierQuote::DoubleQuote,
-                IdentifierQuote::Backtick,
-                IdentifierQuote::Bracket,
-            ],
-            dollar_quotes: DollarQuotes::Strings,
-            ..LexicalConfig::default()
-        };
-        Lexer::with_config(SourceText::try_from(source).unwrap(), config)
+        Lexer::new(SourceText::try_from(source).unwrap(), test_config())
     }
 
     #[test]
@@ -871,7 +696,7 @@ mod tests {
 
     #[test]
     fn raw_lexer_leaves_dialect_punctuation_uninterpreted() {
-        let mut scanner = Scanner::with_config("QUALIFY @stage", LexicalConfig::default());
+        let mut scanner = Scanner::new("QUALIFY @stage", test_config());
         assert_eq!(scanner.next_token().unwrap().kind, RawKind::Candidate);
         assert_eq!(scanner.next_token().unwrap().kind, RawKind::Whitespace);
         assert_eq!(scanner.next_token().unwrap().kind, RawKind::Punctuation);
@@ -922,7 +747,8 @@ mod tests {
 
     #[test]
     fn classifies_complete_candidates_without_changing_their_spans() {
-        let source = "1eg3 1e3 1e+ 12.5x $ign Ty Dolla $ign 'closed' \"two words\" [two words]";
+        let source =
+            "1eg3 1e3 1e+ 1date-1 12.5x $ign Ty Dolla $ign 'closed' \"two words\" [two words]";
         let mut lexer = lex(source);
         let mut classified = Vec::new();
         let mut previous_end = TextSize::from(0);
@@ -943,10 +769,14 @@ mod tests {
         assert_eq!(
             classified,
             [
-                (TokenKind::Word, "1eg3"),
+                (TokenKind::Number, "1eg3"),
                 (TokenKind::Number, "1e3"),
-                (TokenKind::Word, "1e+"),
-                (TokenKind::Word, "12.5x"),
+                (TokenKind::Number, "1e+"),
+                // Only an exponent's `e` takes a sign: `1date` ends before `-`.
+                (TokenKind::Number, "1date"),
+                (TokenKind::Operator, "-"),
+                (TokenKind::Number, "1"),
+                (TokenKind::Number, "12.5x"),
                 (TokenKind::Word, "$ign"),
                 (TokenKind::Word, "Ty"),
                 (TokenKind::Word, "Dolla"),
@@ -975,29 +805,30 @@ mod tests {
     }
 
     #[test]
-    fn reports_name_shape_separately_from_word_classification() {
+    fn a_word_that_is_no_name_is_one_malformed_word_over_its_whole_extent() {
         let mut lexer = lex("name_1 1eg3 $ign café");
         let tokens = std::iter::from_fn(|| lexer.next_token())
             .filter(|token| token.kind() != TokenKind::Whitespace)
+            .map(|token| (token.kind(), token.text, token.error()))
             .collect::<Vec<_>>();
-
         assert_eq!(
-            tokens.iter().map(|t| t.text).collect::<Vec<_>>(),
-            ["name_1", "1eg3", "$ign", "café"]
-        );
-        assert!(tokens.iter().all(|token| token.kind() == TokenKind::Word));
-        assert_eq!(
-            tokens
-                .iter()
-                .map(|token| token.has_unquoted_name_shape())
-                .collect::<Vec<_>>(),
-            [true, false, false, true]
+            tokens,
+            [
+                (TokenKind::Word, "name_1", None),
+                (
+                    TokenKind::Number,
+                    "1eg3",
+                    Some(LexErrorKind::MalformedNumber)
+                ),
+                (TokenKind::Word, "$ign", Some(LexErrorKind::InvalidName)),
+                (TokenKind::Word, "café", None),
+            ]
         );
     }
 
     #[test]
     fn scans_operators_with_longest_match_and_exact_spans() {
-        let source = "+ - / % ^ = < <= <> > >= != || ::";
+        let source = r"+ - / % ^ = < <= <> > >= || :: & | .. => ??( ??) {\ \}";
         let mut lexer = lex(source);
         let mut operators = Vec::new();
         while let Some(token) = lexer.next_token() {
@@ -1008,19 +839,20 @@ mod tests {
         assert_eq!(
             operators,
             [
-                "+", "-", "/", "%", "^", "=", "<", "<=", "<>", ">", ">=", "!=", "||", "::"
+                "+", "-", "/", "%", "^", "=", "<", "<=", "<>", ">", ">=", "||", "::", "&", "|",
+                "..", "=>", "??(", "??)", r"{\", r"\}"
             ]
         );
     }
 
     #[test]
     fn malformed_tokens_carry_error_flags_and_scanning_continues() {
-        let source = "€ SELECT 'open";
+        let source = "1x SELECT 'open";
         let mut lexer = lex(source);
         let invalid = lexer.next_token().unwrap();
-        assert_eq!(invalid.kind(), TokenKind::Unknown);
-        assert_eq!(usize::from(invalid.span.len()), "€".len());
-        assert_eq!(invalid.error(), Some(LexErrorKind::UnexpectedCharacter));
+        assert_eq!(invalid.kind(), TokenKind::Number);
+        assert_eq!(usize::from(invalid.span.len()), "1x".len());
+        assert_eq!(invalid.error(), Some(LexErrorKind::MalformedNumber));
 
         let word = lexer.next_token().unwrap();
         assert_eq!(word.kind(), TokenKind::Whitespace);
@@ -1041,22 +873,153 @@ mod tests {
         assert!(lexer.next().is_none());
         assert!(lexer.next().is_none());
 
-        let mut scanner = Scanner::with_config(source, LexicalConfig::default());
+        let mut scanner = Scanner::new(source, test_config());
         assert_eq!(scanner.by_ref().count(), 3);
         assert!(scanner.next().is_none());
         assert!(scanner.next().is_none());
     }
 }
 
+/// The lexer's built-in tables hold exactly the common lexical set (D91), listed by item ID.
+#[cfg(test)]
+mod common_set_tests {
+    use super::scanner::COMMON_SYMBOLS;
+    use super::{Lexer, SourceText, Symbol, TokenKind, test_config};
+    use std::collections::BTreeSet;
+
+    /// The symbols of the common set, by the item IDs of `research-q2-sql-clause-5.md` §4.1.
+    const BY_ITEM: &[(&str, &[&str])] = &[
+        (
+            "S2",
+            &["(", ")", ",", ";", "+", "-", "*", "/", ".", "<", "=", ">"],
+        ),
+        ("S3", &["%"]),
+        ("S4", &["&"]),
+        ("S8", &["^"]),
+        ("S9", &["|"]),
+        ("D1", &["<>"]),
+        ("D2", &["<=", ">="]),
+        ("D3", &["||"]),
+        ("D5", &["::"]),
+        ("D6", &[".."]),
+        ("D7", &["=>"]),
+        ("D8", &["??(", "??)"]),
+        ("D10", &["{\\", "\\}"]),
+    ];
+
+    #[test]
+    fn the_built_in_symbols_are_exactly_the_common_set() {
+        let listed: BTreeSet<&str> = BY_ITEM
+            .iter()
+            .flat_map(|(_, s)| s.iter().copied())
+            .collect();
+        let table: BTreeSet<&str> = COMMON_SYMBOLS.iter().map(|(s, _)| *s).collect();
+        assert_eq!(table.len(), COMMON_SYMBOLS.len(), "no spelling twice");
+        assert_eq!(table, listed);
+    }
+
+    #[test]
+    fn each_common_symbol_is_one_token_and_scanned_by_default() {
+        for (item, spellings) in BY_ITEM {
+            for spelling in *spellings {
+                let tokens: Vec<_> =
+                    Lexer::new(SourceText::try_from(*spelling).unwrap(), test_config()).collect();
+                assert_eq!(tokens.len(), 1, "{item} {spelling}");
+                assert_ne!(
+                    tokens[0].kind(),
+                    TokenKind::Punctuation,
+                    "{item} {spelling}"
+                );
+                assert!(
+                    Symbol::custom(spelling).unwrap().is_scanned_by_default(),
+                    "{item} {spelling}"
+                );
+            }
+        }
+    }
+
+    /// Symbols outside the set are scanned only where declared (S5, S6, S7, S10, D4, D9, `!=`).
+    #[test]
+    fn symbols_outside_the_set_are_not_scanned_by_default() {
+        for text in [
+            "[", "]", ":", "?", "{", "}", "->", "{-", "-}", "!=", "->>", "@>",
+        ] {
+            assert!(
+                !Symbol::custom(text).unwrap().is_scanned_by_default(),
+                "{text}"
+            );
+        }
+    }
+
+    /// The other items of the set (S1, P3, L7, L8, N1, L1, P2) read the same under any
+    /// declaration.
+    #[test]
+    fn the_other_items_of_the_set_lex_the_same_under_opposite_declarations() {
+        use super::config::*;
+        let opposite = LexicalConfig {
+            symbols: Vec::new(),
+            identifier_quotes: Vec::new(),
+            string_escapes: Escapes::DoubledOrBackslash,
+            string_continuation: StringContinuation::AcrossWhitespace,
+            whitespace: Whitespace::Unicode,
+            dollar_sign: DollarSign::Symbol,
+            block_comments: BlockComment::Nested,
+            line_comments: LineComment::NeedsSpace,
+            names: Names {
+                repertoire: Repertoire::Ascii,
+                leading_underscore: LeadingUnderscore::Rejected,
+            },
+            numbers: NumberForms {
+                leading_point: PointNumbers::Number,
+                trailing_point: PointNumbers::Number,
+                radix_integers: RadixIntegers::HexOctalBinary,
+                digit_separators: DigitSeparators::Underscore,
+                length_multipliers: LengthMultipliers::Present,
+                digit_led_run: DigitLedRun::Word,
+            },
+            ..test_config()
+        };
+        let source = "a1_b 1 1.5 1.5E3 1e3 'it''s' /* c */ -- note\nx";
+        for config in [test_config(), opposite] {
+            let tokens: Vec<_> = Lexer::new(SourceText::try_from(source).unwrap(), config)
+                .filter(|token| token.kind() != TokenKind::Whitespace)
+                .map(|token| (token.kind(), token.text, token.error()))
+                .collect();
+            assert_eq!(
+                tokens,
+                [
+                    (TokenKind::Word, "a1_b", None),
+                    (TokenKind::Number, "1", None),
+                    (TokenKind::Number, "1.5", None),
+                    (TokenKind::Number, "1.5E3", None),
+                    (TokenKind::Number, "1e3", None),
+                    (TokenKind::String, "'it''s'", None),
+                    (TokenKind::BlockComment, "/* c */", None),
+                    (TokenKind::LineComment, "-- note", None),
+                    (TokenKind::Word, "x", None),
+                ]
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod lexical_config_tests {
+    use super::config::*;
     use super::*;
 
     fn lex(source: &str, config: LexicalConfig) -> Vec<(TokenKind, String, Option<LexErrorKind>)> {
         let text = SourceText::try_from(source).unwrap();
-        Lexer::with_config(text, config)
+        Lexer::new(text, config)
             .filter(|token| token.kind() != TokenKind::Whitespace)
             .map(|token| (token.kind(), token.text.to_owned(), token.error()))
+            .collect()
+    }
+
+    fn texts(source: &str, config: LexicalConfig) -> Vec<(TokenKind, String)> {
+        lex(source, config)
+            .into_iter()
+            .map(|t| (t.0, t.1))
             .collect()
     }
 
@@ -1064,103 +1027,433 @@ mod lexical_config_tests {
         lex(source, config).into_iter().map(|t| t.0).collect()
     }
 
+    fn numbers(numbers: NumberForms) -> LexicalConfig {
+        LexicalConfig {
+            numbers,
+            ..test_config()
+        }
+    }
+
     #[test]
     fn backslash_escapes_keep_a_string_open_only_when_the_dialect_has_them() {
         let source = r"'it\'s'";
-        let plain = lex(source, LexicalConfig::default());
+        let plain = lex(source, test_config());
         assert_ne!(plain.len(), 1, "without escapes the string ends at `\\'`");
         let escaped = lex(
             source,
             LexicalConfig {
-                backslash_escapes: true,
-                ..Default::default()
+                string_escapes: Escapes::DoubledOrBackslash,
+                ..test_config()
             },
         );
         assert_eq!(escaped, [(TokenKind::String, source.to_owned(), None)]);
         // `''` escapes either way.
+        assert_eq!(kinds("'a''b'", test_config()), [TokenKind::String]);
+    }
+
+    #[test]
+    fn a_string_continues_across_whitespace_with_a_newline_only() {
+        let continued = LexicalConfig {
+            string_continuation: StringContinuation::AcrossWhitespace,
+            ..test_config()
+        };
         assert_eq!(
-            kinds("'a''b'", LexicalConfig::default()),
-            [TokenKind::String]
+            lex("'a'\n  'b'\r\n'c' 'd'", continued.clone()),
+            [
+                (TokenKind::String, "'a'\n  'b'\r\n'c'".to_owned(), None),
+                (TokenKind::String, "'d'".to_owned(), None),
+            ]
+        );
+        // A comment ends it. An unclosed part is never joined: it is its own error token.
+        assert_eq!(
+            kinds("'a' /* c */\n'b'", continued.clone()),
+            [
+                TokenKind::String,
+                TokenKind::BlockComment,
+                TokenKind::String
+            ]
+        );
+        assert_eq!(
+            lex("'a'\n'b", continued),
+            [
+                (TokenKind::String, "'a'".to_owned(), None),
+                (
+                    TokenKind::Word,
+                    "'b".to_owned(),
+                    Some(LexErrorKind::UnterminatedString)
+                ),
+            ]
+        );
+        assert_eq!(kinds("'a'\n'b'", test_config()).len(), 2);
+    }
+
+    #[test]
+    fn a_string_continues_across_the_comments_its_dialect_declares() {
+        let across = |continuation| LexicalConfig {
+            string_continuation: continuation,
+            ..test_config()
+        };
+        let line = "'a' -- c\n'b'";
+        let block = "'a' /* c */\n'b'";
+        let one = |text: &str| vec![(TokenKind::String, text.to_owned(), None)];
+        assert_eq!(
+            lex(line, across(StringContinuation::AcrossLineComments)),
+            one(line)
+        );
+        assert_eq!(
+            kinds(block, across(StringContinuation::AcrossLineComments)),
+            [
+                TokenKind::String,
+                TokenKind::BlockComment,
+                TokenKind::String
+            ]
+        );
+        assert_eq!(
+            lex(line, across(StringContinuation::AcrossComments)),
+            one(line)
+        );
+        assert_eq!(
+            lex(block, across(StringContinuation::AcrossComments)),
+            one(block)
+        );
+        // The separator still needs a newline, and an unterminated comment ends the string.
+        assert_eq!(
+            kinds(
+                "'a' /* c */ 'b'",
+                across(StringContinuation::AcrossComments)
+            ),
+            [
+                TokenKind::String,
+                TokenKind::BlockComment,
+                TokenKind::String
+            ]
+        );
+        assert_eq!(
+            kinds("'a'\n/* c", across(StringContinuation::AcrossComments)),
+            [TokenKind::String, TokenKind::BlockComment]
         );
     }
 
     #[test]
+    fn string_parts_are_the_quoted_parts_of_one_closed_string_token() {
+        let config = LexicalConfig {
+            string_continuation: StringContinuation::AcrossComments,
+            ..test_config()
+        };
+        let range = |start: u32, end: u32| TextRange::new(start.into(), end.into());
+        assert_eq!(string_parts("'a'", &config), Some(vec![range(0, 3)]));
+        assert_eq!(
+            string_parts("U&'a' -- c\n'b'", &config),
+            Some(vec![range(2, 5), range(11, 14)])
+        );
+        for text in ["'a", "'a' x", "x", "'a'\n'b"] {
+            assert_eq!(string_parts(text, &config), None, "{text:?}");
+        }
+    }
+
+    #[test]
     fn dollar_quoted_strings_exist_only_where_the_dialect_declares_them() {
+        let absent = LexicalConfig {
+            dollar_quotes: DollarQuotes::Absent,
+            ..test_config()
+        };
         for source in ["$a$x$a$", "$$x$$", "$tag$hello world$tag$"] {
-            let plain = kinds(source, LexicalConfig::default());
+            let plain = kinds(source, absent.clone());
             assert!(
                 !plain.contains(&TokenKind::String),
-                "{source}: ANSI SQL has no dollar quoting, got {plain:?}"
-            );
-            let quoted = lex(
-                source,
-                LexicalConfig {
-                    dollar_quotes: DollarQuotes::Strings,
-                    ..Default::default()
-                },
+                "{source}: no dollar quoting, got {plain:?}"
             );
             assert_eq!(
-                quoted,
+                lex(source, test_config()),
                 [(TokenKind::String, source.to_owned(), None)],
                 "{source}"
             );
         }
-        // Without dollar quoting, an unclosed delimiter is not an unterminated string either.
-        assert_eq!(
-            lex("$a$x", LexicalConfig::default())
-                .iter()
-                .filter_map(|token| token.2)
-                .collect::<Vec<_>>(),
-            []
-        );
+    }
+
+    #[test]
+    fn a_dollar_quote_tag_is_a_name_under_the_dialects_repertoire() {
+        let ascii = LexicalConfig {
+            names: Names {
+                repertoire: Repertoire::Ascii,
+                leading_underscore: LeadingUnderscore::Allowed,
+            },
+            ..test_config()
+        };
+        assert_eq!(kinds("$é$x$é$", test_config()), [TokenKind::String]);
+        assert!(!kinds("$é$x$é$", ascii).contains(&TokenKind::String));
+        assert!(!kinds("$1$x$1$", test_config()).contains(&TokenKind::String));
     }
 
     #[test]
     fn nested_block_comments_balance() {
         let source = "/* a /* b */ c */ x";
-        let flat = kinds(source, LexicalConfig::default());
+        let flat = kinds(source, test_config());
         assert!(flat.len() > 2, "{flat:?}");
-        let nested = lex(
-            source,
-            LexicalConfig {
-                nested_block_comments: true,
-                ..Default::default()
-            },
-        );
-        assert_eq!(nested.len(), 2);
-        assert_eq!(nested[0].0, TokenKind::BlockComment);
-        let open = lex(
-            "/* /* */",
-            LexicalConfig {
-                nested_block_comments: true,
-                ..Default::default()
-            },
-        );
+        let nested = LexicalConfig {
+            block_comments: BlockComment::Nested,
+            ..test_config()
+        };
+        let tokens = lex(source, nested.clone());
+        assert_eq!(tokens.len(), 2);
+        assert_eq!(tokens[0].0, TokenKind::BlockComment);
+        let open = lex("/* /* */", nested);
         assert_eq!(open[0].2, Some(LexErrorKind::UnterminatedBlockComment));
     }
 
     #[test]
-    fn declared_prefixes_join_the_string_after_them() {
-        let config = LexicalConfig {
-            string_prefixes: vec![
-                StringPrefix::new("E").unwrap(),
-                StringPrefix::new("x").unwrap(),
-            ],
-            ..Default::default()
+    fn a_line_comment_that_needs_a_space_leaves_other_dashes_as_minus_signs() {
+        let needs_space = LexicalConfig {
+            line_comments: LineComment::NeedsSpace,
+            ..test_config()
         };
         assert_eq!(
-            lex("E'a' X'ff' N'z'", config.clone())
-                .iter()
-                .map(|t| (t.0, t.1.as_str()))
-                .collect::<Vec<_>>(),
+            texts("5--3", needs_space.clone()),
             [
-                (TokenKind::String, "E'a'"),
-                (TokenKind::String, "X'ff'"),
-                (TokenKind::Word, "N"),
-                (TokenKind::String, "'z'"),
+                (TokenKind::Number, "5".to_owned()),
+                (TokenKind::Operator, "-".to_owned()),
+                (TokenKind::Operator, "-".to_owned()),
+                (TokenKind::Number, "3".to_owned()),
             ]
         );
-        let unclosed = lex("E'abc", config);
+        for source in ["5-- 3", "5--\t3", "5--"] {
+            assert!(
+                kinds(source, needs_space.clone()).contains(&TokenKind::LineComment),
+                "{source:?}"
+            );
+        }
+        assert_eq!(
+            kinds("5--3", test_config()),
+            [TokenKind::Number, TokenKind::LineComment]
+        );
+    }
+
+    #[test]
+    fn unicode_whitespace_separates_only_where_declared() {
+        let unicode = LexicalConfig {
+            whitespace: Whitespace::Unicode,
+            ..test_config()
+        };
+        for space in ['\u{A0}', '\u{3000}', '\u{2003}'] {
+            let source = format!("a{space}b");
+            assert_eq!(
+                kinds(&source, unicode.clone()),
+                [TokenKind::Word, TokenKind::Word]
+            );
+            assert_eq!(
+                kinds(&source, test_config()),
+                [TokenKind::Word],
+                "{space:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn dollar_is_a_word_character_or_a_token_of_its_own() {
+        let symbol = LexicalConfig {
+            dollar_sign: DollarSign::Symbol,
+            dollar_quotes: DollarQuotes::Absent,
+            ..test_config()
+        };
+        assert_eq!(
+            texts("a$b", symbol),
+            [
+                (TokenKind::Word, "a".to_owned()),
+                (TokenKind::Operator, "$".to_owned()),
+                (TokenKind::Word, "b".to_owned()),
+            ]
+        );
+        assert_eq!(
+            texts("a$b", test_config()),
+            [(TokenKind::Word, "a$b".to_owned())]
+        );
+    }
+
+    #[test]
+    fn names_are_checked_against_the_repertoire_once_over_the_whole_word() {
+        let ascii = LexicalConfig {
+            names: Names {
+                repertoire: Repertoire::Ascii,
+                leading_underscore: LeadingUnderscore::Rejected,
+            },
+            ..test_config()
+        };
+        assert_eq!(
+            lex("café _x ok", ascii),
+            [
+                (
+                    TokenKind::Word,
+                    "café".to_owned(),
+                    Some(LexErrorKind::InvalidName)
+                ),
+                (
+                    TokenKind::Word,
+                    "_x".to_owned(),
+                    Some(LexErrorKind::InvalidName)
+                ),
+                (TokenKind::Word, "ok".to_owned(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_digit_led_run_is_an_error_a_word_or_a_number_then_a_word() {
+        let forms = |digit_led_run| NumberForms {
+            digit_led_run,
+            ..test_config().numbers
+        };
+        assert_eq!(
+            lex("1abc", numbers(forms(DigitLedRun::Error))),
+            [(
+                TokenKind::Number,
+                "1abc".to_owned(),
+                Some(LexErrorKind::MalformedNumber)
+            )]
+        );
+        assert_eq!(
+            lex("1abc", numbers(forms(DigitLedRun::Word))),
+            [(TokenKind::Word, "1abc".to_owned(), None)]
+        );
+        assert_eq!(
+            texts(
+                "1abc 1e3x 1.5e",
+                numbers(forms(DigitLedRun::NumberThenWord))
+            ),
+            [
+                (TokenKind::Number, "1".to_owned()),
+                (TokenKind::Word, "abc".to_owned()),
+                (TokenKind::Number, "1e3".to_owned()),
+                (TokenKind::Word, "x".to_owned()),
+                (TokenKind::Number, "1.5".to_owned()),
+                (TokenKind::Word, "e".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn declared_number_forms_are_one_number() {
+        let every = numbers(NumberForms {
+            leading_point: PointNumbers::Number,
+            trailing_point: PointNumbers::Number,
+            radix_integers: RadixIntegers::HexOctalBinary,
+            digit_separators: DigitSeparators::Underscore,
+            length_multipliers: LengthMultipliers::Present,
+            digit_led_run: DigitLedRun::Error,
+        });
+        for source in [".5", "5.", "5.e3", "0x1F", "0o17", "0b101", "1_000", "10K"] {
+            assert_eq!(
+                lex(source, every.clone()),
+                [(TokenKind::Number, source.to_owned(), None)],
+                "{source}"
+            );
+            let common = lex(source, test_config());
+            assert!(
+                common.len() > 1 || common[0].2.is_some(),
+                "{source} is no number without its declaration: {common:?}"
+            );
+        }
+    }
+
+    /// The dot rule (D91): a number never takes the point of `..`, and a `.` after an operand is
+    /// a qualifier.
+    #[test]
+    fn the_dot_rule_keeps_ranges_and_qualified_names_apart() {
+        let points = numbers(NumberForms {
+            leading_point: PointNumbers::Number,
+            trailing_point: PointNumbers::Number,
+            ..test_config().numbers
+        });
+        let cases: [(&str, &[(TokenKind, &str)]); 6] = [
+            (
+                "1..2",
+                &[
+                    (TokenKind::Number, "1"),
+                    (TokenKind::Operator, ".."),
+                    (TokenKind::Number, "2"),
+                ],
+            ),
+            (
+                "t.5",
+                &[
+                    (TokenKind::Word, "t"),
+                    (TokenKind::Dot, "."),
+                    (TokenKind::Number, "5"),
+                ],
+            ),
+            (
+                "\"t\".5",
+                &[
+                    (TokenKind::QuotedIdentifier, "\"t\""),
+                    (TokenKind::Dot, "."),
+                    (TokenKind::Number, "5"),
+                ],
+            ),
+            (
+                "f(x).5",
+                &[
+                    (TokenKind::Word, "f"),
+                    (TokenKind::LParen, "("),
+                    (TokenKind::Word, "x"),
+                    (TokenKind::RParen, ")"),
+                    (TokenKind::Dot, "."),
+                    (TokenKind::Number, "5"),
+                ],
+            ),
+            (
+                "(.5)",
+                &[
+                    (TokenKind::LParen, "("),
+                    (TokenKind::Number, ".5"),
+                    (TokenKind::RParen, ")"),
+                ],
+            ),
+            (
+                "1.2.3",
+                &[
+                    (TokenKind::Number, "1.2"),
+                    (TokenKind::Dot, "."),
+                    (TokenKind::Number, "3"),
+                ],
+            ),
+        ];
+        for (source, expected) in cases {
+            let actual = texts(source, points.clone());
+            let expected: Vec<_> = expected
+                .iter()
+                .map(|(k, t)| (*k, (*t).to_owned()))
+                .collect();
+            assert_eq!(actual, expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn declared_prefixes_join_the_literal_after_them() {
+        let config = LexicalConfig {
+            string_prefixes: vec![
+                StringPrefix::new("N").unwrap(),
+                StringPrefix::new("x").unwrap(),
+                StringPrefix::new("U&").unwrap(),
+            ],
+            identifier_prefixes: vec![StringPrefix::new("U&").unwrap()],
+            charset_introducers: CharsetIntroducers::Present,
+            ..test_config()
+        };
+        assert_eq!(
+            texts("n'a' X'ff' u&'z' U&\"q\" _utf8'c' E'e' U&x", config.clone()),
+            [
+                (TokenKind::String, "n'a'".to_owned()),
+                (TokenKind::String, "X'ff'".to_owned()),
+                (TokenKind::String, "u&'z'".to_owned()),
+                (TokenKind::QuotedIdentifier, "U&\"q\"".to_owned()),
+                (TokenKind::String, "_utf8'c'".to_owned()),
+                (TokenKind::Word, "E".to_owned()),
+                (TokenKind::String, "'e'".to_owned()),
+                (TokenKind::Word, "U".to_owned()),
+                (TokenKind::Operator, "&".to_owned()),
+                (TokenKind::Word, "x".to_owned()),
+            ]
+        );
+        let unclosed = lex("N'abc", config);
         assert_eq!(unclosed[0].2, Some(LexErrorKind::UnterminatedString));
     }
 
@@ -1172,114 +1465,140 @@ mod lexical_config_tests {
                 colon_name: true,
                 question_mark: true,
             },
-            ..Default::default()
+            ..test_config()
         };
         assert_eq!(
-            lex("$1 :name ? ?2 a::b", all)
-                .iter()
-                .map(|t| (t.0, t.1.as_str()))
-                .collect::<Vec<_>>(),
+            texts("$1 :name ? ?2 a::b", all),
             [
-                (TokenKind::Parameter, "$1"),
-                (TokenKind::Parameter, ":name"),
-                (TokenKind::Parameter, "?"),
-                (TokenKind::Parameter, "?2"),
-                (TokenKind::Word, "a"),
-                (TokenKind::Operator, "::"),
-                (TokenKind::Word, "b"),
+                (TokenKind::Parameter, "$1".to_owned()),
+                (TokenKind::Parameter, ":name".to_owned()),
+                (TokenKind::Parameter, "?".to_owned()),
+                (TokenKind::Parameter, "?2".to_owned()),
+                (TokenKind::Word, "a".to_owned()),
+                (TokenKind::Operator, "::".to_owned()),
+                (TokenKind::Word, "b".to_owned()),
             ]
         );
-        assert!(!kinds("$1 :name", LexicalConfig::default()).contains(&TokenKind::Parameter));
+        assert!(!kinds("$1 :name", test_config()).contains(&TokenKind::Parameter));
     }
 
     #[test]
-    fn extra_operators_match_longest_first() {
+    fn declared_symbols_match_longest_first() {
         let config = LexicalConfig {
-            extra_operators: vec![Symbol::Arrow, Symbol::LongArrow, Symbol::PipeForward],
-            ..Default::default()
+            symbols: vec![
+                Symbol::Arrow,
+                Symbol::LongArrow,
+                Symbol::PipeForward,
+                Symbol::custom("{-").unwrap(),
+            ],
+            ..test_config()
         };
-        let tokens = lex("a ->> b -> c |> d - e", config);
+        let tokens = lex("a ->> b -> c |> d - e {- f", config);
         let operators: Vec<_> = tokens
             .iter()
             .filter(|t| t.0 == TokenKind::Operator)
             .map(|t| t.1.as_str())
             .collect();
-        assert_eq!(operators, ["->>", "->", "|>", "-"]);
+        assert_eq!(operators, ["->>", "->", "|>", "-", "{-"]);
+    }
+
+    #[test]
+    fn brackets_are_symbols_quotes_or_both_as_declared() {
+        let symbols_only = LexicalConfig {
+            identifier_quotes: vec![IdentifierQuote::DoubleQuote],
+            ..test_config()
+        };
+        let quotes_only = LexicalConfig {
+            symbols: Vec::new(),
+            ..test_config()
+        };
+        assert_eq!(
+            kinds("a[1]", symbols_only),
+            [
+                TokenKind::Word,
+                TokenKind::LBracket,
+                TokenKind::Number,
+                TokenKind::RBracket
+            ]
+        );
+        assert_eq!(
+            kinds("a[1]", quotes_only),
+            [TokenKind::Word, TokenKind::QuotedIdentifier]
+        );
+        // Both: a subscript after an operand, a quote elsewhere.
+        assert_eq!(
+            kinds("a[1] [b]", test_config()),
+            [
+                TokenKind::Word,
+                TokenKind::LBracket,
+                TokenKind::Number,
+                TokenKind::RBracket,
+                TokenKind::QuotedIdentifier
+            ]
+        );
     }
 }
 
 #[cfg(test)]
 mod classification_tests {
-    use super::{DollarQuotes, Escapes, LexErrorKind, TokenKind, classify_candidate, is_number};
-
-    #[test]
-    fn a_number_is_digits_then_an_optional_fraction_and_exponent() {
-        let cases = [
-            ("1", true),
-            ("12.5", true),
-            ("1e10", true),
-            ("1.5e-3", true),
-            ("2E+4", true),
-            ("", false),
-            (".", false),
-            (".5", false),
-            (".e5", false),
-            ("1.", false),
-            ("1.e5", false),
-            ("1e", false),
-            ("1e+", false),
-            ("1eg3", false),
-            ("12.5x", false),
-            ("1.2.3", false),
-        ];
-        for (text, expected) in cases {
-            assert_eq!(is_number(text), expected, "{text:?}");
-        }
-    }
+    use super::{LexErrorKind, TokenKind, classify_candidate, test_config};
+    use crate::config::{DollarQuotes, Escapes, LexicalConfig};
 
     #[test]
     fn a_quoted_candidate_is_closed_only_by_its_first_unescaped_closer_at_the_end() {
-        let unterminated_string = Err(LexErrorKind::UnterminatedString);
-        let unterminated_identifier = Err(LexErrorKind::UnterminatedQuotedIdentifier);
-        let unterminated_dollar = Err(LexErrorKind::UnterminatedDollarString);
-        let string = Ok(TokenKind::String);
-        let identifier = Ok(TokenKind::QuotedIdentifier);
+        let unterminated_string = (TokenKind::Word, Some(LexErrorKind::UnterminatedString));
+        let unterminated_identifier = (
+            TokenKind::Word,
+            Some(LexErrorKind::UnterminatedQuotedIdentifier),
+        );
+        let unterminated_dollar = (
+            TokenKind::Word,
+            Some(LexErrorKind::UnterminatedDollarString),
+        );
+        let string = (TokenKind::String, None);
+        let identifier = (TokenKind::QuotedIdentifier, None);
+        let doubled = test_config();
+        let backslash = LexicalConfig {
+            string_escapes: Escapes::DoubledOrBackslash,
+            ..test_config()
+        };
         let cases = [
-            ("'a'", Escapes::Doubled, string),
-            ("'a''b'", Escapes::Doubled, string),
-            ("''", Escapes::Doubled, string),
-            ("'", Escapes::Doubled, unterminated_string),
-            ("'a''", Escapes::Doubled, unterminated_string),
-            ("'a'b", Escapes::Doubled, unterminated_string),
-            (r"'it\'s'", Escapes::Doubled, unterminated_string),
-            (r"'it\'s'", Escapes::DoubledOrBackslash, string),
-            ("E'x'", Escapes::Doubled, string),
-            ("\"a\"", Escapes::Doubled, identifier),
-            ("\"\"\"\"", Escapes::Doubled, identifier),
-            ("\"", Escapes::Doubled, unterminated_identifier),
-            ("\"a\"\"", Escapes::Doubled, unterminated_identifier),
-            ("`a`", Escapes::Doubled, identifier),
-            ("[a]]b]", Escapes::Doubled, identifier),
-            ("[]", Escapes::Doubled, identifier),
-            ("[a]]", Escapes::Doubled, unterminated_identifier),
-            ("$$x$$", Escapes::Doubled, string),
-            ("$t$x$t$", Escapes::Doubled, string),
-            ("$t$x$t", Escapes::Doubled, unterminated_dollar),
-            ("$$", Escapes::Doubled, unterminated_dollar),
-            ("$tag$tag$tag", Escapes::Doubled, unterminated_dollar),
+            ("'a'", &doubled, string),
+            ("'a''b'", &doubled, string),
+            ("''", &doubled, string),
+            ("'", &doubled, unterminated_string),
+            ("'a''", &doubled, unterminated_string),
+            ("'a'b", &doubled, unterminated_string),
+            (r"'it\'s'", &doubled, unterminated_string),
+            (r"'it\'s'", &backslash, string),
+            ("E'x'", &doubled, string),
+            ("\"a\"", &doubled, identifier),
+            ("\"\"\"\"", &doubled, identifier),
+            ("\"", &doubled, unterminated_identifier),
+            ("\"a\"\"", &doubled, unterminated_identifier),
+            ("`a`", &doubled, identifier),
+            ("[a]]b]", &doubled, identifier),
+            ("[]", &doubled, identifier),
+            ("[a]]", &doubled, unterminated_identifier),
+            ("$$x$$", &doubled, string),
+            ("$t$x$t$", &doubled, string),
+            ("$t$x$t", &doubled, unterminated_dollar),
+            ("$$", &doubled, unterminated_dollar),
+            ("$tag$tag$tag", &doubled, unterminated_dollar),
         ];
-        for (text, escapes, expected) in cases {
-            assert_eq!(
-                classify_candidate(text, escapes, DollarQuotes::Strings),
-                expected,
-                "{text:?}"
-            );
+        for (text, config, expected) in cases {
+            assert_eq!(classify_candidate(text, config), expected, "{text:?}");
         }
-        // Without dollar quoting, a `$` spelling is a word, closed or not.
+        // Without dollar quoting, a `$` spelling is a word, closed or not; one that starts with
+        // `$` is no name.
+        let absent = LexicalConfig {
+            dollar_quotes: DollarQuotes::Absent,
+            ..test_config()
+        };
         for text in ["$$x$$", "$t$x$t$", "$t$x$t", "$$"] {
             assert_eq!(
-                classify_candidate(text, Escapes::Doubled, DollarQuotes::Unsupported),
-                Ok(TokenKind::Word),
+                classify_candidate(text, &absent),
+                (TokenKind::Word, Some(LexErrorKind::InvalidName)),
                 "{text:?}"
             );
         }

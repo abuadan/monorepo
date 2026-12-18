@@ -12,9 +12,15 @@
 //! use chronicle::operators::{Assoc, Level, LevelPlacement, Operator};
 //! use chronicle::names::AnsiLevel;
 //! use chronicle::spec::{self, Anchor, ClauseSpec, CoreClause, NodeRef, Role, SourceSpec};
-//! use chronicle::{Dialect, parse};
+//! use chronicle::{Dialect, LexicalConfig, parse};
 //!
-//! let acme = Dialect::builder("acme")
+//! // A dialect states its whole lexing. This one reads `|>` too, and takes `ansi`'s other choices.
+//! let ansi = Dialect::ansi().lexical().clone();
+//! let lexical = LexicalConfig {
+//!     symbols: [ansi.symbols.clone(), vec![Symbol::PipeForward]].concat(),
+//!     ..ansi
+//! };
+//! let acme = Dialect::builder("acme", lexical)
 //!     .reserve([Word::other("QUALIFY")])
 //!     .token_form(name!("stage"), '@')
 //!     .table_source(SourceSpec::new(

@@ -18,6 +18,7 @@
 mod keyword_macros {
     include!(concat!(env!("OUT_DIR"), "/keywords.rs"));
 }
+mod ansi_lexical;
 mod dialect;
 mod expectation;
 pub mod extension;
@@ -32,6 +33,8 @@ pub mod spec;
 mod syntax;
 pub mod type_catalog;
 
+/// The lexical choices a dialect declares (D91), from the lexer.
+pub use chronicle_lexer::config as lexical;
 pub use chronicle_lexer::{
     DollarQuotes, IdentifierQuote, LexicalConfig, ParameterStyles, StringPrefix,
 };

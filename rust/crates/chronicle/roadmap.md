@@ -44,7 +44,7 @@ Numbered from M20 so they never collide with the archived M0 to M15 (D70). Each 
 
 | Milestone | A user can then | Decisions | Tickets | State |
 |---|---|---|---|---|
-| **M20 Base foundations** | parse real-world Postgres (95% of a frozen corpus) into a complete owned AST through typed dialect hooks, with `--dialect ansi` | D2, D21, D38, D42, D43, D57 (mapped spans), D72, D73, D74, D90, D91 | `.scratch/chronicle-m20-base/` | in progress: `ansi` renamed (01), statement hooks with SQLite `PRAGMA` (02), the dialect layer groomed (09, D90) |
+| **M20 Base foundations** | parse real-world Postgres (95% of a frozen corpus) into a complete owned AST through typed dialect hooks, with `--dialect ansi` | D2, D21, D38, D42, D43, D57 (mapped spans), D72, D73, D74, D90, D91 | `.scratch/chronicle-m20-base/` | in progress: `ansi` renamed (01), statement hooks with SQLite `PRAGMA` (02), the dialect layer groomed (09, D90), the lexer knows only the common lexical set (22, D91; built, in review) |
 | **M21 Project description** | run `chronicle --env dev` against a `chronicle.toml` with environments, engines and folder rules | D46 to D50, D52 | `.scratch/chronicle-m21-project/` | planned |
 | **M22 Binding a project** | see every unknown table, column, CTE and `*` input across a project and the projects it reads, with certainty and fixes, as `text` | D8, D9, D10, D28, D29, D34, D42, D51, D53, D63, D77, D79, D89 | `.scratch/chronicle-m22-binding/` | planned |
 | **M23 Types and constraints** | see type mismatches, invalid literals and invalid `GROUP BY`s | D4 to D7, D24 | `.scratch/chronicle-m23-types/` | planned |
@@ -142,8 +142,9 @@ Current behaviour that is wrong and not settled by a decision.
 
 | Gap | Fixed in |
 |---|---|
-| The ANSI grammar accepts Postgres's `x::type` cast in every dialect, and `$` is a word character everywhere, so `$a$x$a$` is a valid name outside Postgres and Snowflake. | M20 (operator levels and lexical options as dialect data) |
-| The lexer's built-in tables are not the common lexical set (D91). They build in `!=`, and lack `&`, `|`, `..` and `=>`. `0x1F`, `1_000`, `10K` and `1abc` lex as `Word` with no error, `.5` and `5.` are not numbers, and comments do not nest. | M20-22 |
+| The ANSI grammar accepts Postgres's `x::type` cast in every dialect. | M20-03 (operator levels as dialect data) |
+| A `U&` escape that names a surrogate is an error in every dialect, but Postgres accepts a surrogate pair (`U&'\D83D\DE00'`) as one character, so that is a false error in Postgres. | not yet planned (needs a ruling: a declared choice) |
+| `SELECT 10K` parses in `ansi`: `10K` lexes as a number (a length token), and the grammar takes any number as a value. | M20-22 follow-up (awaiting a ruling) |
 | The ANSI grammar accepts `IF [NOT] EXISTS` guards in every dialect; they are not ANSI SQL (Postgres calls them an extension; checked 14 December 2026). | M26 (each dialect declares its guard forms) |
 | A dialect cannot remove an ANSI expression form (`STRUCT(..)`, `DATE '..'`). | M20 |
 | A long left-associative chain (`1 + 1 + ...`, 50,000 terms under `--compile`, 100,000 under `--check`) overflows the stack and aborts the process. | M20-15 |
