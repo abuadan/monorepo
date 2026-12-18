@@ -144,7 +144,7 @@ Current behaviour that is wrong and not settled by a decision.
 |---|---|
 | The ANSI grammar accepts Postgres's `x::type` cast in every dialect. | M20-03 (operator levels as dialect data) |
 | A `U&` escape that names a surrogate is an error in every dialect, but Postgres accepts a surrogate pair (`U&'\D83D\DE00'`) as one character, so that is a false error in Postgres. | not yet planned (needs a ruling: a declared choice) |
-| `SELECT 10K` parses in `ansi`: `10K` lexes as a number (a length token), and the grammar takes any number as a value. | M20-22 follow-up (awaiting a ruling) |
+| `SELECT 10K` parses in `ansi`: `10K` lexes as a number (a length token), and the grammar takes any number as a value. | M20-24 |
 | The ANSI grammar accepts `IF [NOT] EXISTS` guards in every dialect; they are not ANSI SQL (Postgres calls them an extension; checked 14 December 2026). | M26 (each dialect declares its guard forms) |
 | A dialect cannot remove an ANSI expression form (`STRUCT(..)`, `DATE '..'`). | M20 |
 | A long left-associative chain (`1 + 1 + ...`, 50,000 terms under `--compile`, 100,000 under `--check`) overflows the stack and aborts the process. | M20-15 |

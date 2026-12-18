@@ -135,7 +135,7 @@ Built 18 December 2026; awaiting review.
 
 **Left open:**
 
-- **`10K` as a value** (`SELECT 10K` parses in `ansi`): lexing is as declared; whether the grammar should reject it, or length multipliers get their own token kind, awaits a ruling.
+- **`10K` as a value** (`SELECT 10K` parses in `ansi`): lexing is as declared; to be settled by M20-24 (a token carries its shape; the length rule accepts it, a value refuses it).
 
 - **Postgres surrogate pairs** (`U&'\D83D\DE00'`) are rejected. Accepting them in Postgres only would be a declared choice, which needs a ruling.
 - **The criterion benchmark does not link on this machine** (`alloca` bitcode, macOS 27). This is independent of this ticket.

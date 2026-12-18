@@ -28,7 +28,7 @@ A library user lowers a Postgres file that parses to the owned AST, walks it wit
 ## Notes
 
 - Order: 01 first (it renames files everything else touches). The hook rewrite is 02 → 09 → 10 → 16 → 11 → 12 → 03 (09 groomed the dialect layer into D90; 16 hardens the hook API before 11 adds places). 13, 14 and 15 (from the 14 December review) can start at once, 13 and 14 first because they make the claims true. 04 follows 10. The AST is 15 → 06 → 17. The corpus is 08 → 18.
-- Postgres, split on 14 December 2026: 19 (statements with new first words) needs only 10, 16 and 18, so it starts early; 20 (clauses, expressions, `ALTER TABLE` forms) follows 03; 07 builds lowering with Snowflake `QUALIFY` after 03 and 17; 21 lowers Postgres and records the floor. 05 runs alongside. 22 (the common lexical set, D91) can start at once and takes the lexical items of 03. 23 (token shapes) follows 22. Each ticket's `Blocked by` line is the source of truth.
+- Postgres, split on 14 December 2026: 19 (statements with new first words) needs only 10, 16 and 18, so it starts early; 20 (clauses, expressions, `ALTER TABLE` forms) follows 03; 07 builds lowering with Snowflake `QUALIFY` after 03 and 17; 21 lowers Postgres and records the floor. 05 runs alongside. 22 (the common lexical set, D91) can start at once and takes the lexical items of 03. 23 (token shapes) follows 22, and 24 (shape data on a token) follows 23. Each ticket's `Blocked by` line is the source of truth.
 - Dialect default schemas (`.default_schema("public")`) are removed in M21-03, not here.
 - The floor is a milestone gate on real-world SQL, not a parity target (D86): the frozen corpus (18) is chosen before 19 starts, so the exit cannot be met by choosing what to include. 95% leaves room for genuinely rare syntax; what fails is listed in 21's Answer with a ticket or a reason.
 - Carried from the archived and deleted M6 and M7 tickets: the hook tracer (M6-03), porting and deletion (M6-04), `run(registry)` (M6-05), the rename (M6-06), the AST shape (M7-08) and lowering hooks (M7-15).
@@ -58,3 +58,4 @@ A library user lowers a Postgres file that parses to the owned AST, walks it wit
 - [M20-21 Postgres lowering and M20's floor](issues/21-postgres-lowering-and-floor.md)
 - [M20-22 The lexer knows only the common lexical set](issues/22-common-lexical-set.md)
 - [M20-23 Token shapes in the lexer; no unclassified tokens](issues/23-token-shapes-in-the-lexer.md)
+- [M20-24 A token carries the shape the lexer matched](issues/24-token-shape-data.md)
