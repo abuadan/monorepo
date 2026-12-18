@@ -44,3 +44,7 @@ Tests first (conventions.md).
 - design.md dialect model ("Where the code is today") and operator precedence (remove `::` from the ANSI table)
 - `chronicle-parser/README.md` (Changes coming), `chronicle-lexer/LEXING.md`, `chronicle-language/KEYWORDS.md`
 - roadmap.md known gaps
+
+## Comments
+
+- 18 December 2026: D91 and 22 take over this ticket's lexical items: `$` as a word character becomes a declared choice, and `backslash_escapes` and `nested_block_comments` become enums. This ticket keeps the grammar side, moving the `::` cast out of ANSI's operator table.

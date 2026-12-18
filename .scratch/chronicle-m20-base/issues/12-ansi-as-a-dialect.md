@@ -16,8 +16,10 @@ ANSI is a dialect like any other, built in `chronicle-dialects` with the authori
 
 - the parser's skeleton (`grammar/{statement,query,select,from,expr,name}.rs`: the statement list, `WITH` and set operations, `SELECT` and its list, `FROM`, expression primaries) and `spec.rs`'s core rules (`core_forms`, `core_joins`, `core_statements`, `CoreClause::grammar`) become ANSI hooks and tables
 - ANSI's words, its structural reserved list (D82) and `;` as its statement terminator are ANSI's language data and syntax
+- **no word fallbacks** (D82): delete `NAME_RESERVED` and `keywords::classify`'s use as a default in `Dialect::is_reserved_as_name` and `Dialect::keyword_class`, so a dialect with no word data has no keywords. `keywords.txt` and `non_reserved.txt` become `ansi`'s data; drop `non_reserved.txt`'s 73 words that are not in SQL:2023 (`research-q2-sql-clause-5.md` §5.4). `LIMIT` and `RETURNING` leave `ansi`'s structural list for Postgres and SQLite
+- SQLite declares its own words from SQLite's published keyword list, because it starts from the common lexical set (D74)
 - the parser's ANSI tests move to `chronicle-dialects/tests/`, beside ANSI's fixture; the parser keeps engine tests with test hooks
-- Postgres, Snowflake and SQLite extend ANSI's hooks; their own remaining rules stay interpreted until 03
+- Postgres and Snowflake extend `ansi`. SQLite does not: it registers the ANSI constructs it has, one by one (`.statement(ansi::Select)`, …), and leaves out those it lacks, such as `FETCH FIRST` (D74). The ANSI hook types are public. Each dialect's own remaining rules stay interpreted until 03
 
 ## Done when
 
@@ -27,6 +29,7 @@ Tests first (conventions.md).
 - no `Keyword` variant is named in `chronicle-parser`'s non-test code
 - a dialect built with no `.extends` parses no query (each statement is an unknown-statement error); the same dialect with `.extends(ansi::dialect())` parses it (moved here from 10, where ANSI's query grammar was still in the parser)
 - the parser's tests run with test hooks only; ANSI's grammar tests run from `chronicle-dialects/tests/`
+- SQLite rejects an ANSI construct it lacks (`SELECT a FROM t FETCH FIRST 1 ROWS ONLY`) that `ansi` accepts, and SQLite's fixture is otherwise unchanged
 
 ## Out of scope
 
@@ -34,4 +37,9 @@ Tests first (conventions.md).
 
 ## Docs
 
-- design.md "Where dialects live" and "Where the code is today"; `chronicle-parser/README.md`
+- design.md "Where dialects live" and "Where the code is today"; `chronicle-parser/README.md`; `KEYWORDS.md` ("What the list is for": no default list, D82)
+
+## Comments
+
+- 18 December 2026: D74 changed. SQLite starts from the common lexical set and registers the ANSI constructs it has one by one, instead of extending `ansi`. Touches and Done when are updated to match.
+- 18 December 2026: D82 rewritten, so there are no word fallbacks. The Touches above now list deleting `NAME_RESERVED` and the `keywords::classify` default, `ansi`'s keyword files, and SQLite's own words.

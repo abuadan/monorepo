@@ -27,7 +27,7 @@ The only place crate responsibilities are fixed (D27). A row comes before a crat
 | Crate | Category | Aim | Owns | Must not | Core aim served | Status |
 |---|---|---|---|---|---|---|
 | `chronicle-source` | core (base) | give every byte of input a file and a position | `FileId`, `SourceText`, line index, spans, mapped spans (D72, D57); the source-set interface (D38) | read git; know about SQL | understand | exists; source set and mapped spans planned |
-| `chronicle-lexer` | core (base) | cut text into tokens | scanner, `Token`, `TokenKind`, lexical errors, `LexicalConfig` | decide keywords (the dialect does) | understand | exists |
+| `chronicle-lexer` | core (base) | cut text into tokens | scanner, `Token`, `TokenKind`, lexical errors, `LexicalConfig`, the common lexical set (D91) | decide keywords (the dialect does); hold symbols, tables or defaults beyond the common lexical set; know a specific token form such as a stage (it runs declared token shapes only); pass unclassified tokens on (D91) | understand | exists; its built-in symbol tables and `LexicalConfig::default()` are not yet the common lexical set (D91) |
 | `chronicle-syntax` | core (base) | name the shapes of the CST | `SyntaxKind`, the Rowan language | hold grammar | understand | exists |
 | `chronicle-diagnostics` | core (base) | one way to describe and render a problem | `Diagnostic`, labels, help, rendering (D85) | decide what is a problem | expose | exists |
 | `chronicle-language` | core (base) | the words and rules of a SQL language that every layer reads | language data as separate validated types (`Words`, `NameRules`, `TypeSpellings`, `BindingOptions`) and the SQL vocabulary (`Word`, `Keyword`, `Symbol`, `Name`) (D75, D90) | hold grammar; name a dialect | understand | exists as `chronicle-dialect`, which also holds grammar, hooks and `Dialect`; split in M20-10 |
@@ -38,7 +38,7 @@ The only place crate responsibilities are fixed (D27). A row comes before a crat
 | `chronicle-binder` | core (base) | binding: build the semantic model | side tables, the operator tree, `*` expansion, unknown-name help, meaning equality (D28, D42, D77) | read the catalog (D29); rewrite or cost; take the whole dialect rather than the language data it reads (D21) | bind and type | exists for relations; today it reads the catalog, which D29 reverses, and takes the whole `Dialect` |
 | `chronicle-catalog` | core | facts about named objects per environment | object kinds (core, and dialect kinds built from declarations), `ObjectKey`, property definitions, facts with certainty, `SchemaChange`, lineage properties, ingestion (D11, D26, D30, D31) | parse SQL itself; judge data safety | check correctness; expose | exists (keys, `SchemaChange`, an in-memory store); the rest planned |
 | checks mechanism (crate to be named) | core | one way to run, switch and report rules | rule trait, levels, settings, findings, evidence, fixes, counts; the correctness rules (D8) | hold opinion rules | check correctness | planned |
-| `chronicle-authoring` | core (API) | the toolkit for defining a dialect | `Dialect` and its one builder, `DialectError`; dialect declarations (`Extension` binding needs, statement effects, built-ins, object kinds, retrieval queries); re-exports of the hook traits and language data (D74, D90) | contain a dialect; give a default base | expose | exists as re-exports; assembles `Dialect` from M20-10 |
+| `chronicle-authoring` | core (API) | the toolkit for defining a dialect | `Dialect` and its one builder, `DialectError`; dialect declarations (`Extension` binding needs, statement effects, built-ins, object kinds, retrieval queries); re-exports of the hook traits and language data (D74, D90) | contain a dialect; give a default dialect to extend | expose | exists as re-exports; assembles `Dialect` from M20-10 |
 | `chronicle-dialects` | core | the built-in dialects | one module per built-in dialect (usually a folder), ANSI included, and the registry (D43, D74) | be imported by layers below | understand | exists (ANSI, Postgres, Snowflake, SQLite); ANSI's grammar moves here from the parser in M20-12 |
 | `chronicle` | core (facade) | one crate to depend on | re-exports of the authoring API, AST, catalog, binder and dialects | add behaviour | expose | exists |
 | `chronicle-lint` | on top | rule families beyond correctness | habits, data safety, operational, statistics-based and security rules (D8, D62 to D64, D66) | change core facts | (on top) | planned |
@@ -181,7 +181,7 @@ pub struct Dialect {
 }
 
 let flux = Dialect::builder("flux")
-    .extends(ansi::dialect())          // no default base
+    .extends(ansi::dialect())          // no default: name what it extends
     .lexical(|l| l.parameters(ParameterStyles::COLON_NAME))
     .reserve([kw!("PRAGMA")])
     .operator(Level::tighter_than(Level::ADDITIVE), Operator::infix(Symbol::Arrow)) // illustrative API

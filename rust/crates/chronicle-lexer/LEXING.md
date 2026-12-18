@@ -1,148 +1,120 @@
-# Lexing: scanner, lexer and parser input
+# Lexing: what the lexer knows and what a dialect declares
 
-This document specifies Chronicle's current lexical pipeline and the boundaries between its stages. It is
-an implementation contract for source preservation and stage ownership; it is
-not yet a claim that every rule matches a selected ANSI SQL edition. The authoritative SQL lexical reference and conformance method remain open:
-[roadmap.md, Q2](../chronicle/roadmap.md#q2-the-lexical-reference-for-ansi-sql-before-m20-ends).
+How SQL text becomes tokens. The rules come from [decisions.md](../chronicle/decisions.md): D91 (the common lexical set), D73 (lexical choices are dialect data) and D90 (which layer owns what). This document explains how those rules apply to lexing. What is still open is in the [roadmap](../chronicle/roadmap.md) and the tickets, not here.
 
-## The pipeline
+## Principles
 
-One path from source text to the grammar. Each stage answers one question, and only `Lexer` is
-public in this crate; `Scanner` is private.
+The fallbacks in [conventions.md](../chronicle/conventions.md#fallbacks) apply here: separation of responsibilities, no stage knows a dialect, symbols and prefixes come from the common lexical set or the dialect, and unknowns are flagged.
+
+## The stages
 
 ```text
- source text (SourceText: proven to fit u32 offsets)
-      |
-      v
- Scanner      chronicle-lexer   where does the next token end?      -> RawToken  (RawKind, len, error fact)
-      |                          (private; no dialect policy,
-      |                           but reads LexicalConfig shapes)
-      v
- Lexer        chronicle-lexer   what kind is that exact slice?      -> Token     (TokenKind, text, span, error fact)
-      |                          (context-free; never moves an extent)
-      v
- Input        chronicle-parser  what does this dialect make of it?  -> keyword or identifier, glued `@stage`
-      |                          (crate-private)                       forms, SyntaxKind
-      v
- grammar      chronicle-parser  does it fit here?                   -> Events -> green tree
+source text ──scan──► extents ──classify──► tokens ──parse──► events ──build──► CST
+            Scanner   (RawToken)  Lexer     (Token)   parser engine
 ```
 
-`Scanner` answers: **what source extent did the scanner consume?** It returns a
-`RawToken` containing a `RawKind`, byte length, and optional scanner error fact.
-For identifier-like, numeric-looking, and quote-delimited material, it emits
-`RawKind::Candidate`; it does not decide whether that slice is a number, word,
-string, or quoted identifier. `Scanner`, `RawToken` and `RawKind` are not part of the public API:
-the way in is `Lexer`.
+| Stage | Question it answers | What it knows | What it never does |
+|---|---|---|---|
+| `Scanner` (private) | where does the next token end? | the common lexical set and the dialect's `LexicalConfig` | decide what a word-, number- or quote-shaped extent is: it emits a candidate |
+| `Lexer` | what lexical kind is this exact slice? | the same | move or split an extent; decide what a token means or whether a word is a keyword |
+| parser engine | what does this token mean here? | the dialect's words and syntax, handed in (D90) | name a dialect; hold SQL words (D73) |
 
-`Lexer` answers: **what context-free lexical category fits that exact slice?**
-It returns a `Token` with a `TokenKind`, borrowed source text, a half-open UTF-8
-byte span, and any lexical error fact (a malformed token keeps its category, so
-there is no separate "classification" type). It must not change or split the
-scanner's extent. The parser may use the token's category, spelling, and span in a
-grammar position; grammar acceptance is not part of `Scanner` or `Lexer`.
+**Extent before validity.** The scanner ends a word by one rule for every dialect: ASCII letters, digits and `_`, `$` where it is declared a word character, and every non-ASCII character not declared as whitespace. Non-ASCII characters are never punctuation in any counted dialect, so this rule never splits valid text, and the scanner needs no name repertoire. The lexer then checks the whole word against the dialect's repertoire, once. In Snowflake, `café` is one malformed token with the error over all four characters, not `caf` followed by a stray `é`. No later stage checks a word's characters again (D91).
 
-`Input` (in `chronicle-parser`) answers: **what does this dialect make of the token?**
-It decides keyword or identifier, joins a word prefix such as `@` to the word after it, and maps
-the token to a `SyntaxKind`. Dialect configuration reaches the pipeline in two places: the
-dialect's `LexicalConfig` shapes the scanner (which quote forms, parameters and operators exist),
-and the dialect's words and forms drive `Input`. Neither the scanner nor the lexer knows a
-dialect: the caller chooses the dialect, and lexical options are data about token shapes, never
-policy. How dialects extend the grammar is decided separately (decisions.md D73).
+**The dot.** Where a dialect declares `.5` or `5.` as numbers, one extent rule applies. A number takes a trailing `.` only if the next character is not another `.`, so `1..2` is `1` `..` `2`. A `.` starts a number only if it does not follow a name, quote, `)`, `]` or digit, so `t.5` is a qualified name. This is a deliberate departure from the standard's longest-match reading of `1..2` (`1.` `.2`), in `ansi` too (D91).
 
-## Types on this path
+**Why the scanner and the lexer are separate.** Where a token ends and what it is are different questions. When one step answered both, `1eg3` was cut into `1` and `eg3`, and `$ign` was misread. Now the scanner takes the whole extent first, and the lexer classifies the complete spelling, so `1eg3` stays one token, and that token can be reported as malformed.
+
+## Three kinds of lexical fact
+
+### 1. The common lexical set (D91)
+
+These are what the lexer knows before any dialect. Each is a lexical element of ISO/IEC 9075-2:2023 Clause 5 that none of the counted dialects contradicts (PostgreSQL, Snowflake, SQLite, MySQL, T-SQL and BigQuery). The IDs refer to the classification in [research-q2-sql-clause-5.md](../../../.scratch/chronicle-m20-base/research-q2-sql-clause-5.md) §4.1.
+
+| Item | Spelling | Clause |
+|---|---|---|
+| S1 | space | 5.1 |
+| S2 | `(` `)` `,` `;` `+` `-` `*` `/` `.` `<` `=` `>` | 5.1 |
+| S3, S4, S8, S9 | `%` `&` `^` `\|` | 5.1 |
+| D1, D2 | `<>` `<=` `>=` | 5.2 |
+| D3, D5 | `\|\|` `::` | 5.2 |
+| D6, D7 | `..` `=>` | 5.2 |
+| D8, D10 | `??(` `??)` `{\` `\}` | 5.2 |
+| P3 | bracketed comment `/* */` (whether comments nest is declared) | 5.2 |
+| L7 (part) | integers and decimals with digits on both sides of the point: `1`, `1.5` | 5.3 |
+| L8 | approximate number `1.5E3`, `e` in either case | 5.3 |
+| N1 (part) | a name that starts with an ASCII letter and continues with ASCII letters, digits and `_` | 5.2 |
+| L1 (part) | `'..'` strings, with `''` for a quote | 5.3 |
+| P2 (part) | `--` followed by whitespace or the end of the line, running to the end of the line | 5.2 |
+
+An item is split where dialects disagree: the agreed part is in the set, and the disputed edge is a declared choice. The set is fixed: no dialect changes or removes an item in it, and a dialect only adds to it. Ticket M20-22 records the items still waiting for a ruling or for verification. An item stays out of the set until it is verified.
+
+### 2. Declared by the dialect (`LexicalConfig`)
+
+Every other lexical choice is data that each dialect states. There are no defaults: a dialect that says nothing about a choice does not build. Each choice is named for its behaviour, never for a dialect (`LineComment::NeedsSpace`, not `MySqlComments`). Each one traces to the standard or to a counted dialect, recorded in docs and tests. The lexer's code never names a dialect (D91). `ansi` states the standard's reading of every Clause 5 item outside the set, and other dialects state their own.
+
+- symbols beyond the set, such as `[` `]`, `:`, `?`, `{` `}`, `->`, `!=` and `@`
+- quote characters for names: `"`, `` ` ``, `[ ]`
+- string escapes: backslash or not
+- comments: whether `/* */` nests, and whether `--` needs a following space
+- `$`: a word character, or its own token
+- whitespace: ASCII only, or Unicode `White_Space`
+- number forms: `.5` and `5.`, `0x`/`0o`/`0b` integers, `_` between digits, `10K`, and what a digit-led run like `1abc` is: an error (`ansi`), one word, or a number then a word (Snowflake: `1 AS abc`). The scanner reads this choice when ending the number, so the lexer still never splits a token.
+- prefixed literals: `_charset'..'`, `N'..'`, `U&'..'`, `U&"x"`, `X'..'`
+- string continuation across a newline
+- parameter styles: `?`, `$1`, `:name`
+- token shapes: word prefixes, where a declared symbol directly followed by a word is one token (`@stage`). A shape applies everywhere in the text, so a dialect declares one only where the spelling can mean nothing else.
+- dollar-quoted strings `$tag$..$tag$`
+- names: the non-ASCII repertoire (`Ascii`, `UnicodeStandard`, `AnyNonAscii`), and whether `_` may start a name
+
+### 3. Not lexing
+
+- **What a token means.** `||`, `::` and `->` are the same tokens in every dialect. Concatenation or OR, cast or method access, JSON access or reference: that is grammar, and grammar is dialect syntax.
+- **Words.** Which words exist, which are reserved, and that keywords ignore case are language data (D73, D82). The lexer sees words and never keywords.
+- **Names.** Case folding and name length are name rules (D75).
+- **Token forms.** The lexer runs declared token shapes, but never knows a specific form. Snowflake declares the word prefix `@`, so `@stage` is one `PrefixedWord` token. That it names a stage is grammar: Snowflake's table-source grammar gives it the tree kind `StageName` (D91).
+
+### Undeclared characters
+
+A character that is neither in the set nor declared by the dialect is an error token (`UnexpectedCharacter`), whatever the character: `@` is an error in `ansi` and a symbol in Snowflake. No unclassified token reaches the parser (D91).
+
+## How an item is classified
+
+The test, from D91. A dialect contradicts an item when, under its default settings, the same text gives a different token, different boundaries or a different lexical kind. Lexing the item the standard way also counts as a contradiction if it splits valid text of a dialect that lacks the item differently: SQLite reads `U&'x'` as `U & 'x'`. An item no counted dialect contradicts is in the set. Every other item belongs to `ansi`, so only a dialect that opts in pays for the disagreement. Adding a counted dialect re-runs the test.
+
+## Invariants
+
+- `Lexer` takes a `SourceText`, which proves that the source fits Rowan's `u32` offsets, so no span computation can overflow. Longer sources are rejected when the `SourceText` is built.
+- Every emitted token has a positive length in UTF-8 bytes and ends on a character boundary.
+- Classification keeps the scanner's extent and borrows the exact source slice. It never normalises, drops, duplicates or splits text.
+- Concatenating the tokens' text reproduces the input exactly, including whitespace and comments.
+- A malformed token keeps its full extent and its lexical kind, with the error attached, and scanning always makes progress.
+
+## Types
 
 | Type | Crate | Why it exists |
 |---|---|---|
-| `SourceText`, `SourceTooLarge` | lexer | prove once that the source fits Rowan's `u32` offsets, so no span can overflow |
-| `Scanner` (private), `RawToken`, `RawKind` (crate-private) | lexer | an extent without a category: where a token ends |
-| `Token`, `TokenKind`, `LexError`, `LexErrorKind` | lexer | the category of an exact slice plus any lexical error; a malformed token keeps its category |
-| `LexicalConfig`, `IdentifierQuote`, `StringPrefix`, `ParameterStyles`, `DollarQuotes` | lexer | the token shapes a dialect chooses; re-exported by `chronicle-dialect` and `chronicle-authoring`, not redefined |
-| `Input` | parser (crate-private) | tokens after dialect interpretation; hides trivia from the grammar |
-| `Event` | parser (crate-private) | lets the grammar speak only of significant tokens while one tree builder places trivia |
+| `SourceText`, `SourceTooLarge` | lexer | prove once that the source fits Rowan's `u32` offsets |
+| `Scanner` (private), `RawToken`, `RawKind` (crate-private) | lexer | an extent without a kind: where a token ends |
+| `Token`, `TokenKind`, `LexError`, `LexErrorKind` | lexer | the kind of an exact slice, and any lexical error |
+| `LexicalConfig` and its option types | lexer | the lexical choices a dialect declares; re-exported by the dialect crates, not redefined (D90) |
 
-The scanner/lexer split came from the `1eg3` and `$ign` bugs, where *where a token ends* and
-*what it is* were tangled. A separate `TokenClassification` type was deleted: it held the same two
-facts as `Token::kind()` and `Token::error()`.
+## Where the code is today
 
-## Current scanner extent rules
+These are the departures from the above. Each is fixed in M20-22 unless a line says otherwise.
 
-These describe the current code, not verified SQL conformance:
-
-- Whitespace is emitted as one trivia extent.
-- `--` and `/* ... */` are recognized as comments by the scanner. A block
-  comment carries an unterminated-comment fact if EOF arrives first.
-- Single quotes, double quotes, backticks, and brackets start a candidate scan
-  through a matching closer (doubled closing delimiters are consumed as part
-  of the candidate), or through EOF if no closer appears.
-- A `$tag$`-shaped opener starts a candidate scan through the next matching
-  delimiter, or EOF. A `$`-containing word without such an opener is scanned
-  as one candidate.
-- A digit starts a numeric-looking candidate. The scanner includes digits,
-  an optional decimal portion, identifier-like suffix characters, and a sign
-  immediately after `e`/`E`; classification decides whether the whole slice
-  matches Chronicle's current number form.
-- A letter, Unicode alphanumeric character, `_`, or `$` starts a word-like
-  candidate; continuation accepts Unicode alphanumeric characters, `_`, and
-  `$`. This intentionally lets the `Lexer` see complete forms such as
-  `1eg3` and `$ign`, but the exact SQL identifier grammar still needs a
-  ANSI-backed decision.
-- Known punctuation/operators use the scanner's punctuation table, with
-  longest-match selection for operators. Unknown ASCII punctuation is returned
-  as generic punctuation for the parser adapter to interpret; unknown
-  non-ASCII characters carry an unexpected-character fact.
-- Multiword grammar phrases such as `NOT LIKE` remain multiple lexical tokens.
-
-## Current candidate classification
-
-- A complete single-quoted candidate is `String`; a complete double-quoted,
-  backtick-quoted, or bracket-quoted candidate is `QuotedIdentifier`.
-- Dollar quoting exists only where the dialect declares it
-  (`LexicalConfig::dollar_quotes`, `DollarQuotes::Strings`: PostgreSQL and
-  Snowflake). Without it (ANSI SQL, SQLite) the scanner never starts a
-  dollar-quoted candidate and classification never reads one, so `$a$x$a$` is
-  a word with no error. Both stages read the same option.
-- With dollar quoting, a complete dollar-delimited candidate is `String`. A `$tag$` opener with no
-  matching closer is word-classified **and** carries an unterminated
-  dollar-quoted-string error fact, like the other unterminated forms. A word
-  that merely contains `$` (for example `ab$ab$`) is never a dollar-quoted
-  string: the text must begin with `$`.
-- A candidate matching the current decimal/scientific-number recognizer is
-  `Number`. Leading- and trailing-dot numbers are numbers (`.5`, `5.`, `.5E3`), following the
-  SQL:1999 and SQL:2016 `<exact numeric literal>`; a `.` after a name, quote, `)`, `]` or digit is
-  a qualifier.
-- Any other candidate is `Word`. An unterminated quote is currently
-  word-classified **and** carries an unterminated-quote error fact; parser
-  adapters report that fact before grammar consumes the token.
-- `Word` means only this context-free lexical category. It does not establish
-  that the spelling is a valid unquoted SQL identifier, column, alias, or name
-  in its current grammar position.
-- In the tree, names are always identifier tokens, even when spelled like a reserved word;
-  `Keyword` tokens appear only where the grammar parsed a keyword.
-
-## Required invariants
-
-- `Lexer::new` takes a `SourceText`, which proves the source fits Rowan's `u32`
-  offsets, so no span computation can overflow or panic. Longer sources are
-  rejected when the `SourceText` is built.
-- Scanner lengths are positive for every emitted token and are UTF-8 byte
-  counts ending at character boundaries.
-- Lexer classification preserves the scanner's start/end range and borrows the
-  exact source slice; it does not normalize, drop, duplicate, or silently split
-  source text.
-- Concatenating lexer token text reconstructs the original input exactly,
-  including whitespace and comments.
-- Errors retain the full relevant token extent, and scanning makes progress
-  after malformed input.
-- Parser recovery and diagnostics may use grammar expectations plus lexical
-  facts, but must not reinterpret a word-like category as a valid name without
-  applying the eventual SQL lexical/name rules.
-
-## Deferred validation
-
-Before expanding grammar or claiming SQL conformance, choose the authoritative
-SQL lexical reference and validate numeric, identifier, quoting, comment, and
-operator boundaries against it. Add dialect-specific lexical variation only
-after separating universally shared rules from documented dialect rules. The
-rustc_lexer comparison is architectural only: preserve token extent and error
-facts, then use parser context for diagnostics. Rust-specific behaviour such as
-rustc's literal suffixes is not adopted for SQL.
+- `LexicalConfig::default()` exists and holds ANSI's quoting. `Lexer::new` uses it.
+- The built-in tables are not the set:
+  - they build in `!=`;
+  - `[` `]` are a flag (`subscripts`) rather than declared symbols;
+  - they lack `&`, `|`, `..` and `=>`;
+  - `..`, `{-`, `-}`, `{\` and `\}` cannot be declared through `Symbol::custom`;
+  - `Symbol::Cast` names a meaning rather than a spelling.
+- `$` is a word character in every dialect.
+- Word extent and name validity both use Rust's `is_alphanumeric`, which matches neither the standard nor any dialect. The parser checks a word's characters again (`Input::is_identifier` through `has_unquoted_name_shape`, and `diagnose.rs` walking back over characters).
+- `.5` and `5.` are not numbers. `0x1F`, `1_000`, `10K` and `1abc` each lex as one `Word` with no error.
+- Prefixed literals exist only through `string_prefixes`, and `U&` cannot be one.
+- Whitespace is ASCII only, so non-ASCII spaces become `Unknown` tokens with an error.
+- Comments do not nest unless `nested_block_comments` is set. `--` always starts a comment.
+- An ASCII character with no defined meaning becomes a `Punctuation` token with no error. The parser then either glues it to a word as a token form (`TokenKind::Custom`, for `@stage`) or reports it as an unexpected character. Fixed in M20-23: word prefixes become a declared shape in the lexer, and undeclared characters become error tokens.
+- Two stages decide whether a word is a keyword or a name. The parser's `Input` maps reserved words to `Keyword`, and the grammar then decides the tree kind where it consumes the word (`bump_name`, `bump_keyword`). Fixed in M20-16.

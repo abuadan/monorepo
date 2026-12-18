@@ -14,25 +14,22 @@ Rules every change follows. The API and error rules come from Roman Kashitsyn's 
 - **Claims match the code.** A keyword list is not a conformance claim; analysis Chronicle does not do yet is reported as `Unknown(NotChecked)`, never as checked.
 - **Keep the documents current in the same change:** [roadmap.md](roadmap.md) for state, [decisions.md](decisions.md) for a new or changed decision, the crate map in [design.md](design.md) for crate responsibilities, and [GLOSSARY.md](GLOSSARY.md) for a new or changed term.
 
+## Fallbacks
+
+These are not rules but fallbacks, used to check that a change stays consistent with the approach. They are applied in every review of the documents (the `chronicle-doc-review` skill). Where one seems to conflict with a decision, the decision wins and the conflict is raised.
+
+- **Separation of responsibilities.** Each stage answers one question. A later stage does not redo a decision an earlier stage made.
+- **No stage knows a dialect; it is handed one.** No layer holds a fact about a particular dialect or branches on which dialect it has (D90). Each needs a dialect to do anything useful, and receives the part it reads as data: the lexer its `LexicalConfig`, the parser the dialect's words and syntax.
+- **What a symbol or a prefix is, is defined by the common lexical set or by the dialect, and nowhere else** (D91).
+- **When the dialect does not say what something is, say so.** Flag it rather than guess at it, default it or pass it on to a later stage. A gap shows that the dialect is missing information.
+
 ## Writing documents and tickets
 
-- **Cite decisions by number** (D1 to D90), not by date.
-- **One purpose per document.** decisions.md says what is decided, design.md how it is built and why, roadmap.md when and what state, GLOSSARY.md what words mean, the README what Chronicle is and what runs today. Only the roadmap and tickets say what is open.
+- **Cite decisions by number** (D1 to D91), not by date.
+- **One purpose per document.** decisions.md says what is decided, design.md how it is built and why, roadmap.md when and what state (verification results included), GLOSSARY.md what words mean, the README what Chronicle is and what runs today. A crate doc (`chronicle-lexer/LEXING.md`, a crate README) explains how that crate applies the decisions. It records no decisions and no open work, and its "Where the code is today" points to tickets. Only the roadmap and tickets say what is open.
 - **Rewrite, don't patch** (D44): a document that has drifted from the decisions is rewritten from them, not corrected section by section. There are no length targets; remove what is stale or wrong.
 - **Diagrams show structures**, with the step that builds each on the arrow (`text ──lex──► tokens ──parse──► CST`).
 - **Tickets** follow `docs/agents/issue-tracker.md`: one folder per milestone under `.scratch/`, a `spec.md` and `issues/NN-slug.md` with `Blocked by` lines, citing D-numbers (D69).
-
-## Current state
-
-The verification rule above is met, in the real repository workspace with Rust 1.100.1 (checked 14 December 2026):
-
-- `cargo build --locked --all-targets`: no warnings; `rust/Cargo.lock` is current.
-- `cargo test --locked`: 477 tests in 40 test binaries (unit, integration and doc tests) pass.
-- `cargo clippy --locked --all-targets -- -D warnings`: clean, with the workspace lints inherited.
-- `cargo doc --locked --no-deps`: no warnings.
-- `bazel test //rust/crates/...`: 26 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
-
-Known gap: Bazel's clippy check does not cover `cargo_build_script` targets (`chronicle-dialect/build.rs`); `cargo clippy` does.
 
 ## API and error rules
 
@@ -60,7 +57,7 @@ Known gap: Bazel's clippy check does not cover `cargo_build_script` targets (`ch
 
 **R12. Libraries return, the binary prints.** Library crates never print. The binary uses a small `CliError`, not `anyhow`.
 
-**R13. API hygiene.** `#[must_use]` on results and collections of errors. Results that may be uncertain are values that force the caller to handle `Unknown` and `Conflicting`, with no shortcut that reads them as known (D10). Compile-time `Send + Sync + 'static` checks on error types and `Parse`. Public enums, specification enums included, are exhaustive inside the workspace, so a new variant is a compile error at every match; `#[non_exhaustive]` is revisited at the first external release. Recoverable errors are values collected during recovery.
+**R13. API hygiene.** `#[must_use]` on results and collections of errors. Results that may be uncertain are values that force the caller to handle `Unknown` and `Conflicting`, with no shortcut that reads them as known (D10). Compile-time `Send + Sync + 'static` checks on error types and `Parse`. Public enums, specification enums included, are exhaustive inside the workspace, so a new variant is a compile error at every match; `#[non_exhaustive]` is revisited at the first external release. A public struct may be `#[non_exhaustive]`, so that other crates must use its constructor (R5). Recoverable errors are values collected during recovery.
 
 **R14. Delete as you go.** A change that adds a replacement deletes what it replaces in the same change: no deprecated shims, no commented-out or `#[allow(dead_code)]` code. Temporary code is marked `// SCAFFOLD(Mn): remove when ...`. Before deleting a public item, check every consumer. A type that admits a state the code calls impossible is split, not guarded with `unreachable!`.
 

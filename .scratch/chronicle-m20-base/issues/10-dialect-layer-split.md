@@ -17,7 +17,7 @@ A dialect is built with `chronicle_authoring::Dialect::builder("acme").extends(a
 - `chronicle-language` (its crate map row exists, D27): the vocabulary (`Word`, `Keyword`, `Name`) and the keyword list (`build.rs`, `KEYWORDS.md`); `Words`, `NameRules` (folding, quoting, name parts; `default_schema` until M21-03 removes it) and `TypeSpellings` as separate validated types (R5)
 - `chronicle-parser`: the grammar half of `chronicle-dialect` (`spec.rs`, `syntax.rs`, operator levels, set operators, extensions) becomes `Syntax`, validated by the parser with its own error type; the hook API moves here and `ParserApi` wraps `&mut Parser`; `HookEngine`, `hook::run` and `ErrorId` are deleted; `parse(source, &syntax) -> Parse`, and `Parse` keeps its `Syntax` to name kinds. `Syntax` is built from the dialect's `Words` and `LexicalConfig` and holds both (shared, not copied), because dispatch and the reserved-word checks need the words and lexing needs the config; so `parse` takes nothing else, and `Dialect` hands the same `Words` to the layers above
 - `chronicle-authoring`: `Dialect` (name, language data, `Syntax`, a place for declarations), its one builder, and one `DialectError` that flattens each layer's errors into its own variants (R3: embed, not wrap); `dialect.parse(..)`, `chronicle_authoring::parse(source, &dialect)`; re-exports of the hook traits and language data
-- no default base: `chronicle-dialects` gets `ansi::dialect()`, built through authoring, and every built-in dialect names it with `.extends(..)`; a dialect with no base has none of ANSI's words, operator levels or statement forms. ANSI's query grammar (`SELECT`, `WITH`, `FROM`) itself stays hard-coded in the parser until 12, so a dialect with no base still parses a query until then
+- no default base: `chronicle-dialects` gets `ansi::dialect()`, built through authoring, and Postgres and Snowflake name it with `.extends(..)`; SQLite does too until 12 makes it register ANSI's constructs one by one (D74); a dialect with no base has none of ANSI's words, operator levels or statement forms. ANSI's query grammar (`SELECT`, `WITH`, `FROM`) itself stays hard-coded in the parser until 12, so a dialect with no base still parses a query until then
 - `chronicle-views` takes `&TypeSpellings`; `chronicle-ast` takes `&NameRules` (`lower(&parse, &name_rules)`; `Lowering` comes with 07); `chronicle-catalog` and `chronicle-binder` take `&NameRules` (folding, name parts, quoting with the identifier quote characters, and `default_schema` until M21-03) and `&Words` (whether a suggested name needs quotes), never a dialect. Where a message names the dialect (`postgres allows at most 3 name parts`), they take a `DialectLabel` from `chronicle-language` that implements `Display` and nothing else (no `PartialEq`, no `as_str`), so the name can be shown but not branched on (D21)
 - tests below authoring that parse SQL: views and ast tests become integration tests (`tests/*.rs`, each its own Bazel `rust_test`, D83) with a dev-dependency on `chronicle-dialects`, or build the parts they need; parser tests use the parser's own syntax value until 12. The binder and catalog sit above authoring (D90), so they depend on it and their unit tests may use `chronicle-dialects` directly
 - `chronicle-cli`, `chronicle`, `chronicle-benchmark`, `chronicle-dialect-testing`: use authoring's `Dialect`
@@ -28,6 +28,7 @@ A dialect is built with `chronicle_authoring::Dialect::builder("acme").extends(a
 - Large but mechanical: do it in steps that each leave every test passing (language data out first, then the hook API into the parser, then the assembly in authoring), and verify after each.
 - `BindingOptions` is not created here: M21-03 creates it in `chronicle-language` with its first option, the schemas an engine always searches (D50).
 - `ParserApi` keeps the API 02 built (`at`, `eat`, `expect`, `wrap`, `node::<H>()`, `name_path`, `expected`); 11 adds the rest.
+- **R13:** remove `#[non_exhaustive]` from the public enums `Expectation` (moved here), `Delimiter` and `RelatedKind` (`chronicle-parser/src/error.rs`), and delete the `_ =>` arms it forced in other crates. Structs keep it to force their constructors (R13, R5)
 
 ## Done when
 
@@ -40,6 +41,7 @@ Tests first (conventions.md).
 - the binder's and catalog's messages still name the dialect, through `DialectLabel`, tested by message
 - an error from the parser's validation (a duplicate hook) and one from authoring come out as variants of the one `DialectError`, tested by variant
 - the conformance harness, corpus results and every other test are unchanged
+- no public enum in the workspace is `#[non_exhaustive]` (R13)
 
 ## Out of scope
 
@@ -49,3 +51,7 @@ Tests first (conventions.md).
 
 - design.md crate map statuses, the dependency diagram and "Where the code is today"; GLOSSARY.md if a term moved
 - README.md documents table (`KEYWORDS.md` path); conventions.md (`build.rs` path)
+
+## Comments
+
+- 18 December 2026: R13 is clarified and the three `#[non_exhaustive]` enums are added here, since `Expectation` moves in this ticket.

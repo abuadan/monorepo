@@ -42,8 +42,8 @@ and emits macros used by [`token.rs`](https://github.com/lakehq/sail/blob/main/c
 Chronicle keeps its baseline list ANSI-only; dialect additions such as
 Snowflake's `QUALIFY` belong to the dialect definition, one module per dialect in `chronicle-dialects`.
 
-**What the list is for** (decisions.md D82). The parser reserves only a small structural set of
-words by default; a dialect tightens that with `reserve`. Using a word from this full SQL:2023
+**What the list is for** (decisions.md D82). `ansi` reserves only a small structural set of
+words; every dialect that does not extend `ansi` declares its own, with no built-in fallback. Using a word from this full SQL:2023
 reserved list as an unquoted name is a habits lint, not a parse error.
 
 LakeSail's 2025 parser article describes its `TreeParser` procedural macro and

@@ -6,6 +6,7 @@ Work decided or wanted but not scheduled in M20 to M31. Each item becomes a mile
 
 - **More dialects:** BigQuery, DuckDB, a full Snowflake (`TRANSIENT`, `USE`, scripting), each with its function catalog, corpus baseline and view policies (D13). Each is a module of `chronicle-dialects` (usually a folder) or its own crate (D74). The second full dialect is chosen in M31.
 - **`--custom`**: build a single-file dialect on demand, or run a binary built from a dialect crate, once several built-ins exist and the authoring workflow has been used (D74; design.md option A).
+- **Verify Snowflake's unverified lexical readings:** run the worksheet queries in `chronicle-m20-base/research-q2-snowflake-corroboration.md` §4 against a live Snowflake account. Update Snowflake's declarations and its fixture's unverified list to match (D91). Needs an account; the free trial is enough.
 - **SQLite gaps:** `INSERT OR REPLACE`, `ON CONFLICT`, `WITHOUT ROWID`, `@name`/`$name` parameters.
 
 ## SQL that needs more
