@@ -1,0 +1,121 @@
+--- a/private/protoc_wrapper.rs
++++ b/private/protoc_wrapper.rs
+@@ -475,6 +475,34 @@
+     extra_args: Vec<String>,
+ }
+ 
++/// Protoc flags that protobuf's `proto_compile.bzl` (38+) passes as two
++/// arguments, `--flag value`, via `Args.add_joined`.
++const SEPARATE_VALUE_FLAGS: &[&str] = &[
++    "--descriptor_set_in",
++    "--direct_dependencies",
++    "--option_dependencies",
++    "--allowed_public_imports",
++];
++
++/// Joins each flag in `SEPARATE_VALUE_FLAGS` with the argument after it into
++/// `--flag=value`, the only form the argument parser below understands.
++/// Without this the value, which does not start with `-`, is taken for a
++/// proto file and protoc sees the flag with no value.
++fn join_separate_flag_values(args: Vec<String>) -> Vec<String> {
++    let mut joined = Vec::with_capacity(args.len());
++    let mut args = args.into_iter();
++    while let Some(arg) = args.next() {
++        if SEPARATE_VALUE_FLAGS.contains(&arg.as_str()) {
++            if let Some(value) = args.next() {
++                joined.push(format!("{}={}", arg, value));
++                continue;
++            }
++        }
++        joined.push(arg);
++    }
++    joined
++}
++
+ impl Args {
+     /// Parse the command-line arguments.
+     fn parse() -> Result<Args, String> {
+@@ -594,18 +622,22 @@
+         // Iterate over the given command line arguments parsing out arguments
+         // for the process runner and arguments for protoc and potentially spawn
+         // additional arguments needed by prost.
++        let mut raw_args = Vec::new();
+         for arg in env::args().skip(1) {
+             if let Some(path) = arg.strip_prefix('@') {
+                 // handle argfile
+                 let file = std::fs::File::open(path)
+                     .map_err(|_| format!("could not open argfile: {}", arg))?;
+                 for line in std::io::BufReader::new(file).lines() {
+-                    handle_arg(line.map_err(|_| format!("could not read argfile: {}", arg))?);
++                    raw_args.push(line.map_err(|_| format!("could not read argfile: {}", arg))?);
+                 }
+             } else {
+-                handle_arg(arg);
++                raw_args.push(arg);
+             }
+         }
++        for arg in join_separate_flag_values(raw_args) {
++            handle_arg(arg);
++        }
+ 
+         for tonic_or_prost_opt in tonic_or_prost_opts {
+             extra_args.push(format!("--prost_opt={}", tonic_or_prost_opt));
+@@ -1004,7 +1036,58 @@
+ mod test {
+ 
+     use super::*;
++
++    fn strings(args: &[&str]) -> Vec<String> {
++        args.iter().map(|arg| arg.to_string()).collect()
++    }
+ 
++    #[test]
++    fn join_separate_flag_values_joins_value_taking_flags() {
++        let joined = join_separate_flag_values(strings(&[
++            "--prost_out=out",
++            "--descriptor_set_in",
++            "a.bin:b.bin",
++            "--direct_dependencies",
++            "x.proto:y.proto",
++            "--option_dependencies",
++            "o.proto",
++            "--allowed_public_imports",
++            "p.proto",
++            "foo.proto",
++        ]));
++
++        assert_eq!(
++            joined,
++            strings(&[
++                "--prost_out=out",
++                "--descriptor_set_in=a.bin:b.bin",
++                "--direct_dependencies=x.proto:y.proto",
++                "--option_dependencies=o.proto",
++                "--allowed_public_imports=p.proto",
++                "foo.proto",
++            ])
++        );
++    }
++
++    #[test]
++    fn join_separate_flag_values_leaves_other_args_alone() {
++        let args = strings(&[
++            "--descriptor_set_in=a.bin",
++            "--direct_dependencies=",
++            "--is_tonic",
++            "foo.proto",
++        ]);
++
++        assert_eq!(join_separate_flag_values(args.clone()), args);
++    }
++
++    #[test]
++    fn join_separate_flag_values_keeps_trailing_flag_without_value() {
++        let args = strings(&["foo.proto", "--descriptor_set_in"]);
++
++        assert_eq!(join_separate_flag_values(args.clone()), args);
++    }
++
+     use prost_types::{FieldDescriptorProto, ServiceDescriptorProto};
+ 
+     #[test]
