@@ -5,7 +5,7 @@
 //! single place instead of a call in every production.
 
 use chronicle_dialect::{Dialect, KeywordClass};
-use chronicle_lexer::{LexErrorKind, Lexer, SourceText, TextRange, TextSize, Token, TokenKind};
+use chronicle_lexer::{Lexer, SourceText, TextSize, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
 
 /// All tokens of one source text, after dialect interpretation.
@@ -24,7 +24,7 @@ pub struct Input<'src> {
 
 impl<'src> Input<'src> {
     pub fn new(source: SourceText<'src>, dialect: &Dialect) -> Self {
-        let all = retokenize(source, dialect);
+        let all = lex(source, dialect);
         let significant = all
             .iter()
             .enumerate()
@@ -119,12 +119,9 @@ impl<'src> Input<'src> {
             TokenKind::Whitespace => SyntaxKind::Whitespace,
             TokenKind::LineComment => SyntaxKind::LineComment,
             TokenKind::BlockComment => SyntaxKind::BlockComment,
-            // A glued token form has its own kind, allocated by the dialect.
-            TokenKind::Custom => self
-                .dialect
-                .token_kind(token.text)
-                .map_or(SyntaxKind::Error, SyntaxKind::from_raw),
-            TokenKind::Punctuation | TokenKind::Unknown => SyntaxKind::Error,
+            // What a prefixed word means, and its node, is the grammar's, where it parses it.
+            TokenKind::PrefixedWord => SyntaxKind::PrefixedWord,
+            TokenKind::Unknown => SyntaxKind::Error,
         }
     }
 }
@@ -139,40 +136,8 @@ fn is_trivia(token: Token<'_>) -> bool {
         )
 }
 
-/// Lex `source` and apply the dialect's punctuation rules.
-///
-/// Punctuation the dialect does not declare becomes an unexpected-character token. A declared
-/// prefix such as `@` glues to an immediately following clean word into one `Custom` token.
-fn retokenize<'src>(source: SourceText<'src>, dialect: &Dialect) -> Vec<Token<'src>> {
-    let text = source.as_str();
-    let mut lexer = Lexer::new(source, dialect.lexical().clone()).peekable();
-    let mut tokens = Vec::new();
-    while let Some(token) = lexer.next() {
-        if token.kind() != TokenKind::Punctuation {
-            tokens.push(token);
-        } else if !dialect.is_word_prefix(token.text) {
-            tokens.push(unexpected_character(token));
-        } else {
-            let payload = lexer.next_if(|next| {
-                next.kind() == TokenKind::Word
-                    && next.error().is_none()
-                    && next.span.start() == token.span.end()
-            });
-            tokens.push(match payload {
-                Some(payload) => Token::new(
-                    TokenKind::Custom,
-                    None,
-                    &text[usize::from(token.span.start())..usize::from(payload.span.end())],
-                    TextRange::new(token.span.start(), payload.span.end()),
-                ),
-                None => unexpected_character(token),
-            });
-        }
-    }
-    tokens
-}
-
-/// The same token, marked as an unexpected character. Text and span are unchanged.
-fn unexpected_character(token: Token<'_>) -> Token<'_> {
-    token.reclassified(TokenKind::Unknown, Some(LexErrorKind::UnexpectedCharacter))
+/// Every token of `source`, as the lexer classified it under the dialect's lexing. Nothing is
+/// glued or reclassified here: the lexer runs the dialect's token shapes (D91).
+fn lex<'src>(source: SourceText<'src>, dialect: &Dialect) -> Vec<Token<'src>> {
+    Lexer::new(source, dialect.lexical().clone()).collect()
 }

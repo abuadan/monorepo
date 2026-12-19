@@ -155,6 +155,48 @@ fn nodes_of(root: &SyntaxNode, kind: SyntaxKind) -> Vec<String> {
         .collect()
 }
 
+/// `LOAD @stage`: a hook that eats a token form.
+#[derive(Debug)]
+struct Loads;
+
+impl SyntaxHook for Loads {
+    fn first_words(&self) -> FirstWords {
+        FirstWords::word(Word::other("LOAD"))
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        p.wrap(p.node::<Self>(), |p| {
+            p.expect(&word("LOAD"))?;
+            p.expect(&Terminal::Token(chronicle_dialect::name!("stage")))
+        })
+    }
+}
+
+#[test]
+fn a_token_form_a_hook_eats_gets_the_same_name_node_as_in_a_rule() {
+    let lexing = chronicle_lexer::LexicalConfig {
+        word_prefixes: vec![Symbol::At],
+        ..Dialect::ansi().lexical().clone()
+    };
+    let dialect = Dialect::builder("loads", lexing)
+        .reserve([Word::other("LOAD")])
+        .token_form(chronicle_dialect::name!("stage"), Symbol::At)
+        .statement(Loads)
+        .build()
+        .unwrap();
+    assert_eq!(
+        snapshot("LOAD @stage", &dialect),
+        [
+            "Root@0..11",
+            "  Loads@0..11",
+            "    Keyword@0..4 \"LOAD\"",
+            "    Whitespace@4..5 \" \"",
+            "    StageName@5..11",
+            "      PrefixedWord@5..11 \"@stage\"",
+        ]
+    );
+}
+
 #[test]
 fn a_hook_builds_its_own_nodes_with_the_kind_allocated_for_its_type() {
     assert_eq!(

@@ -10,11 +10,19 @@
 //! use chronicle_dialect::operator_form::Word;
 //! use chronicle_dialect::{Dialect, KeywordClass};
 //!
-//! let acme = Dialect::builder("acme", Dialect::ansi().lexical().clone())
+//! use chronicle_dialect::operator_form::Symbol;
+//! use chronicle_dialect::LexicalConfig;
+//!
+//! // `@` is a word prefix: lexing, which a dialect states in full (D91).
+//! let lexing = LexicalConfig {
+//!     word_prefixes: vec![Symbol::At],
+//!     ..Dialect::ansi().lexical().clone()
+//! };
+//! let acme = Dialect::builder("acme", lexing)
 //!     .extends(Dialect::ansi())
 //!     .reserve([Word::other("QUALIFY")])       // a new reserved word
 //!     .unreserve([Word::other("USER")])        // an ANSI word this dialect allows as a name
-//!     .token_form(name!("stage"), '@')   // `@stage` is one token
+//!     .token_form(name!("stage"), Symbol::At)   // the grammar's name for `@stage`
 //!     .build()?;
 //!
 //! assert_eq!(acme.keyword_class("qualify"), Some(KeywordClass::Reserved));
@@ -28,7 +36,7 @@ use crate::extension::{ExtensionSlot, ParserExtension};
 use crate::hook::{HookSlot, SyntaxHook};
 use crate::keywords::{self, KeywordClass};
 use crate::names::{ClauseKey, LevelKey, Name};
-use crate::operator_form::{Form, Word};
+use crate::operator_form::{Form, Symbol, Word};
 use crate::operators::{
     Level, LevelPlacement, Operator, OperatorTable, SetOperators, SetPlacement,
 };
@@ -218,9 +226,17 @@ impl Dialect {
         &self.0.syntax.sources
     }
 
-    /// The glued-prefix tokens this dialect declares.
+    /// The token forms this dialect's grammar names: a word prefix and the name rules use.
     pub fn token_forms(&self) -> &[TokenForm] {
         &self.0.syntax.token_forms
+    }
+
+    /// The node kind a token of the form `name` is wrapped in where it is parsed (`StageName` for
+    /// `stage`), whether by a rule or a hook. `None` if this dialect declares no such form.
+    pub fn token_form_kind(&self, name: &Name) -> Option<SyntaxKind> {
+        let form = self.token_forms().iter().find(|form| &form.name == name)?;
+        self.private_kind(form.kind_name().as_str())
+            .map(SyntaxKind::from_raw)
     }
 
     /// The number allocated to a private node kind (at or above [`SyntaxKind::CORE_END`]).
@@ -327,27 +343,6 @@ impl Dialect {
                 .any(|reserved| word.eq_ignore_ascii_case(reserved)),
         }
     }
-
-    /// Whether `text` is a punctuation prefix that glues to a following word (such as `@`).
-    pub fn is_word_prefix(&self, text: &str) -> bool {
-        self.0
-            .syntax
-            .token_forms
-            .iter()
-            .any(|form| text.chars().eq([form.prefix]))
-    }
-
-    /// The node kind number of the token that `text` forms, if it is a token form of this dialect
-    /// (a declared prefix glued to a word, such as `@stage`).
-    pub fn token_kind(&self, text: &str) -> Option<u16> {
-        let form = self
-            .0
-            .syntax
-            .token_forms
-            .iter()
-            .find(|form| text.starts_with(form.prefix))?;
-        self.private_kind(form.kind_name().as_str())
-    }
 }
 
 impl fmt::Debug for Dialect {
@@ -420,9 +415,17 @@ pub enum DialectError {
     ConflictingWord {
         word: String,
     },
-    /// A word prefix must be one ASCII punctuation character.
-    InvalidPrefix {
-        prefix: char,
+    /// A token form's prefix is not a word prefix in the dialect's `LexicalConfig`, so the lexer
+    /// never makes the token the form names.
+    UndeclaredWordPrefix {
+        prefix: Symbol,
+        form: Name,
+    },
+    /// A word prefix in the dialect's `LexicalConfig` can never make a prefixed word, or would
+    /// change how the common lexical set is read.
+    InvalidWordPrefix {
+        prefix: Symbol,
+        conflict: chronicle_lexer::WordPrefixConflict,
     },
     /// A name (of a level, clause, source, token form, node or extension) is not well formed.
     InvalidName {
@@ -534,9 +537,13 @@ impl fmt::Display for DialectError {
                 f,
                 "`{word}` is listed more than once across reserve, non_reserved and unreserve"
             ),
-            Self::InvalidPrefix { prefix } => write!(
+            Self::InvalidWordPrefix { prefix, conflict } => {
+                write!(f, "`{}` cannot be a word prefix: {conflict}", prefix.text())
+            }
+            Self::UndeclaredWordPrefix { prefix, form } => write!(
                 f,
-                "`{prefix}` is not a valid word prefix (one ASCII punctuation character)"
+                "the token form `{form}` uses the prefix `{}`, which is not a word prefix; declare it in the dialect's `LexicalConfig::word_prefixes`",
+                prefix.text()
             ),
             Self::InvalidName { what, name } => write!(
                 f,
@@ -666,11 +673,11 @@ impl DialectBuilder {
         self
     }
 
-    /// Declare a token form: `prefix` (one ASCII punctuation character) glued to a following word
-    /// is one token that rules can refer to by `name` (`token_form("stage", "@")` makes `@stage` a
-    /// token). The token gets its own node kind, named after the form (`StageToken`). Only
-    /// characters the scanner leaves as generic punctuation take effect.
-    pub fn token_form(mut self, name: Name, prefix: char) -> Self {
+    /// Declare a token form: the grammar's name for a `PrefixedWord` token with `prefix`, which
+    /// rules refer to by `name`. The prefix is lexical: the dialect's `LexicalConfig` declares it
+    /// in `word_prefixes`, so that `@stage` is one token. Where a rule parses the token, it is
+    /// wrapped in a node named after the form (`stage` gives `StageName`) (D91).
+    pub fn token_form(mut self, name: Name, prefix: Symbol) -> Self {
         self.input.token_forms.push(TokenForm { name, prefix });
         self
     }
@@ -900,6 +907,14 @@ mod tests {
     use crate::{name, node_name};
     use chronicle_lexer::DollarQuotes;
 
+    /// ANSI's lexing with the word prefixes `prefixes`.
+    fn lexing_with(prefixes: &[Symbol]) -> chronicle_lexer::LexicalConfig {
+        chronicle_lexer::LexicalConfig {
+            word_prefixes: prefixes.to_vec(),
+            ..Dialect::ansi().lexical().clone()
+        }
+    }
+
     /// `ansi`'s lexing, plus `symbols` declared.
     fn declaring(symbols: &[Symbol]) -> chronicle_lexer::LexicalConfig {
         let ansi = Dialect::ansi().lexical().clone();
@@ -930,11 +945,11 @@ mod tests {
 
     #[test]
     fn a_dialect_states_only_its_differences() {
-        let acme = Dialect::builder("acme", Dialect::ansi().lexical().clone())
+        let acme = Dialect::builder("acme", lexing_with(&[Symbol::At]))
             .reserve([Word::other("sample")])
             .non_reserved([Word::other("Vector")])
             .unreserve([Word::other("set"), Word::other("user")])
-            .token_form(name!("at"), '@')
+            .token_form(name!("at"), Symbol::At)
             .build()
             .unwrap();
         assert_eq!(acme.keyword_class("SAMPLE"), Some(KeywordClass::Reserved));
@@ -949,7 +964,7 @@ mod tests {
         assert!(!acme.is_reserved_as_name("SET"));
         assert_eq!(acme.keyword_class("user"), Some(KeywordClass::Reserved));
         assert!(!acme.is_reserved_as_name("user"));
-        assert_eq!(acme.token_forms()[0].prefix, '@');
+        assert_eq!(acme.token_forms()[0].prefix, Symbol::At);
         // Everything else is the baseline.
         assert!(acme.is_reserved_as_name("select"));
         assert_eq!(acme.keyword_class("qualify"), None);
@@ -1108,17 +1123,20 @@ mod tests {
 
     #[test]
     fn extends_inherits_a_base_and_later_layers_win() {
-        let base = Dialect::builder("base", Dialect::ansi().lexical().clone())
+        let base = Dialect::builder("base", lexing_with(&[Symbol::At]))
             .reserve([Word::other("QUALIFY")])
-            .token_form(name!("at"), '@')
+            .token_form(name!("at"), Symbol::At)
             .build()
             .unwrap();
-        let derived = Dialect::builder("derived", Dialect::ansi().lexical().clone())
-            .extends(base.clone())
-            .unreserve([Word::other("qualify")])
-            .token_form(name!("hash"), '#')
-            .build()
-            .unwrap();
+        let derived = Dialect::builder(
+            "derived",
+            lexing_with(&[Symbol::At, Symbol::custom("#").unwrap()]),
+        )
+        .extends(base.clone())
+        .unreserve([Word::other("qualify")])
+        .token_form(name!("hash"), Symbol::custom("#").unwrap())
+        .build()
+        .unwrap();
         assert!(base.is_reserved_as_name("qualify"));
         assert!(!derived.is_reserved_as_name("qualify"));
         assert_eq!(
@@ -1162,14 +1180,16 @@ mod tests {
                 .reserve([Word::other("A"), Word::other("a")])),
             DialectError::ConflictingWord { word: "A".into() }
         );
-        for bad in ['a', ' ', 'é'] {
-            assert_eq!(
-                err(Dialect::builder("x", Dialect::ansi().lexical().clone())
-                    .token_form(name!("x"), bad)),
-                DialectError::InvalidPrefix { prefix: bad },
-                "{bad:?}"
-            );
-        }
+        // A token form names a word prefix the lexing declares; otherwise the lexer never makes
+        // the token it names.
+        assert_eq!(
+            err(Dialect::builder("x", Dialect::ansi().lexical().clone())
+                .token_form(name!("stage"), Symbol::At)),
+            DialectError::UndeclaredWordPrefix {
+                prefix: Symbol::At,
+                form: name!("stage")
+            }
+        );
         assert!(
             DialectError::ConflictingWord { word: "w".into() }
                 .to_string()
@@ -1209,7 +1229,7 @@ mod tests {
             ]
         );
         assert!(ansi.table_sources().is_empty());
-        assert_eq!(ansi.private_kind("StageToken"), None);
+        assert_eq!(ansi.private_kind("StageName"), None);
         let levels: Vec<_> = ansi
             .operators()
             .levels()
@@ -1668,9 +1688,12 @@ mod tests {
             }
         );
         assert_eq!(
-            err(Dialect::builder("x", Dialect::ansi().lexical().clone())
-                .token_form(name!("stage"), '@')
-                .token_form(name!("stage"), '#')),
+            err(Dialect::builder(
+                "x",
+                lexing_with(&[Symbol::At, Symbol::custom("#").unwrap()])
+            )
+            .token_form(name!("stage"), Symbol::At)
+            .token_form(name!("stage"), Symbol::custom("#").unwrap())),
             DialectError::DuplicateName {
                 what: Construct::TokenForm,
                 name: "stage".into()
@@ -1683,6 +1706,97 @@ mod tests {
             .to_string()
             .contains("`nope`")
         );
+    }
+
+    fn stage_source(name: &str, node: &str, form: &str) -> SourceSpec {
+        SourceSpec {
+            name: Name::new(name).unwrap(),
+            node: NodeRef::Private(NodeName::new(node).unwrap()),
+            rule: spec::token(Name::new(form).unwrap()),
+        }
+    }
+
+    #[test]
+    fn two_token_forms_with_one_prefix_collide_in_the_same_grammar_position() {
+        let both = Dialect::builder("x", lexing_with(&[Symbol::At]))
+            .token_form(name!("stage"), Symbol::At)
+            .token_form(name!("variable"), Symbol::At)
+            .table_source(stage_source("stage_source", "StageSource", "stage"))
+            .table_source(stage_source(
+                "variable_source",
+                "VariableSource",
+                "variable",
+            ))
+            .build();
+        // One `@word` token cannot say which; the message names the token, not a form.
+        assert_eq!(
+            both,
+            Err(DialectError::AmbiguousForms {
+                first: "stage_source".into(),
+                second: "variable_source".into(),
+                lookahead: "@<word>".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn two_token_forms_with_one_prefix_in_different_positions_do_not_collide() {
+        // `@stage` as a table, and `@variable value` as a clause after HAVING (D91).
+        let dialect = Dialect::builder("x", lexing_with(&[Symbol::At]))
+            .token_form(name!("stage"), Symbol::At)
+            .token_form(name!("variable"), Symbol::At)
+            .table_source(stage_source("stage_source", "StageSource", "stage"))
+            .select_clause(ClauseSpec {
+                name: name!("variable_clause"),
+                anchor: Anchor::After(CoreClause::Having.into()),
+                node: NodeRef::Private(node_name!("VariableClause")),
+                rule: spec::seq([spec::token(name!("variable")), spec::expr()]),
+            })
+            .build();
+        assert!(dialect.is_ok(), "{dialect:?}");
+    }
+
+    #[test]
+    fn a_token_form_prefix_matches_a_word_prefix_by_spelling() {
+        // `Symbol::Custom("@")` and `Symbol::At` are the same spelling, as the lexer reads them.
+        let custom_at = Symbol::Custom("@".into());
+        assert!(
+            Dialect::builder("x", lexing_with(std::slice::from_ref(&custom_at)))
+                .token_form(name!("stage"), Symbol::At)
+                .build()
+                .is_ok()
+        );
+        let both = Dialect::builder("x", lexing_with(&[Symbol::At]))
+            .token_form(name!("stage"), Symbol::At)
+            .token_form(name!("variable"), custom_at)
+            .table_source(stage_source("stage_source", "StageSource", "stage"))
+            .table_source(stage_source(
+                "variable_source",
+                "VariableSource",
+                "variable",
+            ))
+            .build();
+        assert!(
+            matches!(both, Err(DialectError::AmbiguousForms { .. })),
+            "{both:?}"
+        );
+    }
+
+    #[test]
+    fn a_word_prefix_that_can_never_work_fails_the_build() {
+        use chronicle_lexer::WordPrefixConflict;
+        assert_eq!(
+            Dialect::builder("x", lexing_with(&[Symbol::Dot])).build(),
+            Err(DialectError::InvalidWordPrefix {
+                prefix: Symbol::Dot,
+                conflict: WordPrefixConflict::CommonSymbol,
+            })
+        );
+        let error = DialectError::InvalidWordPrefix {
+            prefix: Symbol::Dot,
+            conflict: WordPrefixConflict::CommonSymbol,
+        };
+        assert!(error.to_string().contains("`.` cannot be a word prefix"));
     }
 
     #[test]

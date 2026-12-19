@@ -3,7 +3,15 @@ use super::{Dialect, Event, Expectation, FoundToken, Help, Input, SourceText, gr
 fn src(source: &str) -> SourceText<'_> {
     SourceText::try_from(source).unwrap()
 }
-use chronicle_lexer::{TextRange, TextSize};
+use chronicle_lexer::{LexicalConfig, TextRange, TextSize};
+
+/// ANSI's lexing with `@` as a word prefix, so `@stage` is one `PrefixedWord` token.
+fn ansi_lexing_with_at() -> LexicalConfig {
+    LexicalConfig {
+        word_prefixes: vec![Symbol::At],
+        ..Dialect::ansi().lexical().clone()
+    }
+}
 
 fn text_range(start: usize, end: usize) -> TextRange {
     TextRange::new(
@@ -28,10 +36,10 @@ use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
 /// slot, one token form and one table source, built through the public builder. (Snowflake's own
 /// definition lives in `chronicle-dialects`, which the parser cannot depend on.)
 fn qualify_and_stage() -> Dialect {
-    Dialect::builder("qualify-and-stage", Dialect::ansi().lexical().clone())
+    Dialect::builder("qualify-and-stage", ansi_lexing_with_at())
         .extends(Dialect::ansi())
         .reserve([Word::other("QUALIFY")])
-        .token_form(name!("stage"), '@')
+        .token_form(name!("stage"), Symbol::At)
         .table_source(SourceSpec::new(
             name!("stage_reference"),
             NodeRef::Private(node_name!("StageReference")),
@@ -181,7 +189,8 @@ fn parses_dialect_additions_only_when_selected() {
             "Token(Whitespace, \" \")",
             "Node(TableReference)",
             "Node(StageReference)",
-            "Token(StageToken, \"@stage\")",
+            "Node(StageName)",
+            "Token(PrefixedWord, \"@stage\")",
             "Token(Whitespace, \" \")",
             "Node(WindowFilterClause)",
             "Token(Keyword, \"QUALIFY\")",
@@ -1048,8 +1057,8 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
     // Fixtures that between them exercise every production, including a dialect clause and
     // recovery. A node kind that appears here but is not in the table (or the reverse) fails.
     // A dialect whose table source uses the core `TableSource` role.
-    let role_source = Dialect::builder("role-source", Dialect::ansi().lexical().clone())
-        .token_form(name!("stage"), '@')
+    let role_source = Dialect::builder("role-source", ansi_lexing_with_at())
+        .token_form(name!("stage"), Symbol::At)
         .table_source(SourceSpec::new(
             name!("stage"),
             NodeRef::Role(Role::TableSource),
@@ -1183,9 +1192,9 @@ fn a_dialect_built_at_runtime_changes_what_parses() {
         .into_result()
         .expect("the POC declares a QUALIFY clause");
 
-    // A prefix declared on the dialect glues to the following word.
-    let staged = Dialect::builder("staged", Dialect::ansi().lexical().clone())
-        .token_form(name!("stage"), '@')
+    // A word prefix the dialect's lexing declares makes one token with the following word.
+    let staged = Dialect::builder("staged", ansi_lexing_with_at())
+        .token_form(name!("stage"), Symbol::At)
         .build()
         .unwrap();
     // ...but a token with no rule that uses it is not a table.
@@ -1451,8 +1460,8 @@ fn a_dialect_without_clauses_still_rejects_trailing_words() {
 // Table sources and token forms.
 
 fn stage_dialect(node: NodeRef) -> Dialect {
-    Dialect::builder("stages", Dialect::ansi().lexical().clone())
-        .token_form(name!("stage"), '@')
+    Dialect::builder("stages", ansi_lexing_with_at())
+        .token_form(name!("stage"), Symbol::At)
         .table_source(SourceSpec::new(
             name!("stage"),
             node,
@@ -1469,10 +1478,17 @@ fn a_declared_table_source_with_a_private_kind_names_its_node_and_token_through_
     assert!(output.errors().is_empty());
     let root = output.syntax();
     let reference = SyntaxKind::from_raw(dialect.private_kind("StageRef").unwrap());
-    let token = SyntaxKind::from_raw(dialect.private_kind("StageToken").unwrap());
+    let stage_name = SyntaxKind::from_raw(dialect.private_kind("StageName").unwrap());
     let node = root.descendants().find(|n| n.kind() == reference).unwrap();
     assert_eq!(node.parent().unwrap().kind(), SyntaxKind::TableReference);
-    assert_eq!(node.first_token().unwrap().kind(), token);
+    // The token form's rule gives the token its tree kind: a `StageName` node around the
+    // lexer's `PrefixedWord` token (D91).
+    let name_node = node.first_child().unwrap();
+    assert_eq!(name_node.kind(), stage_name);
+    assert_eq!(
+        name_node.first_token().unwrap().kind(),
+        SyntaxKind::PrefixedWord
+    );
     assert_eq!(node.text().to_string(), "@stage");
     // Plain Debug cannot name them; the parse can.
     assert_eq!(
@@ -1480,7 +1496,7 @@ fn a_declared_table_source_with_a_private_kind_names_its_node_and_token_through_
         format!("Ext({})", chronicle_syntax::SyntaxKind::CORE_END + 1)
     );
     assert_eq!(output.kind_name(reference), "StageRef");
-    assert_eq!(output.kind_name(token), "StageToken");
+    assert_eq!(output.kind_name(stage_name), "StageName");
     assert_eq!(output.kind_name(SyntaxKind::Root), "Root");
     assert_eq!(output.dialect(), &dialect);
 }
@@ -1535,15 +1551,66 @@ fn a_token_form_needs_a_declared_prefix_and_a_clean_word() {
     let dialect = stage_dialect(private("StageRef"));
     // No word after the prefix: not a token, an unexpected character.
     assert!(parse("SELECT x FROM @", &dialect).into_result().is_err());
+    // A gap between prefix and word makes two tokens, and no stage.
+    for source in ["SELECT x FROM @ stage", "SELECT x FROM @/*x*/stage"] {
+        let error = first_error(source, &dialect);
+        assert_eq!(error.to_string(), "unexpected character", "{source}");
+        let offset = source.find('@').unwrap();
+        assert_eq!(error.span(), text_range(offset, offset + 1), "{source}");
+    }
     // A different punctuation character is not declared.
     assert!(
         parse("SELECT x FROM #stage", &dialect)
             .into_result()
             .is_err()
     );
-    // A found token that is a token form is reported as dialect-specific, with no contents.
+    // A prefixed word where it means nothing is reported with its prefix and word, as written:
+    // names, not literals (R10).
     let error = first_error("SELECT @stage", &dialect);
-    assert_eq!(error.found(), Some(&FoundToken::Custom));
+    assert_eq!(
+        error.found(),
+        Some(&FoundToken::PrefixedWord {
+            prefix: Symbol::At,
+            word: "stage".into()
+        })
+    );
+}
+
+#[test]
+fn in_ansi_at_is_an_unexpected_character_covering_only_itself() {
+    let source = "SELECT @x";
+    let input = Input::new(src(source), &Dialect::ansi());
+    let at = input.nth(1).unwrap();
+    assert_eq!(
+        (at.kind(), at.text, at.error()),
+        (
+            TokenKind::Unknown,
+            "@",
+            Some(chronicle_lexer::LexErrorKind::UnexpectedCharacter)
+        )
+    );
+    let error = first_error(source, &Dialect::ansi());
+    assert_eq!(error.to_string(), "unexpected character");
+    assert_eq!(error.span(), text_range(7, 8));
+}
+
+#[test]
+fn the_parser_input_passes_the_lexers_prefixed_word_through_unchanged() {
+    let input = Input::new(src("@stage @ stage"), &stage_dialect(private("StageRef")));
+    let kinds: Vec<_> = (0..3)
+        .map(|n| {
+            let token = input.nth(n).unwrap();
+            (token.kind(), token.text, input.syntax_kind(token))
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (TokenKind::PrefixedWord, "@stage", SyntaxKind::PrefixedWord),
+            (TokenKind::Unknown, "@", SyntaxKind::Error),
+            (TokenKind::Word, "stage", SyntaxKind::Identifier),
+        ]
+    );
 }
 
 #[test]

@@ -1235,15 +1235,19 @@ mod tests {
     /// A snowflake-shaped dialect: `QUALIFY` after `HAVING` and `@stage` as a table source.
     /// (Snowflake itself lives in `chronicle-dialects`, which this crate cannot depend on.)
     fn snowflake_like() -> Dialect {
-        use chronicle_parser::operator_form::Word;
+        use chronicle_parser::operator_form::{Symbol, Word};
         use chronicle_parser::spec::{
             self, Anchor, ClauseSpec, CoreClause, NodeRef, Role, SourceSpec,
         };
         use chronicle_parser::{name, node_name};
-        Dialect::builder("snowflake", Dialect::ansi().lexical().clone())
+        let lexing = chronicle_lexer::LexicalConfig {
+            word_prefixes: vec![Symbol::At],
+            ..Dialect::ansi().lexical().clone()
+        };
+        Dialect::builder("snowflake", lexing)
             .extends(Dialect::ansi())
             .reserve([Word::other("QUALIFY")])
-            .token_form(name!("stage"), '@')
+            .token_form(name!("stage"), Symbol::At)
             .table_source(SourceSpec::new(
                 name!("stage_reference"),
                 NodeRef::Private(node_name!("StageReference")),

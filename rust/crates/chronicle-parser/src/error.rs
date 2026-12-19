@@ -144,16 +144,24 @@ pub enum FoundToken {
     Symbol(Symbol),
     /// A parameter placeholder such as `$1` or `?`.
     Parameter,
-    /// A dialect-specific token such as `@stage`.
-    Custom,
+    /// A declared word prefix and the word after it, both as written (`@` and `stage`).
+    PrefixedWord {
+        prefix: Symbol,
+        word: Box<str>,
+    },
     /// Word-like text that is neither a keyword nor a valid name or number, such as `1eg3`.
     Unrecognized,
 }
 
 impl FoundToken {
     pub(crate) fn describe<'a>(token: Token<'a>, input: &Input<'a>) -> Self {
-        if token.kind() == chronicle_lexer::TokenKind::Custom && token.error().is_none() {
-            return Self::Custom;
+        if token.error().is_none()
+            && let Some(prefix) = token.word_prefix()
+        {
+            return Self::PrefixedWord {
+                prefix: symbol_of(prefix),
+                word: token.text[prefix.len()..].into(),
+            };
         }
         match input.syntax_kind(token) {
             SyntaxKind::Keyword => Self::Keyword(Word::other(token.text)),
@@ -188,7 +196,7 @@ impl fmt::Display for FoundToken {
             Self::String => f.write_str("a string literal"),
             Self::Symbol(symbol) => write!(f, "`{}`", symbol.text()),
             Self::Parameter => f.write_str("a parameter"),
-            Self::Custom => f.write_str("a dialect-specific token"),
+            Self::PrefixedWord { prefix, word } => write!(f, "`{}{word}`", prefix.text()),
             Self::Unrecognized => f.write_str("unrecognized text"),
         }
     }

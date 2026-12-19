@@ -70,6 +70,10 @@ _Avoid_: database (when the running system is meant)
 **Token**:
 A piece of source text with a kind and a span.
 
+**Token shape**:
+A lexical pattern a dialect declares and the lexer runs, named for its behaviour: a word prefix, where a declared symbol directly followed by a word is one token (`@stage`). A shape says what a token is, never what it means (D91).
+_Avoid_: token form, for the lexical part. A token form is the grammar's name for a shaped token, which gives it its meaning and tree kind where a rule parses it (`StageName`).
+
 **Trivia**:
 Whitespace and comments: kept in the CST so it reproduces the source, ignored by the grammar.
 

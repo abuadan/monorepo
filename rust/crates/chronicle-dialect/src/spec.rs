@@ -1030,22 +1030,22 @@ pub struct SourceSlot {
     pub dispatch: Vec<Vec<Terminal>>,
 }
 
-/// A glued prefix and word that become one named token (`@stage`).
+/// The grammar's name for a `PrefixedWord` token with a given word prefix (`@stage`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TokenForm {
     /// Lower-case name that rules refer to.
     pub name: Name,
-    /// One ASCII punctuation character.
-    pub prefix: char,
+    /// A word prefix the dialect's `LexicalConfig` declares.
+    pub prefix: Symbol,
 }
 
 impl TokenForm {
-    /// The name of the node kind a token of this form has: the form's name in CamelCase plus
-    /// `Token` (`stage` becomes `StageToken`).
+    /// The name of the node a rule wraps a token of this form in: the form's name in CamelCase
+    /// plus `Name` (`stage` becomes `StageName`).
     #[allow(
         clippy::expect_used,
-        reason = "invariant: a snake_case `Name` in CamelCase plus `Token` is a valid node name"
+        reason = "invariant: a snake_case `Name` in CamelCase plus `Name` is a valid node name"
     )]
     pub fn kind_name(&self) -> NodeName {
         let mut name: String = self
@@ -1059,7 +1059,7 @@ impl TokenForm {
                 })
             })
             .collect();
-        name.push_str("Token");
+        name.push_str("Name");
         NodeName::new(&name).expect("a snake_case name in CamelCase is a node name")
     }
 }

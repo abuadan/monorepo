@@ -153,11 +153,6 @@ pub(crate) fn compile(
 
     // Token forms.
     for form in input.token_forms {
-        if !form.prefix.is_ascii_punctuation() {
-            return Err(DialectError::InvalidPrefix {
-                prefix: form.prefix,
-            });
-        }
         if config.token_forms.iter().any(|f| f.name == form.name) {
             return Err(DialectError::DuplicateName {
                 what: Construct::TokenForm,
@@ -166,6 +161,31 @@ pub(crate) fn compile(
         }
         register_node(&mut private_nodes, &form.kind_name())?;
         config.token_forms.push(form);
+    }
+    // Each word prefix must be able to make a prefixed word without changing the common set.
+    for prefix in &config.lexical.word_prefixes {
+        config
+            .lexical
+            .check_word_prefix(prefix)
+            .map_err(|conflict| DialectError::InvalidWordPrefix {
+                prefix: prefix.clone(),
+                conflict,
+            })?;
+    }
+    // A token form names a prefixed word, which the lexer makes only for a declared word prefix.
+    // Inherited forms count too: a dialect states its whole lexing (D91). Prefixes are compared
+    // by spelling, as the lexer reads them.
+    if let Some(form) = config.token_forms.iter().find(|form| {
+        !config
+            .lexical
+            .word_prefixes
+            .iter()
+            .any(|prefix| prefix.text() == form.prefix.text())
+    }) {
+        return Err(DialectError::UndeclaredWordPrefix {
+            prefix: form.prefix.clone(),
+            form: form.name.clone(),
+        });
     }
 
     // Operator levels, then operators added to existing levels.
@@ -659,11 +679,41 @@ fn check_extensions(config: &SyntaxConfig) -> Result<(), DialectError> {
 /// different places, so each set only conflicts within itself.
 fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
     type Forms = Vec<(String, BTreeSet<Vec<Terminal>>)>;
-    fn register(
-        forms: &mut Forms,
-        name: &str,
-        keys: BTreeSet<Vec<Terminal>>,
-    ) -> Result<(), DialectError> {
+    // The lexer tells token forms apart by prefix spelling only, so two forms with one prefix
+    // begin alike: each form is keyed by the first form declared with its prefix.
+    let token_forms = &config.token_forms;
+    let prefix_of = |name: &Name| {
+        token_forms
+            .iter()
+            .find(|form| &form.name == name)
+            .map(|form| form.prefix.text())
+    };
+    let by_prefix = |terminal: Terminal| match terminal {
+        Terminal::Token(name) => {
+            let prefix = prefix_of(&name);
+            let first = token_forms
+                .iter()
+                .find(|form| Some(form.prefix.text()) == prefix);
+            Terminal::Token(first.map_or(name, |form| form.name.clone()))
+        }
+        other => other,
+    };
+    // A token is described by its prefix (`@<word>`): the forms that share it are not told apart.
+    let describe = |terminal: &Terminal| match terminal {
+        Terminal::Token(name) => prefix_of(name).map_or_else(
+            || describe_terminal(terminal),
+            |prefix| format!("{prefix}<word>"),
+        ),
+        other => describe_terminal(other),
+    };
+    let register = |forms: &mut Forms,
+                    name: &str,
+                    keys: BTreeSet<Vec<Terminal>>|
+     -> Result<(), DialectError> {
+        let keys: BTreeSet<Vec<Terminal>> = keys
+            .into_iter()
+            .map(|key| key.into_iter().map(by_prefix).collect())
+            .collect();
         if let Some((other, shared)) = forms.iter().find_map(|(other, other_keys)| {
             keys.intersection(other_keys)
                 .next()
@@ -672,16 +722,12 @@ fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
             return Err(DialectError::AmbiguousForms {
                 first: other,
                 second: name.to_owned(),
-                lookahead: shared
-                    .iter()
-                    .map(describe_terminal)
-                    .collect::<Vec<_>>()
-                    .join(" "),
+                lookahead: shared.iter().map(describe).collect::<Vec<_>>().join(" "),
             });
         }
         forms.push((name.to_owned(), keys));
         Ok(())
-    }
+    };
 
     let mut clauses: Forms = CoreClause::ALL
         .iter()

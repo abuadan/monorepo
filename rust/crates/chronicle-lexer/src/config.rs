@@ -45,6 +45,12 @@ pub struct LexicalConfig {
     pub numbers: NumberForms,
     /// Which parameter placeholders exist.
     pub parameters: ParameterStyles,
+    /// Word prefixes: a symbol written directly before a word (no gap, no trivia) that makes the
+    /// two one `PrefixedWord` token, as `@` makes `@stage` one token. A word prefix applies
+    /// everywhere in the text, so a dialect declares one only where the spelling can mean nothing
+    /// else (D91). Where two prefixes match, the longer wins. A prefix with no word directly after
+    /// it is a symbol only if `symbols` declares it.
+    pub word_prefixes: Vec<Symbol>,
 }
 
 impl LexicalConfig {
@@ -55,10 +61,44 @@ impl LexicalConfig {
     /// Whether the dialect declares `symbol` (the common set is not declared: it is always there).
     /// Symbols are compared by spelling, as the scanner reads them, so `Symbol::custom("->")`
     /// and `Symbol::Arrow` are the same declaration.
+    /// Whether `prefix` can work as a word prefix under this configuration, or why not.
+    pub fn check_word_prefix(&self, prefix: &Symbol) -> Result<(), WordPrefixConflict> {
+        crate::scanner::word_prefix_conflict(prefix.text(), self)
+    }
+
     pub fn declares(&self, symbol: &Symbol) -> bool {
         self.symbols
             .iter()
             .any(|declared| declared.text() == symbol.text())
+    }
+}
+
+/// Why a declared word prefix cannot work as one: the text it would glue is already read another
+/// way, before word prefixes are tried, or the spelling is not the dialect's to change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordPrefixConflict {
+    /// The spelling is not a symbol ([`Symbol::custom`] rejects it).
+    NotASymbol,
+    /// The spelling is in the common lexical set, which no dialect changes (D91): `.` as a prefix
+    /// would make `t.col` a name and a prefixed word.
+    CommonSymbol,
+    /// It starts a comment (`--`, `/*`).
+    Comment,
+    /// A parameter style the dialect declares reads it first (`?`, `:name`).
+    Parameter,
+    /// An identifier quote the dialect declares reads it first (`[`).
+    IdentifierQuote,
+}
+
+impl fmt::Display for WordPrefixConflict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NotASymbol => "it is not a symbol",
+            Self::CommonSymbol => "it is in the common lexical set, which no dialect changes",
+            Self::Comment => "it starts a comment",
+            Self::Parameter => "a declared parameter style reads it first",
+            Self::IdentifierQuote => "a declared identifier quote reads it first",
+        })
     }
 }
 

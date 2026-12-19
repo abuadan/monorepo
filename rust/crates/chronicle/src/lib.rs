@@ -14,15 +14,17 @@
 //! use chronicle::spec::{self, Anchor, ClauseSpec, CoreClause, NodeRef, Role, SourceSpec};
 //! use chronicle::{Dialect, LexicalConfig, parse};
 //!
-//! // A dialect states its whole lexing. This one reads `|>` too, and takes `ansi`'s other choices.
+//! // A dialect states its whole lexing. This one reads `|>` too, makes `@` a word prefix (so
+//! // `@stage` is one token), and takes `ansi`'s other choices.
 //! let ansi = Dialect::ansi().lexical().clone();
 //! let lexical = LexicalConfig {
 //!     symbols: [ansi.symbols.clone(), vec![Symbol::PipeForward]].concat(),
+//!     word_prefixes: vec![Symbol::At],
 //!     ..ansi
 //! };
 //! let acme = Dialect::builder("acme", lexical)
 //!     .reserve([Word::other("QUALIFY")])
-//!     .token_form(name!("stage"), '@')
+//!     .token_form(name!("stage"), Symbol::At)
 //!     .table_source(SourceSpec::new(
 //!         name!("stage_reference"),
 //!         NodeRef::Private(node_name!("StageReference")),

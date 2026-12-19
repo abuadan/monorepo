@@ -61,3 +61,32 @@ Tests first (conventions.md).
 ## Docs
 
 - `chronicle-lexer/LEXING.md` "Where the code is today" (remove the `Punctuation` line); `chronicle-parser/README.md` (the pipeline line: `Input` no longer glues); GLOSSARY.md if "token shape" needs an entry
+
+## Answer
+
+Built 19 December 2026; awaiting review.
+
+**Rulings taken while building:**
+
+- **A word prefix is lexical data:** `LexicalConfig::word_prefixes: Vec<Symbol>`. The scanner glues a prefix to a word only when a word starts exactly where the prefix ends (no gap, no trivia). Where two prefixes match, the longer wins. A prefixed word wins over a symbol with the same spelling (`@x` with `@` declared both ways). A prefix with no word directly after it is a symbol only if `symbols` declares it; otherwise it is an `UnexpectedCharacter` error token. The word ends where any word ends, and the lexer checks it once: `@café` under an ASCII repertoire is one `PrefixedWord` with `InvalidName` over all of it (extent before validity, D91).
+- **`Token::word_prefix()`** gives the prefix as written, for a `PrefixedWord` and no other kind. The grammar compares this prefix and the token's kind, never the text. 24 moves it onto the token's shape.
+- **The tree kind belongs to the grammar.** The token itself has the core kind `SyntaxKind::PrefixedWord`. Where a token-form rule parses it, the rule wraps it in a node named after the form (`stage` gives `StageName`). `TokenForm::kind_name` now gives `<Form>Name`, and `StageToken` is gone. Snowflake's tree is `StageReference` > `StageName` > `PrefixedWord("@stage")`.
+- **`token_form(name, prefix)` takes a `Symbol`**, and `Symbol::At` is new. The build fails with `DialectError::UndeclaredWordPrefix` when a form's prefix, or an inherited form's, is not in the dialect's `word_prefixes`. This replaces `InvalidPrefix`: `Symbol` already validates the spelling.
+- **Same prefix, same position:** the dispatch check keys a token form by its prefix, so two forms with one prefix in one position are `AmbiguousForms`. In different positions they build.
+- **`FoundToken::PrefixedWord { prefix, word }`** replaces `Custom` and is shown as written (`` `@stage` ``).
+- Deleted: `TokenKind::Custom`, `TokenKind::Punctuation`, `RawKind::Punctuation`, `Token::reclassified`, `Dialect::is_word_prefix` and `Dialect::token_kind`. `Token::new` is crate-private. The parser's `Input` only collects the lexer's tokens.
+
+**After review** (two reviewers, cross-checked, 19 December 2026):
+
+- **Hooks:** a token form that a hook eats (`ParserApi::eat(Terminal::Token)`) is now wrapped in its `<Form>Name` node, as in a rule. Both paths read `Dialect::token_form_kind`.
+- **Prefixes are compared by spelling** in the build checks, as the lexer and `LexicalConfig::declares` compare them. `Symbol::Custom("@")` and `Symbol::At` are one prefix. An ambiguity names the token as `@<word>`, not one of the forms.
+- **A word prefix is validated when the dialect is built** (`DialectError::InvalidWordPrefix` with a `WordPrefixConflict`). It fails if it is not a symbol, is a common-set symbol (the set is fixed, D91), starts a comment, or is read first by a declared parameter style (`?`, `:name`) or by bracket quotes (`[`). `LexicalConfig::check_word_prefix` mirrors the scanner's dispatch order.
+- `word_prefix_len` carries `SCAFFOLD(M20-24)`, and `classify_raw_kind` and its `unreachable!` arms are gone: `Lexer::next_token` matches every raw kind (R14).
+- New tests: ansi `SELECT @x` (an `UnexpectedCharacter` token covering exactly `@`); the real Snowflake tree (`StageReference` > `StageName` > `PrefixedWord`); same-prefix forms in different positions (a table source and a clause) build; `@X'01'` is `@X` then a string. The ASCII sweep also checks that a character the set or the dialect covers is never `Unknown`.
+- The Snowflake comment lists `@~`, `@%t` and `@"name"` as known gaps, and no longer states as fact that `@` means nothing else.
+
+**Changes to fixtures** (the conformance fixtures and the corpus accepted list are unchanged):
+
+- `chronicle-dialects/tests/lexical.rs`: a character that is neither in the set nor declared (`{` `}` in Postgres and SQLite, `!` in `ansi`) is now `Unknown` with `UnexpectedCharacter`, not `Punctuation`. New tests: a sweep of the printable ASCII range in every built-in dialect, and Snowflake's `@stage`, `@ stage` and `@/*x*/stage`.
+
+**Not traced:** Snowflake's `@` word prefix has no citation in the research notes (no SF-* source names stages). The comment in `snowflake.rs` says so.

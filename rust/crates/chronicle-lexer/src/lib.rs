@@ -18,7 +18,7 @@ pub use config::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarQuotes, DollarSign,
     Escapes, IdentifierQuote, InvalidStringPrefix, LeadingUnderscore, LengthMultipliers,
     LexicalConfig, LineComment, Names, NumberForms, ParameterStyles, PointNumbers, RadixIntegers,
-    Repertoire, StringContinuation, StringPrefix, Whitespace,
+    Repertoire, StringContinuation, StringPrefix, Whitespace, WordPrefixConflict,
 };
 pub use symbol::{InvalidSymbol, Symbol};
 
@@ -143,7 +143,10 @@ pub(crate) enum RawKind {
     Semicolon,
     Operator,
     Parameter,
-    Punctuation,
+    /// A declared word prefix of `prefix_len` bytes and the word directly after it.
+    PrefixedWord {
+        prefix_len: usize,
+    },
     Unknown,
     Whitespace,
     LineComment,
@@ -170,10 +173,11 @@ pub enum TokenKind {
     Whitespace,
     LineComment,
     BlockComment,
-    Punctuation,
+    /// A character neither in the common lexical set nor declared, with `UnexpectedCharacter`.
     Unknown,
-    /// Parser-adapter extension token; the context-free lexer does not emit it.
-    Custom,
+    /// A declared word prefix directly followed by a word, as one token: `@stage` where `@` is a
+    /// word prefix ([`LexicalConfig::word_prefixes`]). [`Token::word_prefix`] gives the prefix.
+    PrefixedWord,
 }
 
 /// Unclassified source extent emitted by [`Scanner`]. `len` is measured in
@@ -193,14 +197,18 @@ pub struct Token<'src> {
     /// A malformed token keeps its lexical category, so a caller can report the error without
     /// losing the token's identity.
     error: Option<LexErrorKind>,
+    /// The length in bytes of the word prefix, for a `PrefixedWord` token and no other.
+    // SCAFFOLD(M20-24): remove when the token's shape carries the prefix; until then this field
+    // and `kind` must agree, which only `Token::prefixed_word` ensures.
+    word_prefix_len: Option<TextSize>,
     pub text: &'src str,
     pub span: TextRange,
 }
 
 impl<'src> Token<'src> {
     /// A token of `kind` covering `text` at `span`, with the lexical error its spelling has, if
-    /// any. `text` must be the source slice at `span`.
-    pub fn new(
+    /// any. `text` must be the source slice at `span`. Crate-private: only the lexer makes tokens.
+    pub(crate) fn new(
         kind: TokenKind,
         error: Option<LexErrorKind>,
         text: &'src str,
@@ -209,17 +217,23 @@ impl<'src> Token<'src> {
         Self {
             kind,
             error,
+            word_prefix_len: None,
             text,
             span,
         }
     }
 
-    /// The same text and span, with another category and error fact.
-    pub fn reclassified(self, kind: TokenKind, error: Option<LexErrorKind>) -> Self {
+    /// A `PrefixedWord` token whose first `prefix_len` bytes are its word prefix.
+    fn prefixed_word(
+        error: Option<LexErrorKind>,
+        prefix_len: usize,
+        text: &'src str,
+        span: TextRange,
+    ) -> Self {
         Self {
-            kind,
-            error,
-            ..self
+            // The prefix is part of `text`, which `SourceText` proves fits in a `TextSize`.
+            word_prefix_len: text.get(..prefix_len).map(TextSize::of),
+            ..Self::new(TokenKind::PrefixedWord, error, text, span)
         }
     }
 
@@ -229,6 +243,12 @@ impl<'src> Token<'src> {
 
     pub fn error(self) -> Option<LexErrorKind> {
         self.error
+    }
+
+    /// The declared word prefix a `PrefixedWord` token starts with, as written (`@` in `@stage`).
+    /// `None` for every other kind.
+    pub fn word_prefix(self) -> Option<&'src str> {
+        self.text.get(..usize::from(self.word_prefix_len?))
     }
 
     pub fn start(self) -> TextSize {
@@ -283,12 +303,36 @@ impl<'src> Lexer<'src> {
         let raw = self.scanner.next_token()?;
         let end = start + raw.len;
         let text = &self.source[start..end];
-        let (kind, error) = if raw.kind == RawKind::Candidate {
-            classify_candidate(text, &self.scanner.config)
-        } else {
-            (classify_raw_kind(raw.kind), raw.error)
-        };
-        Some(Token::new(kind, error, text, text_range(start, end)))
+        let span = text_range(start, end);
+        let config = &self.scanner.config;
+        // A kind the scanner fixed, with the error it found, if any.
+        let fixed = |kind| Token::new(kind, raw.error, text, span);
+        Some(match raw.kind {
+            RawKind::Candidate => {
+                let (kind, error) = classify_candidate(text, config);
+                Token::new(kind, error, text, span)
+            }
+            RawKind::PrefixedWord { prefix_len } => {
+                let word = &text[prefix_len..];
+                let error = (!names::is_name(word, config.names, config.dollar_sign))
+                    .then_some(LexErrorKind::InvalidName);
+                Token::prefixed_word(error, prefix_len, text, span)
+            }
+            RawKind::Comma => fixed(TokenKind::Comma),
+            RawKind::Dot => fixed(TokenKind::Dot),
+            RawKind::Star => fixed(TokenKind::Star),
+            RawKind::LParen => fixed(TokenKind::LParen),
+            RawKind::RParen => fixed(TokenKind::RParen),
+            RawKind::LBracket => fixed(TokenKind::LBracket),
+            RawKind::RBracket => fixed(TokenKind::RBracket),
+            RawKind::Semicolon => fixed(TokenKind::Semicolon),
+            RawKind::Operator => fixed(TokenKind::Operator),
+            RawKind::Parameter => fixed(TokenKind::Parameter),
+            RawKind::Unknown => fixed(TokenKind::Unknown),
+            RawKind::Whitespace => fixed(TokenKind::Whitespace),
+            RawKind::LineComment => fixed(TokenKind::LineComment),
+            RawKind::BlockComment => fixed(TokenKind::BlockComment),
+        })
     }
 }
 
@@ -517,27 +561,6 @@ fn text_range(start: usize, end: usize) -> TextRange {
     TextRange::new(to_size(start), to_size(end))
 }
 
-fn classify_raw_kind(kind: RawKind) -> TokenKind {
-    match kind {
-        RawKind::Comma => TokenKind::Comma,
-        RawKind::Dot => TokenKind::Dot,
-        RawKind::Star => TokenKind::Star,
-        RawKind::LParen => TokenKind::LParen,
-        RawKind::RParen => TokenKind::RParen,
-        RawKind::LBracket => TokenKind::LBracket,
-        RawKind::RBracket => TokenKind::RBracket,
-        RawKind::Semicolon => TokenKind::Semicolon,
-        RawKind::Operator => TokenKind::Operator,
-        RawKind::Parameter => TokenKind::Parameter,
-        RawKind::Punctuation => TokenKind::Punctuation,
-        RawKind::Unknown => TokenKind::Unknown,
-        RawKind::Whitespace => TokenKind::Whitespace,
-        RawKind::LineComment => TokenKind::LineComment,
-        RawKind::BlockComment => TokenKind::BlockComment,
-        RawKind::Candidate => unreachable!("candidate classes are assigned in classify_candidate"),
-    }
-}
-
 /// The delimiter (`$tag$`, or `$$`) that `text` starts with, if any. The scanner uses it to start a
 /// dollar-quoted candidate and classification to check its end, so both read the same rule.
 ///
@@ -590,6 +613,7 @@ pub(crate) fn test_config() -> LexicalConfig {
             colon_name: false,
             question_mark: false,
         },
+        word_prefixes: Vec::new(),
     }
 }
 
@@ -695,11 +719,11 @@ mod tests {
     }
 
     #[test]
-    fn raw_lexer_leaves_dialect_punctuation_uninterpreted() {
+    fn the_scanner_reads_an_undeclared_character_as_unknown() {
         let mut scanner = Scanner::new("QUALIFY @stage", test_config());
         assert_eq!(scanner.next_token().unwrap().kind, RawKind::Candidate);
         assert_eq!(scanner.next_token().unwrap().kind, RawKind::Whitespace);
-        assert_eq!(scanner.next_token().unwrap().kind, RawKind::Punctuation);
+        assert_eq!(scanner.next_token().unwrap().kind, RawKind::Unknown);
         assert_eq!(scanner.next_token().unwrap().kind, RawKind::Candidate);
     }
 
@@ -925,11 +949,8 @@ mod common_set_tests {
                 let tokens: Vec<_> =
                     Lexer::new(SourceText::try_from(*spelling).unwrap(), test_config()).collect();
                 assert_eq!(tokens.len(), 1, "{item} {spelling}");
-                assert_ne!(
-                    tokens[0].kind(),
-                    TokenKind::Punctuation,
-                    "{item} {spelling}"
-                );
+                assert_ne!(tokens[0].kind(), TokenKind::Unknown, "{item} {spelling}");
+                assert_eq!(tokens[0].error(), None, "{item} {spelling}");
                 assert!(
                     Symbol::custom(spelling).unwrap().is_scanned_by_default(),
                     "{item} {spelling}"
@@ -1536,6 +1557,199 @@ mod lexical_config_tests {
                 TokenKind::QuotedIdentifier
             ]
         );
+    }
+
+    fn with_prefixes(prefixes: Vec<Symbol>) -> LexicalConfig {
+        LexicalConfig {
+            word_prefixes: prefixes,
+            ..test_config()
+        }
+    }
+
+    #[test]
+    fn a_declared_word_prefix_directly_before_a_word_is_one_prefixed_word_token() {
+        let source = SourceText::try_from("@stage").unwrap();
+        let tokens: Vec<_> = Lexer::new(source, with_prefixes(vec![Symbol::At])).collect();
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens[0].kind(), TokenKind::PrefixedWord);
+        assert_eq!(tokens[0].span, TextRange::new(0.into(), 6.into()));
+        assert_eq!(tokens[0].word_prefix(), Some("@"));
+        assert_eq!(tokens[0].error(), None);
+        // Any word: a keyword spelling too. What it means is the grammar's.
+        assert_eq!(
+            texts("@select", with_prefixes(vec![Symbol::At])),
+            [(TokenKind::PrefixedWord, "@select".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_word_prefix_glues_only_to_a_word_that_starts_where_it_ends() {
+        let unexpected = |text: &str| {
+            (
+                TokenKind::Unknown,
+                text.to_owned(),
+                Some(LexErrorKind::UnexpectedCharacter),
+            )
+        };
+        let word = |text: &str| (TokenKind::Word, text.to_owned(), None);
+        let at = || with_prefixes(vec![Symbol::At]);
+        assert_eq!(lex("@ stage", at()), [unexpected("@"), word("stage")]);
+        assert_eq!(
+            lex("@/*x*/stage", at()),
+            [
+                unexpected("@"),
+                (TokenKind::BlockComment, "/*x*/".to_owned(), None),
+                word("stage")
+            ]
+        );
+        // Not a word: a number, a quoted name or the end of the text.
+        assert_eq!(
+            lex("@1", at()),
+            [unexpected("@"), (TokenKind::Number, "1".to_owned(), None)]
+        );
+        assert_eq!(
+            lex("@\"x\"", at()),
+            [
+                unexpected("@"),
+                (TokenKind::QuotedIdentifier, "\"x\"".to_owned(), None)
+            ]
+        );
+        assert_eq!(lex("@", at()), [unexpected("@")]);
+        // A prefix with no word after it is a symbol only where the dialect declares it.
+        let also_symbol = LexicalConfig {
+            symbols: vec![Symbol::At],
+            ..at()
+        };
+        assert_eq!(
+            texts("@ x @x", also_symbol),
+            [
+                (TokenKind::Operator, "@".to_owned()),
+                (TokenKind::Word, "x".to_owned()),
+                (TokenKind::PrefixedWord, "@x".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_prefixed_word_whose_word_is_no_name_keeps_its_extent_and_the_error() {
+        let ascii = LexicalConfig {
+            names: Names {
+                repertoire: Repertoire::Ascii,
+                leading_underscore: LeadingUnderscore::Allowed,
+            },
+            ..with_prefixes(vec![Symbol::At])
+        };
+        assert_eq!(
+            lex("@café", ascii),
+            [(
+                TokenKind::PrefixedWord,
+                "@café".to_owned(),
+                Some(LexErrorKind::InvalidName)
+            )]
+        );
+    }
+
+    #[test]
+    fn the_longest_declared_word_prefix_wins() {
+        let prefixes = vec![Symbol::At, Symbol::custom("@%").unwrap()];
+        let source = SourceText::try_from("@%t @t").unwrap();
+        let prefixes_found: Vec<_> = Lexer::new(source, with_prefixes(prefixes))
+            .filter(|token| token.kind() == TokenKind::PrefixedWord)
+            .map(|token| token.word_prefix())
+            .collect();
+        assert_eq!(prefixes_found, [Some("@%"), Some("@")]);
+    }
+
+    #[test]
+    fn an_undeclared_ascii_character_is_an_unexpected_character_error() {
+        for text in ["@", "#", "{", "!", "\\"] {
+            assert_eq!(
+                lex(text, test_config()),
+                [(
+                    TokenKind::Unknown,
+                    text.to_owned(),
+                    Some(LexErrorKind::UnexpectedCharacter)
+                )],
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_word_prefix_glues_to_a_word_even_where_that_word_could_prefix_a_string() {
+        let config = LexicalConfig {
+            string_prefixes: vec![StringPrefix::new("X").unwrap()],
+            ..with_prefixes(vec![Symbol::At])
+        };
+        assert_eq!(
+            texts("@X'01'", config),
+            [
+                (TokenKind::PrefixedWord, "@X".to_owned()),
+                (TokenKind::String, "'01'".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_word_prefix_that_is_read_another_way_first_is_refused() {
+        let check = |config: &LexicalConfig, text: &str| {
+            let prefix = Symbol::custom(text).unwrap_or_else(|_| Symbol::Custom(text.into()));
+            config.check_word_prefix(&prefix)
+        };
+        let plain = test_config();
+        for fine in ["@", "#", "@%", "<@", "?", ":"] {
+            assert_eq!(check(&plain, fine), Ok(()), "{fine}");
+        }
+        // The common set is fixed: no dialect may read `t.col` or `a -b` differently (D91).
+        for common in [".", "-", "::", "||", "%", "<>"] {
+            assert_eq!(
+                check(&plain, common),
+                Err(WordPrefixConflict::CommonSymbol),
+                "{common}"
+            );
+        }
+        for comment in ["--@", "/*"] {
+            assert_eq!(
+                check(&plain, comment),
+                Err(WordPrefixConflict::Comment),
+                "{comment}"
+            );
+        }
+        assert_eq!(check(&plain, "$"), Err(WordPrefixConflict::NotASymbol));
+        let parameters = LexicalConfig {
+            parameters: ParameterStyles {
+                dollar_number: true,
+                colon_name: true,
+                question_mark: true,
+            },
+            ..test_config()
+        };
+        for shadowed in ["?", "?@", ":"] {
+            assert_eq!(
+                check(&parameters, shadowed),
+                Err(WordPrefixConflict::Parameter),
+                "{shadowed}"
+            );
+        }
+        // `@` stays free under every parameter style.
+        assert_eq!(check(&parameters, "@"), Ok(()));
+        // `test_config` quotes names with `[ ]`; without that quote, `[` is free.
+        assert_eq!(check(&plain, "["), Err(WordPrefixConflict::IdentifierQuote));
+        let no_brackets = LexicalConfig {
+            identifier_quotes: vec![IdentifierQuote::DoubleQuote],
+            ..test_config()
+        };
+        assert_eq!(check(&no_brackets, "["), Ok(()));
+    }
+
+    #[test]
+    fn only_a_prefixed_word_has_a_word_prefix() {
+        for token in Lexer::new(
+            SourceText::try_from("a 'b' 1 \"c\" @ ?").unwrap(),
+            with_prefixes(vec![Symbol::At]),
+        ) {
+            assert_eq!(token.word_prefix(), None, "{}", token.text);
+        }
     }
 }
 

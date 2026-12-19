@@ -82,6 +82,7 @@ core_kinds! {
     Whitespace,
     LineComment,
     BlockComment,
+    PrefixedWord,
     Error,
     BinaryExpression,
     PrefixExpression,

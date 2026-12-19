@@ -63,7 +63,7 @@ Every other lexical choice is data that each dialect states. There are no defaul
 - prefixed literals: `_charset'..'`, `N'..'`, `U&'..'`, `U&"x"`, `X'..'`
 - string continuation across a newline, and whether across `--` or all comments
 - parameter styles: `?`, `$1`, `:name`
-- token shapes: word prefixes, where a declared symbol directly followed by a word is one token (`@stage`). A shape applies everywhere in the text, so a dialect declares one only where the spelling can mean nothing else.
+- token shapes: word prefixes, where a declared symbol directly followed by a word is one token (`@stage`). A shape applies everywhere in the text, so a dialect declares one only where the spelling can mean nothing else. A word prefix that would change the common set (`.`), or that the scanner reads another way first (a comment, a declared parameter style or bracket quote), fails the dialect's build.
 - dollar-quoted strings `$tag$..$tag$`
 - names: the non-ASCII repertoire (`Ascii`, `UnicodeStandard`, `AnyNonAscii`), and whether `_` may start a name
 
@@ -105,5 +105,4 @@ The test, from D91. A dialect contradicts an item when, under its default settin
 
 These are the departures from the above, each with the ticket that fixes it.
 
-- An ASCII character with no defined meaning becomes a `Punctuation` token with no error. The parser then either glues it to a word as a token form (`TokenKind::Custom`, for `@stage`) or reports it as an unexpected character. Fixed in M20-23: word prefixes become a declared shape in the lexer, and undeclared characters become error tokens.
 - Two stages decide whether a word is a keyword or a name. The parser's `Input` maps reserved words to `Keyword`, and the grammar then decides the tree kind where it consumes the word (`bump_name`, `bump_keyword`). Fixed in M20-16.

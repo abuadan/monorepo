@@ -170,14 +170,24 @@ impl ParserApi<'_> {
     }
 
     /// Consume `terminal` if it is next, and say whether it was. A word becomes a `Keyword`
-    /// token of the construct.
+    /// token of the construct; a token form is wrapped in its node (`StageName`), as where a rule
+    /// parses it.
     pub fn eat(&mut self, terminal: &Terminal) -> bool {
         if !self.engine.at(terminal) {
             return false;
         }
         match terminal {
             Terminal::Word(_) => self.engine.bump_keyword(),
-            Terminal::Symbol(_) | Terminal::Token(_) => self.engine.bump(),
+            Terminal::Symbol(_) => self.engine.bump(),
+            Terminal::Token(name) => match self.dialect.token_form_kind(name) {
+                Some(kind) => {
+                    self.engine.start(kind);
+                    self.engine.bump();
+                    self.engine.finish();
+                }
+                // `at` matched, so the form exists; a bare token keeps the input lossless.
+                None => self.engine.bump(),
+            },
             Terminal::Literal => self.engine.bump_literal(),
         }
         true

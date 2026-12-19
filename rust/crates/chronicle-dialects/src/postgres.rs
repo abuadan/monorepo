@@ -99,6 +99,7 @@ pub fn lexical() -> LexicalConfig {
             colon_name: false,
             question_mark: false,
         },
+        word_prefixes: Vec::new(),
     }
 }
 

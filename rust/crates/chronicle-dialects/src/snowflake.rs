@@ -1,7 +1,7 @@
 //! Snowflake. Still a small wiring example, not a claim of Snowflake support: it reserves
-//! `QUALIFY` (a clause after `HAVING`), lets `@` begin a stage reference usable as a table in
-//! `FROM`, and reads `$$...$$` as a string. Each addition is covered by the fixture
-//! (`tests/snowflake.sql`).
+//! `QUALIFY` (a clause after `HAVING`), declares `@` a word prefix so that `@stage` is one token,
+//! a stage reference usable as a table in `FROM`, and reads `$$...$$` as a string. Each addition
+//! is covered by the fixture (`tests/snowflake.sql`).
 //!
 //! Its lexing is stated in full in [`lexical`], each choice from the classification matrix in
 //! `research-q2-sql-clause-5.md` §3 and the Snowflake corroboration. A choice that rests only on
@@ -41,8 +41,9 @@ pub fn lexical() -> LexicalConfig {
     LexicalConfig {
         symbols: vec![
             // S5 `:` (`col:path`), S6 `?`, S7 `[` `]`, S10 `{` `}` (object constants), D4 `->`
-            // (lambdas, SF-FILTER), D9 `{-` `-}` (SF-MR), and the `!=` operator (SF-OPS). `@` is
-            // left for the stage token form (M20-23).
+            // (lambdas, SF-FILTER), D9 `{-` `-}` (SF-MR), and the `!=` operator (SF-OPS). `:` is
+            // a plain symbol, not a word prefix: `:id` (a bind variable) and `src:field` (path
+            // access) are told apart by the grammar (D91).
             symbol(":"),
             symbol("?"),
             Symbol::LBracket,
@@ -96,6 +97,11 @@ pub fn lexical() -> LexicalConfig {
             colon_name: false,
             question_mark: false,
         },
+        // `@stage` is one token, a stage reference. Declared everywhere on the assumption that `@`
+        // begins nothing else in Snowflake (D91); neither that nor the prefix itself is traced to
+        // a cited source in the research yet. Known gaps: `@~`, `@%t` and `@"name"` are stage
+        // spellings too, and lex as an unexpected `@` followed by other tokens.
+        word_prefixes: vec![Symbol::At],
     }
 }
 
@@ -105,8 +111,8 @@ fn build() -> Dialect {
         .reserve([Word::other("QUALIFY")])
         .operator(AnsiLevel::Comparison, Operator::infix(Symbol::BangEq))
         .default_schema("PUBLIC")
-        // `@stage` is one token, usable as a table in FROM.
-        .token_form(name!("stage"), '@')
+        // `@stage`, one token by the lexing above, is a stage: usable as a table in FROM.
+        .token_form(name!("stage"), Symbol::At)
         .table_source(SourceSpec::new(
             name!("stage_reference"),
             NodeRef::Private(node_name!("StageReference")),
@@ -126,8 +132,32 @@ fn build() -> Dialect {
 #[cfg(test)]
 mod tests {
     use super::dialect;
+    use chronicle_authoring::operator_form::Symbol;
     use chronicle_authoring::spec::{NodeRef, Role};
     use chronicle_authoring::{Dialect, DollarQuotes, KeywordClass, SyntaxKind};
+
+    #[test]
+    fn a_stage_in_from_is_a_stage_name_node_around_one_prefixed_word() {
+        let snowflake = dialect();
+        let parsed = chronicle_authoring::parse("SELECT a FROM @stage", &snowflake)
+            .into_result()
+            .unwrap();
+        let stage_name = parsed
+            .syntax()
+            .descendants()
+            .find(|node| parsed.kind_name(node.kind()) == "StageName")
+            .expect("a StageName node");
+        assert_eq!(
+            parsed.kind_name(stage_name.parent().unwrap().kind()),
+            "StageReference"
+        );
+        let tokens: Vec<_> = stage_name
+            .children_with_tokens()
+            .filter_map(|element| element.into_token())
+            .map(|token| (token.kind(), token.text().to_owned()))
+            .collect();
+        assert_eq!(tokens, [(SyntaxKind::PrefixedWord, "@stage".to_owned())]);
+    }
 
     #[test]
     fn has_dollar_quoted_strings() {
@@ -140,7 +170,7 @@ mod tests {
     }
 
     #[test]
-    fn reserves_qualify_and_glues_at_to_a_stage_name() {
+    fn reserves_qualify_and_declares_at_as_a_word_prefix() {
         let snowflake = dialect();
         assert_eq!(snowflake.name(), "snowflake");
         assert_eq!(
@@ -148,8 +178,8 @@ mod tests {
             Some(KeywordClass::Reserved)
         );
         assert!(snowflake.is_reserved_as_name("QUALIFY"));
-        assert!(snowflake.is_word_prefix("@"));
-        assert!(!snowflake.is_word_prefix("#"));
+        // `@` is a word prefix: lexing, stated in Snowflake's own `LexicalConfig`.
+        assert_eq!(snowflake.lexical().word_prefixes, [Symbol::At]);
         // Inherits the baseline.
         assert_eq!(
             snowflake.keyword_class("select"),
@@ -175,9 +205,10 @@ mod tests {
         let qualify = snowflake.select_clauses()[4].spec.as_ref().unwrap();
         assert_eq!(qualify.node, NodeRef::Role(Role::WindowFilter));
         assert_eq!(snowflake.table_sources().len(), 1);
-        // A role needs no private kind. The `@` token form gets one, then the stage reference.
+        // A role needs no private kind. The `@` token form's name node gets one, then the stage
+        // reference.
         assert_eq!(
-            snowflake.private_kind("StageToken"),
+            snowflake.private_kind("StageName"),
             Some(SyntaxKind::CORE_END)
         );
         assert_eq!(
@@ -191,10 +222,6 @@ mod tests {
         assert_eq!(snowflake.private_kind("Nope"), None);
         assert_eq!(snowflake.private_kind_name(SyntaxKind::CORE_END + 2), None);
         assert_eq!(snowflake.private_kind_name(3), None);
-        // A glued token's kind is found from its text.
-        assert_eq!(snowflake.token_kind("@stage"), Some(SyntaxKind::CORE_END));
-        assert_eq!(snowflake.token_kind("stage"), None);
-        assert_eq!(Dialect::ansi().token_kind("@stage"), None);
         // The ANSI dialect is untouched.
         assert!(
             !Dialect::ansi()

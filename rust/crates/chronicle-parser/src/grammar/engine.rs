@@ -25,7 +25,7 @@ use chronicle_dialect::names::{Name, NodeName};
 use chronicle_dialect::operator_form::Symbol;
 use chronicle_dialect::spec::{
     CoreClause, FormSpec, NamePosition, NameRole, NameShape, NameSpec, NodeRef, Primitive, Role,
-    Rule, Terminal,
+    Rule, Terminal, TokenForm,
 };
 use chronicle_lexer::{TextRange, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
@@ -459,15 +459,18 @@ fn at_symbol(parser: &Parser<'_>, offset: usize, symbol: &str) -> bool {
     clean_token(parser, offset).is_some_and(|token| is_symbol_token(token, symbol))
 }
 
-fn at_token_form(parser: &Parser<'_>, dialect: &Dialect, offset: usize, name: &str) -> bool {
-    let Some(token) = clean_token(parser, offset) else {
-        return false;
-    };
+fn token_form<'d>(dialect: &'d Dialect, name: &str) -> Option<&'d TokenForm> {
     dialect
         .token_forms()
         .iter()
         .find(|form| form.name.as_str() == name)
-        .is_some_and(|form| is_token_form(token, form.prefix))
+}
+
+fn at_token_form(parser: &Parser<'_>, dialect: &Dialect, offset: usize, name: &str) -> bool {
+    let Some(token) = clean_token(parser, offset) else {
+        return false;
+    };
+    token_form(dialect, name).is_some_and(|form| is_token_form(token, &form.prefix))
 }
 
 /// Whether `token` is the punctuation or operator `symbol`.
@@ -475,10 +478,9 @@ fn is_symbol_token(token: Token<'_>, symbol: &str) -> bool {
     token.kind() != TokenKind::Word && !is_quoted_or_literal(token.kind()) && token.text == symbol
 }
 
-fn is_token_form(token: Token<'_>, prefix: char) -> bool {
-    token.kind() == TokenKind::Custom
-        && token.text.len() > prefix.len_utf8()
-        && token.text.starts_with(prefix)
+/// Whether `token` is a prefixed word with `prefix`: the lexer's kind and prefix, not its text.
+fn is_token_form(token: Token<'_>, prefix: &Symbol) -> bool {
+    token.kind() == TokenKind::PrefixedWord && token.word_prefix() == Some(prefix.text())
 }
 
 /// Whether the next token could begin `rule`, with one token of lookahead.
@@ -556,15 +558,24 @@ pub(super) fn parse_rule(
             }
         }
         Rule::Token(name) => {
+            let form = token_form(dialect, name.as_str());
             if at_token_form(parser, dialect, 0, name.as_str()) {
-                parser.bump();
+                // The form gives the token its tree kind: a node named after it (`StageName`)
+                // around the lexer's `PrefixedWord` token (D91).
+                match dialect.token_form_kind(name) {
+                    Some(kind) => {
+                        parser.start(kind);
+                        parser.bump();
+                        parser.finish();
+                    }
+                    // `at_token_form` matched, so the form exists; a bare token keeps the
+                    // input lossless.
+                    None => parser.bump(),
+                }
                 Ok(())
             } else {
-                let prefix = dialect
-                    .token_forms()
-                    .iter()
-                    .find(|form| &form.name == name)
-                    .map(|form| form.prefix.to_string())
+                let prefix = form
+                    .map(|form| form.prefix.text().to_owned())
                     .unwrap_or_default();
                 Err(parser.error(Expectation::Named(format!("a `{prefix}` name").into())))
             }

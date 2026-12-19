@@ -7,6 +7,7 @@ use super::cursor::Cursor;
 use crate::config::{
     BlockComment, CharsetIntroducers, DigitLedRun, DollarQuotes, DollarSign, Escapes,
     IdentifierQuote, LineComment, PointNumbers, StringContinuation, StringPrefix,
+    WordPrefixConflict,
 };
 use crate::names::{is_whitespace, is_word_char, starts_word};
 use crate::number::number_len;
@@ -90,6 +91,9 @@ pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Opt
             (RawKind::Operator, None)
         }
         _ if starts_word(ch, config) => scan_word_candidate(cursor, config),
+        _ if let Some(prefix_len) = word_prefix_len(cursor, config) => {
+            scan_prefixed_word(cursor, config, prefix_len)
+        }
         _ => scan_symbol(cursor, config),
     };
     Some(RawToken {
@@ -401,13 +405,65 @@ fn scan_dollar_quoted_candidate(
     (RawKind::Candidate, None)
 }
 
+/// Why `prefix` cannot be a word prefix under `config`, if it cannot: the scanner reads the text
+/// another way before it tries word prefixes, or the spelling belongs to the common set (D91).
+/// Kept beside `next_token`, whose dispatch order it mirrors.
+pub(crate) fn word_prefix_conflict(
+    prefix: &str,
+    config: &LexicalConfig,
+) -> Result<(), WordPrefixConflict> {
+    if Symbol::custom(prefix).is_err() {
+        return Err(WordPrefixConflict::NotASymbol);
+    }
+    if is_common_symbol(prefix) {
+        return Err(WordPrefixConflict::CommonSymbol);
+    }
+    if prefix.starts_with("--") || prefix.starts_with("/*") {
+        return Err(WordPrefixConflict::Comment);
+    }
+    // `?` always starts a parameter where declared; `:` does where a name character follows.
+    if (config.parameters.question_mark && prefix.starts_with('?'))
+        || (config.parameters.colon_name && prefix == ":")
+    {
+        return Err(WordPrefixConflict::Parameter);
+    }
+    if config.has_quote(IdentifierQuote::Bracket) && prefix.starts_with('[') {
+        return Err(WordPrefixConflict::IdentifierQuote);
+    }
+    Ok(())
+}
+
+/// The length of the longest declared word prefix at the cursor that a word starts directly after
+/// (no gap, no trivia), if there is one. A prefixed word wins over a symbol of the same spelling.
+fn word_prefix_len(cursor: &Cursor<'_>, config: &LexicalConfig) -> Option<usize> {
+    let rest = cursor.remaining();
+    config
+        .word_prefixes
+        .iter()
+        .map(Symbol::text)
+        .filter(|prefix| {
+            rest.strip_prefix(prefix)
+                .and_then(|after| after.chars().next())
+                .is_some_and(|ch| starts_word(ch, config))
+        })
+        .map(str::len)
+        .max()
+}
+
+/// A word prefix of `prefix_len` bytes and the word directly after it. The word ends where any
+/// word ends; whether it is a name is the lexer's check, over the whole token (D91).
+fn scan_prefixed_word(
+    cursor: &mut Cursor<'_>,
+    config: &LexicalConfig,
+    prefix_len: usize,
+) -> (RawKind, Option<LexErrorKind>) {
+    cursor.advance_by(prefix_len);
+    cursor.eat_chars_while(|ch| is_word_char(ch, config));
+    (RawKind::PrefixedWord { prefix_len }, None)
+}
+
 /// A symbol of the common set or one the dialect declares; the longest spelling at this point
-/// wins. Any other character is left for the parser: an ASCII one as `Punctuation`, any other as
-/// an unexpected character (M20-23 decides what an undeclared character becomes).
-#[allow(
-    clippy::expect_used,
-    reason = "invariant: `next_token` peeked a byte before dispatching, so one character remains"
-)]
+/// wins. Any other character is neither in the set nor declared: an unexpected character (D91).
 fn scan_symbol(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> (RawKind, Option<LexErrorKind>) {
     let declared = config.symbols.iter().map(|symbol| {
         let kind = match symbol {
@@ -428,17 +484,9 @@ fn scan_symbol(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> (RawKind, Opt
         return (kind, None);
     }
 
-    let byte = cursor
-        .peek()
-        .expect("scanner dispatch requires a character");
-    if byte.is_ascii() {
-        cursor.advance_by(1);
-        (RawKind::Punctuation, None)
-    } else {
-        let width = cursor.current_char_len();
-        cursor.advance_by(width);
-        (RawKind::Unknown, Some(LexErrorKind::UnexpectedCharacter))
-    }
+    let width = cursor.current_char_len();
+    cursor.advance_by(width);
+    (RawKind::Unknown, Some(LexErrorKind::UnexpectedCharacter))
 }
 
 #[cfg(test)]

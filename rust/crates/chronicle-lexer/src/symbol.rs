@@ -79,6 +79,8 @@ pub enum Symbol {
     BitNot,
     /// `!`
     Bang,
+    /// `@`
+    At,
     /// Any other spelling, made with [`Symbol::custom`].
     Custom(Box<str>),
 }
@@ -147,6 +149,7 @@ impl Symbol {
             Self::BitOr => "|",
             Self::BitNot => "~",
             Self::Bang => "!",
+            Self::At => "@",
             Self::Custom(text) => text,
         }
     }
@@ -208,6 +211,7 @@ impl Symbol {
             "|" => Self::BitOr,
             "~" => Self::BitNot,
             "!" => Self::Bang,
+            "@" => Self::At,
             _ => return None,
         })
     }

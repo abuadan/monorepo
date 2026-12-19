@@ -4,7 +4,7 @@ The Chronicle grammar: tokens in, a lossless Rowan CST out, with every error it 
 
 ## Pipeline
 
-`Scanner` (extents) → `Lexer` (token kinds), both in `chronicle-lexer` ([LEXING.md](../chronicle-lexer/LEXING.md)) → `Input` (dialect classification: keyword or identifier, glued forms, `SyntaxKind`) → grammar, which emits `Event`s → `build_tree` places whitespace and comments and builds the green tree. `Event`, `Input` and `build_tree` are crate-private.
+`Scanner` (extents) → `Lexer` (token kinds), both in `chronicle-lexer` ([LEXING.md](../chronicle-lexer/LEXING.md)) → `Input` (dialect classification: keyword or identifier, `SyntaxKind`; it glues and reclassifies nothing) → grammar, which emits `Event`s → `build_tree` places whitespace and comments and builds the green tree. `Event`, `Input` and `build_tree` are crate-private.
 
 Concatenating every token in the tree reproduces the source exactly, including for input with errors.
 

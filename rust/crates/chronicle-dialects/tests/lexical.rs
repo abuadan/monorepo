@@ -6,6 +6,7 @@
 //! A Snowflake reading that rests only on Snowflake's editor grammar (research-q2-snowflake-
 //! corroboration.md §5) is marked unverified, with the worksheet query that would confirm it (§4).
 
+use chronicle_authoring::operator_form::Symbol;
 use chronicle_authoring::{
     Dialect, LexErrorKind, Lexer, SourceText, TextRange, TextSize, TokenKind,
 };
@@ -34,10 +35,13 @@ const fn space(text: &'static str) -> Tok {
 const fn parameter(text: &'static str) -> Tok {
     (TokenKind::Parameter, text, None)
 }
-/// A character no declaration covers. What it becomes is M20-23's question; today it is
-/// `Punctuation`.
+/// A character neither in the common set nor declared: an error token (D91).
 const fn undeclared(text: &'static str) -> Tok {
-    (TokenKind::Punctuation, text, None)
+    (
+        TokenKind::Unknown,
+        text,
+        Some(LexErrorKind::UnexpectedCharacter),
+    )
 }
 const fn bad_name(text: &'static str) -> Tok {
     (TokenKind::Word, text, Some(LexErrorKind::InvalidName))
@@ -599,4 +603,90 @@ fn snowflake_readings_from_the_editor_grammar_alone_are_listed_as_unverified() {
             "L13"
         ]
     );
+}
+
+fn built_in_dialects() -> [(&'static str, Dialect); 4] {
+    [
+        ("ansi", ansi::dialect()),
+        ("postgres", postgres::dialect()),
+        ("snowflake", snowflake::dialect()),
+        ("sqlite", sqlite::dialect()),
+    ]
+}
+
+/// No unclassified token reaches the parser (D91): every printable ASCII character, alone, lexes
+/// as a token of a lexical kind, or as an error token, in every built-in dialect.
+#[test]
+fn every_printable_ascii_character_is_classified_or_an_error_in_every_dialect() {
+    let mut failures = Vec::new();
+    for (name, dialect) in built_in_dialects() {
+        for byte in b'!'..=b'~' {
+            let text = char::from(byte).to_string();
+            for (kind, token, error, _) in lex(&text, &dialect) {
+                let classified = match kind {
+                    // An error token is classified as an error.
+                    TokenKind::Unknown => error == Some(LexErrorKind::UnexpectedCharacter),
+                    TokenKind::Word
+                    | TokenKind::QuotedIdentifier
+                    | TokenKind::Number
+                    | TokenKind::String
+                    | TokenKind::Comma
+                    | TokenKind::Dot
+                    | TokenKind::Star
+                    | TokenKind::LParen
+                    | TokenKind::RParen
+                    | TokenKind::LBracket
+                    | TokenKind::RBracket
+                    | TokenKind::Semicolon
+                    | TokenKind::Operator
+                    | TokenKind::Parameter
+                    | TokenKind::PrefixedWord
+                    | TokenKind::Whitespace
+                    | TokenKind::LineComment
+                    | TokenKind::BlockComment => true,
+                };
+                if !classified {
+                    failures.push(format!("{name} {token:?}: {kind:?} {error:?}"));
+                }
+                // A character the set or the dialect covers is never an error token.
+                let covered = Symbol::custom(&text).is_ok_and(|symbol| {
+                    symbol.is_scanned_by_default() || dialect.lexical().declares(&symbol)
+                });
+                if covered && kind == TokenKind::Unknown {
+                    failures.push(format!("{name} {token:?}: covered, but lexed as Unknown"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Snowflake declares `@` as a word prefix: `@stage` is one token, and a gap or a comment between
+/// `@` and the word leaves two significant tokens (M20-23).
+#[test]
+fn snowflake_reads_at_and_a_directly_following_word_as_one_prefixed_word() {
+    let snowflake = snowflake::dialect();
+    let prefixed = (TokenKind::PrefixedWord, "@stage", None);
+    assert_eq!(lex("@stage", &snowflake), expected(&[prefixed]));
+    assert_eq!(
+        lex("@ stage", &snowflake),
+        expected(&[undeclared("@"), space(" "), word("stage")])
+    );
+    assert_eq!(
+        lex("@/*x*/stage", &snowflake),
+        expected(&[
+            undeclared("@"),
+            (TokenKind::BlockComment, "/*x*/", None),
+            word("stage")
+        ])
+    );
+    for (name, dialect) in built_in_dialects() {
+        if name != "snowflake" {
+            assert_eq!(
+                lex("@stage", &dialect)[0].0,
+                TokenKind::Unknown,
+                "{name}: `@` is not declared"
+            );
+        }
+    }
 }
