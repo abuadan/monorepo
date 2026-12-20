@@ -6,7 +6,7 @@
 use crate::error::Delimiter;
 use crate::keywords::{Keyword, KeywordClass};
 use crate::{Event, Expectation, Input, NamePosition, ParseError};
-use chronicle_lexer::{LexError, TextRange, Token, TokenKind};
+use chronicle_lexer::{LexError, NumberShape, Shape, TextRange, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
 
 pub(crate) struct Parser<'a> {
@@ -393,22 +393,80 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// Whether `token` is a clean number or string literal.
+/// Whether `token` is a clean literal in a value position: a decimal or radix number, a string or
+/// a parameter. A large-object length (`10K`) is a number token, and no value.
+///
+/// The shape is read by one exhaustive `match`, so a new shape is a compile error here until it is
+/// decided (M20-24). Grammar positions ask this function; none compares `TokenKind::Number` or
+/// `TokenKind::String` to decide whether a token is accepted.
 pub(crate) fn is_literal(token: Token<'_>) -> bool {
-    token.error().is_none()
-        && matches!(
-            token.kind(),
-            TokenKind::Number | TokenKind::String | TokenKind::Parameter
-        )
+    token.error().is_none() && is_value_shape(token.shape())
 }
 
-/// Whether `kind` is a literal or a quoted name, whose text is data and never a keyword, an
-/// operator or punctuation.
-pub(crate) fn is_quoted_or_literal(kind: TokenKind) -> bool {
-    matches!(
-        kind,
-        TokenKind::String | TokenKind::Number | TokenKind::Parameter | TokenKind::QuotedIdentifier
-    )
+fn is_value_shape(shape: Shape) -> bool {
+    match shape {
+        Shape::Number(NumberShape::Decimal | NumberShape::Radix(_))
+        | Shape::String(_)
+        | Shape::Parameter(_) => true,
+        Shape::Number(NumberShape::Length(_))
+        | Shape::Plain
+        | Shape::QuotedIdentifier(_)
+        | Shape::PrefixedWord(_) => false,
+    }
+}
+
+/// Whether `token` is a clean large-object length (`10K`), which a size argument takes and a value
+/// position does not.
+pub(crate) fn is_length(token: Token<'_>) -> bool {
+    token.error().is_none()
+        && match token.shape() {
+            Shape::Number(NumberShape::Length(_)) => true,
+            Shape::Number(NumberShape::Decimal | NumberShape::Radix(_))
+            | Shape::Plain
+            | Shape::String(_)
+            | Shape::QuotedIdentifier(_)
+            | Shape::Parameter(_)
+            | Shape::PrefixedWord(_) => false,
+        }
+}
+
+/// Whether `token` is a clean string of any prefix or quoting, such as the operand of `UESCAPE`.
+pub(crate) fn is_string(token: Token<'_>) -> bool {
+    token.error().is_none()
+        && match token.shape() {
+            Shape::String(_) => true,
+            Shape::Number(_)
+            | Shape::Plain
+            | Shape::QuotedIdentifier(_)
+            | Shape::Parameter(_)
+            | Shape::PrefixedWord(_) => false,
+        }
+}
+
+/// Whether `token` is a clean number a hook may read as one: a decimal or radix number, not a
+/// length.
+pub(crate) fn is_number(token: Token<'_>) -> bool {
+    token.error().is_none()
+        && match token.shape() {
+            Shape::Number(NumberShape::Decimal | NumberShape::Radix(_)) => true,
+            Shape::Number(NumberShape::Length(_))
+            | Shape::Plain
+            | Shape::String(_)
+            | Shape::QuotedIdentifier(_)
+            | Shape::Parameter(_)
+            | Shape::PrefixedWord(_) => false,
+        }
+}
+
+/// Whether `token` is a literal (of any shape, a length included) or a quoted name, whose text is
+/// data and never a keyword, an operator or punctuation.
+pub(crate) fn is_quoted_or_literal(token: Token<'_>) -> bool {
+    match token.shape() {
+        Shape::Number(_) | Shape::String(_) | Shape::Parameter(_) | Shape::QuotedIdentifier(_) => {
+            true
+        }
+        Shape::Plain | Shape::PrefixedWord(_) => false,
+    }
 }
 
 /// The lexical error carried by `token`, if any, as a parse error spanning the whole token.

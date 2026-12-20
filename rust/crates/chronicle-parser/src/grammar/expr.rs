@@ -70,7 +70,7 @@ impl<'t> Lookahead<'t> {
             let Some(token) = parser.nth(count) else {
                 break;
             };
-            if token.error().is_some() || is_quoted_or_literal(token.kind()) {
+            if token.error().is_some() || is_quoted_or_literal(token) {
                 break;
             }
             texts[count] = token.text;
@@ -209,9 +209,7 @@ fn expr_bp_at_depth(
 fn at_form(parser: &Parser<'_>, form: &Form) -> bool {
     form.parts().iter().enumerate().all(|(offset, part)| {
         parser.nth(offset).is_some_and(|token| {
-            token.error().is_none()
-                && !is_quoted_or_literal(token.kind())
-                && part.matches(token.text)
+            token.error().is_none() && !is_quoted_or_literal(token) && part.matches(token.text)
         })
     })
 }
@@ -221,9 +219,7 @@ fn at_form(parser: &Parser<'_>, form: &Form) -> bool {
 fn expect_form(parser: &mut Parser<'_>, form: &Form) -> Result<(), ParseError> {
     for part in form.parts() {
         let matches = parser.peek().is_some_and(|token| {
-            token.error().is_none()
-                && !is_quoted_or_literal(token.kind())
-                && part.matches(token.text)
+            token.error().is_none() && !is_quoted_or_literal(token) && part.matches(token.text)
         });
         if !matches {
             return Err(parser.error(match part {

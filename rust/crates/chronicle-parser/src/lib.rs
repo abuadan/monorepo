@@ -33,14 +33,14 @@ pub use chronicle_dialect::{
 };
 pub use constructs::{AddedConstruct, DialectForm, added_constructs};
 pub use error::{
-    Delimiter, EmptyErrorList, Expectation, FoundToken, Help, NamePosition, ParseError,
-    ParseErrorKind, ParseErrors, RelatedKind,
+    CheckedContent, Delimiter, EmptyErrorList, Expectation, FoundToken, Help, NamePosition,
+    ParseError, ParseErrorKind, ParseErrors, RelatedKind,
 };
 use event::Event;
 use input::Input;
 
-use chronicle_lexer::{SourceText, SourceTooLarge};
-use chronicle_syntax::{GreenNode, SyntaxKind, SyntaxNode};
+use chronicle_lexer::{Lexer, Shape, SourceText, SourceTooLarge};
+use chronicle_syntax::{GreenNode, SyntaxKind, SyntaxNode, SyntaxToken};
 
 /// The result of parsing: a lossless tree plus every error found.
 ///
@@ -76,6 +76,23 @@ impl Parse {
         match self.dialect.private_kind_name(kind.raw()) {
             Some(name) => name.to_owned(),
             None => format!("{kind:?}"),
+        }
+    }
+
+    /// The shape of `token`, a token of this parse's tree: which declared form the lexer matched,
+    /// read with the dialect it was parsed with. `None` when the token's text is not exactly one
+    /// token of that dialect, such as a token of another tree.
+    ///
+    /// It lexes the one token's text again through the public [`Lexer`], which is the only place
+    /// outside the lexer that reads a token's text for its shape; the parser itself reads the shape
+    /// stored on the token. Each call clones the dialect's lexical configuration, so it is for
+    /// lowering and tools, not for a hot loop.
+    pub fn shape(&self, token: &SyntaxToken) -> Option<Shape> {
+        let text = SourceText::try_from(token.text()).ok()?;
+        let mut lexer = Lexer::new(text, self.dialect.lexical().clone());
+        match (lexer.next(), lexer.next()) {
+            (Some(only), None) => Some(only.shape()),
+            _ => None,
         }
     }
 

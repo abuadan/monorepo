@@ -60,9 +60,9 @@ Every other lexical choice is data that each dialect states. There are no defaul
 - `$`: a word character, or its own token
 - whitespace: ASCII only, or Unicode `White_Space`
 - number forms: `.5` and `5.`, `0x`/`0o`/`0b` integers, `_` between digits, `10K`, and what a digit-led run like `1abc` is: an error (`ansi`), one word, or a number then a word (Snowflake: `1 AS abc`). The scanner reads this choice when ending the number, so the lexer still never splits a token.
-- prefixed literals: `_charset'..'`, `N'..'`, `U&'..'`, `U&"x"`, `X'..'`
+- prefixed literals: `_charset'..'`, `N'..'`, `E'..'`, `U&'..'`, `U&"x"`, `X'..'`. Each declared string prefix states what its content is (`Text`, `Hex` or `Bits`) and its own escape rule, with no default: Postgres declares `E` with backslash escapes, so `E'it\'s'` is one string. `string_escapes` is the rule for unprefixed strings only. The parser checks a `Hex` or `Bits` string's content by its declared kind, never by the prefix's spelling: only hex digits (or `0` and `1`), in every part, with no separator, no doubled quote and any number of digits, and a bad string is one error (`X'zz'`) over the whole string. `U&` escapes are grammar, which finds the prefix by its spelling (D91); making them a declared content kind is M20-25.
 - string continuation across a newline, and whether across `--` or all comments
-- parameter styles: `?`, `$1`, `:name`
+- parameter styles: `?` and `?2`, `$1`, `:name`
 - token shapes: word prefixes, where a declared symbol directly followed by a word is one token (`@stage`). A shape applies everywhere in the text, so a dialect declares one only where the spelling can mean nothing else. A word prefix that would change the common set (`.`), or that the scanner reads another way first (a comment, a declared parameter style or bracket quote), fails the dialect's build.
 - dollar-quoted strings `$tag$..$tag$`
 - names: the non-ASCII repertoire (`Ascii`, `UnicodeStandard`, `AnyNonAscii`), and whether `_` may start a name
@@ -98,8 +98,11 @@ The test, from D91. A dialect contradicts an item when, under its default settin
 | `Scanner` (private), `RawToken`, `RawKind` (crate-private) | lexer | an extent without a kind: where a token ends |
 | `Token`, `TokenKind`, `LexError`, `LexErrorKind` | lexer | the kind of an exact slice, and any lexical error |
 | `LexicalConfig` and its option types (module `config`) | lexer | the lexical choices a dialect declares; re-exported by the dialect crates, not redefined (D90) |
-| `string_parts`, `unquote_identifier` | lexer | where the quoted parts of a string token are, and an ordinary quoted name's text: the token's own structure, not a meaning |
-| `UnicodeLiteral`, `UnicodeEscapeError` (module `unicode`) | parser | what a `U&` literal's escapes mean, which depends on the `UESCAPE` clause after it: grammar, so not the lexer's |
+| `Shape`, `NumberShape`, `StringShape`, `QuotedIdentifierShape`, `ParameterStyle`, `PrefixedWordShape` (module `shape`) | lexer | the form the lexer matched, typed data stored on every `Token` (`Token::shape`) beside its kind: which number form (`Decimal`, `Radix`, `Length`), which string prefix with its declared content kind and escape rule, which quoting, which parameter style. `Copy`, with lengths into the token's text. Computed by the lexer when the token is lexed; `Parse::shape` asks the lexer again for a syntax token. A token's shape is read only by the lexer; everyone else asks it (D91), and no public function takes text and a `LexicalConfig` and returns a shape |
+| `StringPrefix`, `StringContent`, `IdentifierPrefix` (module `config`) | lexer | a declared prefix: its spelling, what its content is and what escapes a quote in it |
+| `string_parts`, `unquote_identifier` | lexer | where the quoted parts of a string token are (read through its shape), and an ordinary quoted name's text: the token's own structure, not a meaning |
+| `Parse::shape` | parser | a syntax token's shape: asks the lexer to re-lex the token with the dialect it was parsed with, the one place outside the lexer that recomputes a shape |
+| `UnicodeLiteral`, `UnicodeEscapeError` (module `unicode`) | parser | what a `U&` literal's escapes mean, which depends on the `UESCAPE` clause after it: grammar, so not the lexer's. It finds `U&` by the token's shape |
 
 ## Where the code is today
 

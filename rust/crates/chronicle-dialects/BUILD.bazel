@@ -49,6 +49,19 @@ rust_test(
     ],
 )
 
+# Cargo integration test: tests/shapes.rs, the token-shape tables (M20-24).
+rust_test(
+    name = "shapes_test",
+    srcs = ["tests/shapes.rs"],
+    compile_data = glob(["tests/*.sql"]),
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle-dialects",
+        "//rust/crates/chronicle-authoring",
+    ],
+)
+
 rust_doc_test(
     name = "chronicle_dialects_doc_test",
     crate = ":chronicle-dialects",

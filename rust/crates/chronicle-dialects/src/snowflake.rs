@@ -11,7 +11,7 @@
 use chronicle_authoring::lexical::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarSign, Escapes,
     LeadingUnderscore, LengthMultipliers, LineComment, Names, NumberForms, PointNumbers,
-    RadixIntegers, Repertoire, StringContinuation, Whitespace,
+    RadixIntegers, Repertoire, StringContent, StringContinuation, Whitespace,
 };
 use chronicle_authoring::names::AnsiLevel;
 use chronicle_authoring::operator_form::{Symbol, Word};
@@ -62,7 +62,9 @@ pub fn lexical() -> LexicalConfig {
         string_continuation: StringContinuation::Absent,
         // L6 `X'..'` (verified from the docs' examples). L4 `N'..'` and L5 `U&'..'` are absent,
         // L4 unverified: the docs never mention it.
-        string_prefixes: vec![StringPrefix::new("X").expect("a valid prefix")],
+        string_prefixes: vec![
+            StringPrefix::new("X", StringContent::Hex, Escapes::Doubled).expect("a valid prefix"),
+        ],
         // N6: no `U&"x"`; Snowflake has no `&` operator.
         identifier_prefixes: Vec::new(),
         // L3: absent, unverified: the docs never mention it.

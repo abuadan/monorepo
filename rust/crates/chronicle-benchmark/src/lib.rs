@@ -219,4 +219,56 @@ mod tests {
             assert!(fields.contains_key("id") && fields.contains_key("sql"));
         }
     }
+
+    /// `Parse::shape` of every token of every corpus case equals the shape the lexer stored when it
+    /// lexed it (M20-24, "Drawbacks addressed" 2), under the dialect each case is parsed with and
+    /// under Postgres and SQLite as well.
+    #[test]
+    fn parse_shape_equals_the_stored_shape_over_the_corpus() {
+        use chronicle::{Dialect, Lexer, SourceText, parse};
+        let sets: Vec<(Dialect, Vec<super::Case>)> = {
+            let mut sets = vec![
+                (Dialect::ansi(), ansi_cases()),
+                (chronicle_dialects::snowflake::dialect(), snowflake_cases()),
+            ];
+            for (name, cases) in upstream_cases() {
+                sets.push((super::upstream_dialect(name), cases));
+            }
+            sets
+        };
+        let mut checked = 0_usize;
+        for (dialect, cases) in sets {
+            let dialects = [
+                dialect,
+                chronicle_dialects::postgres::dialect(),
+                chronicle_dialects::sqlite::dialect(),
+            ];
+            for case in &cases {
+                for dialect in &dialects {
+                    let parsed = parse(&case.sql, dialect);
+                    let syntax = parsed.syntax();
+                    let tokens: std::collections::HashMap<_, _> = syntax
+                        .descendants_with_tokens()
+                        .filter_map(|element| element.into_token())
+                        .map(|token| (token.text_range(), token))
+                        .collect();
+                    let source = SourceText::try_from(case.sql.as_str()).unwrap();
+                    for token in Lexer::new(source, dialect.lexical().clone()) {
+                        let found = tokens.get(&token.span).unwrap_or_else(|| {
+                            panic!("{}: no syntax token at {:?}", case.id, token.span)
+                        });
+                        assert_eq!(
+                            parsed.shape(found),
+                            Some(token.shape()),
+                            "{} {:?}",
+                            case.id,
+                            token.text
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 10_000, "only {checked} tokens checked");
+    }
 }

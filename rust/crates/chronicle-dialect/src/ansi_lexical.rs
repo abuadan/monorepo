@@ -8,9 +8,9 @@
 
 use chronicle_lexer::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarQuotes, DollarSign,
-    Escapes, IdentifierQuote, LeadingUnderscore, LengthMultipliers, LexicalConfig, LineComment,
-    Names, NumberForms, ParameterStyles, PointNumbers, RadixIntegers, Repertoire,
-    StringContinuation, StringPrefix, Symbol, Whitespace,
+    Escapes, IdentifierPrefix, IdentifierQuote, LeadingUnderscore, LengthMultipliers,
+    LexicalConfig, LineComment, Names, NumberForms, ParameterStyles, PointNumbers, RadixIntegers,
+    Repertoire, StringContent, StringContinuation, StringPrefix, Symbol, Whitespace,
 };
 
 #[allow(
@@ -19,7 +19,10 @@ use chronicle_lexer::{
 )]
 pub(crate) fn lexical() -> LexicalConfig {
     let symbol = |text: &str| Symbol::custom(text).expect("a standard token");
-    let prefix = |text: &str| StringPrefix::new(text).expect("a valid prefix");
+    // Every string prefix states its content and its escapes: the standard has only `''`.
+    let prefix = |text: &str, content| {
+        StringPrefix::new(text, content, Escapes::Doubled).expect("a valid prefix")
+    };
     LexicalConfig {
         symbols: vec![
             // S5 `<colon>`, S6 `<question mark>`, S7 `<left bracket>` `<right bracket>`, S10
@@ -46,15 +49,15 @@ pub(crate) fn lexical() -> LexicalConfig {
         string_continuation: StringContinuation::AcrossComments,
         string_prefixes: vec![
             // L4 `<national character string literal>`, `N` or `n`: WD11 5.3 SR9 (F421).
-            prefix("N"),
+            prefix("N", StringContent::Text),
             // L6 `<binary string literal>`, `X` or `x`: WD11 5.3 SR6 (T021).
-            prefix("X"),
+            prefix("X", StringContent::Hex),
             // L5 `<Unicode character string literal>`, `U&` in either case: WD11 5.3 SR3, SR11
             // (F393). `UESCAPE` is grammar.
-            prefix("U&"),
+            prefix("U&", StringContent::Text),
         ],
         // N6 `<Unicode delimited identifier>`: WD11 5.2 SR14, SR15 (F392).
-        identifier_prefixes: vec![prefix("U&")],
+        identifier_prefixes: vec![IdentifierPrefix::new("U&").expect("a valid prefix")],
         // L3 `<introducer><character set specification>`: 2023 grammar 5.3; WD11 5.3 SR10.
         charset_introducers: CharsetIntroducers::Present,
         // Clause 5 has no dollar-quoted strings.

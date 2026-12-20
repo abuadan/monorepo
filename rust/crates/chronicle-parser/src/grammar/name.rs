@@ -13,15 +13,16 @@
 //! stricter than a name: a word the dialect reserves is the next clause or join, not an alias.
 
 use super::engine;
+use crate::CheckedContent;
 use crate::error::Delimiter;
 use crate::keywords::Keyword;
-use crate::parser::Parser;
+use crate::parser::{Parser, is_length, is_literal, is_string};
 use crate::unicode::{DEFAULT_ESCAPE, UnicodeLiteral, unicode_escape_character};
 use crate::{Expectation, NamePosition, ParseError};
 use chronicle_dialect::operator_form::Symbol;
 use chronicle_dialect::spec::{NameRole, NameShape, NameSpec};
 use chronicle_dialect::type_catalog::TypeForm;
-use chronicle_lexer::{Token, TokenKind};
+use chronicle_lexer::{Shape, StringQuoting, Token, TokenKind, string_parts};
 use chronicle_syntax::SyntaxKind;
 
 /// One or more names joined by dots, each a `NameRef`, inside a `Path`.
@@ -95,12 +96,44 @@ fn parse_name_node(
     Ok(())
 }
 
-/// A literal token, with the `UESCAPE` clause that may follow a `U&` string.
+/// A literal token, checked against the content its prefix declared, with the `UESCAPE` clause
+/// that may follow a `U&` string.
 pub(super) fn bump_literal(parser: &mut Parser<'_>) {
     let token = parser.peek();
     parser.bump();
     if let Some(token) = token {
+        check_content(parser, token);
         unicode_escapes(parser, token);
+    }
+}
+
+/// A string whose prefix declared hex or bit content (`X'0F'`) holds only those digits, in every
+/// part and with no quote written twice. The check reads the content kind from the token's shape,
+/// never the prefix's spelling, and reports one error over the whole string.
+fn check_content(parser: &mut Parser<'_>, literal: Token<'_>) {
+    let Shape::String(shape) = literal.shape() else {
+        return;
+    };
+    let Some(content) = CheckedContent::of(shape.content()) else {
+        return;
+    };
+    let is_digit: fn(char) -> bool = match content {
+        CheckedContent::Hex => |ch| ch.is_ascii_hexdigit(),
+        CheckedContent::Bits => |ch| matches!(ch, '0' | '1'),
+    };
+    let StringQuoting::Quoted { .. } = shape.quoting() else {
+        return;
+    };
+    let Some(parts) = string_parts(literal.text, shape, parser.dialect().lexical()) else {
+        return;
+    };
+    let valid = parts.into_iter().all(|part| {
+        // A part is quoted: drop the quotes on each side.
+        let body = &literal.text[usize::from(part.start()) + 1..usize::from(part.end()) - 1];
+        body.chars().all(is_digit)
+    });
+    if !valid {
+        parser.report(ParseError::invalid_string_content(content, literal.span));
     }
 }
 
@@ -113,10 +146,12 @@ pub(super) fn bump_literal(parser: &mut Parser<'_>) {
 /// unicode_literal = U&-string-or-name [ "UESCAPE" string ]
 /// ```
 fn unicode_escapes(parser: &mut Parser<'_>, literal: Token<'_>) {
-    let unicode = match literal.kind() {
-        TokenKind::QuotedIdentifier => UnicodeLiteral::identifier(literal.text),
-        TokenKind::String => UnicodeLiteral::string(literal.text, parser.dialect().lexical()),
-        _ => None,
+    let unicode = match literal.shape() {
+        Shape::QuotedIdentifier(_) => UnicodeLiteral::identifier(literal.text, literal.shape()),
+        Shape::String(_) => {
+            UnicodeLiteral::string(literal.text, literal.shape(), parser.dialect().lexical())
+        }
+        Shape::Plain | Shape::Number(_) | Shape::Parameter(_) | Shape::PrefixedWord(_) => None,
     };
     let Some(unicode) = unicode else {
         return;
@@ -125,9 +160,7 @@ fn unicode_escapes(parser: &mut Parser<'_>, literal: Token<'_>) {
     if parser.nth_is_word(0, "UESCAPE") {
         parser.start(SyntaxKind::UescapeClause);
         parser.bump_as(SyntaxKind::Keyword);
-        let value = parser
-            .peek()
-            .filter(|token| token.error().is_none() && token.kind() == TokenKind::String);
+        let value = parser.peek().filter(|token| is_string(*token));
         let Some(value) = value else {
             let error = parser.error(Expectation::Literal);
             parser.report(error);
@@ -257,7 +290,7 @@ fn longest_type_at(parser: &Parser<'_>, offset: usize) -> Option<(TypeForm, usiz
 fn at_symbol_text(parser: &Parser<'_>, offset: usize, text: &str) -> bool {
     parser.nth(offset).is_some_and(|token| {
         token.kind() != TokenKind::Word
-            && !crate::parser::is_quoted_or_literal(token.kind())
+            && !crate::parser::is_quoted_or_literal(token)
             && token.text == text
     })
 }
@@ -269,7 +302,11 @@ fn parse_size_args(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     }
     parser.delimited(Delimiter::Parenthesis, |parser| {
         loop {
-            if !parser.peek().is_some_and(crate::parser::is_literal) {
+            // A size is a value, or a large-object length (`BLOB(10K)`).
+            if !parser
+                .peek()
+                .is_some_and(|token| is_literal(token) || is_length(token))
+            {
                 return Err(parser.error(Expectation::TypeSize));
             }
             bump_literal(parser);

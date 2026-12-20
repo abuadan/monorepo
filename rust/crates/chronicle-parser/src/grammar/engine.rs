@@ -16,7 +16,7 @@
 
 use super::{expr, from, name, query, select};
 use crate::keywords::Keyword;
-use crate::parser::{Parser, Recover, is_literal, is_quoted_or_literal};
+use crate::parser::{Parser, Recover, is_literal, is_number, is_quoted_or_literal};
 use crate::{Expectation, ParseError};
 use chronicle_dialect::Dialect;
 use chronicle_dialect::extension::{ExtensionContext, ExtensionFailed};
@@ -245,7 +245,7 @@ impl HookEngine for HookCx<'_, '_> {
     }
 
     fn at_number(&self) -> bool {
-        clean_token(self.parser, 0).is_some_and(|token| token.kind() == TokenKind::Number)
+        clean_token(self.parser, 0).is_some_and(is_number)
     }
 
     fn bump(&mut self) {
@@ -475,7 +475,7 @@ fn at_token_form(parser: &Parser<'_>, dialect: &Dialect, offset: usize, name: &s
 
 /// Whether `token` is the punctuation or operator `symbol`.
 fn is_symbol_token(token: Token<'_>, symbol: &str) -> bool {
-    token.kind() != TokenKind::Word && !is_quoted_or_literal(token.kind()) && token.text == symbol
+    token.kind() != TokenKind::Word && !is_quoted_or_literal(token) && token.text == symbol
 }
 
 /// Whether `token` is a prefixed word with `prefix`: the lexer's kind and prefix, not its text.

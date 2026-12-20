@@ -1,7 +1,7 @@
 # M20-23 Token shapes in the lexer; no unclassified tokens
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: chronicle-m20-base/22
 
 ## Goal

@@ -17,16 +17,17 @@ pub struct LexicalConfig {
     pub symbols: Vec<Symbol>,
     /// The ways to quote an identifier, in order of preference (the first is what a fix suggests).
     pub identifier_quotes: Vec<IdentifierQuote>,
-    /// What escapes a `'` inside a `'..'` string besides `''`.
+    /// What escapes a `'` inside an unprefixed `'..'` string besides `''`. A declared prefix carries
+    /// its own rule.
     pub string_escapes: Escapes,
     /// Whether `'a'`, a separator with a newline, then `'b'` is one string, and which comments
     /// that separator may hold.
     pub string_continuation: StringContinuation,
     /// Prefixes that, written directly before a `'`, belong to the string: `N'..'`, `X'..'`,
-    /// `U&'..'`.
+    /// `U&'..'`. Each states what its content is and what escapes a quote in it.
     pub string_prefixes: Vec<StringPrefix>,
     /// Prefixes that, written directly before a `"`, belong to the quoted identifier: `U&"x"`.
-    pub identifier_prefixes: Vec<StringPrefix>,
+    pub identifier_prefixes: Vec<IdentifierPrefix>,
     /// Whether `_charset'..'` is one string.
     pub charset_introducers: CharsetIntroducers,
     /// Whether `$tag$...$tag$` is a string.
@@ -334,11 +335,42 @@ pub struct ParameterStyles {
     pub question_mark: bool,
 }
 
-/// Letters written directly before a quote that make it a prefixed literal (`N'..'`, `X'..'`,
-/// `U&'..'`). ASCII letters and digits, optionally ending in `&`, kept in the case written and
-/// compared without regard to case.
+/// What a prefixed string's content is, which the parser checks the content against. Declared with
+/// the prefix, never read from its spelling: a dialect that spells its hex prefix `Q` says so here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StringContent {
+    /// Characters: `N'..'`, `E'..'`, `U&'..'`.
+    Text,
+    /// Hexadecimal digits: `X'0F'`.
+    Hex,
+    /// Binary digits: `B'0101'`.
+    Bits,
+}
+
+/// Letters written directly before a quote, kept in the case written and compared without regard
+/// to case: ASCII letters and digits, optionally ending in `&`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct StringPrefix(Box<str>);
+struct PrefixSpelling(Box<str>);
+
+impl PrefixSpelling {
+    fn new(text: &str) -> Result<Self, InvalidStringPrefix> {
+        let letters = text.strip_suffix('&').unwrap_or(text);
+        if letters.is_empty() || !letters.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+            return Err(InvalidStringPrefix(text.to_owned()));
+        }
+        Ok(Self(text.into()))
+    }
+}
+
+/// A prefix that makes a quote a prefixed string literal (`N'..'`, `X'..'`, `U&'..'`), with what
+/// its content is and what escapes a quote inside it. Both are stated, with no default: a prefix
+/// brings its own escape rule, and `string_escapes` is the rule for unprefixed strings only.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StringPrefix {
+    spelling: PrefixSpelling,
+    content: StringContent,
+    escapes: Escapes,
+}
 
 /// A prefix that is empty or is not ASCII letters and digits with an optional final `&`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -357,21 +389,56 @@ impl fmt::Display for InvalidStringPrefix {
 impl std::error::Error for InvalidStringPrefix {}
 
 impl StringPrefix {
-    pub fn new(text: &str) -> Result<Self, InvalidStringPrefix> {
-        let letters = text.strip_suffix('&').unwrap_or(text);
-        if letters.is_empty() || !letters.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
-            return Err(InvalidStringPrefix(text.to_owned()));
-        }
-        Ok(Self(text.into()))
+    pub fn new(
+        spelling: &str,
+        content: StringContent,
+        escapes: Escapes,
+    ) -> Result<Self, InvalidStringPrefix> {
+        Ok(Self {
+            spelling: PrefixSpelling::new(spelling)?,
+            content,
+            escapes,
+        })
     }
 
-    pub fn as_str(&self) -> &str {
-        &self.0
+    /// The prefix as declared.
+    pub fn spelling(&self) -> &str {
+        &self.spelling.0
+    }
+
+    /// What a string with this prefix holds.
+    pub fn content(&self) -> StringContent {
+        self.content
+    }
+
+    /// What escapes a quote inside a string with this prefix, besides a doubled quote.
+    pub fn escapes(&self) -> Escapes {
+        self.escapes
     }
 
     /// Whether `text` is this prefix, in any case.
     pub fn is(&self, text: &str) -> bool {
-        self.0.eq_ignore_ascii_case(text)
+        self.spelling.0.eq_ignore_ascii_case(text)
+    }
+}
+
+/// A prefix written directly before a `"` that makes it a prefixed quoted identifier: `U&"x"`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct IdentifierPrefix(PrefixSpelling);
+
+impl IdentifierPrefix {
+    pub fn new(spelling: &str) -> Result<Self, InvalidStringPrefix> {
+        PrefixSpelling::new(spelling).map(Self)
+    }
+
+    /// The prefix as declared.
+    pub fn spelling(&self) -> &str {
+        &(self.0).0
+    }
+
+    /// Whether `text` is this prefix, in any case.
+    pub fn is(&self, text: &str) -> bool {
+        (self.0).0.eq_ignore_ascii_case(text)
     }
 }
 
@@ -388,16 +455,28 @@ mod tests {
         assert!(!config.declares(&Symbol::LongArrow));
     }
 
-    use super::StringPrefix;
+    use super::{Escapes, IdentifierPrefix, StringContent, StringPrefix};
 
     #[test]
     fn a_prefix_is_ascii_letters_and_digits_with_an_optional_final_ampersand() {
+        let string = |text| StringPrefix::new(text, StringContent::Text, Escapes::Doubled);
         for valid in ["N", "x", "U&", "e2"] {
-            assert!(StringPrefix::new(valid).is_ok(), "{valid}");
+            assert!(string(valid).is_ok(), "{valid}");
+            assert!(IdentifierPrefix::new(valid).is_ok(), "{valid}");
         }
         for invalid in ["", "&", "U&&", "&U", "é", "a b", "_x"] {
-            assert!(StringPrefix::new(invalid).is_err(), "{invalid}");
+            assert!(string(invalid).is_err(), "{invalid}");
+            assert!(IdentifierPrefix::new(invalid).is_err(), "{invalid}");
         }
-        assert!(StringPrefix::new("U&").unwrap().is("u&"));
+        assert!(string("U&").unwrap().is("u&"));
+    }
+
+    #[test]
+    fn a_string_prefix_states_its_content_and_escape_rule() {
+        let prefix =
+            StringPrefix::new("E", StringContent::Text, Escapes::DoubledOrBackslash).unwrap();
+        assert_eq!(prefix.spelling(), "E");
+        assert_eq!(prefix.content(), StringContent::Text);
+        assert_eq!(prefix.escapes(), Escapes::DoubledOrBackslash);
     }
 }

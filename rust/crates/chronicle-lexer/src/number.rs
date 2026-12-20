@@ -5,25 +5,43 @@
 //! in [`NumberForms`].
 
 use crate::config::{DigitSeparators, LengthMultipliers, NumberForms, PointNumbers, RadixIntegers};
+use crate::shape::{Multiplier, NumberShape, Radix};
 
 /// The length in bytes of the longest number `text` starts with, or 0 if it starts with none.
 pub(crate) fn number_len(text: &str, forms: NumberForms) -> usize {
+    number_scan(text, forms).map_or(0, |scan| scan.len)
+}
+
+/// A number at the start of text: its length and which form it is. One reading decides both, so
+/// the extent and the shape cannot disagree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NumberScan {
+    pub(crate) len: usize,
+    pub(crate) shape: NumberShape,
+}
+
+/// The longest number `text` starts with, or `None` if it starts with none.
+pub(crate) fn number_scan(text: &str, forms: NumberForms) -> Option<NumberScan> {
     let bytes = text.as_bytes();
-    if let Some(len) = radix_integer_len(bytes, forms) {
-        return len;
+    if let Some((len, radix)) = radix_integer_len(bytes, forms) {
+        return Some(NumberScan {
+            len,
+            shape: NumberShape::Radix(radix),
+        });
     }
-    let integer = digits_len(bytes, 0, Radix::Decimal, forms.digit_separators);
+    let integer = digits_len(bytes, 0, Base::Decimal, forms.digit_separators);
     let mut end = integer;
     if integer > 0
         && forms.length_multipliers == LengthMultipliers::Present
-        && bytes.get(end).is_some_and(|byte| {
-            matches!(byte.to_ascii_uppercase(), b'K' | b'M' | b'G' | b'T' | b'P')
-        })
+        && let Some(multiplier) = bytes.get(end).copied().and_then(Multiplier::from_letter)
     {
-        return end + 1;
+        return Some(NumberScan {
+            len: end + 1,
+            shape: NumberShape::Length(multiplier),
+        });
     }
     if bytes.get(end) == Some(&b'.') {
-        let fraction = digits_len(bytes, end + 1, Radix::Decimal, forms.digit_separators);
+        let fraction = digits_len(bytes, end + 1, Base::Decimal, forms.digit_separators);
         let after_point = bytes.get(end + 1).copied();
         if fraction > 0 && (integer > 0 || forms.leading_point == PointNumbers::Number) {
             end += 1 + fraction;
@@ -37,7 +55,7 @@ pub(crate) fn number_len(text: &str, forms: NumberForms) -> usize {
         }
     }
     if end == 0 {
-        return 0;
+        return None;
     }
     if bytes
         .get(end)
@@ -47,24 +65,27 @@ pub(crate) fn number_len(text: &str, forms: NumberForms) -> usize {
         if matches!(bytes.get(exponent), Some(b'+' | b'-')) {
             exponent += 1;
         }
-        let digits = digits_len(bytes, exponent, Radix::Decimal, forms.digit_separators);
+        let digits = digits_len(bytes, exponent, Base::Decimal, forms.digit_separators);
         if digits > 0 {
             end = exponent + digits;
         }
     }
-    end
+    Some(NumberScan {
+        len: end,
+        shape: NumberShape::Decimal,
+    })
 }
 
-/// The length of a `0x`, `0o` or `0b` integer at the start of `bytes`, if the dialect declares it
-/// and digits follow the prefix.
-fn radix_integer_len(bytes: &[u8], forms: NumberForms) -> Option<usize> {
+/// The length and base of a `0x`, `0o` or `0b` integer at the start of `bytes`, if the dialect
+/// declares it and digits follow the prefix.
+fn radix_integer_len(bytes: &[u8], forms: NumberForms) -> Option<(usize, Radix)> {
     if bytes.first() != Some(&b'0') {
         return None;
     }
-    let radix = match (forms.radix_integers, bytes.get(1)?.to_ascii_lowercase()) {
-        (RadixIntegers::Hex | RadixIntegers::HexOctalBinary, b'x') => Radix::Hex,
-        (RadixIntegers::HexOctalBinary, b'o') => Radix::Octal,
-        (RadixIntegers::HexOctalBinary, b'b') => Radix::Binary,
+    let (radix, shape) = match (forms.radix_integers, bytes.get(1)?.to_ascii_lowercase()) {
+        (RadixIntegers::Hex | RadixIntegers::HexOctalBinary, b'x') => (Base::Hex, Radix::Hex),
+        (RadixIntegers::HexOctalBinary, b'o') => (Base::Octal, Radix::Octal),
+        (RadixIntegers::HexOctalBinary, b'b') => (Base::Binary, Radix::Binary),
         _ => return None,
     };
     // An `_` may follow the prefix directly: `0x_FF`.
@@ -77,18 +98,18 @@ fn radix_integer_len(bytes: &[u8], forms: NumberForms) -> Option<usize> {
         _ => 2,
     };
     let digits = digits_len(bytes, start, radix, forms.digit_separators);
-    (digits > 0).then_some(start + digits)
+    (digits > 0).then_some((start + digits, shape))
 }
 
 #[derive(Clone, Copy)]
-enum Radix {
+enum Base {
     Binary,
     Octal,
     Decimal,
     Hex,
 }
 
-impl Radix {
+impl Base {
     fn is_digit(self, byte: u8) -> bool {
         match self {
             Self::Binary => matches!(byte, b'0' | b'1'),
@@ -100,7 +121,7 @@ impl Radix {
 }
 
 /// How many bytes of digits start at `start`, with single `_` between digits where declared.
-fn digits_len(bytes: &[u8], start: usize, radix: Radix, separators: DigitSeparators) -> usize {
+fn digits_len(bytes: &[u8], start: usize, radix: Base, separators: DigitSeparators) -> usize {
     let mut end = start;
     while let Some(&byte) = bytes.get(end) {
         // An `_` counts only between two digits.

@@ -71,13 +71,16 @@ pub use chronicle_diagnostics::{
 /// The lexical choices a dialect declares, all of them, with no defaults (D91).
 pub use chronicle_lexer::config as lexical;
 pub use chronicle_lexer::{
-    LexError, LexErrorKind, Lexer, LexicalConfig, QuotedIdentifier, SourceText, SourceTooLarge,
-    StringPrefix, TextRange, TextSize, Token, TokenKind,
+    LexError, LexErrorKind, Lexer, LexicalConfig, Multiplier, NumberShape, ParameterStyle,
+    PrefixedWordShape, QuotedIdentifier, QuotedIdentifierShape, Radix, Shape, SourceText,
+    SourceTooLarge, StringParts, StringPrefix, StringQuoting, StringShape, TextRange, TextSize,
+    Token, TokenKind,
 };
 pub use chronicle_parser::{
-    AddedConstruct, Code, Construct, Delimiter, Diagnostic, Dialect, DialectBuilder, DialectError,
-    DialectForm, EmptyErrorList, Expectation, FoundToken, Help, KeywordClass, NamePosition, Parse,
-    ParseError, ParseErrorKind, ParseErrors, QuotedName, RelatedKind, added_constructs, parse,
+    AddedConstruct, CheckedContent, Code, Construct, Delimiter, Diagnostic, Dialect,
+    DialectBuilder, DialectError, DialectForm, EmptyErrorList, Expectation, FoundToken, Help,
+    KeywordClass, NamePosition, Parse, ParseError, ParseErrorKind, ParseErrors, QuotedName,
+    RelatedKind, added_constructs, parse,
 };
 // The vocabulary for describing a dialect's syntax: `spec` (rules, clauses, sources, roles) and
 // `operators` (levels and operators). See `Dialect::builder`.

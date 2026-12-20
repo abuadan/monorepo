@@ -19,7 +19,7 @@ use crate::{
 /// inside it, or after it with only whitespace and comments in between; an error with anything
 /// else in between (a `;`, say) belongs to no statement and marks none as broken.
 pub fn lower(parse: &Parse, file: FileId) -> Vec<Statement> {
-    let dialect = DialectNodes::of(parse.dialect());
+    let dialect = DialectNodes::of(parse);
     let root = parse.syntax();
     let Some(root) = views::Root::cast(root) else {
         return Vec::new();
@@ -105,17 +105,21 @@ fn error_owner(root: &views::Root, nodes: &[views::Statement], at: TextSize) -> 
 
 /// The node kinds a dialect adds to the grammar, with the names it declared for them (see
 /// `chronicle_parser::added_constructs`).
-struct DialectNodes {
+struct DialectNodes<'p> {
     dialect: String,
+    /// For reading the shape of a quoted name's token, with the dialect it was parsed with.
+    parse: &'p Parse,
     /// For reading the text of a quoted name.
     names: Dialect,
     constructs: Vec<AddedConstruct>,
 }
 
-impl DialectNodes {
-    fn of(dialect: &Dialect) -> Self {
+impl<'p> DialectNodes<'p> {
+    fn of(parse: &'p Parse) -> Self {
+        let dialect = parse.dialect();
         Self {
             dialect: dialect.name().to_owned(),
+            parse,
             names: dialect.clone(),
             constructs: added_constructs(dialect),
         }
@@ -152,7 +156,7 @@ fn has_error_node(node: &SyntaxNode) -> bool {
 /// `None` when the statement lacks a part it needs.
 fn lower_statement(
     statement: &views::Statement,
-    dialect: &DialectNodes,
+    dialect: &DialectNodes<'_>,
     file: FileId,
 ) -> Option<Statement> {
     let not_checked = |reason: NotCheckedReason| {
@@ -210,11 +214,11 @@ fn lower_statement(
 
 fn lower_column(
     column: &views::ColumnDef,
-    dialect: &DialectNodes,
+    dialect: &DialectNodes<'_>,
     file: FileId,
 ) -> Option<ColumnDef> {
     let name = column.name()?;
-    let name = lower_ident(name.text()?, name.syntax(), file);
+    let name = lower_ident(name.text()?, name.syntax(), dialect, file);
     let data_type = column
         .data_type()
         .map(|data_type| data_type.syntax().text().to_string().trim().to_owned())
@@ -247,7 +251,7 @@ fn lower_column(
 
 fn lower_table_constraint(
     constraint: &views::Constraint,
-    dialect: &DialectNodes,
+    dialect: &DialectNodes<'_>,
     file: FileId,
 ) -> TableConstraint {
     let loc = loc_of(constraint.syntax(), file);
@@ -287,7 +291,7 @@ struct ConstraintParts {
 /// reference target cannot be read.
 fn lower_constraint(
     constraint: &views::Constraint,
-    dialect: &DialectNodes,
+    dialect: &DialectNodes<'_>,
     file: FileId,
 ) -> Option<ConstraintParts> {
     let node = constraint.syntax();
@@ -371,7 +375,7 @@ enum Lowered {
 }
 
 /// `None` when a part the query needs is missing. A bracketed select lowers like the bare one.
-fn lower_query(query: &views::Query, dialect: &DialectNodes, file: FileId) -> Option<Lowered> {
+fn lower_query(query: &views::Query, dialect: &DialectNodes<'_>, file: FileId) -> Option<Lowered> {
     let body = query.body()?;
     let loc = loc_of(query.syntax(), file);
     // CTE names would read as unknown tables; until M7-04 a query with a WITH is not checked.
@@ -406,7 +410,11 @@ fn lower_query(query: &views::Query, dialect: &DialectNodes, file: FileId) -> Op
     }
 }
 
-fn lower_select(select: &views::Select, dialect: &DialectNodes, file: FileId) -> Option<Select> {
+fn lower_select(
+    select: &views::Select,
+    dialect: &DialectNodes<'_>,
+    file: FileId,
+) -> Option<Select> {
     let mut items: Vec<(TextSize, FromItem)> = Vec::new();
     if let Some(from) = select.from_clause() {
         for reference in from.tables() {
@@ -439,7 +447,7 @@ fn lower_select(select: &views::Select, dialect: &DialectNodes, file: FileId) ->
 fn unconsumed_subqueries(
     select: &SyntaxNode,
     from: &[FromItem],
-    dialect: &DialectNodes,
+    dialect: &DialectNodes<'_>,
     file: FileId,
 ) -> Vec<NotChecked> {
     let recorded: Vec<TextRange> = from
@@ -520,7 +528,7 @@ fn with_parentheses(node: &SyntaxNode) -> TextRange {
 /// A table with a path is a table; anything else is kept as not checked, at its own location.
 fn lower_from_item(
     reference: &views::TableReference,
-    dialect: &DialectNodes,
+    dialect: &DialectNodes<'_>,
     file: FileId,
 ) -> Option<FromItem> {
     if let Some(path) = reference.path() {
@@ -543,7 +551,7 @@ fn lower_from_item(
 fn from_not_checked(
     reason: NotCheckedReason,
     node: &SyntaxNode,
-    dialect: &DialectNodes,
+    dialect: &DialectNodes<'_>,
     file: FileId,
 ) -> FromItem {
     let found = match reason {
@@ -560,7 +568,7 @@ fn from_not_checked(
     })
 }
 
-fn lower_path(path: &views::Path, dialect: &DialectNodes, file: FileId) -> Option<ObjectName> {
+fn lower_path(path: &views::Path, dialect: &DialectNodes<'_>, file: FileId) -> Option<ObjectName> {
     let segments: Vec<views::NameRef> = path.segments().collect();
     let names: Vec<(String, SyntaxNode)> = if segments.is_empty() {
         path.defined_segments()
@@ -605,11 +613,11 @@ fn written_text(node: &SyntaxNode) -> String {
 fn lower_name_part(
     text: String,
     node: &SyntaxNode,
-    dialect: &DialectNodes,
+    dialect: &DialectNodes<'_>,
     file: FileId,
 ) -> Vec<Ident> {
     let loc = loc_of(node, file);
-    match unquoted(&text, node) {
+    match unquoted(&text, node, dialect) {
         Some((quote, value)) => match dialect.names.quoted_name(quote) {
             QuotedName::OnePart => vec![Ident {
                 value,
@@ -635,9 +643,9 @@ fn lower_name_part(
 
 /// A name that is always one part (a column's): a quoted name keeps its quote, anything else is
 /// unquoted.
-fn lower_ident(text: String, node: &SyntaxNode, file: FileId) -> Ident {
+fn lower_ident(text: String, node: &SyntaxNode, dialect: &DialectNodes<'_>, file: FileId) -> Ident {
     let loc = loc_of(node, file);
-    match unquoted(&text, node) {
+    match unquoted(&text, node, dialect) {
         Some((quote, value)) => Ident {
             value,
             quote: Quote::Delimited(quote),
@@ -655,11 +663,20 @@ fn lower_ident(text: String, node: &SyntaxNode, file: FileId) -> Ident {
 /// `U&".."` name is decoded with the escape character its `UESCAPE` clause names, or `\`.
 /// `None` for an unquoted name, and for a `U&` name whose escapes the parser reported invalid
 /// (not reached today: a statement with a parse error lowers to `Statement::Error`).
-fn unquoted(text: &str, node: &SyntaxNode) -> Option<(IdentifierQuote, String)> {
+fn unquoted(
+    text: &str,
+    node: &SyntaxNode,
+    dialect: &DialectNodes<'_>,
+) -> Option<(IdentifierQuote, String)> {
     if let Some(name) = unquote_identifier(text) {
         return Some((name.quote, name.value.into_owned()));
     }
-    let unicode = UnicodeLiteral::identifier(text)?;
+    // The prefix is read from the token's shape, never from its text.
+    let token = node
+        .children_with_tokens()
+        .filter_map(SyntaxElement::into_token)
+        .find(|token| token.kind() == SyntaxKind::QuotedIdentifier)?;
+    let unicode = UnicodeLiteral::identifier(token.text(), dialect.parse.shape(&token)?)?;
     let escape = match node
         .children()
         .find(|child| child.kind() == SyntaxKind::UescapeClause)

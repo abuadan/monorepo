@@ -1,0 +1,209 @@
+//! A token's shape: which declared form the lexer matched, beside its kind (M20-24).
+//!
+//! A shape is information, not a rule. The grammar decides what a shape means and where it may
+//! appear. A token's shape is read only by the lexer; everyone else asks it: the lexer computes the
+//! shape when it lexes the token and stores it on the [`Token`](crate::Token), and a syntax token
+//! is asked through `Parse::shape`, which runs the lexer again on that one token. Every shape is
+//! `Copy`, with lengths into the token's own text instead of owned strings, so reading one never
+//! allocates or scans. No function takes text and a [`LexicalConfig`](crate::LexicalConfig) and
+//! gives a shape back: with the wrong configuration it would answer wrongly and say nothing.
+//!
+//! The lexer names no dialect and no specific prefix. A prefix is the dialect's declared data,
+//! passed through as written, with the content kind and the escape rule the dialect gave it.
+
+use crate::config::{Escapes, IdentifierQuote, StringContent};
+
+/// The shape a token has: the form the lexer matched beyond its [`TokenKind`](crate::TokenKind).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Shape {
+    /// A token with no form beyond its kind: a word, punctuation, an operator, trivia, a malformed
+    /// number and an unterminated quote. A prefixed word keeps its [`Shape::PrefixedWord`] shape
+    /// beside its `InvalidName` error, because its prefix is still known.
+    Plain,
+    Number(NumberShape),
+    String(StringShape),
+    QuotedIdentifier(QuotedIdentifierShape),
+    Parameter(ParameterStyle),
+    PrefixedWord(PrefixedWordShape),
+}
+
+/// Which form a clean number token has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NumberShape {
+    /// `1`, `1.5`, `.5`, `5.`, `1.5E3`, `1_000`.
+    Decimal,
+    /// `0x1F`, `0o17`, `0b101`.
+    Radix(Radix),
+    /// A large-object length: `10K`.
+    Length(Multiplier),
+}
+
+/// The base of an integer with a radix prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Radix {
+    Binary,
+    Octal,
+    Hex,
+}
+
+/// The letter of a large-object length: `K`, `M`, `G`, `T` or `P`, in either case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Multiplier {
+    Kilo,
+    Mega,
+    Giga,
+    Tera,
+    Peta,
+}
+
+impl Multiplier {
+    /// The multiplier a letter names, in either case.
+    pub(crate) fn from_letter(letter: u8) -> Option<Self> {
+        match letter.to_ascii_uppercase() {
+            b'K' => Some(Self::Kilo),
+            b'M' => Some(Self::Mega),
+            b'G' => Some(Self::Giga),
+            b'T' => Some(Self::Tera),
+            b'P' => Some(Self::Peta),
+            _ => None,
+        }
+    }
+}
+
+/// How a string token is written: its declared prefix, what its content is, and its quoting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct StringShape {
+    /// The length in bytes of the prefix as written, `0` for none.
+    prefix_len: u32,
+    content: StringContent,
+    quoting: StringQuoting,
+}
+
+impl StringShape {
+    pub(crate) fn new(prefix_len: usize, content: StringContent, quoting: StringQuoting) -> Self {
+        Self {
+            prefix_len: len_u32(prefix_len),
+            content,
+            quoting,
+        }
+    }
+
+    /// The prefix as written in `text`, the token's own text, or `None` for an unprefixed string.
+    pub fn prefix(self, text: &str) -> Option<&str> {
+        text.get(..to_usize(self.prefix_len))
+            .filter(|prefix| !prefix.is_empty())
+    }
+
+    /// What the string holds, as its prefix declared (`Text` where it has no prefix).
+    pub fn content(self) -> StringContent {
+        self.content
+    }
+
+    pub fn quoting(self) -> StringQuoting {
+        self.quoting
+    }
+}
+
+/// How a string is quoted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StringQuoting {
+    /// `'..'`, with the escape rule of its prefix, or the dialect's for an unprefixed string.
+    Quoted {
+        escapes: Escapes,
+        parts: StringParts,
+    },
+    /// `$tag$..$tag$`, with no escapes. `tag_len` is the length of the tag between the dollars.
+    Dollar { tag_len: u32 },
+}
+
+/// Whether a quoted string is one `'..'` or continues across a newline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StringParts {
+    One,
+    /// `'a'`, a newline, then `'b'` as one token.
+    Continued,
+}
+
+/// How a quoted-identifier token is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct QuotedIdentifierShape {
+    prefix_len: u32,
+    quote: IdentifierQuote,
+}
+
+impl QuotedIdentifierShape {
+    pub(crate) fn new(prefix_len: usize, quote: IdentifierQuote) -> Self {
+        Self {
+            prefix_len: len_u32(prefix_len),
+            quote,
+        }
+    }
+
+    /// The prefix as written in `text`, the token's own text: `U&` in `U&"x"`.
+    pub fn prefix(self, text: &str) -> Option<&str> {
+        text.get(..to_usize(self.prefix_len))
+            .filter(|prefix| !prefix.is_empty())
+    }
+
+    pub fn quote(self) -> IdentifierQuote {
+        self.quote
+    }
+}
+
+/// Which placeholder a parameter token is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ParameterStyle {
+    /// `$1`.
+    DollarNumber,
+    /// `?`.
+    Question,
+    /// `?2`.
+    QuestionNumber,
+    /// `:name`.
+    ColonName,
+}
+
+impl ParameterStyle {
+    /// The style of a parameter token, from the spelling the scanner accepted for it, or `None` for
+    /// any other spelling.
+    pub(crate) fn of(text: &str) -> Option<Self> {
+        let mut bytes = text.bytes();
+        match (bytes.next()?, bytes.next()) {
+            (b'$', _) => Some(Self::DollarNumber),
+            (b'?', None) => Some(Self::Question),
+            (b'?', Some(_)) => Some(Self::QuestionNumber),
+            (b':', _) => Some(Self::ColonName),
+            _ => None,
+        }
+    }
+}
+
+/// How a prefixed word is written: the declared word prefix, then the word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PrefixedWordShape {
+    prefix_len: u32,
+}
+
+impl PrefixedWordShape {
+    pub(crate) fn new(prefix_len: usize) -> Self {
+        Self {
+            prefix_len: len_u32(prefix_len),
+        }
+    }
+
+    /// The word prefix as written in `text`, the token's own text: `@` in `@stage`. `None` when
+    /// `text` is not the token's text.
+    pub fn prefix(self, text: &str) -> Option<&str> {
+        text.get(..to_usize(self.prefix_len))
+    }
+}
+
+/// A length in bytes of a token's text. Invariant, not input validation: `Lexer::new` takes a
+/// `SourceText`, which guarantees that every offset into the source fits in `u32`.
+pub(crate) fn len_u32(len: usize) -> u32 {
+    u32::try_from(len).unwrap_or_else(|_| unreachable!("SourceText guarantees lengths fit in u32"))
+}
+
+fn to_usize(len: u32) -> usize {
+    usize::try_from(len).unwrap_or_else(|_| unreachable!("a u32 length fits in usize"))
+}

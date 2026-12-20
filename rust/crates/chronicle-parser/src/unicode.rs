@@ -7,7 +7,7 @@
 //! [`UnicodeLiteral::decode`] with the escape character it names, or with [`DEFAULT_ESCAPE`], and
 //! lowering decodes names the same way.
 
-use chronicle_lexer::{LexicalConfig, TextRange, TextSize, string_parts};
+use chronicle_lexer::{LexicalConfig, Shape, TextRange, TextSize, string_parts};
 use std::fmt;
 
 /// The escape character when no `UESCAPE` clause names one (SQL:2023 5.2 SR17–18).
@@ -97,19 +97,27 @@ pub struct UnicodeLiteral<'a> {
 }
 
 impl<'a> UnicodeLiteral<'a> {
-    /// The quoted-identifier token `text` read as a Unicode name: `U&` or `u&`, then one closed
-    /// `".."`. `None` for any other text.
+    /// The quoted-identifier token `text`, with its `shape` (from [`Parse::shape`](crate::Parse::shape)),
+    /// read as a Unicode name: the prefix `U&` or `u&`, then one closed `".."`. `None` for any
+    /// other token.
     ///
     /// ```
     /// use chronicle_parser::unicode::{DEFAULT_ESCAPE, UnicodeForm, UnicodeLiteral};
+    /// use chronicle_parser::{Dialect, parse};
     ///
-    /// let name = UnicodeLiteral::identifier(r#"U&"d\0061t\+000061""#).unwrap();
+    /// let parsed = parse(r#"SELECT 1 FROM U&"d\0061t\+000061""#, &Dialect::ansi());
+    /// let token = parsed
+    ///     .syntax()
+    ///     .descendants_with_tokens()
+    ///     .filter_map(|element| element.into_token())
+    ///     .find(|token| token.text().starts_with("U&"))
+    ///     .unwrap();
+    /// let name = UnicodeLiteral::identifier(token.text(), parsed.shape(&token).unwrap()).unwrap();
     /// assert_eq!(name.form(), UnicodeForm::Identifier);
     /// assert_eq!(name.decode(DEFAULT_ESCAPE).unwrap(), "data");
-    /// assert_eq!(UnicodeLiteral::identifier("\"x\""), None);
     /// ```
-    pub fn identifier(text: &'a str) -> Option<Self> {
-        let rest = unicode_prefixed(text)?.strip_prefix('"')?;
+    pub fn identifier(text: &'a str, shape: Shape) -> Option<Self> {
+        let rest = unicode_rest(text, shape)?.strip_prefix('"')?;
         let body = rest.strip_suffix('"')?;
         let offset = text.len() - rest.len();
         (closed_body_len(rest, '"')? == body.len()).then(|| Self {
@@ -118,15 +126,18 @@ impl<'a> UnicodeLiteral<'a> {
         })
     }
 
-    /// The string token `text` read as a Unicode string: `U&` or `u&`, then the closed parts
-    /// the dialect's lexing joined into the token (continued strings, with any comments between
-    /// the parts). `None` for any other text.
-    pub fn string(text: &'a str, lexical: &LexicalConfig) -> Option<Self> {
-        let rest = unicode_prefixed(text)?;
+    /// The string token `text`, with its `shape`, read as a Unicode string: the prefix `U&` or
+    /// `u&`, then the closed parts the dialect's lexing joined into the token (continued strings,
+    /// with any comments between the parts). `None` for any other token.
+    pub fn string(text: &'a str, shape: Shape, lexical: &LexicalConfig) -> Option<Self> {
+        let Shape::String(string) = shape else {
+            return None;
+        };
+        let rest = unicode_rest(text, shape)?;
         if !rest.starts_with('\'') {
             return None;
         }
-        let parts = string_parts(text, lexical)?
+        let parts = string_parts(text, string, lexical)?
             .into_iter()
             .map(|part| {
                 let body = TextRange::new(
@@ -227,9 +238,19 @@ pub fn unicode_escape_character(literal: &str) -> Result<char, UnicodeEscapeErro
     }
 }
 
-/// `text` after its `U&` or `u&` prefix.
-fn unicode_prefixed(text: &str) -> Option<&str> {
-    text.strip_prefix("U&").or_else(|| text.strip_prefix("u&"))
+/// `text` after its `U&` or `u&` prefix, read from the token's shape, which holds the prefix the
+/// dialect declared and the lexer joined to the quote.
+fn unicode_rest(text: &str, shape: Shape) -> Option<&str> {
+    let prefix = match shape {
+        Shape::String(string) => string.prefix(text)?,
+        Shape::QuotedIdentifier(name) => name.prefix(text)?,
+        Shape::Plain | Shape::Number(_) | Shape::Parameter(_) | Shape::PrefixedWord(_) => {
+            return None;
+        }
+    };
+    prefix
+        .eq_ignore_ascii_case("U&")
+        .then(|| &text[prefix.len()..])
 }
 
 /// The length of a quoted body up to its closing quote, a doubled quote being an escaped one.
@@ -270,10 +291,17 @@ mod tests {
 
     /// `text` as a Unicode name or string, strings lexed as `ansi` lexes them.
     fn parse(text: &str) -> Option<UnicodeLiteral<'_>> {
-        if unicode_prefixed(text).is_some_and(|rest| rest.starts_with('"')) {
-            UnicodeLiteral::identifier(text)
-        } else {
-            UnicodeLiteral::string(text, crate::Dialect::ansi().lexical())
+        let ansi = crate::Dialect::ansi();
+        let shape = chronicle_lexer::Lexer::new(
+            chronicle_lexer::SourceText::try_from(text).unwrap(),
+            ansi.lexical().clone(),
+        )
+        .next()
+        .unwrap()
+        .shape();
+        match shape {
+            Shape::QuotedIdentifier(_) => UnicodeLiteral::identifier(text, shape),
+            _ => UnicodeLiteral::string(text, shape, ansi.lexical()),
         }
     }
 

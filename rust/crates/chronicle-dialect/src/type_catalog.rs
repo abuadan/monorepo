@@ -68,6 +68,8 @@ pub(crate) fn ansi_types() -> Vec<TypeSpec> {
         TypeSpec::new(w(&["CHARACTER", "VARYING"]), Text),
         fixed(w(&["TEXT"]), DataType::String { max_len: None }),
         fixed(w(&["BYTEA"]), DataType::Bytes),
+        // `BLOB(10K)`: the size is a large-object length (SQL:2023 5.2 `<large object length>`).
+        fixed(w(&["BLOB"]), DataType::Bytes),
         fixed(w(&["DATE"]), DataType::Date),
         fixed(w(&["TIME"]), DataType::Time),
         fixed(

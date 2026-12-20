@@ -26,6 +26,8 @@ Every expression has a type from an open type mechanism, literals are validated 
 - Settings that change validity (`ONLY_FULL_GROUP_BY`, `DateStyle`) give `Unknown(SessionSetting)` unless stated.
 - Placement and form are fixed by D90: the signature type lives in `chronicle-types`, shared by built-in declarations (written through authoring) and catalog entries; a return type is fixed, a declared rule kind (`SameAsArg(0)`, `CommonType(..)`, `ArrayOf(0)`) or, only where no rule kind can say it, code returning `Result<DataType, Undetermined>`; built-ins, casts and coercion are dialect declarations; a type's behaviour is code (capability traits), its existence declared.
 
+- Decode a string literal's value (`E'..'` backslash escapes, a doubled `''`, `U&` escapes) belongs to whichever ticket first lowers string literals, probably ticket 4 below. M20-24 gives the content kind and escape rule on the token's shape and checks `X'..'` digits, but decodes no value. That ticket also decides whether `string_parts` and `UnicodeLiteral::string` stop taking a `LexicalConfig` that nothing ties to the token (M20-24 review).
+
 ## Tickets (titles; written in full when the milestone starts)
 
 1. Open type mechanism: capability traits, categories as sets of traits (old M8-04)

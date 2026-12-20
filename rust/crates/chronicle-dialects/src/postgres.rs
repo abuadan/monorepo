@@ -23,8 +23,8 @@
 
 use chronicle_authoring::lexical::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarSign, Escapes,
-    LeadingUnderscore, LengthMultipliers, LineComment, Names, NumberForms, PointNumbers,
-    RadixIntegers, Repertoire, StringContinuation, Whitespace,
+    IdentifierPrefix, LeadingUnderscore, LengthMultipliers, LineComment, Names, NumberForms,
+    PointNumbers, RadixIntegers, Repertoire, StringContent, StringContinuation, Whitespace,
 };
 use chronicle_authoring::names::AnsiLevel;
 use chronicle_authoring::operator_form::Symbol;
@@ -46,7 +46,9 @@ pub fn dialect() -> Dialect {
     reason = "invariant: each symbol and prefix below is a literal that `custom` and `new` accept"
 )]
 pub fn lexical() -> LexicalConfig {
-    let prefix = |text: &str| StringPrefix::new(text).expect("a valid prefix");
+    let prefix = |text: &str, content, escapes| {
+        StringPrefix::new(text, content, escapes).expect("a valid prefix")
+    };
     LexicalConfig {
         symbols: vec![
             // S5 `:` (array slices), S6 `?` (an operator character), S7 `[` `]`, D4 `->`, and the
@@ -65,9 +67,16 @@ pub fn lexical() -> LexicalConfig {
         // comment only: narrower than the standard, which also allows `/* */`.
         string_continuation: StringContinuation::AcrossLineComments,
         // L4 `N'..'`, L6 `X'..'` (a bit string, lexically one token), L5 `U&'..'`.
-        string_prefixes: vec![prefix("N"), prefix("X"), prefix("U&")],
+        // `E'..'` is an escape string: backslash escapes belong to it, and `string_escapes` stays
+        // the rule for unprefixed strings (PG-LEX 4.1.2.2).
+        string_prefixes: vec![
+            prefix("N", StringContent::Text, Escapes::Doubled),
+            prefix("X", StringContent::Hex, Escapes::Doubled),
+            prefix("U&", StringContent::Text, Escapes::Doubled),
+            prefix("E", StringContent::Text, Escapes::DoubledOrBackslash),
+        ],
         // N6 `U&"x"` (PG-LEX 4.1.1).
-        identifier_prefixes: vec![prefix("U&")],
+        identifier_prefixes: vec![IdentifierPrefix::new("U&").expect("a valid prefix")],
         // L3: `_x'..'` is the name `_x` then a string, the `type 'string'` form.
         charset_introducers: CharsetIntroducers::Absent,
         dollar_quotes: DollarQuotes::Strings,

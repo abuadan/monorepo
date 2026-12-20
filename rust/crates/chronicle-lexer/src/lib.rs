@@ -12,13 +12,19 @@ mod cursor;
 mod names;
 mod number;
 mod scanner;
+mod shape;
 mod symbol;
 
 pub use config::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarQuotes, DollarSign,
-    Escapes, IdentifierQuote, InvalidStringPrefix, LeadingUnderscore, LengthMultipliers,
-    LexicalConfig, LineComment, Names, NumberForms, ParameterStyles, PointNumbers, RadixIntegers,
-    Repertoire, StringContinuation, StringPrefix, Whitespace, WordPrefixConflict,
+    Escapes, IdentifierPrefix, IdentifierQuote, InvalidStringPrefix, LeadingUnderscore,
+    LengthMultipliers, LexicalConfig, LineComment, Names, NumberForms, ParameterStyles,
+    PointNumbers, RadixIntegers, Repertoire, StringContent, StringContinuation, StringPrefix,
+    Whitespace, WordPrefixConflict,
+};
+pub use shape::{
+    Multiplier, NumberShape, ParameterStyle, PrefixedWordShape, QuotedIdentifierShape, Radix,
+    Shape, StringParts, StringQuoting, StringShape,
 };
 pub use symbol::{InvalidSymbol, Symbol};
 
@@ -194,46 +200,32 @@ pub(crate) struct RawToken {
 #[derive(Debug, Clone, Copy)]
 pub struct Token<'src> {
     kind: TokenKind,
+    /// The form the lexer matched, computed once as the token was lexed.
+    shape: Shape,
     /// A malformed token keeps its lexical category, so a caller can report the error without
     /// losing the token's identity.
     error: Option<LexErrorKind>,
-    /// The length in bytes of the word prefix, for a `PrefixedWord` token and no other.
-    // SCAFFOLD(M20-24): remove when the token's shape carries the prefix; until then this field
-    // and `kind` must agree, which only `Token::prefixed_word` ensures.
-    word_prefix_len: Option<TextSize>,
     pub text: &'src str,
     pub span: TextRange,
 }
 
 impl<'src> Token<'src> {
-    /// A token of `kind` covering `text` at `span`, with the lexical error its spelling has, if
-    /// any. `text` must be the source slice at `span`. Crate-private: only the lexer makes tokens.
+    /// A token of `kind` and `shape` covering `text` at `span`, with the lexical error its spelling
+    /// has, if any. `text` must be the source slice at `span`. Crate-private: only the lexer makes
+    /// tokens.
     pub(crate) fn new(
         kind: TokenKind,
+        shape: Shape,
         error: Option<LexErrorKind>,
         text: &'src str,
         span: TextRange,
     ) -> Self {
         Self {
             kind,
+            shape,
             error,
-            word_prefix_len: None,
             text,
             span,
-        }
-    }
-
-    /// A `PrefixedWord` token whose first `prefix_len` bytes are its word prefix.
-    fn prefixed_word(
-        error: Option<LexErrorKind>,
-        prefix_len: usize,
-        text: &'src str,
-        span: TextRange,
-    ) -> Self {
-        Self {
-            // The prefix is part of `text`, which `SourceText` proves fits in a `TextSize`.
-            word_prefix_len: text.get(..prefix_len).map(TextSize::of),
-            ..Self::new(TokenKind::PrefixedWord, error, text, span)
         }
     }
 
@@ -245,10 +237,23 @@ impl<'src> Token<'src> {
         self.error
     }
 
+    /// The form the lexer matched: which number form, which string prefix, content and quoting,
+    /// which parameter style. A shape is information; the grammar decides what it means.
+    pub fn shape(self) -> Shape {
+        self.shape
+    }
+
     /// The declared word prefix a `PrefixedWord` token starts with, as written (`@` in `@stage`).
     /// `None` for every other kind.
     pub fn word_prefix(self) -> Option<&'src str> {
-        self.text.get(..usize::from(self.word_prefix_len?))
+        match self.shape {
+            Shape::PrefixedWord(word) => word.prefix(self.text),
+            Shape::Plain
+            | Shape::Number(_)
+            | Shape::String(_)
+            | Shape::QuotedIdentifier(_)
+            | Shape::Parameter(_) => None,
+        }
     }
 
     pub fn start(self) -> TextSize {
@@ -305,18 +310,33 @@ impl<'src> Lexer<'src> {
         let text = &self.source[start..end];
         let span = text_range(start, end);
         let config = &self.scanner.config;
-        // A kind the scanner fixed, with the error it found, if any.
-        let fixed = |kind| Token::new(kind, raw.error, text, span);
+        // A kind the scanner fixed, with the error it found, if any. It has no form beyond its kind.
+        let fixed = |kind| Token::new(kind, Shape::Plain, raw.error, text, span);
         Some(match raw.kind {
             RawKind::Candidate => {
-                let (kind, error) = classify_candidate(text, config);
-                Token::new(kind, error, text, span)
+                let classified = classify_candidate(text, config);
+                Token::new(
+                    classified.kind,
+                    classified.shape,
+                    classified.error,
+                    text,
+                    span,
+                )
             }
             RawKind::PrefixedWord { prefix_len } => {
                 let word = &text[prefix_len..];
                 let error = (!names::is_name(word, config.names, config.dollar_sign))
                     .then_some(LexErrorKind::InvalidName);
-                Token::prefixed_word(error, prefix_len, text, span)
+                let shape = Shape::PrefixedWord(PrefixedWordShape::new(prefix_len));
+                Token::new(TokenKind::PrefixedWord, shape, error, text, span)
+            }
+            RawKind::Parameter => {
+                // Invariant: the scanner emits a parameter only as `$1`, `?`, `?2` or `:name`.
+                let Some(style) = ParameterStyle::of(text) else {
+                    unreachable!("the scanner emits a parameter only in a declared style");
+                };
+                let shape = Shape::Parameter(style);
+                Token::new(TokenKind::Parameter, shape, raw.error, text, span)
             }
             RawKind::Comma => fixed(TokenKind::Comma),
             RawKind::Dot => fixed(TokenKind::Dot),
@@ -327,7 +347,6 @@ impl<'src> Lexer<'src> {
             RawKind::RBracket => fixed(TokenKind::RBracket),
             RawKind::Semicolon => fixed(TokenKind::Semicolon),
             RawKind::Operator => fixed(TokenKind::Operator),
-            RawKind::Parameter => fixed(TokenKind::Parameter),
             RawKind::Unknown => fixed(TokenKind::Unknown),
             RawKind::Whitespace => fixed(TokenKind::Whitespace),
             RawKind::LineComment => fixed(TokenKind::LineComment),
@@ -356,43 +375,82 @@ impl<'src> Iterator for Lexer<'src> {
 
 impl std::iter::FusedIterator for Lexer<'_> {}
 
-/// The category of one scanner candidate, and its error if it is malformed: a quoted spelling, a
-/// number, a digit-led run or a word. A malformed token keeps its full extent (D91).
-fn classify_candidate(text: &str, config: &LexicalConfig) -> (TokenKind, Option<LexErrorKind>) {
+/// What the lexer decided about one scanner candidate: its category, its error if it is
+/// malformed, and its shape. A token with an error has no shape beyond its category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Classified {
+    kind: TokenKind,
+    shape: Shape,
+    error: Option<LexErrorKind>,
+}
+
+impl Classified {
+    /// A token of `kind` with no form beyond it.
+    fn plain(kind: TokenKind) -> Self {
+        Self {
+            kind,
+            shape: Shape::Plain,
+            error: None,
+        }
+    }
+
+    /// A token of `kind` that carries `error`: a malformed number or an unterminated quote, with no
+    /// form beyond its kind.
+    fn malformed(kind: TokenKind, error: LexErrorKind) -> Self {
+        Self {
+            error: Some(error),
+            ..Self::plain(kind)
+        }
+    }
+}
+
+/// The category of one scanner candidate, with its shape and its error if it is malformed: a
+/// quoted spelling, a number, a digit-led run or a word. A malformed token keeps its full extent
+/// (D91).
+fn classify_candidate(text: &str, config: &LexicalConfig) -> Classified {
     if let Some(quoted) = Quoted::of(text, config) {
         // An unterminated quoted spelling is still a token: it becomes a `Word` with the error, so
         // the tree keeps its text and the parser can recover.
-        return if quoted.is_closed(config) {
-            (quoted.quoting.kind(), None)
-        } else {
-            (TokenKind::Word, Some(quoted.quoting.unterminated()))
+        return match quoted.closed_shape(config) {
+            Some(shape) => Classified {
+                kind: quoted.quoting.kind(),
+                shape,
+                error: None,
+            },
+            None => Classified::malformed(TokenKind::Word, quoted.quoting.unterminated()),
         };
     }
     if text.starts_with(|ch: char| ch.is_ascii_digit() || ch == '.') {
-        if number::number_len(text, config.numbers) == text.len() {
-            return (TokenKind::Number, None);
+        if let Some(scan) = number::number_scan(text, config.numbers)
+            && scan.len == text.len()
+        {
+            return Classified {
+                shape: Shape::Number(scan.shape),
+                ..Classified::plain(TokenKind::Number)
+            };
         }
         return match config.numbers.digit_led_run {
-            DigitLedRun::Word => (TokenKind::Word, None),
+            DigitLedRun::Word => Classified::plain(TokenKind::Word),
             // The scanner ends a number where its forms end, so a run reaches here only as one
             // number; anything else is malformed all the same.
             DigitLedRun::Error | DigitLedRun::NumberThenWord => {
-                (TokenKind::Number, Some(LexErrorKind::MalformedNumber))
+                Classified::malformed(TokenKind::Number, LexErrorKind::MalformedNumber)
             }
         };
     }
     if names::is_name(text, config.names, config.dollar_sign) {
-        (TokenKind::Word, None)
+        Classified::plain(TokenKind::Word)
     } else {
-        (TokenKind::Word, Some(LexErrorKind::InvalidName))
+        Classified::malformed(TokenKind::Word, LexErrorKind::InvalidName)
     }
 }
 
-/// The quoted part of a candidate, from its opener to its end (a prefix such as `N` or `U&` is not
-/// part of it), and how it is quoted. One value, so the text is always checked against its own
-/// quoting.
+/// The quoted part of a candidate, from its opener to its end, and how it is quoted. One value, so
+/// the text is always checked against its own quoting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Quoted<'src> {
+    /// The length in bytes of the prefix before the opener (`N`, `U&`, `_utf8`), `0` for none.
+    prefix_len: usize,
     text: &'src str,
     quoting: Quoting<'src>,
 }
@@ -400,8 +458,9 @@ struct Quoted<'src> {
 /// How a spelling is quoted. Each quoting knows its opener, what closes it and what it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Quoting<'src> {
-    /// `'text'`, after a prefix the dialect declares, with any parts it continues with.
-    String,
+    /// `'text'`, after a prefix the dialect declares, with any parts it continues with. The head
+    /// says what the prefix declared: its content and the escapes that close the string.
+    String(scanner::StringHead),
     /// `"name"`, `` `name` `` or `[name]`. A doubled closer is an escaped one.
     Identifier(IdentifierQuote),
     /// `$tag$text$tag$`. There are no escapes: the delimiter's next appearance closes it.
@@ -423,6 +482,7 @@ impl<'src> Quoted<'src> {
             && let Some(delimiter) = dollar_delimiter(text, config)
         {
             return Some(Self {
+                prefix_len: 0,
                 text,
                 quoting: Quoting::Dollar { delimiter },
             });
@@ -434,28 +494,58 @@ impl<'src> Quoted<'src> {
             .find(|quote| quoted.starts_with(quote.open()))
         {
             Some(quote) => Quoting::Identifier(quote),
-            None => Quoting::String,
+            None => Quoting::String(scanner::string_head(&text[..opener], config)),
         };
         Some(Self {
+            prefix_len: opener,
             text: quoted,
             quoting,
         })
     }
 
-    /// Whether the text is one complete spelling: it ends at its closer (for a string, at the
-    /// closer of its last part).
-    fn is_closed(self, config: &LexicalConfig) -> bool {
+    /// The shape of the text if it is one complete spelling, ending at its closer (for a string,
+    /// at the closer of its last part), and `None` if it is not closed. A string is scanned once
+    /// for its extent, its closing and its part count.
+    fn closed_shape(self, config: &LexicalConfig) -> Option<Shape> {
         match self.quoting {
-            Quoting::String => scanner::string_extent(self.text, config) == (self.text.len(), true),
+            Quoting::String(head) => {
+                let scan = scanner::string_extent(self.text, head.escapes, config);
+                if !(scan.closed && scan.len == self.text.len()) {
+                    return None;
+                }
+                let parts = if scan.parts > 1 {
+                    StringParts::Continued
+                } else {
+                    StringParts::One
+                };
+                let quoting = StringQuoting::Quoted {
+                    escapes: head.escapes,
+                    parts,
+                };
+                Some(Shape::String(StringShape::new(
+                    self.prefix_len,
+                    head.content,
+                    quoting,
+                )))
+            }
             Quoting::Identifier(quote) => self
                 .text
                 .strip_prefix(quote.open())
-                .is_some_and(|body| ends_at_first_closer(body, quote.close())),
+                .is_some_and(|body| ends_at_first_closer(body, quote.close()))
+                .then(|| {
+                    Shape::QuotedIdentifier(QuotedIdentifierShape::new(self.prefix_len, quote))
+                }),
             Quoting::Dollar { delimiter } => self
                 .text
                 .strip_prefix(delimiter)
                 .and_then(|body| body.strip_suffix(delimiter))
-                .is_some_and(|contents| !contents.contains(delimiter)),
+                .is_some_and(|contents| !contents.contains(delimiter))
+                .then(|| {
+                    let quoting = StringQuoting::Dollar {
+                        tag_len: shape::len_u32(delimiter.len() - 2),
+                    };
+                    Shape::String(StringShape::new(0, StringContent::Text, quoting))
+                }),
         }
     }
 }
@@ -464,7 +554,7 @@ impl Quoting<'_> {
     /// The category of a closed spelling.
     fn kind(self) -> TokenKind {
         match self {
-            Self::String | Self::Dollar { .. } => TokenKind::String,
+            Self::String(_) | Self::Dollar { .. } => TokenKind::String,
             Self::Identifier(_) => TokenKind::QuotedIdentifier,
         }
     }
@@ -472,7 +562,7 @@ impl Quoting<'_> {
     /// The error for a spelling that is not closed.
     fn unterminated(self) -> LexErrorKind {
         match self {
-            Self::String => LexErrorKind::UnterminatedString,
+            Self::String(_) => LexErrorKind::UnterminatedString,
             Self::Identifier(_) => LexErrorKind::UnterminatedQuotedIdentifier,
             Self::Dollar { .. } => LexErrorKind::UnterminatedDollarString,
         }
@@ -537,11 +627,18 @@ pub fn unquote_identifier(text: &str) -> Option<QuotedIdentifier<'_>> {
 
 /// The quoted parts of the string token `text`, quotes included, as ranges of `text`: one for
 /// `'a'`, two for `'a'`, a newline, then `'b'` where `config` continues strings. Any prefix before
-/// the first quote (`N`, `U&`, `_utf8`) is left out. `None` unless `text` is one closed string
-/// under `config`.
-pub fn string_parts(text: &str, config: &LexicalConfig) -> Option<Vec<TextRange>> {
+/// the first quote (`N`, `U&`, `_utf8`) is left out. `shape` is the token's own, which says what
+/// escapes close a part. `None` unless `text` is one closed `'..'` string under `config`.
+pub fn string_parts(
+    text: &str,
+    shape: StringShape,
+    config: &LexicalConfig,
+) -> Option<Vec<TextRange>> {
+    let StringQuoting::Quoted { escapes, .. } = shape.quoting() else {
+        return None;
+    };
     let start = text.find('\'')?;
-    let (parts, closed) = scanner::string_part_ranges(&text[start..], config);
+    let (parts, closed) = scanner::string_part_ranges(&text[start..], escapes, config);
     let end = start + parts.last()?.end;
     (closed && end == text.len()).then(|| {
         parts
@@ -1162,13 +1259,40 @@ mod lexical_config_tests {
             ..test_config()
         };
         let range = |start: u32, end: u32| TextRange::new(start.into(), end.into());
-        assert_eq!(string_parts("'a'", &config), Some(vec![range(0, 3)]));
+        let parts = |text: &str| {
+            let token = Lexer::new(SourceText::try_from(text).unwrap(), config.clone())
+                .next()
+                .unwrap();
+            match token.shape() {
+                Shape::String(shape) => string_parts(token.text, shape, &config),
+                _ => None,
+            }
+        };
+        assert_eq!(parts("'a'"), Some(vec![range(0, 3)]));
+        assert_eq!(parts("U&'a' -- c\n'b'"), None, "`U&` is not declared here");
+        let config = LexicalConfig {
+            string_prefixes: vec![
+                StringPrefix::new("U&", StringContent::Text, Escapes::Doubled).unwrap(),
+            ],
+            ..config
+        };
+        let parts = |text: &str| {
+            let token = Lexer::new(SourceText::try_from(text).unwrap(), config.clone())
+                .next()
+                .unwrap();
+            match token.shape() {
+                Shape::String(shape) if token.text.len() == text.len() => {
+                    string_parts(token.text, shape, &config)
+                }
+                _ => None,
+            }
+        };
         assert_eq!(
-            string_parts("U&'a' -- c\n'b'", &config),
+            parts("U&'a' -- c\n'b'"),
             Some(vec![range(2, 5), range(11, 14)])
         );
         for text in ["'a", "'a' x", "x", "'a'\n'b"] {
-            assert_eq!(string_parts(text, &config), None, "{text:?}");
+            assert_eq!(parts(text), None, "{text:?}");
         }
     }
 
@@ -1451,11 +1575,11 @@ mod lexical_config_tests {
     fn declared_prefixes_join_the_literal_after_them() {
         let config = LexicalConfig {
             string_prefixes: vec![
-                StringPrefix::new("N").unwrap(),
-                StringPrefix::new("x").unwrap(),
-                StringPrefix::new("U&").unwrap(),
+                StringPrefix::new("N", StringContent::Text, Escapes::Doubled).unwrap(),
+                StringPrefix::new("x", StringContent::Hex, Escapes::Doubled).unwrap(),
+                StringPrefix::new("U&", StringContent::Text, Escapes::Doubled).unwrap(),
             ],
-            identifier_prefixes: vec![StringPrefix::new("U&").unwrap()],
+            identifier_prefixes: vec![IdentifierPrefix::new("U&").unwrap()],
             charset_introducers: CharsetIntroducers::Present,
             ..test_config()
         };
@@ -1678,7 +1802,9 @@ mod lexical_config_tests {
     #[test]
     fn a_word_prefix_glues_to_a_word_even_where_that_word_could_prefix_a_string() {
         let config = LexicalConfig {
-            string_prefixes: vec![StringPrefix::new("X").unwrap()],
+            string_prefixes: vec![
+                StringPrefix::new("X", StringContent::Hex, Escapes::Doubled).unwrap(),
+            ],
             ..with_prefixes(vec![Symbol::At])
         };
         assert_eq!(
@@ -1755,8 +1881,13 @@ mod lexical_config_tests {
 
 #[cfg(test)]
 mod classification_tests {
-    use super::{LexErrorKind, TokenKind, classify_candidate, test_config};
+    use super::{LexErrorKind, TokenKind, test_config};
     use crate::config::{DollarQuotes, Escapes, LexicalConfig};
+
+    fn classify_candidate(text: &str, config: &LexicalConfig) -> (TokenKind, Option<LexErrorKind>) {
+        let classified = super::classify_candidate(text, config);
+        (classified.kind, classified.error)
+    }
 
     #[test]
     fn a_quoted_candidate_is_closed_only_by_its_first_unescaped_closer_at_the_end() {
@@ -1843,5 +1974,206 @@ mod unquoting_tests {
         assert_eq!(unquote_identifier("orders"), None);
         assert_eq!(unquote_identifier("\"open"), None);
         assert_eq!(unquote_identifier("'s'"), None);
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+    use crate::config::*;
+
+    fn is_copy<T: Copy>() {}
+
+    /// Every declared number form, two prefixes with different escape rules, bit strings, and every
+    /// parameter style.
+    fn shaped_config() -> LexicalConfig {
+        LexicalConfig {
+            string_prefixes: vec![
+                StringPrefix::new("E", StringContent::Text, Escapes::DoubledOrBackslash).unwrap(),
+                StringPrefix::new("B", StringContent::Bits, Escapes::Doubled).unwrap(),
+                StringPrefix::new("X", StringContent::Hex, Escapes::Doubled).unwrap(),
+            ],
+            identifier_prefixes: vec![IdentifierPrefix::new("U&").unwrap()],
+            numbers: NumberForms {
+                leading_point: PointNumbers::Number,
+                trailing_point: PointNumbers::Number,
+                radix_integers: RadixIntegers::HexOctalBinary,
+                digit_separators: DigitSeparators::Underscore,
+                length_multipliers: LengthMultipliers::Present,
+                digit_led_run: DigitLedRun::Error,
+            },
+            parameters: ParameterStyles {
+                dollar_number: true,
+                colon_name: true,
+                question_mark: true,
+            },
+            ..test_config()
+        }
+    }
+
+    fn only(source: &str, config: &LexicalConfig) -> Token<'static> {
+        let source: &'static str = Box::leak(source.to_owned().into_boxed_str());
+        let tokens: Vec<_> =
+            Lexer::new(SourceText::try_from(source).unwrap(), config.clone()).collect();
+        assert_eq!(tokens.len(), 1, "{source:?}: {tokens:?}");
+        tokens[0]
+    }
+
+    #[test]
+    fn a_shape_is_copy_data_stored_on_the_token() {
+        is_copy::<Shape>();
+        is_copy::<Token<'_>>();
+    }
+
+    #[test]
+    fn number_shapes() {
+        let config = shaped_config();
+        let radix = |radix| Shape::Number(NumberShape::Radix(radix));
+        let length = |multiplier| Shape::Number(NumberShape::Length(multiplier));
+        for (text, shape) in [
+            ("1", Shape::Number(NumberShape::Decimal)),
+            ("1.5", Shape::Number(NumberShape::Decimal)),
+            (".5", Shape::Number(NumberShape::Decimal)),
+            ("5.", Shape::Number(NumberShape::Decimal)),
+            ("1.5E3", Shape::Number(NumberShape::Decimal)),
+            ("1_000", Shape::Number(NumberShape::Decimal)),
+            ("0x1F", radix(Radix::Hex)),
+            ("0O17", radix(Radix::Octal)),
+            ("0b101", radix(Radix::Binary)),
+            ("10K", length(Multiplier::Kilo)),
+            ("10m", length(Multiplier::Mega)),
+            ("10G", length(Multiplier::Giga)),
+            ("10T", length(Multiplier::Tera)),
+            ("10p", length(Multiplier::Peta)),
+            ("1abc", Shape::Plain),
+        ] {
+            assert_eq!(only(text, &config).shape(), shape, "{text}");
+        }
+        // Without the declaration, `10K` is no length.
+        assert_eq!(only("10K", &test_config()).shape(), Shape::Plain);
+    }
+
+    #[test]
+    fn string_shapes_carry_prefix_content_escapes_and_quoting() {
+        let config = shaped_config();
+        let string = |text: &str| match only(text, &config).shape() {
+            Shape::String(shape) => {
+                let prefix = shape.prefix(text).map(str::to_owned);
+                (prefix, shape.content(), shape.quoting())
+            }
+            other => panic!("{text}: {other:?}"),
+        };
+        let quoted = |escapes, parts| StringQuoting::Quoted { escapes, parts };
+        assert_eq!(
+            string("'a'"),
+            (
+                None,
+                StringContent::Text,
+                quoted(Escapes::Doubled, StringParts::One)
+            )
+        );
+        assert_eq!(
+            string("e'a'"),
+            (
+                Some("e".to_owned()),
+                StringContent::Text,
+                quoted(Escapes::DoubledOrBackslash, StringParts::One)
+            )
+        );
+        assert_eq!(
+            string("B'01'"),
+            (
+                Some("B".to_owned()),
+                StringContent::Bits,
+                quoted(Escapes::Doubled, StringParts::One)
+            )
+        );
+        assert_eq!(
+            string("$t$a$t$"),
+            (
+                None,
+                StringContent::Text,
+                StringQuoting::Dollar { tag_len: 1 }
+            )
+        );
+    }
+
+    #[test]
+    fn a_prefix_brings_its_own_escape_rule_and_the_unprefixed_string_keeps_the_dialects() {
+        let config = shaped_config();
+        // `E` escapes a quote with a backslash; the plain string (`Doubled` here) does not.
+        let escaped = only(r"E'it\'s'", &config);
+        assert_eq!((escaped.kind(), escaped.error()), (TokenKind::String, None));
+        let plain: Vec<_> = Lexer::new(SourceText::try_from(r"'it\'s'").unwrap(), config.clone())
+            .map(|token| (token.kind(), token.text))
+            .collect();
+        assert_eq!(plain[0], (TokenKind::String, r"'it\'"));
+        // And where the dialect's own rule is backslash, `'a\'b'` is one string, and a `B` string
+        // is still `Doubled`.
+        let backslash = LexicalConfig {
+            string_escapes: Escapes::DoubledOrBackslash,
+            ..config
+        };
+        assert_eq!(only(r"'it\'s'", &backslash).kind(), TokenKind::String);
+        let bits: Vec<_> = Lexer::new(SourceText::try_from(r"B'a\'b'").unwrap(), backslash)
+            .map(|token| token.text)
+            .collect();
+        assert_eq!(bits[0], r"B'a\'");
+    }
+
+    #[test]
+    fn identifier_parameter_and_prefixed_word_shapes() {
+        let config = LexicalConfig {
+            word_prefixes: vec![Symbol::At],
+            ..shaped_config()
+        };
+        match only("u&\"a\"", &config).shape() {
+            Shape::QuotedIdentifier(shape) => {
+                assert_eq!(shape.prefix("u&\"a\""), Some("u&"));
+                assert_eq!(shape.quote(), IdentifierQuote::DoubleQuote);
+            }
+            other => panic!("{other:?}"),
+        }
+        match only("[a]", &config).shape() {
+            Shape::QuotedIdentifier(shape) => {
+                assert_eq!(
+                    (shape.prefix("[a]"), shape.quote()),
+                    (None, IdentifierQuote::Bracket)
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        for (text, style) in [
+            ("$1", ParameterStyle::DollarNumber),
+            ("?", ParameterStyle::Question),
+            ("?2", ParameterStyle::QuestionNumber),
+            (":name", ParameterStyle::ColonName),
+        ] {
+            assert_eq!(
+                only(text, &config).shape(),
+                Shape::Parameter(style),
+                "{text}"
+            );
+        }
+        let word = only("@stage", &config);
+        match word.shape() {
+            Shape::PrefixedWord(shape) => assert_eq!(shape.prefix(word.text), Some("@")),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(word.word_prefix(), Some("@"));
+        assert_eq!(only("word", &config).shape(), Shape::Plain);
+        // An errored prefixed word keeps its prefix beside the error; a malformed number and an
+        // unterminated quote are plain.
+        let ascii = LexicalConfig {
+            names: Names {
+                repertoire: Repertoire::Ascii,
+                leading_underscore: LeadingUnderscore::Allowed,
+            },
+            ..config.clone()
+        };
+        let errored = only("@é", &ascii);
+        assert_eq!(errored.error(), Some(LexErrorKind::InvalidName));
+        assert!(matches!(errored.shape(), Shape::PrefixedWord(_)));
+        assert_eq!(only("'open", &config).shape(), Shape::Plain);
     }
 }

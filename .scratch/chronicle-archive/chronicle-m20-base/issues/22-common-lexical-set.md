@@ -1,11 +1,11 @@
 # M20-22 The lexer knows only the common lexical set
 
 Type: task
-Status: open
+Status: resolved
 
 ## Goal
 
-Before any dialect, the lexer knows exactly the common lexical set (D91). Every other lexical choice is `LexicalConfig` data that each dialect states. There are no defaults: a dialect that says nothing about a choice does not compile, so it cannot silently inherit another dialect's lexing. Today the lexer builds in symbols the set lacks (`!=`), lacks standard tokens (`->` is unverified; `=>` and `..` are in the set), takes ANSI's quoting as `LexicalConfig::default()`, and lexes `0x1F`, `1_000`, `10K` and `1abc` as `Word` with no error. The item IDs below (S1, D6, L9 …) come from the classification in [research-q2-sql-clause-5.md](../research-q2-sql-clause-5.md) §4.1.
+Before any dialect, the lexer knows exactly the common lexical set (D91). Every other lexical choice is `LexicalConfig` data that each dialect states. There are no defaults: a dialect that says nothing about a choice does not compile, so it cannot silently inherit another dialect's lexing. Today the lexer builds in symbols the set lacks (`!=`), lacks standard tokens (`->` is unverified; `=>` and `..` are in the set), takes ANSI's quoting as `LexicalConfig::default()`, and lexes `0x1F`, `1_000`, `10K` and `1abc` as `Word` with no error. The item IDs below (S1, D6, L9 …) come from the classification in [research-q2-sql-clause-5.md](../../../chronicle-m20-base/research-q2-sql-clause-5.md) §4.1.
 
 ## Slice
 
@@ -17,7 +17,7 @@ Each needs a ruling recorded in D91 or in this ticket's Answer before the matchi
 
 1. ~~Items that bundle an agreed part with a disputed edge~~ **Settled 18 December 2026 (D91):** they are split. `1` and `1.5`, `'..'` with `''`, and `--` followed by whitespace are in the set. `.5` and `5.`, backslash escapes, and `--x` are declared.
 2. ~~The identifier repertoire (N1)~~ **Settled 18 December 2026 (D91).** Names are split. A start with an ASCII letter, continued by ASCII letters, digits and `_`, is in the set. A named non-ASCII repertoire (`Ascii`, `UnicodeStandard`, `AnyNonAscii`), a leading `_` and `$` are declared. The scanner ends words by one generous rule (extent), and the lexer applies the repertoire once (validity). The user is open to a third-party crate for Unicode general categories if it makes this easier; name the crate for approval when choosing one (conventions.md).
-3. **Unverified Snowflake cells.** None of the 12 affects the common set, because each is out for another dialect's reason. They only decide what Snowflake declares. Evidence: [research-q2-snowflake-corroboration.md](../research-q2-snowflake-corroboration.md), including §5, the probe of Snowflake's VS Code grammar.
+3. **Unverified Snowflake cells.** None of the 12 affects the common set, because each is out for another dialect's reason. They only decide what Snowflake declares. Evidence: [research-q2-snowflake-corroboration.md](../../../chronicle-m20-base/research-q2-snowflake-corroboration.md), including §5, the probe of Snowflake's VS Code grammar.
    - **Settled 18 December 2026:** Snowflake declares `_charset'..'` (L3) and `N'..'` (L4) **absent**, marked unverified. Its docs list string forms down to `X'..'` and never mention them, and neither grammar that models Snowflake specifically has them.
    - **Settled 18 December 2026:** Snowflake declares no nested comments (P4, verified), ASCII-only whitespace (P1), no string continuation (L2) and `5.` as a number (L7); it inherits `X'..'` (L6) and `.5` from `ansi`. The digit-led-run choice (L9–L13) gets a third value, `NumberThenWord`, which the scanner reads when ending a number, because Snowflake's editor grammar reads `1abc` as `1 AS abc`. Readings that come only from the editor grammar are marked unverified until a server query confirms them (§4 has the queries).
 4. ~~`5.` and `..` together~~ **Settled 18 December 2026 (D91).** A trailing `.` is not taken before another `.`, so `1..2` is `1` `..` `2`. A `.` after a name, quote, `)`, `]` or digit is a qualifier, never the start of a number. `ansi` departs from the standard's longest-match reading on purpose.

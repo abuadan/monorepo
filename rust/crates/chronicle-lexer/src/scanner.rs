@@ -6,8 +6,8 @@
 use super::cursor::Cursor;
 use crate::config::{
     BlockComment, CharsetIntroducers, DigitLedRun, DollarQuotes, DollarSign, Escapes,
-    IdentifierQuote, LineComment, PointNumbers, StringContinuation, StringPrefix,
-    WordPrefixConflict,
+    IdentifierPrefix, IdentifierQuote, LineComment, PointNumbers, StringContent,
+    StringContinuation, StringPrefix, WordPrefixConflict,
 };
 use crate::names::{is_whitespace, is_word_char, starts_word};
 use crate::number::number_len;
@@ -65,7 +65,7 @@ pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Opt
         _ if is_whitespace(ch, config.whitespace) => scan_whitespace(cursor, config),
         b'-' if starts_line_comment(cursor, config) => scan_line_comment(cursor),
         b'/' if cursor.starts_with("/*") => scan_block_comment(cursor, config),
-        b'\'' => scan_string(cursor, config),
+        b'\'' => scan_string(cursor, config.string_escapes, config),
         b'"' if config.has_quote(IdentifierQuote::DoubleQuote) => scan_quoted_identifier(cursor),
         b'`' if config.has_quote(IdentifierQuote::Backtick) => scan_quoted_identifier(cursor),
         b'[' if bracket_quotes_here(cursor, config) => scan_quoted_identifier(cursor),
@@ -204,43 +204,80 @@ fn scan_parameter(
     (RawKind::Parameter, None)
 }
 
-/// A `'..'` string whose opening quote is next, with its continuation parts.
-fn scan_string(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> (RawKind, Option<LexErrorKind>) {
-    let (len, _) = string_extent(cursor.remaining(), config);
-    cursor.advance_by(len);
+/// A `'..'` string whose opening quote is next, with its continuation parts, closed under
+/// `escapes`: the rule of its prefix, or the dialect's for an unprefixed string.
+fn scan_string(
+    cursor: &mut Cursor<'_>,
+    escapes: Escapes,
+    config: &LexicalConfig,
+) -> (RawKind, Option<LexErrorKind>) {
+    let scan = string_extent(cursor.remaining(), escapes, config);
+    cursor.advance_by(scan.len);
     (RawKind::Candidate, None)
 }
 
+/// What one pass over the `'..'` string at the start of `text` found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StringScan {
+    /// The length in bytes, including any parts the string continues with. An unterminated string
+    /// runs to the end of the input.
+    pub(crate) len: usize,
+    /// Whether the last part is closed.
+    pub(crate) closed: bool,
+    /// How many `'..'` parts it has.
+    pub(crate) parts: usize,
+}
+
 /// The length of the `'..'` string at the start of `text` (which starts with `'`), including any
-/// parts it continues with, and whether it is closed. An unterminated string runs to the end of
-/// the input. The scanner and the classifier both read this rule.
-pub(crate) fn string_extent(text: &str, config: &LexicalConfig) -> (usize, bool) {
-    let (parts, closed) = string_part_ranges(text, config);
-    (parts.last().map_or(0, |part| part.end), closed)
+/// parts it continues with, whether it is closed, and how many parts it has, in one pass with no
+/// allocation. The scanner and the classifier both read this rule.
+pub(crate) fn string_extent(text: &str, escapes: Escapes, config: &LexicalConfig) -> StringScan {
+    let mut scan = StringScan {
+        len: 0,
+        closed: false,
+        parts: 0,
+    };
+    scan.closed = scan_parts(text, escapes, config, |part| {
+        scan.len = part.end;
+        scan.parts += 1;
+    });
+    scan
 }
 
 /// Each `'..'` part of the string at the start of `text`, quotes included, and whether the last
 /// one is closed. A part after the first is joined only when it closes.
 pub(crate) fn string_part_ranges(
     text: &str,
+    escapes: Escapes,
     config: &LexicalConfig,
 ) -> (Vec<std::ops::Range<usize>>, bool) {
     let mut parts = Vec::new();
+    let closed = scan_parts(text, escapes, config, |part| parts.push(part));
+    (parts, closed)
+}
+
+/// The one rule for where a string's parts are: calls `on_part` with each part's range, and says
+/// whether the last one is closed.
+fn scan_parts(
+    text: &str,
+    escapes: Escapes,
+    config: &LexicalConfig,
+    mut on_part: impl FnMut(std::ops::Range<usize>),
+) -> bool {
     let mut start = 0;
     loop {
-        let (len, closed) = one_string_extent(&text[start..], config.string_escapes);
-        parts.push(start..start + len);
+        let (len, closed) = one_string_extent(&text[start..], escapes);
+        on_part(start..start + len);
         let end = start + len;
         if !closed || config.string_continuation == StringContinuation::Absent {
-            return (parts, closed);
+            return closed;
         }
         let Some((gap, newline)) = continuation_gap(&text[end..], config) else {
-            return (parts, true);
+            return true;
         };
         let next = &text[end + gap..];
-        if !(newline && next.starts_with('\'') && one_string_extent(next, config.string_escapes).1)
-        {
-            return (parts, true);
+        if !(newline && next.starts_with('\'') && one_string_extent(next, escapes).1) {
+            return true;
         }
         start = end + gap;
     }
@@ -348,37 +385,77 @@ fn scan_word_candidate(
     cursor.eat_chars_while(|ch| is_word_char(ch, config));
     let word = &before[..before.len() - cursor.remaining().len()];
     // A declared prefix directly against its quote joins the literal: `N'..'`, `U&'..'`,
-    // `U&"x"`, `_utf8'..'`.
+    // `U&"x"`, `_utf8'..'`. The string takes the escape rule its prefix declared.
     let rest = cursor.remaining();
-    let joined = |prefixes: &[StringPrefix], quote: char| -> Option<usize> {
-        if rest.starts_with(quote) && prefixes.iter().any(|prefix| prefix.is(word)) {
-            return Some(0);
-        }
-        let after_ampersand = rest.strip_prefix('&')?;
-        (after_ampersand.starts_with(quote)
-            && prefixes.iter().any(|prefix| {
-                prefix
-                    .as_str()
-                    .strip_suffix('&')
-                    .is_some_and(|letters| letters.eq_ignore_ascii_case(word))
-            }))
-        .then_some(1)
+    let string_spellings = || config.string_prefixes.iter().map(StringPrefix::spelling);
+    let identifier_spellings = || {
+        config
+            .identifier_prefixes
+            .iter()
+            .map(IdentifierPrefix::spelling)
     };
-    if let Some(ampersand) = joined(&config.string_prefixes, '\'') {
+    if let Some(ampersand) = joined_prefix(word, rest, '\'', string_spellings()) {
+        let head = string_head(&before[..word.len() + ampersand], config);
         cursor.advance_by(ampersand);
-        scan_string(cursor, config);
+        scan_string(cursor, head.escapes, config);
     } else if rest.starts_with('\'')
         && config.charset_introducers == CharsetIntroducers::Present
         && is_charset_introducer(word)
     {
-        scan_string(cursor, config);
+        scan_string(cursor, config.string_escapes, config);
     } else if config.has_quote(IdentifierQuote::DoubleQuote)
-        && let Some(ampersand) = joined(&config.identifier_prefixes, '"')
+        && let Some(ampersand) = joined_prefix(word, rest, '"', identifier_spellings())
     {
         cursor.advance_by(ampersand);
         scan_quoted_identifier(cursor);
     }
     (RawKind::Candidate, None)
+}
+
+/// Whether the word just read, and what follows it, is a declared prefix directly against `quote`:
+/// the length of the `&` that ends the prefix (`0` or `1`) if so.
+fn joined_prefix<'p>(
+    word: &str,
+    rest: &str,
+    quote: char,
+    mut spellings: impl Iterator<Item = &'p str> + Clone,
+) -> Option<usize> {
+    if rest.starts_with(quote)
+        && spellings
+            .clone()
+            .any(|spelling| spelling.eq_ignore_ascii_case(word))
+    {
+        return Some(0);
+    }
+    let after_ampersand = rest.strip_prefix('&')?;
+    (after_ampersand.starts_with(quote)
+        && spellings.any(|spelling| {
+            spelling
+                .strip_suffix('&')
+                .is_some_and(|letters| letters.eq_ignore_ascii_case(word))
+        }))
+    .then_some(1)
+}
+
+/// What the text before a string's opening quote says about it: how long the prefix is, what the
+/// content is and which escapes close it. The scanner joins a prefix to a quote only where the
+/// dialect declares it, or where a character-set introducer is declared, so a declared prefix is
+/// found by its spelling and any other text is an introducer, which keeps the dialect's rule.
+pub(crate) fn string_head(head: &str, config: &LexicalConfig) -> StringHead {
+    let declared = config.string_prefixes.iter().find(|prefix| prefix.is(head));
+    StringHead {
+        prefix_len: head.len(),
+        content: declared.map_or(StringContent::Text, StringPrefix::content),
+        escapes: declared.map_or(config.string_escapes, StringPrefix::escapes),
+    }
+}
+
+/// See [`string_head`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StringHead {
+    pub(crate) prefix_len: usize,
+    pub(crate) content: StringContent,
+    pub(crate) escapes: Escapes,
 }
 
 /// `_` then a character-set name: an ASCII letter, then ASCII letters, digits and `_`.

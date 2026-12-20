@@ -19,7 +19,8 @@ use chronicle_dialect::names::ClauseKey;
 use chronicle_dialect::operator_form::{Form, Symbol, Word};
 pub use chronicle_dialect::spec::NamePosition;
 use chronicle_lexer::{
-    IdentifierQuote, LexError, LexErrorKind, SourceTooLarge, TextRange, TextSize, Token,
+    IdentifierQuote, LexError, LexErrorKind, NumberShape, Shape, SourceTooLarge, StringContent,
+    TextRange, TextSize, Token,
 };
 use chronicle_syntax::SyntaxKind;
 use std::{error::Error, fmt};
@@ -85,6 +86,31 @@ pub enum ParseErrorKind {
     InvalidUnicodeEscape {
         error: UnicodeEscapeError,
     },
+    /// A string whose prefix declared hex or bit content holds another character. The span is the
+    /// whole string.
+    InvalidStringContent {
+        content: CheckedContent,
+    },
+}
+
+/// The content kinds the parser checks: `Text` takes any character, so only these can be wrong.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckedContent {
+    /// Hexadecimal digits.
+    Hex,
+    /// The digits `0` and `1`.
+    Bits,
+}
+
+impl CheckedContent {
+    /// The checked kind a declared content is, or `None` for text, which has nothing to check.
+    pub fn of(content: StringContent) -> Option<Self> {
+        match content {
+            StringContent::Text => None,
+            StringContent::Hex => Some(Self::Hex),
+            StringContent::Bits => Some(Self::Bits),
+        }
+    }
 }
 
 /// A paired delimiter. More are added as the grammar grows.
@@ -139,6 +165,8 @@ pub enum FoundToken {
     Identifier(Box<str>),
     QuotedIdentifier,
     Number,
+    /// A large-object length such as `10K`, where a value was expected.
+    Length,
     String,
     /// Punctuation or an operator, as written.
     Symbol(Symbol),
@@ -169,6 +197,11 @@ impl FoundToken {
                 Self::Identifier(token.text.into())
             }
             SyntaxKind::QuotedIdentifier => Self::QuotedIdentifier,
+            SyntaxKind::Number
+                if matches!(token.shape(), Shape::Number(NumberShape::Length(_))) =>
+            {
+                Self::Length
+            }
             SyntaxKind::Number => Self::Number,
             SyntaxKind::String => Self::String,
             SyntaxKind::Comma
@@ -193,6 +226,7 @@ impl fmt::Display for FoundToken {
             Self::Identifier(name) => write!(f, "`{name}`"),
             Self::QuotedIdentifier => f.write_str("a quoted identifier"),
             Self::Number => f.write_str("a number"),
+            Self::Length => f.write_str("a large-object length"),
             Self::String => f.write_str("a string literal"),
             Self::Symbol(symbol) => write!(f, "`{}`", symbol.text()),
             Self::Parameter => f.write_str("a parameter"),
@@ -380,6 +414,22 @@ impl ParseError {
         }
     }
 
+    /// The string at `span` holds a character its prefix's declared `content` cannot hold.
+    pub(crate) fn invalid_string_content(content: CheckedContent, span: TextRange) -> Self {
+        Self {
+            kind: ParseErrorKind::InvalidStringContent { content },
+            span,
+            help: Some(Help::Static(match content {
+                CheckedContent::Hex => {
+                    "write only the hex digits 0 to 9 and A to F between the quotes"
+                }
+                CheckedContent::Bits => "write only the digits 0 and 1 between the quotes",
+            })),
+            related: None,
+            previous_word: None,
+        }
+    }
+
     /// The hook `hook` accepted its first words at `token` and consumed nothing.
     pub(crate) fn hook_made_no_progress(hook: &str, token: Token<'_>) -> Self {
         Self {
@@ -508,6 +558,9 @@ impl ParseError {
             ParseErrorKind::InvalidUnicodeEscape { .. } => {
                 "chronicle::parse::invalid_unicode_escape"
             }
+            ParseErrorKind::InvalidStringContent { .. } => {
+                "chronicle::parse::invalid_string_content"
+            }
         })
     }
 
@@ -559,6 +612,11 @@ impl ParseError {
                 UnicodeEscapeError::InvalidEscapeCharacter => "not a valid escape character",
                 UnicodeEscapeError::Malformed => "not a valid escape",
                 UnicodeEscapeError::NotACharacter => "no Unicode character",
+            }
+            .to_owned(),
+            ParseErrorKind::InvalidStringContent { content } => match content {
+                CheckedContent::Hex => "not a hex string",
+                CheckedContent::Bits => "not a bit string",
             }
             .to_owned(),
         }
@@ -638,6 +696,10 @@ impl fmt::Display for ParseError {
             ParseErrorKind::InvalidUnicodeEscape { error } => {
                 write!(f, "invalid Unicode escape: {error}")
             }
+            ParseErrorKind::InvalidStringContent { content } => match content {
+                CheckedContent::Hex => f.write_str("a hex string holds only hex digits"),
+                CheckedContent::Bits => f.write_str("a bit string holds only the digits 0 and 1"),
+            },
         }
     }
 }

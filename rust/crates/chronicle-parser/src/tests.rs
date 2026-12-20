@@ -3619,8 +3619,18 @@ fn lexical_dialect() -> Dialect {
         string_escapes: chronicle_lexer::Escapes::DoubledOrBackslash,
         block_comments: chronicle_lexer::BlockComment::Nested,
         string_prefixes: vec![
-            chronicle_dialect::StringPrefix::new("E").unwrap(),
-            chronicle_dialect::StringPrefix::new("X").unwrap(),
+            chronicle_dialect::StringPrefix::new(
+                "E",
+                chronicle_lexer::StringContent::Text,
+                chronicle_lexer::Escapes::DoubledOrBackslash,
+            )
+            .unwrap(),
+            chronicle_dialect::StringPrefix::new(
+                "X",
+                chronicle_lexer::StringContent::Hex,
+                chronicle_lexer::Escapes::Doubled,
+            )
+            .unwrap(),
         ],
         parameters: chronicle_dialect::ParameterStyles {
             dollar_number: true,
@@ -3672,8 +3682,13 @@ fn dialect_lexical_options_reach_the_parser() {
 
 #[test]
 fn bad_lexical_declarations_are_rejected_when_the_dialect_is_built() {
-    assert!(chronicle_dialect::StringPrefix::new("U&&").is_err());
-    assert!(chronicle_dialect::StringPrefix::new("U&").is_ok());
+    use chronicle_lexer::{Escapes, StringContent};
+    assert!(
+        chronicle_dialect::StringPrefix::new("U&&", StringContent::Text, Escapes::Doubled).is_err()
+    );
+    assert!(
+        chronicle_dialect::StringPrefix::new("U&", StringContent::Text, Escapes::Doubled).is_ok()
+    );
     assert!(chronicle_dialect::operator_form::Symbol::custom("a>").is_err());
     // An operator may use only a symbol the lexer reads: the common set or a declared one.
     let undeclared = Dialect::builder("undeclared", Dialect::ansi().lexical().clone())
@@ -3906,11 +3921,13 @@ fn a_uescape_clause_follows_a_unicode_name_or_string_in_the_tree() {
 /// A dialect that declares only the `U&` prefixes, unlike `ansi`, which also declares `N` and
 /// `X`: the grammar keys on the token, never on the dialect.
 fn u_ampersand_only_dialect() -> Dialect {
-    use chronicle_lexer::{LexicalConfig, StringPrefix};
+    use chronicle_lexer::{Escapes, IdentifierPrefix, LexicalConfig, StringContent, StringPrefix};
     let ansi = Dialect::ansi().lexical().clone();
     let lexical = LexicalConfig {
-        string_prefixes: vec![StringPrefix::new("U&").unwrap()],
-        identifier_prefixes: vec![StringPrefix::new("U&").unwrap()],
+        string_prefixes: vec![
+            StringPrefix::new("U&", StringContent::Text, Escapes::Doubled).unwrap(),
+        ],
+        identifier_prefixes: vec![IdentifierPrefix::new("U&").unwrap()],
         ..ansi
     };
     Dialect::builder("unicode", lexical)
@@ -4044,4 +4061,86 @@ fn a_grammar_rule_may_use_only_a_symbol_its_dialect_lexes() {
     };
     let dialect = pragma(declared).unwrap();
     assert!(parse("PRAGMA ->> 1", &dialect).errors().is_empty());
+}
+
+/// `ansi`'s lexing with the string prefixes `prefixes` (spelling, content, escapes) in place of its
+/// own.
+fn ansi_with_prefixes(
+    prefixes: &[(
+        &str,
+        chronicle_lexer::StringContent,
+        chronicle_lexer::Escapes,
+    )],
+) -> Dialect {
+    let lexical = chronicle_lexer::LexicalConfig {
+        string_prefixes: prefixes
+            .iter()
+            .map(|&(spelling, content, escapes)| {
+                chronicle_lexer::StringPrefix::new(spelling, content, escapes).unwrap()
+            })
+            .collect(),
+        ..Dialect::ansi().lexical().clone()
+    };
+    Dialect::builder("prefixes", lexical)
+        .extends(Dialect::ansi())
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn a_string_is_checked_by_the_content_kind_its_prefix_declares_never_by_its_spelling() {
+    use crate::CheckedContent;
+    use chronicle_lexer::{Escapes::Doubled, StringContent};
+    let dialect = ansi_with_prefixes(&[
+        // `Q` is hex and `X` is plain text here: the spelling decides nothing.
+        ("Q", StringContent::Hex, Doubled),
+        ("X", StringContent::Text, Doubled),
+        ("B", StringContent::Bits, Doubled),
+    ]);
+    for source in [
+        "SELECT Q'0F'",
+        "SELECT X'zz'",
+        "SELECT B'0101'",
+        "SELECT B''",
+    ] {
+        assert!(parse(source, &dialect).errors().is_empty(), "{source}");
+    }
+    for (source, at, content) in [
+        ("SELECT Q'zz'", "Q'zz'", CheckedContent::Hex),
+        ("SELECT Q'0F'\n'zz'", "Q'0F'\n'zz'", CheckedContent::Hex),
+        ("SELECT B'0102'", "B'0102'", CheckedContent::Bits),
+    ] {
+        let errors = parse(source, &dialect).into_result().unwrap_err();
+        assert_eq!(errors.iter().count(), 1, "{source}: {errors:?}");
+        assert_eq!(
+            errors.first().kind(),
+            &ParseErrorKind::InvalidStringContent { content },
+            "{source}"
+        );
+        assert_eq!(&source[errors.first().span()], at, "{source}");
+        assert_eq!(
+            errors.first().code().to_string(),
+            "chronicle::parse::invalid_string_content"
+        );
+    }
+}
+
+#[test]
+fn a_length_is_the_large_object_size_and_no_value() {
+    let dialect = Dialect::ansi();
+    let parsed = parse("CREATE TABLE t (b BLOB(10K))", &dialect);
+    assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
+    let source = "SELECT 10K";
+    let errors = parse(source, &dialect).into_result().unwrap_err();
+    assert_eq!(errors.iter().count(), 1, "{errors:?}");
+    assert!(matches!(
+        errors.first().kind(),
+        ParseErrorKind::UnexpectedToken { .. }
+    ));
+    assert_eq!(&source[errors.first().span()], "10K");
+    // The message says what was found: a length, not a number.
+    assert_eq!(errors.first().found(), Some(&FoundToken::Length));
+    assert!(errors.first().to_string().contains("large-object length"));
+    // The plain number and the radix integer are values.
+    assert!(parse("SELECT 10, 0x1F", &dialect).errors().is_empty());
 }
