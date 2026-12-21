@@ -6,7 +6,7 @@
 use super::cursor::Cursor;
 use crate::config::{
     BlockComment, CharsetIntroducers, DigitLedRun, DollarQuotes, DollarSign, Escapes,
-    IdentifierPrefix, IdentifierQuote, LineComment, PointNumbers, StringContent,
+    IdentifierContent, IdentifierPrefix, IdentifierQuote, LineComment, PointNumbers, StringContent,
     StringContinuation, StringPrefix, WordPrefixConflict,
 };
 use crate::names::{is_whitespace, is_word_char, starts_word};
@@ -448,6 +448,20 @@ pub(crate) fn string_head(head: &str, config: &LexicalConfig) -> StringHead {
         content: declared.map_or(StringContent::Text, StringPrefix::content),
         escapes: declared.map_or(config.string_escapes, StringPrefix::escapes),
     }
+}
+
+/// What the text before a quoted identifier's opener says its content is: `Text` for no prefix,
+/// and otherwise what the declared prefix states. The scanner joins a prefix to a `"` only where
+/// the dialect declares it, so a non-empty head is always a declared prefix.
+pub(crate) fn identifier_content(head: &str, config: &LexicalConfig) -> IdentifierContent {
+    if head.is_empty() {
+        return IdentifierContent::Text;
+    }
+    config
+        .identifier_prefixes
+        .iter()
+        .find(|prefix| prefix.is(head))
+        .map_or(IdentifierContent::Text, IdentifierPrefix::content)
 }
 
 /// See [`string_head`].

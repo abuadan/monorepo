@@ -17,10 +17,10 @@ mod symbol;
 
 pub use config::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarQuotes, DollarSign,
-    Escapes, IdentifierPrefix, IdentifierQuote, InvalidStringPrefix, LeadingUnderscore,
-    LengthMultipliers, LexicalConfig, LineComment, Names, NumberForms, ParameterStyles,
-    PointNumbers, RadixIntegers, Repertoire, StringContent, StringContinuation, StringPrefix,
-    Whitespace, WordPrefixConflict,
+    Escapes, IdentifierContent, IdentifierPrefix, IdentifierQuote, InvalidStringPrefix,
+    LeadingUnderscore, LengthMultipliers, LexicalConfig, LineComment, Names, NumberForms,
+    ParameterStyles, PointNumbers, RadixIntegers, Repertoire, StringContent, StringContinuation,
+    StringPrefix, StringPrefixConflict, Whitespace, WordPrefixConflict,
 };
 pub use shape::{
     Multiplier, NumberShape, ParameterStyle, PrefixedWordShape, QuotedIdentifierShape, Radix,
@@ -461,8 +461,9 @@ enum Quoting<'src> {
     /// `'text'`, after a prefix the dialect declares, with any parts it continues with. The head
     /// says what the prefix declared: its content and the escapes that close the string.
     String(scanner::StringHead),
-    /// `"name"`, `` `name` `` or `[name]`. A doubled closer is an escaped one.
-    Identifier(IdentifierQuote),
+    /// `"name"`, `` `name` `` or `[name]`, with the content its prefix declared. A doubled closer
+    /// is an escaped one.
+    Identifier(IdentifierQuote, IdentifierContent),
     /// `$tag$text$tag$`. There are no escapes: the delimiter's next appearance closes it.
     Dollar { delimiter: &'src str },
 }
@@ -493,7 +494,9 @@ impl<'src> Quoted<'src> {
             .into_iter()
             .find(|quote| quoted.starts_with(quote.open()))
         {
-            Some(quote) => Quoting::Identifier(quote),
+            Some(quote) => {
+                Quoting::Identifier(quote, scanner::identifier_content(&text[..opener], config))
+            }
             None => Quoting::String(scanner::string_head(&text[..opener], config)),
         };
         Some(Self {
@@ -528,12 +531,16 @@ impl<'src> Quoted<'src> {
                     quoting,
                 )))
             }
-            Quoting::Identifier(quote) => self
+            Quoting::Identifier(quote, content) => self
                 .text
                 .strip_prefix(quote.open())
                 .is_some_and(|body| ends_at_first_closer(body, quote.close()))
                 .then(|| {
-                    Shape::QuotedIdentifier(QuotedIdentifierShape::new(self.prefix_len, quote))
+                    Shape::QuotedIdentifier(QuotedIdentifierShape::new(
+                        self.prefix_len,
+                        content,
+                        quote,
+                    ))
                 }),
             Quoting::Dollar { delimiter } => self
                 .text
@@ -555,7 +562,7 @@ impl Quoting<'_> {
     fn kind(self) -> TokenKind {
         match self {
             Self::String(_) | Self::Dollar { .. } => TokenKind::String,
-            Self::Identifier(_) => TokenKind::QuotedIdentifier,
+            Self::Identifier(..) => TokenKind::QuotedIdentifier,
         }
     }
 
@@ -563,7 +570,7 @@ impl Quoting<'_> {
     fn unterminated(self) -> LexErrorKind {
         match self {
             Self::String(_) => LexErrorKind::UnterminatedString,
-            Self::Identifier(_) => LexErrorKind::UnterminatedQuotedIdentifier,
+            Self::Identifier(..) => LexErrorKind::UnterminatedQuotedIdentifier,
             Self::Dollar { .. } => LexErrorKind::UnterminatedDollarString,
         }
     }
@@ -1577,9 +1584,11 @@ mod lexical_config_tests {
             string_prefixes: vec![
                 StringPrefix::new("N", StringContent::Text, Escapes::Doubled).unwrap(),
                 StringPrefix::new("x", StringContent::Hex, Escapes::Doubled).unwrap(),
-                StringPrefix::new("U&", StringContent::Text, Escapes::Doubled).unwrap(),
+                StringPrefix::new("U&", StringContent::UnicodeEscapes, Escapes::Doubled).unwrap(),
             ],
-            identifier_prefixes: vec![IdentifierPrefix::new("U&").unwrap()],
+            identifier_prefixes: vec![
+                IdentifierPrefix::new("U&", IdentifierContent::UnicodeEscapes).unwrap(),
+            ],
             charset_introducers: CharsetIntroducers::Present,
             ..test_config()
         };
@@ -1869,6 +1878,24 @@ mod lexical_config_tests {
     }
 
     #[test]
+    fn unicode_escapes_never_pair_with_backslash_escaped_quotes() {
+        use StringContent::{Bits, Hex, Text, UnicodeEscapes};
+        let check = |content, escapes| StringPrefix::new("UE", content, escapes).unwrap().check();
+        // A backslash would be both a quote escape and the default Unicode escape character, a
+        // pair neither the standard nor a counted dialect defines (SQL:2023 5.3 SR3, SR11).
+        assert_eq!(
+            check(UnicodeEscapes, Escapes::DoubledOrBackslash),
+            Err(StringPrefixConflict::UnicodeEscapesWithBackslashQuotes)
+        );
+        assert_eq!(check(UnicodeEscapes, Escapes::Doubled), Ok(()));
+        for content in [Text, Hex, Bits] {
+            for escapes in [Escapes::Doubled, Escapes::DoubledOrBackslash] {
+                assert_eq!(check(content, escapes), Ok(()), "{content:?} {escapes:?}");
+            }
+        }
+    }
+
+    #[test]
     fn only_a_prefixed_word_has_a_word_prefix() {
         for token in Lexer::new(
             SourceText::try_from("a 'b' 1 \"c\" @ ?").unwrap(),
@@ -1993,7 +2020,9 @@ mod shape_tests {
                 StringPrefix::new("B", StringContent::Bits, Escapes::Doubled).unwrap(),
                 StringPrefix::new("X", StringContent::Hex, Escapes::Doubled).unwrap(),
             ],
-            identifier_prefixes: vec![IdentifierPrefix::new("U&").unwrap()],
+            identifier_prefixes: vec![
+                IdentifierPrefix::new("U&", IdentifierContent::UnicodeEscapes).unwrap(),
+            ],
             numbers: NumberForms {
                 leading_point: PointNumbers::Number,
                 trailing_point: PointNumbers::Number,

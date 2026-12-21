@@ -137,13 +137,13 @@ fn check_content(parser: &mut Parser<'_>, literal: Token<'_>) {
     }
 }
 
-/// After a `U&'..'` string or `U&".."` name (SQL:2023 5.2 SR14–23, 5.3 SR3): an optional
-/// `UESCAPE 'c'` naming its escape character, then a check of every escape, reported at the bad
-/// one. Only a dialect that declares the `U&` prefix lexes such a token, so this never fires in
-/// another.
+/// After a string or name whose prefix declared Unicode escapes, `U&'..'` or `U&".."` in `ansi`
+/// (SQL:2023 5.2 SR14–23, 5.3 SR3): an optional `UESCAPE 'c'` naming its escape character, then a
+/// check of every escape, reported at the bad one. The content kind is read from the token's
+/// shape, never the prefix's spelling.
 ///
 /// ```text
-/// unicode_literal = U&-string-or-name [ "UESCAPE" string ]
+/// unicode_literal = unicode-escapes-string-or-name [ "UESCAPE" string ]
 /// ```
 fn unicode_escapes(parser: &mut Parser<'_>, literal: Token<'_>) {
     let unicode = match literal.shape() {

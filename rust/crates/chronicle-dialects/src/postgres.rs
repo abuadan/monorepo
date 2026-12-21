@@ -23,8 +23,9 @@
 
 use chronicle_authoring::lexical::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarSign, Escapes,
-    IdentifierPrefix, LeadingUnderscore, LengthMultipliers, LineComment, Names, NumberForms,
-    PointNumbers, RadixIntegers, Repertoire, StringContent, StringContinuation, Whitespace,
+    IdentifierContent, IdentifierPrefix, LeadingUnderscore, LengthMultipliers, LineComment, Names,
+    NumberForms, PointNumbers, RadixIntegers, Repertoire, StringContent, StringContinuation,
+    Whitespace,
 };
 use chronicle_authoring::names::AnsiLevel;
 use chronicle_authoring::operator_form::Symbol;
@@ -72,11 +73,13 @@ pub fn lexical() -> LexicalConfig {
         string_prefixes: vec![
             prefix("N", StringContent::Text, Escapes::Doubled),
             prefix("X", StringContent::Hex, Escapes::Doubled),
-            prefix("U&", StringContent::Text, Escapes::Doubled),
+            prefix("U&", StringContent::UnicodeEscapes, Escapes::Doubled),
             prefix("E", StringContent::Text, Escapes::DoubledOrBackslash),
         ],
         // N6 `U&"x"` (PG-LEX 4.1.1).
-        identifier_prefixes: vec![IdentifierPrefix::new("U&").expect("a valid prefix")],
+        identifier_prefixes: vec![
+            IdentifierPrefix::new("U&", IdentifierContent::UnicodeEscapes).expect("a valid prefix"),
+        ],
         // L3: `_x'..'` is the name `_x` then a string, the `type 'string'` form.
         charset_introducers: CharsetIntroducers::Absent,
         dollar_quotes: DollarQuotes::Strings,

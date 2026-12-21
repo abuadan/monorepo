@@ -172,6 +172,15 @@ pub(crate) fn compile(
                 conflict,
             })?;
     }
+    // Each string prefix's content must be readable under its escape rule.
+    for prefix in &config.lexical.string_prefixes {
+        prefix
+            .check()
+            .map_err(|conflict| DialectError::InvalidStringPrefix {
+                prefix: prefix.clone(),
+                conflict,
+            })?;
+    }
     // A token form names a prefixed word, which the lexer makes only for a declared word prefix.
     // Inherited forms count too: a dialect states its whole lexing (D91). Prefixes are compared
     // by spelling, as the lexer reads them.

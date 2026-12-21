@@ -3921,13 +3921,17 @@ fn a_uescape_clause_follows_a_unicode_name_or_string_in_the_tree() {
 /// A dialect that declares only the `U&` prefixes, unlike `ansi`, which also declares `N` and
 /// `X`: the grammar keys on the token, never on the dialect.
 fn u_ampersand_only_dialect() -> Dialect {
-    use chronicle_lexer::{Escapes, IdentifierPrefix, LexicalConfig, StringContent, StringPrefix};
+    use chronicle_lexer::{
+        Escapes, IdentifierContent, IdentifierPrefix, LexicalConfig, StringContent, StringPrefix,
+    };
     let ansi = Dialect::ansi().lexical().clone();
     let lexical = LexicalConfig {
         string_prefixes: vec![
-            StringPrefix::new("U&", StringContent::Text, Escapes::Doubled).unwrap(),
+            StringPrefix::new("U&", StringContent::UnicodeEscapes, Escapes::Doubled).unwrap(),
         ],
-        identifier_prefixes: vec![IdentifierPrefix::new("U&").unwrap()],
+        identifier_prefixes: vec![
+            IdentifierPrefix::new("U&", IdentifierContent::UnicodeEscapes).unwrap(),
+        ],
         ..ansi
     };
     Dialect::builder("unicode", lexical)
@@ -4123,6 +4127,112 @@ fn a_string_is_checked_by_the_content_kind_its_prefix_declares_never_by_its_spel
             "chronicle::parse::invalid_string_content"
         );
     }
+}
+
+/// `ansi`'s lexing with Unicode escapes spelled `UE`, and `U&` declared as plain text, for strings
+/// and for quoted names.
+fn ansi_with_unicode_spelled_ue() -> Dialect {
+    use chronicle_lexer::{Escapes::Doubled, IdentifierContent, IdentifierPrefix, StringPrefix};
+    let lexical = chronicle_lexer::LexicalConfig {
+        string_prefixes: vec![
+            StringPrefix::new(
+                "UE",
+                chronicle_lexer::StringContent::UnicodeEscapes,
+                Doubled,
+            )
+            .unwrap(),
+            StringPrefix::new("U&", chronicle_lexer::StringContent::Text, Doubled).unwrap(),
+        ],
+        identifier_prefixes: vec![
+            IdentifierPrefix::new("UE", IdentifierContent::UnicodeEscapes).unwrap(),
+            IdentifierPrefix::new("U&", IdentifierContent::Text).unwrap(),
+        ],
+        ..Dialect::ansi().lexical().clone()
+    };
+    Dialect::builder("unicode-ue", lexical)
+        .extends(Dialect::ansi())
+        .build()
+        .unwrap()
+}
+
+/// A doubled quote inside a Unicode string is one quote, and the character after it is read as
+/// usual. The prefix declares doubled quotes only: with backslash quotes it fails the build (M20-26).
+#[test]
+fn a_doubled_quote_in_a_unicode_string_decodes_to_one_quote() {
+    let dialect = ansi_with_unicode_spelled_ue();
+    for (literal, escape, value) in [
+        ("UE'it''s!0061'", '!', "it'sa"),
+        ("UE'it''s'", '\\', "it's"),
+    ] {
+        let token = chronicle_lexer::Lexer::new(
+            SourceText::try_from(literal).unwrap(),
+            dialect.lexical().clone(),
+        )
+        .next()
+        .unwrap();
+        assert_eq!(token.kind(), TokenKind::String, "{literal}");
+        let decoded =
+            crate::unicode::UnicodeLiteral::string(literal, token.shape(), dialect.lexical())
+                .unwrap()
+                .decode(escape)
+                .unwrap();
+        assert_eq!(decoded, value, "{literal}");
+    }
+    let source = "SELECT UE'it''s!0061' UESCAPE '!'";
+    let parsed = parse(source, &dialect);
+    assert!(
+        parsed.errors().is_empty(),
+        "{source}: {:?}",
+        parsed.errors()
+    );
+}
+
+#[test]
+fn unicode_escapes_are_read_by_the_declared_content_kind_never_by_the_prefix_spelling() {
+    let dialect = ansi_with_unicode_spelled_ue();
+    for source in [
+        r"SELECT UE'\0061'",
+        r"SELECT ue'!0061' UESCAPE '!'",
+        r#"SELECT a FROM UE"d\0061t\+000061""#,
+        "SELECT UE'\\0061'\n  '\\0062'",
+        // `U&` is plain text here: what follows is not an escape, and no `UESCAPE` may follow.
+        r"SELECT U&'\00zz'",
+        r#"SELECT a FROM U&"\00zz""#,
+    ] {
+        let parsed = parse(source, &dialect);
+        assert!(
+            parsed.errors().is_empty(),
+            "{source}: {:?}",
+            parsed.errors()
+        );
+    }
+    for (source, at) in [
+        (r"SELECT UE'ok\00zz'", r"\00zz"),
+        (r#"SELECT a FROM UE"\00zz""#, r"\00zz"),
+        // A continued string: the bad escape is in the second part.
+        ("SELECT UE'a'\n  '\\00zz'", r"\00zz"),
+    ] {
+        let errors = parse(source, &dialect).into_result().unwrap_err();
+        assert_eq!(errors.iter().count(), 1, "{source}: {errors:?}");
+        assert_eq!(
+            errors.first().kind(),
+            &ParseErrorKind::InvalidUnicodeEscape {
+                error: crate::unicode::UnicodeEscapeError::Malformed
+            },
+            "{source}"
+        );
+        assert_eq!(&source[errors.first().span()], at, "{source}");
+    }
+    let errors = parse(r"SELECT U&'a' UESCAPE '!'", &dialect)
+        .into_result()
+        .unwrap_err();
+    assert!(
+        matches!(
+            errors.first().kind(),
+            ParseErrorKind::UnexpectedToken { .. }
+        ),
+        "{errors:?}"
+    );
 }
 
 #[test]

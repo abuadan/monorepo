@@ -117,12 +117,6 @@ modules_mapping(
 gazelle_python_manifest(
     # Name this target. This will be how you run with `bazel run //:<name>.update`
     name = "gazelle_python_manifest",
-    manifest = "//:gazelle_python.yaml",
-    # Same as `modules_mapping.name` (with ":"), above.
-    modules_mapping = ":modules_map",
-    # This is what we called our `pip_parse` rule, where third-party
-    # python libraries are loaded in BUILD files.
-    pip_repository_name = "pip",
     # This should point to wherever we declare our python dependencies.
     # It's the same as what we passed to the pip.parse rule in MODULE.bazel and
     # is the same filename that we used in the `requirements_txt` attribute of
@@ -131,5 +125,11 @@ gazelle_python_manifest(
     # fast because it just has to check an integrity field. If not provided,
     # the integrity field is not added to the manifest which can help avoid
     # merge conflicts in large repos.
-    requirements = "//python:requirements.lock",
+    lockfiles = "//python:requirements.lock",
+    manifest = "//:gazelle_python.yaml",
+    # Same as `modules_mapping.name` (with ":"), above.
+    modules_mapping = ":modules_map",
+    # This is what we called our `pip_parse` rule, where third-party
+    # python libraries are loaded in BUILD files.
+    pip_repository_name = "pip",
 )

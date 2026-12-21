@@ -1,7 +1,7 @@
 # M20-24 A token carries the shape the lexer matched
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: none (23 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/23-token-shapes-in-the-lexer.md`)
 
 ## Goal

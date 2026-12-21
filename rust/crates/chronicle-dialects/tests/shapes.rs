@@ -5,7 +5,7 @@
 //! A shape is described as text so the table reads at a glance and no expectation is built from
 //! the lexer's private parts: it is read only through the shape's own accessors.
 
-use chronicle_authoring::lexical::{Escapes, StringContent};
+use chronicle_authoring::lexical::{Escapes, IdentifierContent, StringContent};
 use chronicle_authoring::{
     CheckedContent, Dialect, Lexer, NumberShape, ParseErrorKind, Shape, SourceText, StringQuoting,
     TokenKind, parse,
@@ -33,8 +33,9 @@ fn describe(shape: Shape, text: &str) -> String {
             )
         }
         Shape::QuotedIdentifier(name) => format!(
-            "identifier prefix={} {:?}",
+            "identifier prefix={} content={:?} {:?}",
             name.prefix(text).unwrap_or("-"),
+            name.content(),
             name.quote()
         ),
         Shape::Parameter(style) => format!("parameter {style:?}"),
@@ -184,13 +185,19 @@ fn ansi_lexes_every_declared_form_with_its_shape() {
             ),
             row("N'a'", "string prefix=N content=Text quoted Doubled One"),
             row("X'0F'", "string prefix=X content=Hex quoted Doubled One"),
-            row("U&'a'", "string prefix=U& content=Text quoted Doubled One"),
+            row(
+                "U&'a'",
+                "string prefix=U& content=UnicodeEscapes quoted Doubled One",
+            ),
             row(
                 "_utf8'a'",
                 "string prefix=_utf8 content=Text quoted Doubled One",
             ),
-            row("\"a\"", "identifier prefix=- DoubleQuote"),
-            row("U&\"a\"", "identifier prefix=U& DoubleQuote"),
+            row("\"a\"", "identifier prefix=- content=Text DoubleQuote"),
+            row(
+                "U&\"a\"",
+                "identifier prefix=U& content=UnicodeEscapes DoubleQuote",
+            ),
             row("t", "plain"),
             refused("1abc", "plain", MALFORMED_NUMBER, "a malformed number"),
             refused("'open", "plain", UNTERMINATED, "an unterminated string"),
@@ -226,7 +233,10 @@ fn postgres_lexes_every_declared_form_with_its_shape() {
             ),
             row("N'a'", "string prefix=N content=Text quoted Doubled One"),
             row("X'0F'", "string prefix=X content=Hex quoted Doubled One"),
-            row("U&'a'", "string prefix=U& content=Text quoted Doubled One"),
+            row(
+                "U&'a'",
+                "string prefix=U& content=UnicodeEscapes quoted Doubled One",
+            ),
             row(
                 "E'it\\'s'",
                 "string prefix=E content=Text quoted DoubledOrBackslash One",
@@ -237,8 +247,11 @@ fn postgres_lexes_every_declared_form_with_its_shape() {
             ),
             row("$$a$$", "string prefix=- content=Text dollar 0"),
             row("$tag$a$tag$", "string prefix=- content=Text dollar 3"),
-            row("\"a\"", "identifier prefix=- DoubleQuote"),
-            row("U&\"a\"", "identifier prefix=U& DoubleQuote"),
+            row("\"a\"", "identifier prefix=- content=Text DoubleQuote"),
+            row(
+                "U&\"a\"",
+                "identifier prefix=U& content=UnicodeEscapes DoubleQuote",
+            ),
             row("$1", "parameter DollarNumber"),
         ],
     );
@@ -262,7 +275,7 @@ fn snowflake_lexes_every_declared_form_with_its_shape() {
             ),
             row("X'0F'", "string prefix=X content=Hex quoted Doubled One"),
             row("$$a$$", "string prefix=- content=Text dollar 0"),
-            row("\"a\"", "identifier prefix=- DoubleQuote"),
+            row("\"a\"", "identifier prefix=- content=Text DoubleQuote"),
             refused(
                 "@stage",
                 "prefixed @",
@@ -294,9 +307,9 @@ fn sqlite_lexes_every_declared_form_with_its_shape() {
             row("1_000", "number decimal"),
             row("'a'", "string prefix=- content=Text quoted Doubled One"),
             row("X'0F'", "string prefix=X content=Hex quoted Doubled One"),
-            row("\"a\"", "identifier prefix=- DoubleQuote"),
-            row("`a`", "identifier prefix=- Backtick"),
-            row("[a]", "identifier prefix=- Bracket"),
+            row("\"a\"", "identifier prefix=- content=Text DoubleQuote"),
+            row("`a`", "identifier prefix=- content=Text Backtick"),
+            row("[a]", "identifier prefix=- content=Text Bracket"),
             row("?", "parameter Question"),
             row("?2", "parameter QuestionNumber"),
             row(":name", "parameter ColonName"),
@@ -308,7 +321,7 @@ fn sqlite_lexes_every_declared_form_with_its_shape() {
 #[test]
 fn every_declared_string_prefix_states_its_content_and_escapes() {
     use Escapes::{Doubled, DoubledOrBackslash};
-    use StringContent::{Hex, Text};
+    use StringContent::{Hex, Text, UnicodeEscapes};
     let declared = |dialect: &Dialect| -> Vec<(String, StringContent, Escapes)> {
         dialect
             .lexical()
@@ -335,7 +348,7 @@ fn every_declared_string_prefix_states_its_content_and_escapes() {
         spelled(&[
             ("N", Text, Doubled),
             ("X", Hex, Doubled),
-            ("U&", Text, Doubled)
+            ("U&", UnicodeEscapes, Doubled)
         ])
     );
     assert_eq!(
@@ -343,7 +356,7 @@ fn every_declared_string_prefix_states_its_content_and_escapes() {
         spelled(&[
             ("N", Text, Doubled),
             ("X", Hex, Doubled),
-            ("U&", Text, Doubled),
+            ("U&", UnicodeEscapes, Doubled),
             ("E", Text, DoubledOrBackslash),
         ])
     );
@@ -355,6 +368,24 @@ fn every_declared_string_prefix_states_its_content_and_escapes() {
         declared(&sqlite::dialect()),
         spelled(&[("X", Hex, Doubled)])
     );
+}
+
+/// Each declared identifier prefix states its content kind, in every dialect.
+#[test]
+fn every_declared_identifier_prefix_states_its_content() {
+    let declared = |dialect: &Dialect| -> Vec<(String, IdentifierContent)> {
+        dialect
+            .lexical()
+            .identifier_prefixes
+            .iter()
+            .map(|prefix| (prefix.spelling().to_owned(), prefix.content()))
+            .collect()
+    };
+    let unicode = vec![("U&".to_owned(), IdentifierContent::UnicodeEscapes)];
+    assert_eq!(declared(&ansi::dialect()), unicode);
+    assert_eq!(declared(&postgres::dialect()), unicode);
+    assert_eq!(declared(&snowflake::dialect()), vec![]);
+    assert_eq!(declared(&sqlite::dialect()), vec![]);
 }
 
 #[test]

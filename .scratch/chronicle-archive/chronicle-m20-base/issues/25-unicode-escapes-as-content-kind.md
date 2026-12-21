@@ -1,8 +1,8 @@
 # M20-25 Unicode escapes are a declared content kind
 
 Type: task
-Status: open
-Blocked by: chronicle-m20-base/24
+Status: resolved
+Blocked by: none (24 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/24-token-shape-data.md`)
 
 ## Goal
 

@@ -59,14 +59,14 @@ impl LexicalConfig {
         self.identifier_quotes.contains(&quote)
     }
 
-    /// Whether the dialect declares `symbol` (the common set is not declared: it is always there).
-    /// Symbols are compared by spelling, as the scanner reads them, so `Symbol::custom("->")`
-    /// and `Symbol::Arrow` are the same declaration.
     /// Whether `prefix` can work as a word prefix under this configuration, or why not.
     pub fn check_word_prefix(&self, prefix: &Symbol) -> Result<(), WordPrefixConflict> {
         crate::scanner::word_prefix_conflict(prefix.text(), self)
     }
 
+    /// Whether the dialect declares `symbol` (the common set is not declared: it is always there).
+    /// Symbols are compared by spelling, as the scanner reads them, so `Symbol::custom("->")`
+    /// and `Symbol::Arrow` are the same declaration.
     pub fn declares(&self, symbol: &Symbol) -> bool {
         self.symbols
             .iter()
@@ -102,6 +102,28 @@ impl fmt::Display for WordPrefixConflict {
         })
     }
 }
+
+/// Why a declared string prefix's content and escape rule cannot be read together
+/// ([`StringPrefix::check`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StringPrefixConflict {
+    /// [`StringContent::UnicodeEscapes`] with [`Escapes::DoubledOrBackslash`]: a backslash would
+    /// be both a quote escape and the default Unicode escape character, so `\'` has two readings.
+    /// Neither the standard nor a counted dialect has the pair (SQL:2023 5.3 SR3, SR11).
+    UnicodeEscapesWithBackslashQuotes,
+}
+
+impl fmt::Display for StringPrefixConflict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::UnicodeEscapesWithBackslashQuotes => {
+                "`UnicodeEscapes` content cannot have `DoubledOrBackslash` escapes: a backslash would be both a quote escape and the default Unicode escape character"
+            }
+        })
+    }
+}
+
+impl std::error::Error for StringPrefixConflict {}
 
 /// A way to quote an identifier. A dialect declares the ones it has, and the scanner reads only
 /// those: `"x"` is a quoted identifier only where `DoubleQuote` is declared, and `[` opens a quoted
@@ -339,12 +361,26 @@ pub struct ParameterStyles {
 /// the prefix, never read from its spelling: a dialect that spells its hex prefix `Q` says so here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StringContent {
-    /// Characters: `N'..'`, `E'..'`, `U&'..'`.
+    /// Characters: `N'..'`, `E'..'`.
     Text,
     /// Hexadecimal digits: `X'0F'`.
     Hex,
     /// Binary digits: `B'0101'`.
     Bits,
+    /// Characters with Unicode escapes, whose escape character an optional `UESCAPE` clause after
+    /// the string names: `U&'d\0061ta'`.
+    UnicodeEscapes,
+}
+
+/// What a prefixed quoted identifier's content is. Declared with the prefix, never read from its
+/// spelling, as [`StringContent`] is for strings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IdentifierContent {
+    /// Characters, as in an unprefixed quoted identifier.
+    Text,
+    /// Characters with Unicode escapes, whose escape character an optional `UESCAPE` clause after
+    /// the name names: `U&"d\0061ta"`.
+    UnicodeEscapes,
 }
 
 /// Letters written directly before a quote, kept in the case written and compared without regard
@@ -420,25 +456,52 @@ impl StringPrefix {
     pub fn is(&self, text: &str) -> bool {
         self.spelling.0.eq_ignore_ascii_case(text)
     }
+
+    /// Whether this prefix's content and escape rule can be read together, or why not. A pair
+    /// that nothing defines is refused, not given a meaning.
+    pub fn check(&self) -> Result<(), StringPrefixConflict> {
+        match (self.content, self.escapes) {
+            (StringContent::UnicodeEscapes, Escapes::DoubledOrBackslash) => {
+                Err(StringPrefixConflict::UnicodeEscapesWithBackslashQuotes)
+            }
+            (
+                StringContent::Text | StringContent::Hex | StringContent::Bits,
+                Escapes::Doubled | Escapes::DoubledOrBackslash,
+            )
+            | (StringContent::UnicodeEscapes, Escapes::Doubled) => Ok(()),
+        }
+    }
 }
 
-/// A prefix written directly before a `"` that makes it a prefixed quoted identifier: `U&"x"`.
+/// A prefix written directly before a `"` that makes it a prefixed quoted identifier (`U&"x"`),
+/// with what its content is. The content is stated, with no default.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct IdentifierPrefix(PrefixSpelling);
+pub struct IdentifierPrefix {
+    spelling: PrefixSpelling,
+    content: IdentifierContent,
+}
 
 impl IdentifierPrefix {
-    pub fn new(spelling: &str) -> Result<Self, InvalidStringPrefix> {
-        PrefixSpelling::new(spelling).map(Self)
+    pub fn new(spelling: &str, content: IdentifierContent) -> Result<Self, InvalidStringPrefix> {
+        Ok(Self {
+            spelling: PrefixSpelling::new(spelling)?,
+            content,
+        })
     }
 
     /// The prefix as declared.
     pub fn spelling(&self) -> &str {
-        &(self.0).0
+        &self.spelling.0
+    }
+
+    /// What a quoted identifier with this prefix holds.
+    pub fn content(&self) -> IdentifierContent {
+        self.content
     }
 
     /// Whether `text` is this prefix, in any case.
     pub fn is(&self, text: &str) -> bool {
-        (self.0).0.eq_ignore_ascii_case(text)
+        self.spelling.0.eq_ignore_ascii_case(text)
     }
 }
 
@@ -455,18 +518,24 @@ mod tests {
         assert!(!config.declares(&Symbol::LongArrow));
     }
 
-    use super::{Escapes, IdentifierPrefix, StringContent, StringPrefix};
+    use super::{Escapes, IdentifierContent, IdentifierPrefix, StringContent, StringPrefix};
 
     #[test]
     fn a_prefix_is_ascii_letters_and_digits_with_an_optional_final_ampersand() {
         let string = |text| StringPrefix::new(text, StringContent::Text, Escapes::Doubled);
         for valid in ["N", "x", "U&", "e2"] {
             assert!(string(valid).is_ok(), "{valid}");
-            assert!(IdentifierPrefix::new(valid).is_ok(), "{valid}");
+            assert!(
+                IdentifierPrefix::new(valid, IdentifierContent::Text).is_ok(),
+                "{valid}"
+            );
         }
         for invalid in ["", "&", "U&&", "&U", "é", "a b", "_x"] {
             assert!(string(invalid).is_err(), "{invalid}");
-            assert!(IdentifierPrefix::new(invalid).is_err(), "{invalid}");
+            assert!(
+                IdentifierPrefix::new(invalid, IdentifierContent::Text).is_err(),
+                "{invalid}"
+            );
         }
         assert!(string("U&").unwrap().is("u&"));
     }

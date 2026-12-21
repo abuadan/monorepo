@@ -11,7 +11,7 @@
 //! The lexer names no dialect and no specific prefix. A prefix is the dialect's declared data,
 //! passed through as written, with the content kind and the escape rule the dialect gave it.
 
-use crate::config::{Escapes, IdentifierQuote, StringContent};
+use crate::config::{Escapes, IdentifierContent, IdentifierQuote, StringContent};
 
 /// The shape a token has: the form the lexer matched beyond its [`TokenKind`](crate::TokenKind).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -124,19 +124,31 @@ pub enum StringParts {
     Continued,
 }
 
-/// How a quoted-identifier token is written.
+/// How a quoted-identifier token is written: its declared prefix, what its content is, and its
+/// quote.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct QuotedIdentifierShape {
     prefix_len: u32,
+    content: IdentifierContent,
     quote: IdentifierQuote,
 }
 
 impl QuotedIdentifierShape {
-    pub(crate) fn new(prefix_len: usize, quote: IdentifierQuote) -> Self {
+    pub(crate) fn new(
+        prefix_len: usize,
+        content: IdentifierContent,
+        quote: IdentifierQuote,
+    ) -> Self {
         Self {
             prefix_len: len_u32(prefix_len),
+            content,
             quote,
         }
+    }
+
+    /// What the name holds, as its prefix declared (`Text` where it has no prefix).
+    pub fn content(self) -> IdentifierContent {
+        self.content
     }
 
     /// The prefix as written in `text`, the token's own text: `U&` in `U&"x"`.

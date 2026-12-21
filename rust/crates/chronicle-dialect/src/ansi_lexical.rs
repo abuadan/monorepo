@@ -8,9 +8,10 @@
 
 use chronicle_lexer::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarQuotes, DollarSign,
-    Escapes, IdentifierPrefix, IdentifierQuote, LeadingUnderscore, LengthMultipliers,
-    LexicalConfig, LineComment, Names, NumberForms, ParameterStyles, PointNumbers, RadixIntegers,
-    Repertoire, StringContent, StringContinuation, StringPrefix, Symbol, Whitespace,
+    Escapes, IdentifierContent, IdentifierPrefix, IdentifierQuote, LeadingUnderscore,
+    LengthMultipliers, LexicalConfig, LineComment, Names, NumberForms, ParameterStyles,
+    PointNumbers, RadixIntegers, Repertoire, StringContent, StringContinuation, StringPrefix,
+    Symbol, Whitespace,
 };
 
 #[allow(
@@ -54,10 +55,12 @@ pub(crate) fn lexical() -> LexicalConfig {
             prefix("X", StringContent::Hex),
             // L5 `<Unicode character string literal>`, `U&` in either case: WD11 5.3 SR3, SR11
             // (F393). `UESCAPE` is grammar.
-            prefix("U&", StringContent::Text),
+            prefix("U&", StringContent::UnicodeEscapes),
         ],
         // N6 `<Unicode delimited identifier>`: WD11 5.2 SR14, SR15 (F392).
-        identifier_prefixes: vec![IdentifierPrefix::new("U&").expect("a valid prefix")],
+        identifier_prefixes: vec![
+            IdentifierPrefix::new("U&", IdentifierContent::UnicodeEscapes).expect("a valid prefix"),
+        ],
         // L3 `<introducer><character set specification>`: 2023 grammar 5.3; WD11 5.3 SR10.
         charset_introducers: CharsetIntroducers::Present,
         // Clause 5 has no dollar-quoted strings.

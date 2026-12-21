@@ -93,7 +93,9 @@ pub enum ParseErrorKind {
     },
 }
 
-/// The content kinds the parser checks: `Text` takes any character, so only these can be wrong.
+/// The content kinds the parser checks character by character: `Text` takes any character, and
+/// Unicode escapes are checked with the `UESCAPE` clause after them (`unicode`), so only these can
+/// be wrong here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckedContent {
     /// Hexadecimal digits.
@@ -103,10 +105,10 @@ pub enum CheckedContent {
 }
 
 impl CheckedContent {
-    /// The checked kind a declared content is, or `None` for text, which has nothing to check.
+    /// The checked kind a declared content is, or `None` for text and for Unicode escapes.
     pub fn of(content: StringContent) -> Option<Self> {
         match content {
-            StringContent::Text => None,
+            StringContent::Text | StringContent::UnicodeEscapes => None,
             StringContent::Hex => Some(Self::Hex),
             StringContent::Bits => Some(Self::Bits),
         }

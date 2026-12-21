@@ -427,6 +427,12 @@ pub enum DialectError {
         prefix: Symbol,
         conflict: chronicle_lexer::WordPrefixConflict,
     },
+    /// A string prefix in the dialect's `LexicalConfig` declares a content kind and an escape rule
+    /// that cannot be read together.
+    InvalidStringPrefix {
+        prefix: chronicle_lexer::StringPrefix,
+        conflict: chronicle_lexer::StringPrefixConflict,
+    },
     /// A name (of a level, clause, source, token form, node or extension) is not well formed.
     InvalidName {
         what: Construct,
@@ -540,6 +546,11 @@ impl fmt::Display for DialectError {
             Self::InvalidWordPrefix { prefix, conflict } => {
                 write!(f, "`{}` cannot be a word prefix: {conflict}", prefix.text())
             }
+            Self::InvalidStringPrefix { prefix, conflict } => write!(
+                f,
+                "`{}` cannot be a string prefix: {conflict}",
+                prefix.spelling()
+            ),
             Self::UndeclaredWordPrefix { prefix, form } => write!(
                 f,
                 "the token form `{form}` uses the prefix `{}`, which is not a word prefix; declare it in the dialect's `LexicalConfig::word_prefixes`",
@@ -1797,6 +1808,37 @@ mod tests {
             conflict: WordPrefixConflict::CommonSymbol,
         };
         assert!(error.to_string().contains("`.` cannot be a word prefix"));
+    }
+
+    #[test]
+    fn a_string_prefix_pairing_unicode_escapes_with_backslash_quotes_fails_the_build() {
+        use chronicle_lexer::{Escapes, StringContent, StringPrefix, StringPrefixConflict};
+        let ue = |escapes| StringPrefix::new("UE", StringContent::UnicodeEscapes, escapes).unwrap();
+        let declaring = |prefix: StringPrefix| chronicle_lexer::LexicalConfig {
+            string_prefixes: vec![prefix],
+            ..Dialect::ansi().lexical().clone()
+        };
+        let error = Dialect::builder("x", declaring(ue(Escapes::DoubledOrBackslash)))
+            .extends(Dialect::ansi())
+            .build()
+            .unwrap_err();
+        assert_eq!(
+            error,
+            DialectError::InvalidStringPrefix {
+                prefix: ue(Escapes::DoubledOrBackslash),
+                conflict: StringPrefixConflict::UnicodeEscapesWithBackslashQuotes,
+            }
+        );
+        let message = error.to_string();
+        for named in ["`UE`", "UnicodeEscapes", "DoubledOrBackslash"] {
+            assert!(message.contains(named), "{message}");
+        }
+        assert!(
+            Dialect::builder("x", declaring(ue(Escapes::Doubled)))
+                .extends(Dialect::ansi())
+                .build()
+                .is_ok()
+        );
     }
 
     #[test]

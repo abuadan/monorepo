@@ -1,13 +1,17 @@
 //! Unicode literals: `U&'..'` strings and `U&".."` identifiers (SQL:2023 5.2 SR14–23, 5.3 SR3,
 //! SR11; features F392 and F393).
 //!
-//! The lexer only finds where such a token ends (`U&` is a declared prefix), and never decides
-//! what a token means. What its escapes mean depends on an optional `UESCAPE 'c'` clause after the
-//! token, which is grammar, so this lives with the parser: the grammar reads the clause and calls
-//! [`UnicodeLiteral::decode`] with the escape character it names, or with [`DEFAULT_ESCAPE`], and
-//! lowering decodes names the same way.
+//! The lexer only finds where such a token ends, and gives it the content kind its prefix
+//! declared: `U&` is an ordinary prefix whose content is `UnicodeEscapes`, and the parser keys on
+//! that kind, never on the prefix's spelling. The lexer never decides what a token means. What its
+//! escapes mean depends on an optional `UESCAPE 'c'` clause after the token, which is grammar, so
+//! this lives with the parser: the grammar reads the clause and calls [`UnicodeLiteral::decode`]
+//! with the escape character it names, or with [`DEFAULT_ESCAPE`], and lowering decodes names the
+//! same way.
 
-use chronicle_lexer::{LexicalConfig, Shape, TextRange, TextSize, string_parts};
+use chronicle_lexer::{
+    IdentifierContent, LexicalConfig, Shape, StringContent, TextRange, TextSize, string_parts,
+};
 use std::fmt;
 
 /// The escape character when no `UESCAPE` clause names one (SQL:2023 5.2 SR17–18).
@@ -98,8 +102,8 @@ pub struct UnicodeLiteral<'a> {
 
 impl<'a> UnicodeLiteral<'a> {
     /// The quoted-identifier token `text`, with its `shape` (from [`Parse::shape`](crate::Parse::shape)),
-    /// read as a Unicode name: the prefix `U&` or `u&`, then one closed `".."`. `None` for any
-    /// other token.
+    /// read as a Unicode name: a prefix that declared `UnicodeEscapes` (`U&` in `ansi`), then one
+    /// closed `".."`. `None` for any other token.
     ///
     /// ```
     /// use chronicle_parser::unicode::{DEFAULT_ESCAPE, UnicodeForm, UnicodeLiteral};
@@ -126,9 +130,9 @@ impl<'a> UnicodeLiteral<'a> {
         })
     }
 
-    /// The string token `text`, with its `shape`, read as a Unicode string: the prefix `U&` or
-    /// `u&`, then the closed parts the dialect's lexing joined into the token (continued strings,
-    /// with any comments between the parts). `None` for any other token.
+    /// The string token `text`, with its `shape`, read as a Unicode string: a prefix that
+    /// declared `UnicodeEscapes`, then the closed parts the dialect's lexing joined into the token
+    /// (continued strings, with any comments between the parts). `None` for any other token.
     pub fn string(text: &'a str, shape: Shape, lexical: &LexicalConfig) -> Option<Self> {
         let Shape::String(string) = shape else {
             return None;
@@ -238,19 +242,25 @@ pub fn unicode_escape_character(literal: &str) -> Result<char, UnicodeEscapeErro
     }
 }
 
-/// `text` after its `U&` or `u&` prefix, read from the token's shape, which holds the prefix the
-/// dialect declared and the lexer joined to the quote.
+/// `text` after its prefix, where the token's shape says the prefix declared Unicode escapes. The
+/// content kind is read from the shape, never the prefix's spelling, so a dialect may spell the
+/// prefix as it likes, and a `U&` it declares as plain text is no Unicode literal.
 fn unicode_rest(text: &str, shape: Shape) -> Option<&str> {
     let prefix = match shape {
-        Shape::String(string) => string.prefix(text)?,
-        Shape::QuotedIdentifier(name) => name.prefix(text)?,
-        Shape::Plain | Shape::Number(_) | Shape::Parameter(_) | Shape::PrefixedWord(_) => {
-            return None;
+        Shape::String(string) if string.content() == StringContent::UnicodeEscapes => {
+            string.prefix(text)?
         }
+        Shape::QuotedIdentifier(name) if name.content() == IdentifierContent::UnicodeEscapes => {
+            name.prefix(text)?
+        }
+        Shape::String(_)
+        | Shape::QuotedIdentifier(_)
+        | Shape::Plain
+        | Shape::Number(_)
+        | Shape::Parameter(_)
+        | Shape::PrefixedWord(_) => return None,
     };
-    prefix
-        .eq_ignore_ascii_case("U&")
-        .then(|| &text[prefix.len()..])
+    Some(&text[prefix.len()..])
 }
 
 /// The length of a quoted body up to its closing quote, a doubled quote being an escaped one.

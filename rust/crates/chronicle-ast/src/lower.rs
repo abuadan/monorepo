@@ -1,4 +1,6 @@
-use chronicle_lexer::{IdentifierQuote, TextRange, TextSize, unquote_identifier};
+use chronicle_lexer::{
+    IdentifierContent, IdentifierQuote, Shape, TextRange, TextSize, unquote_identifier,
+};
 use chronicle_parser::QuotedName;
 use chronicle_parser::unicode::{DEFAULT_ESCAPE, UnicodeLiteral, unicode_escape_character};
 use chronicle_parser::{AddedConstruct, Dialect, Parse, added_constructs};
@@ -660,9 +662,11 @@ fn lower_ident(text: String, node: &SyntaxNode, dialect: &DialectNodes<'_>, file
 }
 
 /// The value of the quoted name `text`, written in the name node `node`, and its quote. A
-/// `U&".."` name is decoded with the escape character its `UESCAPE` clause names, or `\`.
-/// `None` for an unquoted name, and for a `U&` name whose escapes the parser reported invalid
-/// (not reached today: a statement with a parse error lowers to `Statement::Error`).
+/// prefixed name (`U&".."` in `ansi`) is read by the content its prefix declared: a name with
+/// Unicode escapes is decoded with the escape character its `UESCAPE` clause names, or `\`, and
+/// a plain-text one is what is between its quotes. `None` for an unquoted name, and for a name
+/// whose escapes the parser reported invalid (not reached today: a statement with a parse error
+/// lowers to `Statement::Error`).
 fn unquoted(
     text: &str,
     node: &SyntaxNode,
@@ -671,12 +675,20 @@ fn unquoted(
     if let Some(name) = unquote_identifier(text) {
         return Some((name.quote, name.value.into_owned()));
     }
-    // The prefix is read from the token's shape, never from its text.
+    // The prefix and its content are read from the token's shape, never from its text.
     let token = node
         .children_with_tokens()
         .filter_map(SyntaxElement::into_token)
         .find(|token| token.kind() == SyntaxKind::QuotedIdentifier)?;
-    let unicode = UnicodeLiteral::identifier(token.text(), dialect.parse.shape(&token)?)?;
+    let shape = dialect.parse.shape(&token)?;
+    if let Shape::QuotedIdentifier(name) = shape
+        && name.content() == IdentifierContent::Text
+    {
+        let prefix_len = name.prefix(token.text()).map_or(0, str::len);
+        let name = unquote_identifier(&token.text()[prefix_len..])?;
+        return Some((name.quote, name.value.into_owned()));
+    }
+    let unicode = UnicodeLiteral::identifier(token.text(), shape)?;
     let escape = match node
         .children()
         .find(|child| child.kind() == SyntaxKind::UescapeClause)
@@ -749,6 +761,47 @@ mod tests {
         }
         let create = only_create(r#"CREATE TABLE t (U&"c\0031" int)"#);
         assert_eq!(create.columns[0].name.value, "c1");
+    }
+
+    /// `ansi`'s lexing with Unicode escapes spelled `UE` and `U&` declared as plain text, for
+    /// quoted names.
+    fn ansi_with_unicode_spelled_ue() -> Dialect {
+        use chronicle_lexer::{IdentifierContent, IdentifierPrefix, LexicalConfig};
+        let lexical = LexicalConfig {
+            identifier_prefixes: vec![
+                IdentifierPrefix::new("UE", IdentifierContent::UnicodeEscapes).unwrap(),
+                IdentifierPrefix::new("U&", IdentifierContent::Text).unwrap(),
+            ],
+            ..Dialect::ansi().lexical().clone()
+        };
+        Dialect::builder("unicode-ue", lexical)
+            .extends(Dialect::ansi())
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_prefixed_name_lowers_by_the_content_its_prefix_declares_never_by_its_spelling() {
+        let dialect = ansi_with_unicode_spelled_ue();
+        for (sql, value) in [
+            (r#"SELECT a FROM UE"d\0061t""#, "dat"),
+            // `U&` is plain text here: the name is what is between the quotes.
+            (r#"SELECT a FROM U&"x""#, "x"),
+            (r#"SELECT a FROM U&"d\0061""#, r"d\0061"),
+        ] {
+            let statements = lower(&parse(sql, &dialect), FileId(0));
+            let [Statement::Query(query)] = statements.as_slice() else {
+                panic!("{sql}: {statements:?}");
+            };
+            let name = first_table(query);
+            assert_eq!(name.parts.len(), 1, "{sql}");
+            assert_eq!(name.parts[0].value, value, "{sql}");
+            assert_eq!(
+                name.parts[0].quote,
+                Quote::Delimited(IdentifierQuote::DoubleQuote),
+                "{sql}"
+            );
+        }
     }
 
     #[test]

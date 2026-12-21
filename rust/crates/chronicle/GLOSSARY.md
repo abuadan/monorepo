@@ -71,8 +71,12 @@ _Avoid_: database (when the running system is meant)
 A piece of source text with a kind and a span.
 
 **Token shape**:
-The form the lexer matched for a token, carried as data beside its kind (`Token::shape`): which number form, which string prefix (with the content kind and escape rule it declared), which quoting, which parameter style. Some shapes are in the common lexical set (`Plain`, a decimal number); the rest a dialect declares, such as a word prefix, where a declared symbol directly followed by a word is one token (`@stage`). Each is named for its behaviour. A shape says what a token is, never what it means (D91). Only the lexer reads a shape from text; everyone else asks the token, or `Parse::shape` for a syntax token.
+The form the lexer matched for a token, carried as data beside its kind (`Token::shape`): which number form, which string or identifier prefix (with the content kind it declared, and a string's escape rule), which quoting, which parameter style. Some shapes are in the common lexical set (`Plain`, a decimal number); the rest a dialect declares, such as a word prefix, where a declared symbol directly followed by a word is one token (`@stage`). Each is named for its behaviour. A shape says what a token is, never what it means (D91). Only the lexer reads a shape from text; everyone else asks the token, or `Parse::shape` for a syntax token.
 _Avoid_: token form, for the lexical part. A token form is the grammar's name for a shaped token, which gives it its meaning and tree kind where a rule parses it (`StageName`).
+
+**Content kind**:
+What a declared prefix says its literal holds: for a string `Text`, `Hex`, `Bits` or `UnicodeEscapes`, for a quoted name `Text` or `UnicodeEscapes`. A prefix's meaning is its content kind, never its spelling: the parser checks hex and bit digits and decodes Unicode escapes by the kind on the token's shape (D91).
+_Avoid_: prefix type, literal kind.
 
 **Trivia**:
 Whitespace and comments: kept in the CST so it reproduces the source, ignored by the grammar.
