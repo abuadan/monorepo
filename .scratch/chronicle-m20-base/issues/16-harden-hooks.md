@@ -2,13 +2,13 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m20-base/10
+Blocked by: none (10 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/10-dialect-layer-split.md`)
 
 ## Goal
 
 Every guarantee design.md claims for hooks holds against a hook written carelessly (D90; design.md, "The parser engine"). Found by the review panel on 14 December 2026:
 
-- **A hook can hang the parser.** `bump` does nothing at end of input (`HookEngine::bump` and `ParserApi::bump` in `chronicle-dialect/src/hook.rs`; `Parser::bump` in `chronicle-parser/src/parser.rs`), and `ParserApi` has no `at_end` and `Terminal` no end-of-input variant, so an ordinary "skip to `)`" loop spins forever. Progress is checked only after the hook returns, so hook.rs's "a broken hook cannot stall the parse" overclaims.
+- **A hook can hang the parser.** `bump` does nothing at end of input (`ParserApi::bump` in `chronicle-parser/src/hook.rs`, which forwards to `Parser::bump` in `chronicle-parser/src/parser.rs`), and `ParserApi` has no `at_end` and `Terminal` no end-of-input variant, so an ordinary "skip to `)`" loop spins forever. Progress is checked only after the hook returns, so hook.rs's "a broken hook cannot stall the parse" overclaims.
 - **`node::<H>()` silently returns `SyntaxKind::Error`** for a type that is not registered (`ParserApi::node` in `hook.rs`).
 - **Hooks skip nesting accounting**, so once 11 adds recursive places (`p.expr()` inside an expression hook) a hook can recurse past `MAX_DEPTH` and overflow the stack.
 - **Kind numbering saturates** instead of failing the build when kinds run out.

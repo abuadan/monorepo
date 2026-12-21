@@ -83,9 +83,19 @@ mod tests {
     fn a_not_checked_part_is_a_note_that_names_when_it_is_planned() {
         let dialect = chronicle_dialects::postgres::dialect();
         let sql = "WITH c AS (SELECT 1) SELECT * FROM c";
-        let statements = chronicle_ast::lower(&chronicle_parser::parse(sql, &dialect), FileId(0));
+        let statements = chronicle_ast::lower(
+            &chronicle_authoring::parse(sql, &dialect),
+            dialect.name_rules(),
+            FileId(0),
+        );
         let catalog = InMemoryCatalog::new(Completeness::Complete);
-        let model = bind(&statements, &catalog, &dialect);
+        let model = bind(
+            &statements,
+            &catalog,
+            dialect.name_rules(),
+            dialect.words(),
+            dialect.label(),
+        );
         let diagnostic = not_checked_diagnostic(&model.not_checked()[0]);
         assert_eq!(diagnostic.severity, Severity::Note);
         assert_eq!(diagnostic.code.as_str(), "chronicle::bind::not_checked");

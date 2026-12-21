@@ -117,7 +117,7 @@ pub fn lexical() -> LexicalConfig {
 
 fn build() -> Dialect {
     Dialect::builder("postgres", lexical())
-        .extends(Dialect::ansi())
+        .extends(&crate::ansi::dialect())
         .fold(Fold::Lower)
         .default_schema("public")
         .operator(AnsiLevel::Comparison, Operator::infix(Symbol::BangEq))
@@ -141,20 +141,20 @@ mod tests {
 
     #[test]
     fn unquoted_names_fold_to_lower_case() {
-        assert_eq!(dialect().fold(), Fold::Lower);
+        assert_eq!(dialect().name_rules().fold(), Fold::Lower);
     }
 
     #[test]
     fn unqualified_names_are_in_the_public_schema() {
-        assert_eq!(dialect().default_schema(), Some("public"));
-        assert_eq!(dialect().name_parts(), 3);
+        assert_eq!(dialect().name_rules().default_schema(), Some("public"));
+        assert_eq!(dialect().name_rules().name_parts(), 3);
     }
 
     #[test]
     fn a_dollar_quoted_string_is_a_string_here_and_not_in_ansi_sql() {
         let source = "$a$x$a$";
         assert_eq!(kinds(source, &dialect()), [TokenKind::String]);
-        assert!(!kinds(source, &Dialect::ansi()).contains(&TokenKind::String));
+        assert!(!kinds(source, &crate::ansi::dialect()).contains(&TokenKind::String));
     }
 
     #[test]

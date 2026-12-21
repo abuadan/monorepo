@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m20-base/03, chronicle-m20-base/10, chronicle-m20-base/17
+Blocked by: chronicle-m20-base/03, chronicle-m20-base/17 (10 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/10-dialect-layer-split.md`)
 
 ## Goal
 
@@ -17,6 +17,7 @@ Snowflake's `QUALIFY` parses through its hook and lowers to the core `QUALIFY` b
 - `chronicle-ast`: `LowerHook` and `Lowering` (node kind to `LowerHook`), validated against the dialect's `Syntax`; `lower(&parse, &lowering, &name_rules)` (D90)
 - one registration per construct: `.statement(P)` and the other places need `P: SyntaxHook + LowerHook`. A construct not lowered yet says so in its `LowerHook`, and is counted as `DialectSyntax` (D90; R15)
 - `added_constructs` and `DialectForm` leave `chronicle-ast`: lowering finds a construct's hook through `Lowering`, and `NotCheckedReason` names the construct by its hook type
+- the dialect's name is kept as a `DialectLabel`, not a `String`, where a value carries it: `NotCheckedReason::DialectSyntax { dialect }` in `chronicle-ast`, which is public and comparable, and the binder's `DefaultSchema` (`chronicle-binder/src/error.rs`), so it can be shown but not branched on (D21; M20-10 review, J15)
 - statement-effect declarations in `chronicle-authoring`, as dialect declarations, not code (D90, D23); a dialect statement with no declaration stays `Unknown(NotChecked)`, owned by the dialect (D10 item 15)
 
 ## Done when
@@ -37,3 +38,7 @@ Tests first (conventions.md).
 ## Docs
 
 - design.md dialect model; `chronicle-ast` `//!` docs (`DialectSyntax` reason text)
+
+## Comments
+
+- 21 December 2026: the M20-10 review panel (`.scratch/chronicle-reviews/2026-12-21-docs/m20-10-panel/judge.md`, J15) left the label stored as a `String` to this ticket; Touches list it.

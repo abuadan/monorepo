@@ -109,7 +109,7 @@ pub fn lexical() -> LexicalConfig {
 
 fn build() -> Dialect {
     Dialect::builder("snowflake", lexical())
-        .extends(Dialect::ansi())
+        .extends(&crate::ansi::dialect())
         .reserve([Word::other("QUALIFY")])
         .operator(AnsiLevel::Comparison, Operator::infix(Symbol::BangEq))
         .default_schema("PUBLIC")
@@ -136,7 +136,7 @@ mod tests {
     use super::dialect;
     use chronicle_authoring::operator_form::Symbol;
     use chronicle_authoring::spec::{NodeRef, Role};
-    use chronicle_authoring::{Dialect, DollarQuotes, KeywordClass, SyntaxKind};
+    use chronicle_authoring::{DollarQuotes, KeywordClass, SyntaxKind};
 
     #[test]
     fn a_stage_in_from_is_a_stage_name_node_around_one_prefixed_word() {
@@ -168,7 +168,7 @@ mod tests {
 
     #[test]
     fn unqualified_names_are_in_the_public_schema() {
-        assert_eq!(dialect().default_schema(), Some("PUBLIC"));
+        assert_eq!(dialect().name_rules().default_schema(), Some("PUBLIC"));
     }
 
     #[test]
@@ -176,24 +176,25 @@ mod tests {
         let snowflake = dialect();
         assert_eq!(snowflake.name(), "snowflake");
         assert_eq!(
-            snowflake.keyword_class("qualify"),
+            snowflake.words().keyword_class("qualify"),
             Some(KeywordClass::Reserved)
         );
-        assert!(snowflake.is_reserved_as_name("QUALIFY"));
+        assert!(snowflake.words().is_reserved_as_name("QUALIFY"));
         // `@` is a word prefix: lexing, stated in Snowflake's own `LexicalConfig`.
         assert_eq!(snowflake.lexical().word_prefixes, [Symbol::At]);
         // Inherits the baseline.
         assert_eq!(
-            snowflake.keyword_class("select"),
+            snowflake.words().keyword_class("select"),
             Some(KeywordClass::Reserved)
         );
-        assert_ne!(snowflake, Dialect::ansi());
+        assert_ne!(snowflake, crate::ansi::dialect());
     }
 
     #[test]
     fn qualify_comes_after_having_and_the_stage_gets_private_kinds() {
         let snowflake = dialect();
         let names: Vec<_> = snowflake
+            .syntax()
             .select_clauses()
             .iter()
             .map(|slot| slot.key.as_str())
@@ -204,29 +205,40 @@ mod tests {
                 "from", "where", "group_by", "having", "qualify", "window", "order_by", "limit"
             ]
         );
-        let qualify = snowflake.select_clauses()[4].spec.as_ref().unwrap();
+        let qualify = snowflake.syntax().select_clauses()[4]
+            .spec
+            .as_ref()
+            .unwrap();
         assert_eq!(qualify.node, NodeRef::Role(Role::WindowFilter));
-        assert_eq!(snowflake.table_sources().len(), 1);
+        assert_eq!(snowflake.syntax().table_sources().len(), 1);
         // A role needs no private kind. The `@` token form's name node gets one, then the stage
         // reference.
         assert_eq!(
-            snowflake.private_kind("StageName"),
+            snowflake.syntax().private_kind("StageName"),
             Some(SyntaxKind::CORE_END)
         );
         assert_eq!(
-            snowflake.private_kind("StageReference"),
+            snowflake.syntax().private_kind("StageReference"),
             Some(SyntaxKind::CORE_END + 1)
         );
         assert_eq!(
-            snowflake.private_kind_name(SyntaxKind::CORE_END + 1),
+            snowflake
+                .syntax()
+                .private_kind_name(SyntaxKind::CORE_END + 1),
             Some("StageReference")
         );
-        assert_eq!(snowflake.private_kind("Nope"), None);
-        assert_eq!(snowflake.private_kind_name(SyntaxKind::CORE_END + 2), None);
-        assert_eq!(snowflake.private_kind_name(3), None);
+        assert_eq!(snowflake.syntax().private_kind("Nope"), None);
+        assert_eq!(
+            snowflake
+                .syntax()
+                .private_kind_name(SyntaxKind::CORE_END + 2),
+            None
+        );
+        assert_eq!(snowflake.syntax().private_kind_name(3), None);
         // The ANSI dialect is untouched.
         assert!(
-            !Dialect::ansi()
+            !crate::ansi::dialect()
+                .syntax()
                 .select_clauses()
                 .iter()
                 .any(|slot| slot.key.as_str() == "qualify")

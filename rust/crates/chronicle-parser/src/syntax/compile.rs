@@ -1,30 +1,28 @@
-//! Compiles the syntax parts of a dialect (operators, clause slots, table sources, token forms and
-//! private node kinds) from a base plus a dialect's additions, validating as it goes.
+//! Compiles a dialect's grammar (operators, clause slots, table sources, token forms, hooks and
+//! private node kinds) from a base plus a dialect's additions, validating it against the dialect's
+//! words and lexing as it goes.
 
-use crate::dialect::{Construct, DialectError};
+use super::{Construct, SyntaxError};
 use crate::extension::ExtensionSlot;
 use crate::hook::HookSlot;
 use crate::names::{ClauseKey, LevelKey, Name, NodeName};
 use crate::operator_form::{Form, Part, Symbol, Word};
 use crate::operators::{
-    Level, LevelPlacement, MAX_FORM_LEN, MAX_LEVELS, OpKind, Operand, Operator, OperatorTable,
-    Position, SetOperators, SetPlacement,
+    Level, LevelPlacement, MAX_LEVELS, OpKind, Operand, Operator, OperatorTable, Position,
+    SetOperators, SetPlacement,
 };
 use crate::spec::{
     Anchor, ClauseSlot, ClauseSpec, CoreClause, FormSlot, FormSpec, LOOKAHEAD, NodeRef, Place,
-    Rule, SourceSlot, SourceSpec, Terminal, TokenForm, core_forms, core_joins, core_statements,
+    Rule, SourceSlot, SourceSpec, Terminal, TokenForm,
 };
-use crate::type_catalog::{TypeSpec, ansi_types};
 use chronicle_syntax::SyntaxKind;
 use std::collections::BTreeSet;
 
-/// A dialect's compiled syntax.
+/// A dialect's compiled grammar.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SyntaxConfig {
+pub(crate) struct Grammar {
     pub(crate) operators: OperatorTable,
     pub(crate) set_operators: SetOperators,
-    pub(crate) lexical: chronicle_lexer::LexicalConfig,
-    pub(crate) types: Vec<TypeSpec>,
     pub(crate) clauses: Vec<ClauseSlot>,
     pub(crate) sources: Vec<SourceSlot>,
     pub(crate) forms: Vec<FormSlot>,
@@ -38,14 +36,37 @@ pub(crate) struct SyntaxConfig {
     pub(crate) statement_hooks: Vec<HookSlot>,
 }
 
+impl Grammar {
+    /// No grammar at all: what a dialect that extends nothing starts from (D74).
+    pub(crate) fn empty() -> Self {
+        Self {
+            operators: OperatorTable::new(Vec::new()),
+            set_operators: SetOperators::new(Vec::new()),
+            clauses: Vec::new(),
+            sources: Vec::new(),
+            forms: Vec::new(),
+            joins: Vec::new(),
+            statements: Vec::new(),
+            token_forms: Vec::new(),
+            private_kinds: Vec::new(),
+            extensions: Vec::new(),
+            statement_hooks: Vec::new(),
+        }
+    }
+
+    /// Whether this grammar has any statement: a statement form or a statement hook.
+    pub(crate) fn has_statements(&self) -> bool {
+        !self.statements.is_empty() || !self.statement_hooks.is_empty()
+    }
+}
+
 /// What a builder collected, before validation.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct SyntaxInput {
+pub(crate) struct GrammarInput {
     pub(crate) token_forms: Vec<TokenForm>,
     pub(crate) level_inserts: Vec<(Level, LevelPlacement)>,
     pub(crate) operator_adds: Vec<(LevelKey, Operator)>,
     pub(crate) set_operator_adds: Vec<(Word, SetPlacement)>,
-    pub(crate) types: Vec<TypeSpec>,
     pub(crate) clauses: Vec<ClauseSpec>,
     pub(crate) sources: Vec<SourceSpec>,
     pub(crate) forms: Vec<FormSpec>,
@@ -55,106 +76,34 @@ pub(crate) struct SyntaxInput {
     pub(crate) statement_hooks: Vec<HookSlot>,
 }
 
-#[allow(
-    clippy::expect_used,
-    reason = "invariant: every core clause name is a snake_case literal"
-)]
-pub(crate) fn ansi() -> SyntaxConfig {
-    SyntaxConfig {
-        operators: OperatorTable::new(crate::operators::ansi_levels()),
-        set_operators: SetOperators::ansi(),
-        lexical: crate::ansi_lexical::lexical(),
-        types: ansi_types(),
-        clauses: CoreClause::ALL
-            .iter()
-            .enumerate()
-            .map(|(index, &core)| {
-                let spec = core.grammar().map(|(role, rule)| {
-                    let anchor = match index.checked_sub(1).and_then(|i| CoreClause::ALL.get(i)) {
-                        Some(previous) => Anchor::After((*previous).into()),
-                        None => Anchor::Before(CoreClause::From.into()),
-                    };
-                    ClauseSpec::new(
-                        Name::new(core.name()).expect("core clause names are snake_case"),
-                        anchor,
-                        NodeRef::Role(role),
-                        rule,
-                    )
-                });
-                let dispatch = match &spec {
-                    Some(spec) => spec.rule.dispatch_keys().into_iter().collect(),
-                    None => vec![
-                        core.words()
-                            .into_iter()
-                            .take(LOOKAHEAD)
-                            .map(Terminal::Word)
-                            .collect(),
-                    ],
-                };
-                ClauseSlot {
-                    key: core.into(),
-                    spec,
-                    dispatch,
-                }
-            })
-            .collect(),
-        sources: Vec::new(),
-        forms: core_forms()
-            .into_iter()
-            .map(|spec| FormSlot {
-                dispatch: spec.rule.dispatch_keys().into_iter().collect(),
-                spec,
-            })
-            .collect(),
-        joins: core_joins()
-            .into_iter()
-            .map(|spec| FormSlot {
-                dispatch: spec.rule.dispatch_keys().into_iter().collect(),
-                spec,
-            })
-            .collect(),
-        statements: core_statements()
-            .into_iter()
-            .map(|spec| FormSlot {
-                dispatch: spec.rule.dispatch_keys().into_iter().collect(),
-                spec,
-            })
-            .collect(),
-        token_forms: Vec::new(),
-        private_kinds: Vec::new(),
-        extensions: Vec::new(),
-        statement_hooks: Vec::new(),
-    }
-}
-
 fn is_word_token(text: &str) -> bool {
     text.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
 }
 
-fn invalid(what: Construct, name: &str) -> DialectError {
-    DialectError::InvalidName {
+fn invalid(what: Construct, name: &str) -> SyntaxError {
+    SyntaxError::InvalidName {
         what,
         name: name.to_owned(),
     }
 }
 
-/// Applies `input` on top of `base`, under the dialect's own `lexical` choices: a dialect states
-/// all of its lexing and inherits none (D91). `declared` says whether this dialect declares a word
-/// as a keyword (reserved or not).
+/// Applies `input` on top of `base`, under the dialect's own `lexical` choices and `words`: a
+/// dialect states all of its lexing and inherits none (D91), and its grammar uses only words it
+/// declares.
 pub(crate) fn compile(
-    base: &SyntaxConfig,
-    lexical: chronicle_lexer::LexicalConfig,
-    input: SyntaxInput,
-    declared: &dyn Fn(&str) -> bool,
-) -> Result<SyntaxConfig, DialectError> {
+    base: &Grammar,
+    lexical: &chronicle_lexer::LexicalConfig,
+    words: &chronicle_language::Words,
+    input: GrammarInput,
+) -> Result<Grammar, SyntaxError> {
+    let declared = &|word: &str| words.is_declared(word);
     let mut config = base.clone();
-    config.lexical = lexical;
     let mut private_nodes = base.private_kinds.clone();
 
     // Token forms.
     for form in input.token_forms {
         if config.token_forms.iter().any(|f| f.name == form.name) {
-            return Err(DialectError::DuplicateName {
+            return Err(SyntaxError::DuplicateName {
                 what: Construct::TokenForm,
                 name: form.name.to_string(),
             });
@@ -162,36 +111,18 @@ pub(crate) fn compile(
         register_node(&mut private_nodes, &form.kind_name())?;
         config.token_forms.push(form);
     }
-    // Each word prefix must be able to make a prefixed word without changing the common set.
-    for prefix in &config.lexical.word_prefixes {
-        config
-            .lexical
-            .check_word_prefix(prefix)
-            .map_err(|conflict| DialectError::InvalidWordPrefix {
-                prefix: prefix.clone(),
-                conflict,
-            })?;
-    }
-    // Each string prefix's content must be readable under its escape rule.
-    for prefix in &config.lexical.string_prefixes {
-        prefix
-            .check()
-            .map_err(|conflict| DialectError::InvalidStringPrefix {
-                prefix: prefix.clone(),
-                conflict,
-            })?;
-    }
+    // The lexing must be readable as declared; the lexer checks its own configuration.
+    lexical.check()?;
     // A token form names a prefixed word, which the lexer makes only for a declared word prefix.
     // Inherited forms count too: a dialect states its whole lexing (D91). Prefixes are compared
     // by spelling, as the lexer reads them.
     if let Some(form) = config.token_forms.iter().find(|form| {
-        !config
-            .lexical
+        !lexical
             .word_prefixes
             .iter()
             .any(|prefix| prefix.text() == form.prefix.text())
     }) {
-        return Err(DialectError::UndeclaredWordPrefix {
+        return Err(SyntaxError::UndeclaredWordPrefix {
             prefix: form.prefix.clone(),
             form: form.name.clone(),
         });
@@ -200,7 +131,7 @@ pub(crate) fn compile(
     // Operator levels, then operators added to existing levels.
     for (level, placement) in input.level_inserts {
         if config.operators.position(&level.name).is_some() {
-            return Err(DialectError::DuplicateName {
+            return Err(SyntaxError::DuplicateName {
                 what: Construct::OperatorLevel,
                 name: level.name.to_string(),
             });
@@ -210,7 +141,7 @@ pub(crate) fn compile(
             LevelPlacement::LooserThan(name) => (name, 0),
         };
         let Some(position) = config.operators.position(anchor) else {
-            return Err(DialectError::UnknownLevel {
+            return Err(SyntaxError::UnknownLevel {
                 level: anchor.clone(),
             });
         };
@@ -219,49 +150,30 @@ pub(crate) fn compile(
             .levels_mut()
             .insert(position + offset, level);
     }
-    for spec in input.types {
-        let valid = !spec.words.is_empty()
-            && spec.words.len() <= MAX_FORM_LEN
-            && spec.words.iter().all(|word| is_word_token(word.text()));
-        if !valid {
-            return Err(invalid(Construct::Type, &type_words(&spec)));
-        }
-        if config
-            .types
-            .iter()
-            .any(|existing| existing.words == spec.words)
-        {
-            return Err(DialectError::DuplicateName {
-                what: Construct::Type,
-                name: type_words(&spec),
-            });
-        }
-        config.types.push(spec);
-    }
     for (word, placement) in input.set_operator_adds {
         if !is_word_token(word.text()) {
             return Err(invalid(Construct::SetOperator, word.text()));
         }
         if !declared(word.text()) {
-            return Err(DialectError::UndeclaredWord {
+            return Err(SyntaxError::UndeclaredWord {
                 word: word.clone(),
                 used_by: "a set operator".to_owned(),
             });
         }
         if config.set_operators.binding(&word).is_some() {
-            return Err(DialectError::DuplicateName {
+            return Err(SyntaxError::DuplicateName {
                 what: Construct::SetOperator,
                 name: word.text().to_owned(),
             });
         }
         let other = placement.anchor().clone();
         if config.set_operators.insert(word, &placement).is_none() {
-            return Err(DialectError::UnknownSetOperator { operator: other });
+            return Err(SyntaxError::UnknownSetOperator { operator: other });
         }
     }
     for (level, operator) in input.operator_adds {
         let Some(position) = config.operators.position(&level) else {
-            return Err(DialectError::UnknownLevel {
+            return Err(SyntaxError::UnknownLevel {
                 level: level.clone(),
             });
         };
@@ -270,7 +182,7 @@ pub(crate) fn compile(
             .push(operator);
     }
     if config.operators.levels().len() > MAX_LEVELS {
-        return Err(DialectError::TooManyLevels { max: MAX_LEVELS });
+        return Err(SyntaxError::TooManyLevels { max: MAX_LEVELS });
     }
     let mut seen_operators = BTreeSet::new();
     for level in config.operators.levels() {
@@ -278,7 +190,7 @@ pub(crate) fn compile(
             validate_operator(operator, declared)?;
             let key = (operator.kind(), operator.form.to_string());
             if !seen_operators.insert(key) {
-                return Err(DialectError::DuplicateOperator {
+                return Err(SyntaxError::DuplicateOperator {
                     form: operator.form.clone(),
                 });
             }
@@ -293,8 +205,8 @@ pub(crate) fn compile(
                 .symbols()
                 .chain(separator.into_iter().flat_map(|form| form.symbols()))
             {
-                if !symbol.is_scanned_by_default() && !config.lexical.declares(symbol) {
-                    return Err(DialectError::UndeclaredSymbol {
+                if !symbol.is_scanned_by_default() && !lexical.declares(symbol) {
+                    return Err(SyntaxError::UndeclaredSymbol {
                         symbol: symbol.clone(),
                         used_by: format!("the operator `{}`", operator.form),
                     });
@@ -313,7 +225,7 @@ pub(crate) fn compile(
             .iter()
             .any(|slot| slot.key.as_str() == clause.name.as_str())
         {
-            return Err(DialectError::DuplicateName {
+            return Err(SyntaxError::DuplicateName {
                 what: Construct::Clause,
                 name: clause.name.to_string(),
             });
@@ -324,7 +236,7 @@ pub(crate) fn compile(
             &clause.rule,
             Place::SelectClause,
             &config.token_forms,
-            &config.lexical,
+            lexical,
             declared,
             &mut private_nodes,
         )?;
@@ -333,7 +245,7 @@ pub(crate) fn compile(
             Anchor::Before(name) => (name, 0),
         };
         let Some(position) = config.clauses.iter().position(|slot| &slot.key == anchor) else {
-            return Err(DialectError::UnknownClause {
+            return Err(SyntaxError::UnknownClause {
                 clause: anchor.clone(),
             });
         };
@@ -350,7 +262,7 @@ pub(crate) fn compile(
     // Table sources.
     for source in input.sources {
         if config.sources.iter().any(|s| s.spec.name == source.name) {
-            return Err(DialectError::DuplicateName {
+            return Err(SyntaxError::DuplicateName {
                 what: Construct::TableSource,
                 name: source.name.to_string(),
             });
@@ -361,7 +273,7 @@ pub(crate) fn compile(
             &source.rule,
             Place::TableSource,
             &config.token_forms,
-            &config.lexical,
+            lexical,
             declared,
             &mut private_nodes,
         )?;
@@ -378,7 +290,7 @@ pub(crate) fn compile(
         input.forms,
         &mut config.forms,
         &config.token_forms,
-        &config.lexical,
+        lexical,
         declared,
         &mut private_nodes,
     )?;
@@ -388,7 +300,7 @@ pub(crate) fn compile(
         input.joins,
         &mut config.joins,
         &config.token_forms,
-        &config.lexical,
+        lexical,
         declared,
         &mut private_nodes,
     )?;
@@ -398,7 +310,7 @@ pub(crate) fn compile(
         input.statements,
         &mut config.statements,
         &config.token_forms,
-        &config.lexical,
+        lexical,
         declared,
         &mut private_nodes,
     )?;
@@ -409,7 +321,7 @@ pub(crate) fn compile(
             .iter()
             .any(|slot| slot.name == extension.name)
         {
-            return Err(DialectError::DuplicateName {
+            return Err(SyntaxError::DuplicateName {
                 what: Construct::Extension,
                 name: extension.name.to_string(),
             });
@@ -434,10 +346,10 @@ fn add_forms(
     lexical: &chronicle_lexer::LexicalConfig,
     declared: &dyn Fn(&str) -> bool,
     private_nodes: &mut Vec<NodeName>,
-) -> Result<(), DialectError> {
+) -> Result<(), SyntaxError> {
     for spec in specs {
         if slots.iter().any(|slot| slot.spec.name == spec.name) {
-            return Err(DialectError::DuplicateName {
+            return Err(SyntaxError::DuplicateName {
                 what,
                 name: spec.name.to_string(),
             });
@@ -466,16 +378,16 @@ fn add_hooks(
     hooks: Vec<HookSlot>,
     slots: &mut Vec<HookSlot>,
     declared: &dyn Fn(&str) -> bool,
-) -> Result<(), DialectError> {
+) -> Result<(), SyntaxError> {
     for hook in hooks {
         if slots.iter().any(|slot| slot.type_id() == hook.type_id()) {
-            return Err(DialectError::DuplicateHook {
+            return Err(SyntaxError::DuplicateHook {
                 hook: hook.name().to_owned(),
             });
         }
         for word in hook.first_words().words() {
             if !(is_word_token(word.text()) && declared(word.text())) {
-                return Err(DialectError::UndeclaredWord {
+                return Err(SyntaxError::UndeclaredWord {
                     word: word.clone(),
                     used_by: hook.name().to_owned(),
                 });
@@ -486,7 +398,7 @@ fn add_hooks(
                 .iter()
                 .any(|keyword| keyword.as_str() == first.text())
         {
-            return Err(DialectError::AmbiguousForms {
+            return Err(SyntaxError::AmbiguousForms {
                 first: "query".to_owned(),
                 second: hook.name().to_owned(),
                 lookahead: first.text().to_owned(),
@@ -498,10 +410,13 @@ fn add_hooks(
 }
 
 /// The words a query begins with. A statement hook beginning with one would be chosen instead.
-const QUERY_START: [crate::Keyword; 2] = [crate::Keyword::Select, crate::Keyword::With];
+const QUERY_START: [crate::keywords::Keyword; 2] = [
+    crate::keywords::Keyword::Select,
+    crate::keywords::Keyword::With,
+];
 
 /// Number each hook's kind after the private kinds. Numbers need not be stable across versions.
-fn allocate_hook_kinds(config: &mut SyntaxConfig) {
+fn allocate_hook_kinds(config: &mut Grammar) {
     let first = SyntaxKind::CORE_END
         .saturating_add(u16::try_from(config.private_kinds.len()).unwrap_or(u16::MAX));
     for (index, slot) in config.statement_hooks.iter_mut().enumerate() {
@@ -510,9 +425,9 @@ fn allocate_hook_kinds(config: &mut SyntaxConfig) {
     }
 }
 
-fn register_node(nodes: &mut Vec<NodeName>, name: &NodeName) -> Result<(), DialectError> {
+fn register_node(nodes: &mut Vec<NodeName>, name: &NodeName) -> Result<(), SyntaxError> {
     if nodes.contains(name) {
-        return Err(DialectError::DuplicateName {
+        return Err(SyntaxError::DuplicateName {
             what: Construct::Node,
             name: name.to_string(),
         });
@@ -524,11 +439,11 @@ fn register_node(nodes: &mut Vec<NodeName>, name: &NodeName) -> Result<(), Diale
 fn validate_operator(
     operator: &Operator,
     declared: &dyn Fn(&str) -> bool,
-) -> Result<(), DialectError> {
-    let bad = || DialectError::InvalidOperator {
+) -> Result<(), SyntaxError> {
+    let bad = || SyntaxError::InvalidOperator {
         form: operator.form.clone(),
     };
-    let check = |form: &Form| -> Result<(), DialectError> {
+    let check = |form: &Form| -> Result<(), SyntaxError> {
         if form.is_empty() || form.len() > crate::operators::MAX_FORM_LEN {
             return Err(bad());
         }
@@ -539,7 +454,7 @@ fn validate_operator(
                         return Err(bad());
                     }
                     if !declared(word.text()) {
-                        return Err(DialectError::UndeclaredWord {
+                        return Err(SyntaxError::UndeclaredWord {
                             word: word.clone(),
                             used_by: format!("operator `{}`", operator.form),
                         });
@@ -574,10 +489,10 @@ fn validate_construct(
     lexical: &chronicle_lexer::LexicalConfig,
     declared: &dyn Fn(&str) -> bool,
     private_nodes: &mut Vec<NodeName>,
-) -> Result<(), DialectError> {
+) -> Result<(), SyntaxError> {
     match node {
         NodeRef::Role(role) if !role.fits(place) => {
-            return Err(DialectError::RoleMisused {
+            return Err(SyntaxError::RoleMisused {
                 role: *role,
                 construct: name.to_owned(),
             });
@@ -588,7 +503,7 @@ fn validate_construct(
     validate_rule(name, rule, token_forms, lexical, declared, private_nodes)?;
     // The engine chooses a form by its first terminal, so every way a rule begins needs one.
     if rule.dispatch_keys().iter().any(Vec::is_empty) {
-        return Err(DialectError::RuleMustStartWithTerminal {
+        return Err(SyntaxError::RuleMustStartWithTerminal {
             construct: name.to_owned(),
         });
     }
@@ -602,12 +517,12 @@ fn validate_rule(
     lexical: &chronicle_lexer::LexicalConfig,
     declared: &dyn Fn(&str) -> bool,
     private_nodes: &mut Vec<NodeName>,
-) -> Result<(), DialectError> {
+) -> Result<(), SyntaxError> {
     rule.try_walk(&mut |node| match node {
         // A node inside a rule: a role must be one meant for inside a rule, a private name is
         // allocated a kind.
         Rule::Node(NodeRef::Role(role), _) if !role.fits(Place::InsideRule) => {
-            Err(DialectError::RoleMisused {
+            Err(SyntaxError::RoleMisused {
                 role: *role,
                 construct: construct.to_owned(),
             })
@@ -615,11 +530,11 @@ fn validate_rule(
         Rule::Node(NodeRef::Private(name), _) => register_node(private_nodes, name),
         // Each repetition must consume input, so the repeated rule must begin with a terminal.
         Rule::Many(inner) if inner.dispatch_keys().iter().any(Vec::is_empty) => {
-            Err(DialectError::RuleMustStartWithTerminal {
+            Err(SyntaxError::RuleMustStartWithTerminal {
                 construct: construct.to_owned(),
             })
         }
-        Rule::List { sep, .. } if !symbol_is_valid(sep) => Err(DialectError::InvalidSymbol {
+        Rule::List { sep, .. } if !symbol_is_valid(sep) => Err(SyntaxError::InvalidSymbol {
             symbol: sep.text().to_owned(),
         }),
         // A rule can only match a symbol the dialect's lexing reads: the common set or one it
@@ -629,7 +544,7 @@ fn validate_rule(
                 && !symbol.is_scanned_by_default()
                 && !lexical.declares(symbol) =>
         {
-            Err(DialectError::UndeclaredSymbol {
+            Err(SyntaxError::UndeclaredSymbol {
                 symbol: symbol.clone(),
                 used_by: construct.to_owned(),
             })
@@ -639,24 +554,24 @@ fn validate_rule(
             if is_word_token(&upper) && declared(&upper) {
                 Ok(())
             } else {
-                Err(DialectError::UndeclaredWord {
+                Err(SyntaxError::UndeclaredWord {
                     word: word.clone(),
                     used_by: construct.to_owned(),
                 })
             }
         }
-        Rule::Symbol(symbol) if !symbol_is_valid(symbol) => Err(DialectError::InvalidSymbol {
+        Rule::Symbol(symbol) if !symbol_is_valid(symbol) => Err(SyntaxError::InvalidSymbol {
             symbol: symbol.text().to_owned(),
         }),
         Rule::Token(name) if !token_forms.iter().any(|form| &form.name == name) => {
-            Err(DialectError::UnknownTokenForm { name: name.clone() })
+            Err(SyntaxError::UnknownTokenForm { name: name.clone() })
         }
         _ => Ok(()),
     })
 }
 
 /// Every extension a rule names must be registered.
-fn check_extensions(config: &SyntaxConfig) -> Result<(), DialectError> {
+fn check_extensions(config: &Grammar) -> Result<(), SyntaxError> {
     let mut rules: Vec<&Rule> = Vec::new();
     rules.extend(
         config
@@ -672,7 +587,7 @@ fn check_extensions(config: &SyntaxConfig) -> Result<(), DialectError> {
     for rule in rules {
         rule.try_walk(&mut |node| match node {
             Rule::Extension(name) if !config.extensions.iter().any(|slot| &slot.name == name) => {
-                Err(DialectError::UnknownExtension {
+                Err(SyntaxError::UnknownExtension {
                     name: name.to_string(),
                 })
             }
@@ -686,7 +601,7 @@ fn check_extensions(config: &SyntaxConfig) -> Result<(), DialectError> {
 /// declares both is rejected. When one form's lookahead is a strict prefix of another's (`LIMIT`
 /// and `LIMIT BY`), the longer one wins, as with operators. Clauses and table sources are chosen in
 /// different places, so each set only conflicts within itself.
-fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
+fn check_dispatch(config: &Grammar) -> Result<(), SyntaxError> {
     type Forms = Vec<(String, BTreeSet<Vec<Terminal>>)>;
     // The lexer tells token forms apart by prefix spelling only, so two forms with one prefix
     // begin alike: each form is keyed by the first form declared with its prefix.
@@ -715,28 +630,26 @@ fn check_dispatch(config: &SyntaxConfig) -> Result<(), DialectError> {
         ),
         other => describe_terminal(other),
     };
-    let register = |forms: &mut Forms,
-                    name: &str,
-                    keys: BTreeSet<Vec<Terminal>>|
-     -> Result<(), DialectError> {
-        let keys: BTreeSet<Vec<Terminal>> = keys
-            .into_iter()
-            .map(|key| key.into_iter().map(by_prefix).collect())
-            .collect();
-        if let Some((other, shared)) = forms.iter().find_map(|(other, other_keys)| {
-            keys.intersection(other_keys)
-                .next()
-                .map(|key| (other.clone(), key.clone()))
-        }) {
-            return Err(DialectError::AmbiguousForms {
-                first: other,
-                second: name.to_owned(),
-                lookahead: shared.iter().map(describe).collect::<Vec<_>>().join(" "),
-            });
-        }
-        forms.push((name.to_owned(), keys));
-        Ok(())
-    };
+    let register =
+        |forms: &mut Forms, name: &str, keys: BTreeSet<Vec<Terminal>>| -> Result<(), SyntaxError> {
+            let keys: BTreeSet<Vec<Terminal>> = keys
+                .into_iter()
+                .map(|key| key.into_iter().map(by_prefix).collect())
+                .collect();
+            if let Some((other, shared)) = forms.iter().find_map(|(other, other_keys)| {
+                keys.intersection(other_keys)
+                    .next()
+                    .map(|key| (other.clone(), key.clone()))
+            }) {
+                return Err(SyntaxError::AmbiguousForms {
+                    first: other,
+                    second: name.to_owned(),
+                    lookahead: shared.iter().map(describe).collect::<Vec<_>>().join(" "),
+                });
+            }
+            forms.push((name.to_owned(), keys));
+            Ok(())
+        };
 
     let mut clauses: Forms = CoreClause::ALL
         .iter()
@@ -814,13 +727,4 @@ fn symbol_is_valid(symbol: &Symbol) -> bool {
         Symbol::Custom(text) => Symbol::custom(text).is_ok(),
         _ => true,
     }
-}
-
-/// The words of a type spelling, joined by spaces, for messages.
-fn type_words(spec: &crate::type_catalog::TypeSpec) -> String {
-    spec.words
-        .iter()
-        .map(|word| word.text())
-        .collect::<Vec<_>>()
-        .join(" ")
 }

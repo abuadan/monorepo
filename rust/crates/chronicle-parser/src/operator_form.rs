@@ -5,43 +5,10 @@
 //! word is a [`Keyword`] of ANSI SQL, or a word a dialect adds (`GLOB`). A symbol is one
 //! the scanner already knows, one of the common dialect operators, or a validated custom spelling.
 
-use crate::Keyword;
+use chronicle_language::Keyword;
+pub use chronicle_language::Word;
 pub use chronicle_lexer::{InvalidSymbol, Symbol};
 use std::fmt;
-
-/// A word in an operator form.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum Word {
-    /// A word of ANSI SQL.
-    Keyword(Keyword),
-    /// A word a dialect adds, such as `GLOB`, stored upper-case.
-    Other(Box<str>),
-}
-
-impl Word {
-    /// A dialect's own word. A word that is an ANSI keyword is read as that keyword, so
-    /// `Word::other("is")` and `Keyword::Is` are the same word.
-    pub fn other(text: &str) -> Self {
-        text.parse::<Keyword>().map_or_else(
-            |_| Self::Other(text.to_ascii_uppercase().into()),
-            Self::Keyword,
-        )
-    }
-
-    /// The word as written, upper-case.
-    pub fn text(&self) -> &str {
-        match self {
-            Self::Keyword(keyword) => keyword.as_str(),
-            Self::Other(text) => text,
-        }
-    }
-}
-
-impl From<Keyword> for Word {
-    fn from(keyword: Keyword) -> Self {
-        Self::Keyword(keyword)
-    }
-}
 
 /// One element of an operator form.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -151,18 +118,6 @@ impl fmt::Display for Form {
     }
 }
 
-impl PartialOrd for Word {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for Word {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.text().cmp(other.text())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,12 +137,6 @@ mod tests {
         assert_eq!(Symbol::custom("#>>").unwrap(), Symbol::Custom("#>>".into()));
         assert!(Symbol::custom("a>").is_err());
         assert!(Symbol::custom("").is_err());
-    }
-
-    #[test]
-    fn an_ansi_word_is_the_same_whichever_way_it_is_made() {
-        assert_eq!(Word::other("is"), Word::Keyword(Keyword::Is));
-        assert_eq!(Word::other("glob"), Word::Other("GLOB".into()));
     }
 
     #[test]

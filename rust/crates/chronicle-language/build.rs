@@ -92,7 +92,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .collect::<Vec<_>>()
         .join("\n    ");
     let generated_non_reserved = format!(
-        "/// SQL non-reserved words (sorted), generated from `data/non_reserved.txt`.\npub(crate) const NON_RESERVED: &[&str] = &[\n    {non_reserved_entries}\n];\n"
+        "/// SQL non-reserved words (sorted), generated from `data/non_reserved.txt`.\npub const NON_RESERVED: &[&str] = &[\n    {non_reserved_entries}\n];\n"
     );
 
     let output = PathBuf::from(env::var_os("OUT_DIR").ok_or("OUT_DIR is not set")?);

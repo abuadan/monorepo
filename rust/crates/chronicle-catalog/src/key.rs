@@ -3,7 +3,7 @@
 use std::fmt;
 
 use chronicle_ast::{Ident, ObjectName, Quote};
-use chronicle_dialect::{Dialect, Fold};
+use chronicle_language::{Fold, NameRules};
 
 /// A name after folding: unquoted names are folded by the dialect, quoted names are kept exact.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -73,19 +73,20 @@ pub enum ObjectKey {
 }
 
 impl ObjectKey {
-    /// The key of the relation `name` names under `dialect`. Levels fill from the right. A missing
-    /// schema is the dialect's default schema (folded like an unquoted name) or else
-    /// [`Qualifier::SessionDefault`]; a missing catalog is always [`Qualifier::SessionDefault`].
+    /// The key of the relation `name` names under a dialect's name rules. Levels fill from the
+    /// right. A missing schema is the rules' default schema (folded like an unquoted name) or
+    /// else [`Qualifier::SessionDefault`]; a missing catalog is always
+    /// [`Qualifier::SessionDefault`].
     ///
-    /// A name with more parts than [`Dialect::name_parts`] is an error. A name with no parts cannot
-    /// come from lowering; it gets an empty [`Name`] rather than a panic.
-    pub fn relation(name: &ObjectName, dialect: &Dialect) -> Result<ObjectKey, TooManyNameParts> {
-        let allowed = dialect.name_parts();
+    /// A name with more parts than [`NameRules::name_parts`] is an error. A name with no parts
+    /// cannot come from lowering; it gets an empty [`Name`] rather than a panic.
+    pub fn relation(name: &ObjectName, rules: &NameRules) -> Result<ObjectKey, TooManyNameParts> {
+        let allowed = rules.name_parts();
         let parts = name.parts.len();
         if parts > usize::from(allowed) {
             return Err(TooManyNameParts { parts, allowed });
         }
-        let fold = dialect.fold();
+        let fold = rules.fold();
         let ident = |from_end: usize| {
             parts
                 .checked_sub(from_end)
@@ -95,7 +96,7 @@ impl ObjectKey {
             ident(from_end).map(|ident| Qualifier::Named(Name::fold(ident, fold)))
         };
         let own = ident(1).map_or_else(|| Name::new(""), |ident| Name::fold(ident, fold));
-        let schema = level(2).unwrap_or_else(|| match dialect.default_schema() {
+        let schema = level(2).unwrap_or_else(|| match rules.default_schema() {
             Some(schema) => Qualifier::Named(Name::fold_text(schema, fold)),
             None => Qualifier::SessionDefault,
         });
@@ -143,19 +144,19 @@ impl std::error::Error for TooManyNameParts {}
 mod tests {
     use super::*;
     use chronicle_ast::{Statement, lower};
-    use chronicle_dialect::Dialect;
+    use chronicle_authoring::Dialect;
     use chronicle_source::FileId;
 
     fn name_of(sql: &str, dialect: &Dialect) -> chronicle_ast::ObjectName {
-        let parse = chronicle_parser::parse(&format!("CREATE TABLE {sql} (id int)"), dialect);
-        match lower(&parse, FileId(0)).remove(0) {
+        let parse = chronicle_authoring::parse(&format!("CREATE TABLE {sql} (id int)"), dialect);
+        match lower(&parse, dialect.name_rules(), FileId(0)).remove(0) {
             Statement::CreateTable(create) => create.name,
             other => panic!("not a create table: {other:?}"),
         }
     }
 
     fn key(sql: &str, dialect: &Dialect) -> Result<ObjectKey, TooManyNameParts> {
-        ObjectKey::relation(&name_of(sql, dialect), dialect)
+        ObjectKey::relation(&name_of(sql, dialect), dialect.name_rules())
     }
 
     fn named(text: &str) -> Qualifier {
@@ -188,14 +189,15 @@ mod tests {
 
     #[test]
     fn every_spelling_of_a_quoted_path_has_one_key() {
-        use chronicle_dialect::IdentifierQuote;
+        use chronicle_authoring::IdentifierQuote;
         let bigquery = Dialect::builder(
             "bq",
-            chronicle_dialect::LexicalConfig {
+            chronicle_authoring::LexicalConfig {
                 identifier_quotes: vec![IdentifierQuote::Backtick],
-                ..Dialect::ansi().lexical().clone()
+                ..chronicle_dialects::ansi::dialect().lexical().clone()
             },
         )
+        .extends(&chronicle_dialects::ansi::dialect())
         .quoted_path(IdentifierQuote::Backtick)
         .fold(Fold::None)
         .build()
@@ -233,7 +235,7 @@ mod tests {
         );
         // The ANSI baseline folds to upper case and has no default schema.
         assert_eq!(
-            key("t", &Dialect::ansi()),
+            key("t", &chronicle_dialects::ansi::dialect()),
             Ok(relation(
                 Qualifier::SessionDefault,
                 Qualifier::SessionDefault,
@@ -244,11 +246,15 @@ mod tests {
 
     #[test]
     fn the_default_schema_is_folded_like_an_unquoted_name() {
-        let dialect = Dialect::builder("test", Dialect::ansi().lexical().clone())
-            .fold(chronicle_dialect::Fold::Lower)
-            .default_schema("Main")
-            .build()
-            .unwrap();
+        let dialect = Dialect::builder(
+            "test",
+            chronicle_dialects::ansi::dialect().lexical().clone(),
+        )
+        .extends(&chronicle_dialects::ansi::dialect())
+        .fold(chronicle_authoring::Fold::Lower)
+        .default_schema("Main")
+        .build()
+        .unwrap();
         assert_eq!(
             key("t", &dialect),
             Ok(relation(Qualifier::SessionDefault, named("main"), "t"))

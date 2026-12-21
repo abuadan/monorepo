@@ -5,12 +5,12 @@ edition = "2024"
 
 [dependencies]
 chronicle-ast = { path = "../chronicle-ast" }
-chronicle-dialect = { path = "../chronicle-dialect" }
+chronicle-language = { path = "../chronicle-language" }
 chronicle-source = { path = "../chronicle-source" }
 
 [dev-dependencies]
+chronicle-authoring = { path = "../chronicle-authoring" }
 chronicle-dialects = { path = "../chronicle-dialects" }
-chronicle-parser = { path = "../chronicle-parser" }
 
 [lints]
 workspace = true

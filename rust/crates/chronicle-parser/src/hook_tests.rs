@@ -2,10 +2,12 @@
 //! its first words consumes at least one token, events balance, errors carry exact spans, and
 //! recovery synchronises on every hook's first words.
 
-use super::{Dialect, Event, Expectation, Input, ParseErrorKind, grammar, parse};
-use chronicle_dialect::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
-use chronicle_dialect::operator_form::{Symbol, Word};
-use chronicle_dialect::spec::Terminal;
+use super::{Event, Expectation, Input, ParseErrorKind, Syntax, grammar, parse};
+use crate::ansi;
+use crate::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
+use crate::operator_form::{Symbol, Word};
+use crate::spec::Terminal;
+use crate::test_dialect::TestDialect;
 use chronicle_lexer::{SourceText, TextRange, TextSize};
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
 
@@ -98,8 +100,8 @@ impl SyntaxHook for Tolerant {
     }
 }
 
-fn hooks() -> Dialect {
-    Dialect::builder("hooks", Dialect::ansi().lexical().clone())
+fn hooks() -> Syntax {
+    TestDialect::builder("hooks", ansi::syntax().lexical().clone())
         .reserve([
             Word::other("STALL"),
             Word::other("NEST"),
@@ -115,8 +117,8 @@ fn hooks() -> Dialect {
 }
 
 /// The tree as `Kind@range "text"` lines, naming private kinds through the dialect.
-fn snapshot(source: &str, dialect: &Dialect) -> Vec<String> {
-    fn visit(element: SyntaxElement, dialect: &Dialect, depth: usize, out: &mut Vec<String>) {
+fn snapshot(source: &str, dialect: &Syntax) -> Vec<String> {
+    fn visit(element: SyntaxElement, dialect: &Syntax, depth: usize, out: &mut Vec<String>) {
         let name = |kind: SyntaxKind| match dialect.private_kind_name(kind.raw()) {
             Some(name) => name.to_owned(),
             None => format!("{kind:?}"),
@@ -167,7 +169,7 @@ impl SyntaxHook for Loads {
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
         p.wrap(p.node::<Self>(), |p| {
             p.expect(&word("LOAD"))?;
-            p.expect(&Terminal::Token(chronicle_dialect::name!("stage")))
+            p.expect(&Terminal::Token(crate::name!("stage")))
         })
     }
 }
@@ -176,11 +178,11 @@ impl SyntaxHook for Loads {
 fn a_token_form_a_hook_eats_gets_the_same_name_node_as_in_a_rule() {
     let lexing = chronicle_lexer::LexicalConfig {
         word_prefixes: vec![Symbol::At],
-        ..Dialect::ansi().lexical().clone()
+        ..ansi::syntax().lexical().clone()
     };
-    let dialect = Dialect::builder("loads", lexing)
+    let dialect = TestDialect::builder("loads", lexing)
         .reserve([Word::other("LOAD")])
-        .token_form(chronicle_dialect::name!("stage"), Symbol::At)
+        .token_form(crate::name!("stage"), Symbol::At)
         .statement(Loads)
         .build()
         .unwrap();
@@ -344,7 +346,7 @@ fn recovery_synchronises_on_a_hooks_first_words() {
 
 #[test]
 fn a_dialect_without_the_hook_does_not_know_its_words() {
-    assert!(parse("NEST (1)", &Dialect::ansi()).into_result().is_err());
+    assert!(parse("NEST (1)", &ansi::syntax()).into_result().is_err());
 }
 
 #[test]

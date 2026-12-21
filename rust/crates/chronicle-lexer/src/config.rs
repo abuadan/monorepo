@@ -59,9 +59,27 @@ impl LexicalConfig {
         self.identifier_quotes.contains(&quote)
     }
 
-    /// Whether `prefix` can work as a word prefix under this configuration, or why not.
-    pub fn check_word_prefix(&self, prefix: &Symbol) -> Result<(), WordPrefixConflict> {
-        crate::scanner::word_prefix_conflict(prefix.text(), self)
+    /// Whether this configuration can be lexed as declared: each word prefix can make a prefixed
+    /// word without changing the common lexical set, and each string prefix's content can be read
+    /// under its escape rule. The first problem found, in declaration order.
+    pub fn check(&self) -> Result<(), LexicalConfigError> {
+        for prefix in &self.word_prefixes {
+            crate::scanner::word_prefix_conflict(prefix.text(), self).map_err(|conflict| {
+                LexicalConfigError::InvalidWordPrefix {
+                    prefix: prefix.clone(),
+                    conflict,
+                }
+            })?;
+        }
+        for prefix in &self.string_prefixes {
+            prefix
+                .check()
+                .map_err(|conflict| LexicalConfigError::InvalidStringPrefix {
+                    prefix: prefix.clone(),
+                    conflict,
+                })?;
+        }
+        Ok(())
     }
 
     /// Whether the dialect declares `symbol` (the common set is not declared: it is always there).
@@ -73,6 +91,39 @@ impl LexicalConfig {
             .any(|declared| declared.text() == symbol.text())
     }
 }
+
+/// Why a lexical configuration cannot be lexed as declared ([`LexicalConfig::check`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LexicalConfigError {
+    /// A word prefix can never make a prefixed word, or would change how the common lexical set
+    /// is read.
+    InvalidWordPrefix {
+        prefix: Symbol,
+        conflict: WordPrefixConflict,
+    },
+    /// A string prefix declares a content kind and an escape rule that cannot be read together.
+    InvalidStringPrefix {
+        prefix: StringPrefix,
+        conflict: StringPrefixConflict,
+    },
+}
+
+impl fmt::Display for LexicalConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidWordPrefix { prefix, conflict } => {
+                write!(f, "`{}` cannot be a word prefix: {conflict}", prefix.text())
+            }
+            Self::InvalidStringPrefix { prefix, conflict } => write!(
+                f,
+                "`{}` cannot be a string prefix: {conflict}",
+                prefix.spelling()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for LexicalConfigError {}
 
 /// Why a declared word prefix cannot work as one: the text it would glue is already read another
 /// way, before word prefixes are tried, or the spelling is not the dialect's to change.
@@ -538,6 +589,59 @@ mod tests {
             );
         }
         assert!(string("U&").unwrap().is("u&"));
+    }
+
+    /// The lexer validates its own configuration: each word prefix and each string prefix.
+    #[test]
+    fn check_rejects_an_invalid_word_prefix_and_an_invalid_string_prefix() {
+        use super::{LexicalConfigError, StringPrefixConflict, WordPrefixConflict};
+        use crate::Symbol;
+
+        let valid = crate::test_config();
+        assert_eq!(valid.check(), Ok(()));
+
+        let dotted = super::LexicalConfig {
+            word_prefixes: vec![Symbol::Dot],
+            ..crate::test_config()
+        };
+        let error = dotted.check().unwrap_err();
+        assert_eq!(
+            error,
+            LexicalConfigError::InvalidWordPrefix {
+                prefix: Symbol::Dot,
+                conflict: WordPrefixConflict::CommonSymbol,
+            }
+        );
+        assert!(error.to_string().contains("`.` cannot be a word prefix"));
+
+        let ue = StringPrefix::new(
+            "UE",
+            StringContent::UnicodeEscapes,
+            Escapes::DoubledOrBackslash,
+        )
+        .unwrap();
+        let backslashed = super::LexicalConfig {
+            string_prefixes: vec![ue.clone()],
+            ..crate::test_config()
+        };
+        let error = backslashed.check().unwrap_err();
+        assert_eq!(
+            error,
+            LexicalConfigError::InvalidStringPrefix {
+                prefix: ue,
+                conflict: StringPrefixConflict::UnicodeEscapesWithBackslashQuotes,
+            }
+        );
+        let message = error.to_string();
+        for named in [
+            "`UE` cannot be a string prefix",
+            "UnicodeEscapes",
+            "DoubledOrBackslash",
+        ] {
+            assert!(message.contains(named), "{message}");
+        }
+        fn assert_error<E: std::error::Error + Clone + PartialEq + Eq + Send + Sync + 'static>() {}
+        assert_error::<LexicalConfigError>();
     }
 
     #[test]

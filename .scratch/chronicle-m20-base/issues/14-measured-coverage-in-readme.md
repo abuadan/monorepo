@@ -13,7 +13,7 @@ README.md's "Today" section and roadmap.md's "Built and verified" state what par
 
 ## Touches
 
-- `chronicle-benchmark`: `upstream_dialect` parses the Postgres file with `chronicle_dialects::postgres::dialect()` (today only Snowflake is mapped, `src/lib.rs:63-68`); the accepted-list is regenerated. (08 owns the rest of the Postgres corpus; this is the one line the numbers need.)
+- `chronicle-benchmark`: `upstream_dialect` parses the Postgres file with `chronicle_dialects::postgres::dialect()` (today only Snowflake is mapped, in `upstream_dialect` in `src/lib.rs`); the accepted-list is regenerated. (08 owns the rest of the Postgres corpus; this is the one line the numbers need.)
 - README.md "Today": "the parser half is complete" becomes what is built (lossless CST, recovery, typed hooks) plus the measured acceptance per dialect
 - roadmap.md "Built and verified": the same numbers; roadmap.md "Where we are" (Verification): the counts; conventions.md: the command that produces them, if it changes
 

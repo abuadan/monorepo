@@ -171,12 +171,18 @@ fn check_project(project: &str, dialect: &Dialect) -> Result<bool, CliError> {
 
     let parsed = parse(&source, dialect);
     let mut problems = diagnostics(parsed.errors(), &source);
-    let statements = lower(&parsed, FileId(0));
+    let statements = lower(&parsed, dialect.name_rules(), FileId(0));
     let mut catalog = InMemoryCatalog::new(Completeness::Complete);
-    for change in schema_changes(&statements, dialect) {
+    for change in schema_changes(&statements, dialect.name_rules()) {
         catalog.apply(&change);
     }
-    let model = bind(&statements, &catalog, dialect);
+    let model = bind(
+        &statements,
+        &catalog,
+        dialect.name_rules(),
+        dialect.words(),
+        dialect.label(),
+    );
     problems.extend(
         model
             .errors()

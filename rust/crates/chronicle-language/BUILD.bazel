@@ -10,6 +10,7 @@ extract_cargo_lints(
     workspace = "//rust:Cargo.toml",
 )
 
+# Generates the keyword enum from the checked-in word lists (KEYWORDS.md).
 cargo_build_script(
     name = "build_script",
     srcs = ["build.rs"],
@@ -21,25 +22,24 @@ cargo_build_script(
 )
 
 rust_library(
-    name = "chronicle-dialect",
+    name = "chronicle-language",
     srcs = glob(["src/**/*.rs"]),
     edition = "2024",
     lint_config = ":lints",
     deps = [
         ":build_script",
         "//rust/crates/chronicle-lexer",
-        "//rust/crates/chronicle-syntax",
         "//rust/crates/chronicle-types",
     ],
 )
 
 rust_test(
-    name = "chronicle_dialect_test",
-    crate = ":chronicle-dialect",
+    name = "chronicle_language_test",
+    crate = ":chronicle-language",
     lint_config = ":lints",
 )
 
 rust_doc_test(
-    name = "chronicle_dialect_doc_test",
-    crate = ":chronicle-dialect",
+    name = "chronicle_language_doc_test",
+    crate = ":chronicle-language",
 )

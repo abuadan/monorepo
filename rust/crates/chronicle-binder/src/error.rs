@@ -3,6 +3,7 @@
 use std::fmt;
 
 use chronicle_diagnostics::{Applicability, Code, Diagnostic, Edit, Label, Suggestion};
+use chronicle_language::DialectLabel;
 use chronicle_source::Span;
 
 const UNKNOWN_TABLE: Code = Code::new("chronicle::bind::unknown_table");
@@ -93,7 +94,7 @@ impl BindError {
         name: String,
         parts: usize,
         allowed: u8,
-        dialect: &str,
+        dialect: &DialectLabel,
     ) -> Self {
         BindError {
             span,
@@ -101,7 +102,7 @@ impl BindError {
             detail: Detail::TooManyNameParts {
                 parts,
                 allowed,
-                dialect: dialect.to_owned(),
+                dialect: dialect.to_string(),
             },
         }
     }

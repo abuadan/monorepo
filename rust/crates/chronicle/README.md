@@ -119,6 +119,6 @@ Dialect differences end at lowering; everything above it is written once for eve
 | [GLOSSARY.md](GLOSSARY.md) | the terms Chronicle uses |
 | [conventions.md](conventions.md) | how work is done: tests, verification, writing |
 | [`chronicle-lexer/LEXING.md`](../chronicle-lexer/LEXING.md) | how SQL text becomes tokens |
-| [`chronicle-dialect/KEYWORDS.md`](../chronicle-dialect/KEYWORDS.md) | the keyword list and reserved words |
+| [`chronicle-language/KEYWORDS.md`](../chronicle-language/KEYWORDS.md) | the keyword list and reserved words |
 | [`chronicle-parser/README.md`](../chronicle-parser/README.md) | the grammar, recovery and tree building |
 | [`chronicle-benchmark/README.md`](../chronicle-benchmark/README.md) | the corpus, reports and benchmarks |

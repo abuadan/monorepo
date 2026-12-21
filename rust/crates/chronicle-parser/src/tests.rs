@@ -1,4 +1,6 @@
-use super::{Dialect, Event, Expectation, FoundToken, Help, Input, SourceText, grammar, parse};
+use super::{Event, Expectation, FoundToken, Help, Input, SourceText, Syntax, grammar, parse};
+use crate::test_dialect::TestDialect;
+use crate::{SyntaxError, ansi};
 
 fn src(source: &str) -> SourceText<'_> {
     SourceText::try_from(source).unwrap()
@@ -9,7 +11,7 @@ use chronicle_lexer::{LexicalConfig, TextRange, TextSize};
 fn ansi_lexing_with_at() -> LexicalConfig {
     LexicalConfig {
         word_prefixes: vec![Symbol::At],
-        ..Dialect::ansi().lexical().clone()
+        ..ansi::syntax().lexical().clone()
     }
 }
 
@@ -20,24 +22,22 @@ fn text_range(start: usize, end: usize) -> TextRange {
     )
 }
 use super::ParseErrorKind;
-use chronicle_dialect::Keyword;
-use chronicle_dialect::names::{AnsiLevel, ClauseKey, Name, NodeName};
-use chronicle_dialect::operator_form::{Symbol, Word};
-use chronicle_dialect::operators::{Assoc, Level, LevelPlacement, Operator};
-use chronicle_dialect::spec::CoreClause;
-use chronicle_dialect::spec::{
-    self, Anchor, ClauseSpec, FormSpec, NodeRef, Role, Rule, SourceSpec, Terminal,
-};
-use chronicle_dialect::{name, node_name};
+use crate::Keyword;
+use crate::names::{AnsiLevel, ClauseKey, Name, NodeName};
+use crate::operator_form::{Symbol, Word};
+use crate::operators::{Assoc, Level, LevelPlacement, Operator};
+use crate::spec::CoreClause;
+use crate::spec::{self, Anchor, ClauseSpec, FormSpec, NodeRef, Role, Rule, SourceSpec, Terminal};
+use crate::{name, node_name};
 use chronicle_lexer::{IdentifierQuote, TokenKind};
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
 
 /// A test dialect with a `QUALIFY` clause after `HAVING` and `@stage` table sources: one clause
 /// slot, one token form and one table source, built through the public builder. (Snowflake's own
 /// definition lives in `chronicle-dialects`, which the parser cannot depend on.)
-fn qualify_and_stage() -> Dialect {
-    Dialect::builder("qualify-and-stage", ansi_lexing_with_at())
-        .extends(Dialect::ansi())
+fn qualify_and_stage() -> Syntax {
+    TestDialect::builder("qualify-and-stage", ansi_lexing_with_at())
+        .extends(ansi::syntax())
         .reserve([Word::other("QUALIFY")])
         .token_form(name!("stage"), Symbol::At)
         .table_source(SourceSpec::new(
@@ -56,12 +56,12 @@ fn qualify_and_stage() -> Dialect {
 }
 
 fn syntax_snapshot(root: &SyntaxNode) -> Vec<String> {
-    syntax_snapshot_in(root, &Dialect::ansi())
+    syntax_snapshot_in(root, &ansi::syntax())
 }
 
 /// The tree as text, naming a dialect's private kinds through the dialect.
-fn syntax_snapshot_in(root: &SyntaxNode, dialect: &Dialect) -> Vec<String> {
-    fn visit(element: SyntaxElement, dialect: &Dialect, snapshot: &mut Vec<String>) {
+fn syntax_snapshot_in(root: &SyntaxNode, dialect: &Syntax) -> Vec<String> {
+    fn visit(element: SyntaxElement, dialect: &Syntax, snapshot: &mut Vec<String>) {
         let name = |kind: SyntaxKind| match dialect.private_kind_name(kind.raw()) {
             Some(name) => name.to_owned(),
             None => format!("{kind:?}"),
@@ -86,10 +86,24 @@ fn syntax_snapshot_in(root: &SyntaxNode, dialect: &Dialect) -> Vec<String> {
     snapshot
 }
 
+/// A parse names the dialect it was parsed with, so a tool can say which dialect produced a tree
+/// (D90); the name is a label, shown and not compared (D21).
+#[test]
+fn a_parse_shows_the_label_of_the_dialect_it_was_parsed_with() {
+    let acme = TestDialect::builder("acme", ansi::lexical())
+        .build()
+        .unwrap();
+    assert_eq!(parse("SELECT 1", &acme).dialect().to_string(), "acme");
+    assert_eq!(
+        parse("SELECT 1", &ansi::syntax()).dialect().to_string(),
+        "ansi"
+    );
+}
+
 #[test]
 fn parses_ansi_select_and_preserves_source() {
     let source = "SELECT x";
-    let root = parse(source, &Dialect::ansi())
+    let root = parse(source, &ansi::syntax())
         .into_result()
         .expect("valid subset")
         .syntax();
@@ -112,12 +126,12 @@ fn parses_ansi_select_and_preserves_source() {
     );
 
     let source = "SELECT x, 7 FROM t -- keep me";
-    let root = parse(source, &Dialect::ansi())
+    let root = parse(source, &ansi::syntax())
         .into_result()
         .expect("valid subset")
         .syntax();
     assert_eq!(root.text().to_string(), source);
-    let input = Input::new(src(source), &Dialect::ansi());
+    let input = Input::new(src(source), &ansi::syntax());
     let (events, errors) = grammar::parse_events(&input);
     assert!(errors.is_empty());
     // Events carry no text: each `Token` consumes the next significant token of the input.
@@ -201,7 +215,7 @@ fn parses_dialect_additions_only_when_selected() {
             "Token(Identifier, \"x\")",
         ]
     );
-    let error = parse(source, &Dialect::ansi())
+    let error = parse(source, &ansi::syntax())
         .into_result()
         .unwrap_err()
         .first()
@@ -213,7 +227,7 @@ fn parses_dialect_additions_only_when_selected() {
 
 #[test]
 fn dialect_keyword_interpretation_is_above_the_raw_lexer() {
-    let ansi = Input::new(src("QUALIFY"), &Dialect::ansi());
+    let ansi = Input::new(src("QUALIFY"), &ansi::syntax());
     let ansi_word = ansi.nth(0).unwrap();
     assert_eq!(ansi_word.kind(), TokenKind::Word);
     assert!(!ansi.is_keyword(ansi_word, "QUALIFY"));
@@ -228,7 +242,7 @@ fn dialect_keyword_interpretation_is_above_the_raw_lexer() {
 
 #[test]
 fn reports_malformed_input_offsets_and_expectations() {
-    let error = parse("SELECT FROM t", &Dialect::ansi())
+    let error = parse("SELECT FROM t", &ansi::syntax())
         .into_result()
         .unwrap_err()
         .first()
@@ -247,7 +261,7 @@ fn reports_malformed_input_offsets_and_expectations() {
     );
 
     let source = "SELECT x FROM";
-    let error = parse(source, &Dialect::ansi())
+    let error = parse(source, &ansi::syntax())
         .into_result()
         .unwrap_err()
         .first()
@@ -257,7 +271,7 @@ fn reports_malformed_input_offsets_and_expectations() {
     assert_eq!(error.found(), None);
 
     let source = "SELECT 'oops";
-    let error = parse(source, &Dialect::ansi())
+    let error = parse(source, &ansi::syntax())
         .into_result()
         .unwrap_err()
         .first()
@@ -272,7 +286,7 @@ fn reports_malformed_input_offsets_and_expectations() {
 #[test]
 fn error_span_and_diagnostic_label_use_utf8_byte_offsets() {
     let source = "SELECT 'é', FROM t";
-    let error = parse(source, &Dialect::ansi())
+    let error = parse(source, &ansi::syntax())
         .into_result()
         .unwrap_err()
         .first()
@@ -294,7 +308,7 @@ fn error_span_and_diagnostic_label_use_utf8_byte_offsets() {
 #[test]
 fn rejects_dialect_grammar_under_ansi_mode() {
     let source = "SELECT x FROM t AS u QUALIFY x";
-    let error = parse(source, &Dialect::ansi())
+    let error = parse(source, &ansi::syntax())
         .into_result()
         .unwrap_err()
         .first()
@@ -307,7 +321,7 @@ fn rejects_dialect_grammar_under_ansi_mode() {
 #[test]
 fn parses_ctes_and_nested_queries_into_distinct_cst_nodes() {
     let source = "WITH c AS (SELECT x) SELECT * FROM (SELECT x)";
-    let root = parse(source, &Dialect::ansi())
+    let root = parse(source, &ansi::syntax())
         .into_result()
         .expect("CTE and derived query")
         .syntax();
@@ -352,7 +366,7 @@ fn parses_ctes_and_nested_queries_into_distinct_cst_nodes() {
 #[test]
 fn parses_set_operations_as_a_query_expression() {
     let source = "SELECT a UNION ALL SELECT b";
-    let root = parse(source, &Dialect::ansi())
+    let root = parse(source, &ansi::syntax())
         .into_result()
         .expect("set operation")
         .syntax();
@@ -400,7 +414,7 @@ fn parses_every_query_production_and_rejects_incomplete_forms() {
         "(SELECT x UNION SELECT y)",
     ];
     for source in valid {
-        let root = parse(source, &Dialect::ansi())
+        let root = parse(source, &ansi::syntax())
             .into_result()
             .unwrap_or_else(|error| panic!("expected valid query {source:?}: {error}"))
             .syntax();
@@ -419,7 +433,7 @@ fn parses_every_query_production_and_rejects_incomplete_forms() {
     ];
     for source in invalid {
         assert!(
-            parse(source, &Dialect::ansi()).into_result().is_err(),
+            parse(source, &ansi::syntax()).into_result().is_err(),
             "expected invalid query {source:?} to be rejected"
         );
     }
@@ -428,7 +442,7 @@ fn parses_every_query_production_and_rejects_incomplete_forms() {
 #[test]
 fn query_entry_point_rejects_non_query_statement_families() {
     for source in ["TRUNCATE t", "GRANT SELECT ON t TO u"] {
-        let error = parse(source, &Dialect::ansi())
+        let error = parse(source, &ansi::syntax())
             .into_result()
             .unwrap_err()
             .first()
@@ -445,7 +459,7 @@ fn query_entry_point_rejects_non_query_statement_families() {
 #[test]
 fn allows_non_clause_keywords_as_names() {
     let source = "SELECT date, user FROM value";
-    let root = parse(source, &Dialect::ansi())
+    let root = parse(source, &ansi::syntax())
         .into_result()
         .expect("non-clause keywords as names")
         .syntax();
@@ -463,7 +477,7 @@ fn a_digit_led_run_in_ansi_is_one_lexical_error_at_its_exact_span() {
         ("SELECT 1e+", "1e+"),
         ("SELECT 1abc", "1abc"),
     ] {
-        let errors = parse(source, &Dialect::ansi()).into_result().unwrap_err();
+        let errors = parse(source, &ansi::syntax()).into_result().unwrap_err();
         let error = errors.first();
         assert_eq!(
             error.kind(),
@@ -482,7 +496,7 @@ fn a_digit_led_run_in_ansi_is_one_lexical_error_at_its_exact_span() {
 #[test]
 fn parse_preserves_partial_cst_and_records_errors() {
     let source = "SELECT x FROM )";
-    let output = parse(source, &Dialect::ansi());
+    let output = parse(source, &ansi::syntax());
     assert!(!output.errors().is_empty());
     assert_eq!(output.syntax().text().to_string(), source);
     assert!(
@@ -497,7 +511,7 @@ fn oversized_source_yields_an_empty_root_and_one_error_instead_of_panicking() {
     // A real 4 GiB string is never allocated: the output builder is exercised directly.
     let output = super::Parse::source_too_large(
         chronicle_lexer::SourceTooLarge { len: 5_000_000_000 },
-        &Dialect::ansi(),
+        &ansi::syntax(),
     );
     assert_eq!(output.syntax().text().to_string(), "");
     assert_eq!(output.errors().len(), 1);
@@ -525,7 +539,7 @@ fn recovery_keeps_every_byte_for_lexical_errors() {
         "SELECT x ! y",
         "SELECT x FROM t WHERE £",
     ] {
-        let output = parse(source, &Dialect::ansi());
+        let output = parse(source, &ansi::syntax());
         assert!(!output.errors().is_empty(), "{source:?}");
         assert_eq!(output.syntax().text().to_string(), source, "{source:?}");
     }
@@ -561,7 +575,7 @@ fn trivia_is_not_inside_nodes_at_the_edges() {
         "SELECT a /* mid */ UNION ALL SELECT b",
     ];
     for source in sources {
-        let root = parse(source, &Dialect::ansi())
+        let root = parse(source, &ansi::syntax())
             .into_result()
             .unwrap()
             .syntax();
@@ -586,7 +600,7 @@ fn trivia_is_not_inside_nodes_at_the_edges() {
 #[test]
 fn trailing_and_leading_trivia_belong_to_the_root() {
     let source = "  SELECT x  -- end";
-    let root = parse(source, &Dialect::ansi())
+    let root = parse(source, &ansi::syntax())
         .into_result()
         .unwrap()
         .syntax();
@@ -600,7 +614,7 @@ fn trailing_and_leading_trivia_belong_to_the_root() {
 
 #[test]
 fn recovery_creates_no_empty_error_node_when_nothing_remains() {
-    let output = parse("SELECT x FROM", &Dialect::ansi());
+    let output = parse("SELECT x FROM", &ansi::syntax());
     assert_eq!(output.errors().len(), 1);
     assert!(
         output
@@ -618,7 +632,7 @@ fn each_lexical_error_is_reported_exactly_once() {
         ("/* open", 1),
         ("SELECT £ FROM t WHERE £", 2),
     ] {
-        let output = parse(source, &Dialect::ansi());
+        let output = parse(source, &ansi::syntax());
         let lexical = output
             .errors
             .iter()
@@ -640,7 +654,7 @@ fn significant_tokens(root: &SyntaxNode) -> Vec<(SyntaxKind, String)> {
 #[test]
 fn a_dialect_keyword_is_only_reserved_as_a_name_in_that_dialect() {
     let source = "SELECT qualify FROM t";
-    let _ = parse(source, &Dialect::ansi())
+    let _ = parse(source, &ansi::syntax())
         .into_result()
         .expect("QUALIFY is an ordinary name under ANSI");
     let error = parse(source, &qualify_and_stage())
@@ -659,7 +673,7 @@ fn a_dialect_keyword_is_only_reserved_as_a_name_in_that_dialect() {
 fn name_positions_hold_identifier_tokens_never_keyword_tokens() {
     // DATE, USER and VALUE are on the ANSI reserved word list but are accepted as names here.
     let source = "WITH value AS (SELECT date, user FROM value) SELECT * FROM value";
-    let root = parse(source, &Dialect::ansi())
+    let root = parse(source, &ansi::syntax())
         .into_result()
         .unwrap()
         .syntax();
@@ -689,7 +703,7 @@ fn name_positions_hold_identifier_tokens_never_keyword_tokens() {
 #[test]
 fn quoted_reserved_words_are_quoted_identifier_names() {
     let source = "SELECT \"SELECT\", `from` FROM [where]";
-    let dialect = Dialect::builder(
+    let dialect = TestDialect::builder(
         "quotes",
         chronicle_lexer::LexicalConfig {
             identifier_quotes: vec![
@@ -698,7 +712,7 @@ fn quoted_reserved_words_are_quoted_identifier_names() {
                 IdentifierQuote::Bracket,
             ],
             symbols: Vec::new(),
-            ..Dialect::ansi().lexical().clone()
+            ..ansi::syntax().lexical().clone()
         },
     )
     .build()
@@ -715,7 +729,7 @@ fn quoted_reserved_words_are_quoted_identifier_names() {
 #[test]
 fn unexpected_select_item_has_a_typed_kind_and_exact_span() {
     use super::ParseErrorKind;
-    let error = parse("SELECT FROM t", &Dialect::ansi())
+    let error = parse("SELECT FROM t", &ansi::syntax())
         .into_result()
         .unwrap_err()
         .first()
@@ -736,13 +750,13 @@ fn unexpected_select_item_has_a_typed_kind_and_exact_span() {
 
 #[test]
 fn a_missing_keyword_names_the_keyword() {
-    let error = parse("SELECT x AS y t", &Dialect::ansi())
+    let error = parse("SELECT x AS y t", &ansi::syntax())
         .into_result()
         .unwrap_err()
         .first()
         .clone();
     assert_eq!(error.expected(), Some(&Expectation::StatementEnd));
-    let error = parse("WITH c SELECT x", &Dialect::ansi())
+    let error = parse("WITH c SELECT x", &ansi::syntax())
         .into_result()
         .unwrap_err()
         .first()
@@ -760,7 +774,7 @@ fn a_missing_keyword_names_the_keyword() {
 #[test]
 fn missing_syntax_is_reported_right_after_the_last_token_not_after_trivia() {
     use super::ParseErrorKind;
-    let error = parse("SELECT x FROM   \n", &Dialect::ansi())
+    let error = parse("SELECT x FROM   \n", &ansi::syntax())
         .into_result()
         .unwrap_err()
         .first()
@@ -777,7 +791,7 @@ fn missing_syntax_is_reported_right_after_the_last_token_not_after_trivia() {
 
 #[test]
 fn literal_contents_never_appear_in_errors() {
-    let error = parse("SELECT x FROM 'secret@example.com'", &Dialect::ansi())
+    let error = parse("SELECT x FROM 'secret@example.com'", &ansi::syntax())
         .into_result()
         .unwrap_err()
         .first()
@@ -789,7 +803,7 @@ fn literal_contents_never_appear_in_errors() {
     );
     assert!(!format!("{error:?}").contains("secret"));
 
-    let error = parse("SELECT x FROM t WHERE 12345 +", &Dialect::ansi())
+    let error = parse("SELECT x FROM t WHERE 12345 +", &ansi::syntax())
         .into_result()
         .unwrap_err()
         .first()
@@ -801,7 +815,7 @@ fn literal_contents_never_appear_in_errors() {
 fn a_reserved_word_used_as_a_name_gets_a_quoting_hint() {
     use super::ParseErrorKind;
     let source = "WITH select AS (SELECT 1) SELECT x";
-    let error = parse(source, &Dialect::ansi())
+    let error = parse(source, &ansi::syntax())
         .into_result()
         .unwrap_err()
         .first()
@@ -818,14 +832,14 @@ fn a_reserved_word_used_as_a_name_gets_a_quoting_hint() {
         error.help().map(ToString::to_string).as_deref(),
         Some("`SELECT` is a reserved word; quote it to use it as a name")
     );
-    let output = parse("WITH \"select\" AS (SELECT 1) SELECT x", &Dialect::ansi());
+    let output = parse("WITH \"select\" AS (SELECT 1) SELECT x", &ansi::syntax());
     assert!(output.errors().is_empty(), "{:?}", output.errors());
 }
 
 #[test]
 fn every_error_kind_has_a_stable_code_display_and_in_bounds_span() {
     use chronicle_lexer::{LexError, LexErrorKind};
-    let samples: Vec<(String, Dialect)> = [
+    let samples: Vec<(String, Syntax)> = [
         "SELECT FROM t",
         "SELECT x FROM",
         "SELECT 'oops",
@@ -839,7 +853,7 @@ fn every_error_kind_has_a_stable_code_display_and_in_bounds_span() {
         r"SELECT U&'\00zz'",
     ]
     .iter()
-    .map(|source| ((*source).to_owned(), Dialect::ansi()))
+    .map(|source| ((*source).to_owned(), ansi::syntax()))
     .collect();
     let mut codes = std::collections::BTreeSet::new();
     for (source, dialect) in &samples {
@@ -892,7 +906,7 @@ fn parse_returns_every_error_as_one_error_value() {
     use chronicle_lexer::LexErrorKind;
 
     // `£` extends a word (D91), and is no name character in the standard's repertoire.
-    let errors = parse("SELECT FROM t £", &Dialect::ansi())
+    let errors = parse("SELECT FROM t £", &ansi::syntax())
         .into_result()
         .unwrap_err();
     assert_eq!(errors.iter().count(), 2);
@@ -911,7 +925,7 @@ fn parse_returns_every_error_as_one_error_value() {
     assert_eq!(spans, by_value);
 
     // A single error has no "and N more" suffix, and an empty list is not an error value.
-    let one = parse("SELECT 1 +", &Dialect::ansi())
+    let one = parse("SELECT 1 +", &ansi::syntax())
         .into_result()
         .unwrap_err();
     assert!(!one.to_string().contains("more"));
@@ -925,7 +939,7 @@ fn an_unclosed_parenthesis_points_at_both_places() {
     use super::{ParseErrorKind, error::Delimiter};
 
     let source = "SELECT x FROM (SELECT y";
-    let error = parse(source, &Dialect::ansi())
+    let error = parse(source, &ansi::syntax())
         .into_result()
         .unwrap_err()
         .first()
@@ -958,7 +972,7 @@ fn an_unclosed_parenthesis_points_at_both_places() {
 #[test]
 fn a_stray_token_before_the_closing_parenthesis_is_unexpected_and_still_points_at_the_open() {
     let source = "SELECT x FROM (SELECT y AS a junk";
-    let error = parse(source, &Dialect::ansi())
+    let error = parse(source, &ansi::syntax())
         .into_result()
         .unwrap_err()
         .first()
@@ -975,7 +989,7 @@ fn a_stray_token_before_the_closing_parenthesis_is_unexpected_and_still_points_a
 #[test]
 fn missing_syntax_is_a_zero_width_span_at_the_end_of_the_last_token() {
     let source = "SELECT x FROM";
-    let error = parse(source, &Dialect::ansi())
+    let error = parse(source, &ansi::syntax())
         .into_result()
         .unwrap_err()
         .first()
@@ -986,7 +1000,7 @@ fn missing_syntax_is_a_zero_width_span_at_the_end_of_the_last_token() {
 
     // Multi-byte text before the gap keeps the span on a character boundary.
     let source = "SELECT 'é' FROM";
-    let error = parse(source, &Dialect::ansi())
+    let error = parse(source, &ansi::syntax())
         .into_result()
         .unwrap_err()
         .first()
@@ -994,9 +1008,9 @@ fn missing_syntax_is_a_zero_width_span_at_the_end_of_the_last_token() {
     assert!(source.is_char_boundary(usize::from(error.span().start())));
 
     // Empty input is a file with no statements, which is valid.
-    assert!(parse("", &Dialect::ansi()).into_result().is_ok());
+    assert!(parse("", &ansi::syntax()).into_result().is_ok());
     // A statement that ends the input too soon is drawn under the last token before the gap.
-    let error = parse("SELECT 1 +", &Dialect::ansi())
+    let error = parse("SELECT 1 +", &ansi::syntax())
         .into_result()
         .unwrap_err()
         .first()
@@ -1011,7 +1025,7 @@ const _: fn() = || {
 
 #[test]
 fn a_parse_result_crosses_threads_and_rebuilds_its_tree_on_demand() {
-    let parse = parse("SELECT x FROM t -- c", &Dialect::ansi());
+    let parse = parse("SELECT x FROM t -- c", &ansi::syntax());
     assert!(parse.errors().is_empty());
     let text = std::thread::spawn(move || parse.syntax().text().to_string())
         .join()
@@ -1021,7 +1035,7 @@ fn a_parse_result_crosses_threads_and_rebuilds_its_tree_on_demand() {
 
 #[test]
 fn a_parse_result_exposes_errors_and_converts_into_a_result() {
-    let good = parse("SELECT x", &Dialect::ansi());
+    let good = parse("SELECT x", &ansi::syntax());
     assert_eq!(good.syntax().text().to_string(), "SELECT x");
     assert_eq!(
         good.clone()
@@ -1033,7 +1047,7 @@ fn a_parse_result_exposes_errors_and_converts_into_a_result() {
         "SELECT x"
     );
 
-    let bad = parse("SELECT FROM t £", &Dialect::ansi());
+    let bad = parse("SELECT FROM t £", &ansi::syntax());
     assert_eq!(bad.errors().len(), 2);
     assert_eq!((&bad).into_iter().count(), 2);
     assert_eq!(bad.syntax().text().to_string(), "SELECT FROM t £");
@@ -1057,7 +1071,7 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
     // Fixtures that between them exercise every production, including a dialect clause and
     // recovery. A node kind that appears here but is not in the table (or the reverse) fails.
     // A dialect whose table source uses the core `TableSource` role.
-    let role_source = Dialect::builder("role-source", ansi_lexing_with_at())
+    let role_source = TestDialect::builder("role-source", ansi_lexing_with_at())
         .token_form(name!("stage"), Symbol::At)
         .table_source(SourceSpec::new(
             name!("stage"),
@@ -1067,7 +1081,7 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
         .build()
         .unwrap();
     // A dialect with a word postfix operator, so every expression node kind is exercised.
-    let postfix = Dialect::builder("postfix", Dialect::ansi().lexical().clone())
+    let postfix = TestDialect::builder("postfix", ansi::syntax().lexical().clone())
         .non_reserved([Word::other("ISNULL")])
         .operator_level(
             Level::new(
@@ -1082,55 +1096,55 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
     let fixtures = [
         ("SELECT -a + (b * c) isnull", &postfix),
         ("SELECT x FROM @stage", &role_source),
-        ("SELECT t.*, a AS b, c d FROM s.t u", &Dialect::ansi()),
+        ("SELECT t.*, a AS b, c d FROM s.t u", &ansi::syntax()),
         (
             "CREATE OR REPLACE VIEW s.v (a, b) AS SELECT 1, 2 UNION SELECT 3, 4; ;; SELECT 5",
-            &Dialect::ansi(),
+            &ansi::syntax(),
         ),
         (
             "WITH c (a, b) AS NOT MATERIALIZED (SELECT 1, 2) SELECT a FROM c",
-            &Dialect::ansi(),
+            &ansi::syntax(),
         ),
         (
             "SELECT a FROM t x LEFT OUTER JOIN u ON x.a = u.a JOIN v USING (b, c), w",
-            &Dialect::ansi(),
+            &ansi::syntax(),
         ),
         (
             "SELECT CAST(a AS int), CASE WHEN a THEN 1 ELSE 2 END, EXTRACT(year FROM d)",
-            &Dialect::ansi(),
+            &ansi::syntax(),
         ),
         (
             "SELECT DISTINCT a FROM t WHERE a > 1 GROUP BY a HAVING count(*) > 1 ORDER BY a DESC NULLS LAST, b LIMIT 5 OFFSET 2",
-            &Dialect::ansi(),
+            &ansi::syntax(),
         ),
         (
             "SELECT f(a, 1) BETWEEN 1 AND 2, x::numeric(10, 2), count(*), now()",
-            &Dialect::ansi(),
+            &ansi::syntax(),
         ),
         (
             "WITH c AS (SELECT x) SELECT * FROM (SELECT x) UNION ALL SELECT y FROM t",
-            &Dialect::ansi(),
+            &ansi::syntax(),
         ),
         (
             "SELECT trim(BOTH 'x' FROM a), a = ANY (SELECT 1), sum(a) OVER (PARTITION BY b ORDER BY c ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) FROM t WINDOW w AS (ORDER BY a)",
-            &Dialect::ansi(),
+            &ansi::syntax(),
         ),
         (
             "INSERT INTO t (a, b) VALUES (1, 2), (3, 4) RETURNING a; UPDATE t AS x SET a = 1, b = b + 1 FROM u WHERE x.id = u.id RETURNING a; DELETE FROM t USING u WHERE t.id = u.id; MERGE INTO t USING s ON t.id = s.id WHEN MATCHED AND s.x > 1 THEN UPDATE SET a = s.a WHEN NOT MATCHED THEN INSERT (a) VALUES (s.a) WHEN NOT MATCHED BY SOURCE THEN DELETE",
-            &Dialect::ansi(),
+            &ansi::syntax(),
         ),
         (
             "CREATE TABLE IF NOT EXISTS s.t (id BIGINT NOT NULL PRIMARY KEY, name VARCHAR(20) DEFAULT 'x' UNIQUE, ref INT REFERENCES o (id), CONSTRAINT c CHECK (id > 0), FOREIGN KEY (ref) REFERENCES o (id)); ALTER TABLE t ADD COLUMN c INT, DROP COLUMN IF EXISTS d CASCADE, RENAME COLUMN a TO b, ALTER COLUMN e SET DATA TYPE TEXT; ALTER TABLE t RENAME TO u; DROP TABLE IF EXISTS a, b.c CASCADE",
-            &Dialect::ansi(),
+            &ansi::syntax(),
         ),
         ("SELECT x FROM @stage QUALIFY x", &qualify_and_stage()),
         (
             "SELECT INTERVAL '1' DAY, DATE '2024-01-01', STRUCT(1 AS a)",
-            &Dialect::ansi(),
+            &ansi::syntax(),
         ),
         ("SELECT ARRAY[1, 2]", &subscript_dialect()),
-        ("SELECT U&'x' UESCAPE '!'", &Dialect::ansi()),
-        ("SELECT x FROM )", &Dialect::ansi()),
+        ("SELECT U&'x' UESCAPE '!'", &ansi::syntax()),
+        ("SELECT x FROM )", &ansi::syntax()),
     ];
     let mut emitted = BTreeSet::new();
     for (sql, dialect) in fixtures {
@@ -1154,7 +1168,7 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
 
 #[test]
 fn ansi_reserved_words_are_keyword_tokens_in_the_input() {
-    let input = Input::new(src("CREATE"), &Dialect::ansi());
+    let input = Input::new(src("CREATE"), &ansi::syntax());
     let token = input.nth(0).unwrap();
     assert!(input.is_keyword(token, "CREATE"));
     assert_eq!(input.syntax_kind(token), SyntaxKind::Keyword);
@@ -1164,8 +1178,8 @@ fn ansi_reserved_words_are_keyword_tokens_in_the_input() {
 fn a_dialect_built_at_runtime_changes_what_parses() {
     // `SET` is a clause word under ANSI, so it cannot be a name; a dialect may allow it.
     let source = "SELECT set FROM t";
-    assert!(parse(source, &Dialect::ansi()).into_result().is_err());
-    let lenient = Dialect::builder("lenient", Dialect::ansi().lexical().clone())
+    assert!(parse(source, &ansi::syntax()).into_result().is_err());
+    let lenient = TestDialect::builder("lenient", ansi::syntax().lexical().clone())
         .unreserve([Word::other("set")])
         .build()
         .unwrap();
@@ -1176,8 +1190,8 @@ fn a_dialect_built_at_runtime_changes_what_parses() {
     // Reserving a word makes it a keyword but does not give it a clause: the dialect has to
     // declare the clause (see the clause engine tests below).
     let source = "SELECT x FROM t QUALIFY x";
-    assert!(parse(source, &Dialect::ansi()).into_result().is_err());
-    let reserved_only = Dialect::builder("reserved-only", Dialect::ansi().lexical().clone())
+    assert!(parse(source, &ansi::syntax()).into_result().is_err());
+    let reserved_only = TestDialect::builder("reserved-only", ansi::syntax().lexical().clone())
         .reserve([Word::other("QUALIFY")])
         .build()
         .unwrap();
@@ -1193,7 +1207,7 @@ fn a_dialect_built_at_runtime_changes_what_parses() {
         .expect("the POC declares a QUALIFY clause");
 
     // A word prefix the dialect's lexing declares makes one token with the following word.
-    let staged = Dialect::builder("staged", ansi_lexing_with_at())
+    let staged = TestDialect::builder("staged", ansi_lexing_with_at())
         .token_form(name!("stage"), Symbol::At)
         .build()
         .unwrap();
@@ -1204,7 +1218,7 @@ fn a_dialect_built_at_runtime_changes_what_parses() {
             .is_err()
     );
     assert!(
-        parse("SELECT x FROM @stage", &Dialect::ansi())
+        parse("SELECT x FROM @stage", &ansi::syntax())
             .into_result()
             .is_err()
     );
@@ -1245,7 +1259,7 @@ fn kinds_in(parse: &super::Parse) -> Vec<SyntaxKind> {
         .collect()
 }
 
-fn first_error(source: &str, dialect: &Dialect) -> super::ParseError {
+fn first_error(source: &str, dialect: &Syntax) -> super::ParseError {
     parse(source, dialect)
         .into_result()
         .unwrap_err()
@@ -1255,7 +1269,7 @@ fn first_error(source: &str, dialect: &Dialect) -> super::ParseError {
 
 #[test]
 fn a_declared_role_clause_produces_the_core_kind_and_a_private_clause_a_dialect_kind() {
-    let dialect = Dialect::builder("x", Dialect::ansi().lexical().clone())
+    let dialect = TestDialect::builder("x", ansi::syntax().lexical().clone())
         .reserve([Word::other("QUALIFY")])
         .non_reserved([Word::other("SAMPLE")])
         .select_clause(clause(
@@ -1314,7 +1328,7 @@ fn a_clause_that_appears_twice_is_a_duplicate_with_the_first_as_related_span() {
 
 #[test]
 fn a_clause_after_one_that_must_follow_it_is_out_of_order() {
-    let dialect = Dialect::builder("x", Dialect::ansi().lexical().clone())
+    let dialect = TestDialect::builder("x", ansi::syntax().lexical().clone())
         .reserve([Word::other("HINT")])
         .select_clause(clause(
             "hint",
@@ -1342,7 +1356,7 @@ fn a_clause_after_one_that_must_follow_it_is_out_of_order() {
 
 #[test]
 fn the_longest_matching_form_is_chosen_by_two_tokens_of_lookahead() {
-    let dialect = Dialect::builder("x", Dialect::ansi().lexical().clone())
+    let dialect = TestDialect::builder("x", ansi::syntax().lexical().clone())
         .reserve([Word::other("SAMPLE")])
         .non_reserved([Word::other("BY")])
         .select_clause(clause(
@@ -1381,7 +1395,7 @@ fn the_longest_matching_form_is_chosen_by_two_tokens_of_lookahead() {
 
 #[test]
 fn rules_are_interpreted_with_optional_alternative_and_list_parts() {
-    let dialect = Dialect::builder("x", Dialect::ansi().lexical().clone())
+    let dialect = TestDialect::builder("x", ansi::syntax().lexical().clone())
         .reserve([Word::other("FETCH")])
         .non_reserved([
             Word::other("FIRST"),
@@ -1432,7 +1446,7 @@ fn rules_are_interpreted_with_optional_alternative_and_list_parts() {
 
 #[test]
 fn a_clause_word_missing_from_a_sequence_is_expected_by_name() {
-    let dialect = Dialect::builder("x", Dialect::ansi().lexical().clone())
+    let dialect = TestDialect::builder("x", ansi::syntax().lexical().clone())
         .reserve([Word::other("SAMPLE")])
         .non_reserved([Word::other("ROWS")])
         .select_clause(clause(
@@ -1453,14 +1467,14 @@ fn a_clause_word_missing_from_a_sequence_is_expected_by_name() {
 
 #[test]
 fn a_dialect_without_clauses_still_rejects_trailing_words() {
-    let error = first_error("SELECT x FROM t QUALIFY x", &Dialect::ansi());
+    let error = first_error("SELECT x FROM t QUALIFY x", &ansi::syntax());
     assert_eq!(error.expected(), Some(&Expectation::StatementEnd));
 }
 
 // Table sources and token forms.
 
-fn stage_dialect(node: NodeRef) -> Dialect {
-    Dialect::builder("stages", ansi_lexing_with_at())
+fn stage_dialect(node: NodeRef) -> Syntax {
+    TestDialect::builder("stages", ansi_lexing_with_at())
         .token_form(name!("stage"), Symbol::At)
         .table_source(SourceSpec::new(
             name!("stage"),
@@ -1498,7 +1512,7 @@ fn a_declared_table_source_with_a_private_kind_names_its_node_and_token_through_
     assert_eq!(output.kind_name(reference), "StageRef");
     assert_eq!(output.kind_name(stage_name), "StageName");
     assert_eq!(output.kind_name(SyntaxKind::Root), "Root");
-    assert_eq!(output.dialect(), &dialect);
+    assert_eq!(output.dialect().to_string(), dialect.label().to_string());
 }
 
 #[test]
@@ -1517,7 +1531,7 @@ fn the_table_source_role_is_a_core_kind() {
 #[test]
 fn a_table_named_like_a_source_form_is_still_a_name() {
     // `unnest(` begins a source form, but a table called `unnest` is just a name.
-    let dialect = Dialect::builder("unnesting", Dialect::ansi().lexical().clone())
+    let dialect = TestDialect::builder("unnesting", ansi::syntax().lexical().clone())
         .non_reserved([Word::other("UNNEST")])
         .table_source(SourceSpec::new(
             name!("unnest"),
@@ -1579,7 +1593,7 @@ fn a_token_form_needs_a_declared_prefix_and_a_clean_word() {
 #[test]
 fn in_ansi_at_is_an_unexpected_character_covering_only_itself() {
     let source = "SELECT @x";
-    let input = Input::new(src(source), &Dialect::ansi());
+    let input = Input::new(src(source), &ansi::syntax());
     let at = input.nth(1).unwrap();
     assert_eq!(
         (at.kind(), at.text, at.error()),
@@ -1589,7 +1603,7 @@ fn in_ansi_at_is_an_unexpected_character_covering_only_itself() {
             Some(chronicle_lexer::LexErrorKind::UnexpectedCharacter)
         )
     );
-    let error = first_error(source, &Dialect::ansi());
+    let error = first_error(source, &ansi::syntax());
     assert_eq!(error.to_string(), "unexpected character");
     assert_eq!(error.span(), text_range(7, 8));
 }
@@ -1619,7 +1633,7 @@ fn a_successful_parse_keeps_its_dialect_so_private_kinds_can_be_named() {
     let parsed = parse("SELECT x FROM @stage", &dialect)
         .into_result()
         .unwrap();
-    assert_eq!(parsed.dialect(), &dialect);
+    assert_eq!(parsed.dialect().to_string(), dialect.label().to_string());
     assert!(parsed.errors().is_empty());
     let names: Vec<_> = parsed
         .syntax()
@@ -1701,7 +1715,7 @@ fn sexpr(element: SyntaxElement) -> String {
 }
 
 /// How the first select item of `SELECT <expression>` grouped.
-fn grouping(expression: &str, dialect: &Dialect) -> String {
+fn grouping(expression: &str, dialect: &Syntax) -> String {
     let source = format!("SELECT {expression}");
     let parsed = parse(&source, dialect)
         .into_result()
@@ -1717,7 +1731,7 @@ fn grouping(expression: &str, dialect: &Dialect) -> String {
 
 #[test]
 fn ansi_precedence_and_associativity_come_from_the_operator_table() {
-    let ansi = Dialect::ansi();
+    let ansi = ansi::syntax();
     let cases = [
         (
             "a OR b AND c = 1 + 2 * 3",
@@ -1745,7 +1759,7 @@ fn ansi_precedence_and_associativity_come_from_the_operator_table() {
 
 #[test]
 fn a_parenthesised_query_in_an_expression_is_a_query_node() {
-    let parsed = parse("SELECT (SELECT 1) + 2", &Dialect::ansi())
+    let parsed = parse("SELECT (SELECT 1) + 2", &ansi::syntax())
         .into_result()
         .unwrap();
     let kinds = kinds_in(&parsed);
@@ -1756,7 +1770,7 @@ fn a_parenthesised_query_in_an_expression_is_a_query_node() {
 
 #[test]
 fn a_dialect_adds_levels_operators_and_private_nodes_without_touching_the_parser() {
-    let dialect = Dialect::builder("extra", Dialect::ansi().lexical().clone())
+    let dialect = TestDialect::builder("extra", ansi::syntax().lexical().clone())
         .non_reserved([Word::other("ISNULL")])
         .operator_level(
             Level::new(
@@ -1794,7 +1808,7 @@ fn a_dialect_adds_levels_operators_and_private_nodes_without_touching_the_parser
     let pow = SyntaxKind::from_raw(dialect.private_kind("PowExpr").unwrap());
     assert!(kinds_in(&parsed).contains(&pow));
     assert!(
-        parse("SELECT a ^ b", &Dialect::ansi())
+        parse("SELECT a ^ b", &ansi::syntax())
             .into_result()
             .is_err()
     );
@@ -1802,7 +1816,7 @@ fn a_dialect_adds_levels_operators_and_private_nodes_without_touching_the_parser
 
 #[test]
 fn chaining_a_non_associative_operator_is_an_error_naming_both() {
-    let error = first_error("SELECT a < b < c", &Dialect::ansi());
+    let error = first_error("SELECT a < b < c", &ansi::syntax());
     assert_eq!(
         error.kind(),
         &ParseErrorKind::NonAssociativeOperator {
@@ -1824,18 +1838,18 @@ fn chaining_a_non_associative_operator_is_an_error_naming_both() {
     );
     // Mixed comparison operators are the same level.
     assert!(
-        parse("SELECT a < b = c", &Dialect::ansi())
+        parse("SELECT a < b = c", &ansi::syntax())
             .into_result()
             .is_err()
     );
     // Parentheses, or an operator of another level between them, are fine.
     assert!(
-        parse("SELECT (a < b) < c", &Dialect::ansi())
+        parse("SELECT (a < b) < c", &ansi::syntax())
             .into_result()
             .is_ok()
     );
     assert!(
-        parse("SELECT a < b + 1 < c", &Dialect::ansi())
+        parse("SELECT a < b + 1 < c", &ansi::syntax())
             .into_result()
             .is_err()
     );
@@ -1843,7 +1857,7 @@ fn chaining_a_non_associative_operator_is_an_error_naming_both() {
 
 #[test]
 fn incomplete_expressions_report_what_is_missing_where() {
-    let ansi = Dialect::ansi();
+    let ansi = ansi::syntax();
     let error = first_error("SELECT a +", &ansi);
     assert!(matches!(error.kind(), ParseErrorKind::UnexpectedEof { .. }));
     assert_eq!(error.expected(), Some(&Expectation::Expression));
@@ -1868,7 +1882,7 @@ fn incomplete_expressions_report_what_is_missing_where() {
 #[test]
 fn a_failed_expression_still_yields_a_lossless_tree() {
     let source = "SELECT a + (b * ";
-    let output = parse(source, &Dialect::ansi());
+    let output = parse(source, &ansi::syntax());
     assert!(!output.errors().is_empty());
     assert_eq!(output.syntax().text().to_string(), source);
 }
@@ -1906,7 +1920,7 @@ fn nesting_past_the_limit_is_a_typed_error_not_a_stack_overflow() {
         format!("{}SELECT 1", "WITH a AS (".repeat(deep)),
     ];
     for source in &sources {
-        let output = parse(source, &Dialect::ansi());
+        let output = parse(source, &ansi::syntax());
         assert!(
             output
                 .errors()
@@ -1928,17 +1942,17 @@ fn nesting_within_the_limit_still_parses() {
     let depth = 100;
     let source = format!("SELECT {}1{}", "(".repeat(depth), ")".repeat(depth));
     assert!(
-        parse(&source, &Dialect::ansi()).into_result().is_ok(),
+        parse(&source, &ansi::syntax()).into_result().is_ok(),
         "100 nested parentheses is well within the limit"
     );
     let source = format!("SELECT {}1", "NOT ".repeat(200));
-    assert!(parse(&source, &Dialect::ansi()).into_result().is_ok());
+    assert!(parse(&source, &ansi::syntax()).into_result().is_ok());
 }
 
 #[test]
 fn the_nesting_error_has_its_own_code_and_help() {
     let source = format!("SELECT {}1", "NOT ".repeat(300));
-    let output = parse(&source, &Dialect::ansi());
+    let output = parse(&source, &ansi::syntax());
     let error = &output.errors()[0];
     assert_eq!(
         error.code().to_string(),
@@ -1951,7 +1965,7 @@ fn the_nesting_error_has_its_own_code_and_help() {
 // Names, paths and aliases.
 
 /// The tree as `Kind(text)` for nodes that matter to name resolution, in source order.
-fn names_in(source: &str, dialect: &Dialect) -> Vec<String> {
+fn names_in(source: &str, dialect: &Syntax) -> Vec<String> {
     let root = parse(source, dialect)
         .into_result()
         .expect("valid")
@@ -1975,18 +1989,18 @@ fn names_in(source: &str, dialect: &Dialect) -> Vec<String> {
 #[test]
 fn a_qualified_column_is_a_column_ref_over_a_path_of_name_refs() {
     assert_eq!(
-        names_in("SELECT t.a", &Dialect::ansi()),
+        names_in("SELECT t.a", &ansi::syntax()),
         ["ColumnRef(t.a)", "Path(t.a)", "NameRef(t)", "NameRef(a)"]
     );
     // Up to any depth: schema.table.column.
-    let names = names_in("SELECT s.t.c", &Dialect::ansi());
+    let names = names_in("SELECT s.t.c", &ansi::syntax());
     assert_eq!(names.iter().filter(|n| n.starts_with("NameRef")).count(), 3);
 }
 
 #[test]
 fn a_table_is_a_path_and_an_alias_is_a_defining_name() {
     assert_eq!(
-        names_in("SELECT a FROM s.t AS u", &Dialect::ansi()),
+        names_in("SELECT a FROM s.t AS u", &ansi::syntax()),
         [
             "ColumnRef(a)",
             "Path(a)",
@@ -2002,7 +2016,7 @@ fn a_table_is_a_path_and_an_alias_is_a_defining_name() {
 
 #[test]
 fn aliases_may_omit_as_but_never_swallow_the_next_clause_or_operator() {
-    let ansi = Dialect::ansi();
+    let ansi = ansi::syntax();
     assert!(names_in("SELECT a b FROM t u", &ansi).contains(&"Alias(b)".to_owned()));
     // A reserved word is not a bare alias, so the clause or operator after it still parses.
     assert!(
@@ -2024,7 +2038,7 @@ fn aliases_may_omit_as_but_never_swallow_the_next_clause_or_operator() {
 #[test]
 fn a_qualified_star_is_its_own_node_and_a_plain_star_is_unchanged() {
     assert_eq!(
-        names_in("SELECT s.t.*", &Dialect::ansi()),
+        names_in("SELECT s.t.*", &ansi::syntax()),
         [
             "QualifiedStar(s.t.*)",
             "Path(s.t)",
@@ -2032,12 +2046,12 @@ fn a_qualified_star_is_its_own_node_and_a_plain_star_is_unchanged() {
             "NameRef(t)"
         ]
     );
-    assert!(names_in("SELECT *", &Dialect::ansi()).is_empty());
+    assert!(names_in("SELECT *", &ansi::syntax()).is_empty());
 }
 
 #[test]
 fn a_missing_name_after_a_dot_or_as_is_a_typed_error_with_no_empty_node() {
-    let output = parse("SELECT a AS 1 FROM t", &Dialect::ansi());
+    let output = parse("SELECT a AS 1 FROM t", &ansi::syntax());
     let error = &output.errors()[0];
     assert_eq!(
         error.expected(),
@@ -2053,7 +2067,7 @@ fn a_missing_name_after_a_dot_or_as_is_a_typed_error_with_no_empty_node() {
 
 #[test]
 fn a_duplicate_core_clause_is_reported_now_that_core_clauses_have_dispatch() {
-    let error = parse("SELECT a FROM t FROM u", &Dialect::ansi())
+    let error = parse("SELECT a FROM t FROM u", &ansi::syntax())
         .into_result()
         .unwrap_err();
     assert_eq!(
@@ -2066,7 +2080,7 @@ fn a_duplicate_core_clause_is_reported_now_that_core_clauses_have_dispatch() {
 
 #[test]
 fn function_calls_are_call_exprs_with_a_path_and_an_arg_list() {
-    let ansi = Dialect::ansi();
+    let ansi = ansi::syntax();
     for (source, args) in [
         ("SELECT f()", 0),
         ("SELECT f(a)", 1),
@@ -2111,18 +2125,18 @@ fn function_calls_are_call_exprs_with_a_path_and_an_arg_list() {
 
 #[test]
 fn an_unclosed_argument_list_points_back_at_the_opening_parenthesis() {
-    let error = first_error("SELECT f(a, b", &Dialect::ansi());
+    let error = first_error("SELECT f(a, b", &ansi::syntax());
     assert_eq!(
         error.code().as_str(),
         "chronicle::parse::unclosed_delimiter"
     );
-    let error = first_error("SELECT f(a b)", &Dialect::ansi());
+    let error = first_error("SELECT f(a b)", &ansi::syntax());
     assert_eq!(error.expected(), Some(&Expectation::Symbol(Symbol::RParen)));
 }
 
 #[test]
 fn predicates_group_as_in_common_sql() {
-    let d = Dialect::ansi();
+    let d = ansi::syntax();
     // IS NULL and IS NOT NULL are postfix; IS binds looser than comparison, so the comparison
     // is the operand.
     assert_eq!(grouping("a IS NULL", &d), "(IS NULL a)");
@@ -2147,7 +2161,7 @@ fn predicates_group_as_in_common_sql() {
 
 #[test]
 fn in_accepts_a_list_a_row_or_a_subquery() {
-    let d = Dialect::ansi();
+    let d = ansi::syntax();
     for source in [
         "SELECT a IN (1, 2, 3)",
         "SELECT (a, b) IN ((1, 2), (3, 4))",
@@ -2159,12 +2173,12 @@ fn in_accepts_a_list_a_row_or_a_subquery() {
 
 #[test]
 fn a_between_without_its_and_is_a_typed_error() {
-    let error = first_error("SELECT a BETWEEN 1 OR 2", &Dialect::ansi());
+    let error = first_error("SELECT a BETWEEN 1 OR 2", &ansi::syntax());
     assert_eq!(
         error.expected(),
         Some(&Expectation::Word(Word::other("AND")))
     );
-    let error = first_error("SELECT a BETWEEN 1", &Dialect::ansi());
+    let error = first_error("SELECT a BETWEEN 1", &ansi::syntax());
     assert_eq!(
         error.expected(),
         Some(&Expectation::Word(Word::other("AND")))
@@ -2173,7 +2187,7 @@ fn a_between_without_its_and_is_a_typed_error() {
 
 #[test]
 fn a_between_is_a_ternary_expression_and_a_comparison_is_binary() {
-    let root = parse("SELECT a BETWEEN 1 AND 2", &Dialect::ansi())
+    let root = parse("SELECT a BETWEEN 1 AND 2", &ansi::syntax())
         .into_result()
         .unwrap()
         .syntax();
@@ -2191,7 +2205,7 @@ fn a_between_is_a_ternary_expression_and_a_comparison_is_binary() {
 
 #[test]
 fn a_cast_takes_a_data_type_with_optional_sizes() {
-    let d = Dialect::ansi();
+    let d = ansi::syntax();
     let types = |source: &str| -> Vec<String> {
         parse(source, &d)
             .into_result()
@@ -2219,7 +2233,7 @@ fn a_cast_takes_a_data_type_with_optional_sizes() {
 
 #[test]
 fn a_dialect_can_declare_a_three_operand_operator_and_a_typed_right_operand() {
-    let ok = Dialect::builder("tern", Dialect::ansi().lexical().clone())
+    let ok = TestDialect::builder("tern", ansi::syntax().lexical().clone())
         .non_reserved([Word::other("WITHIN"), Word::other("OF")])
         .operator_level(
             Level::new(
@@ -2240,7 +2254,7 @@ fn a_dialect_can_declare_a_three_operand_operator_and_a_typed_right_operand() {
             .any(|n| n.kind() == SyntaxKind::TernaryExpression)
     );
     // An undeclared word in the continuation is rejected when the dialect is built.
-    let bad = Dialect::builder("bad", Dialect::ansi().lexical().clone())
+    let bad = TestDialect::builder("bad", ansi::syntax().lexical().clone())
         .operator_level(
             Level::new(
                 name!("x"),
@@ -2253,17 +2267,14 @@ fn a_dialect_can_declare_a_three_operand_operator_and_a_typed_right_operand() {
             LevelPlacement::TighterThan(AnsiLevel::Comparison.into()),
         )
         .build();
-    assert!(matches!(
-        bad,
-        Err(chronicle_dialect::DialectError::UndeclaredWord { .. })
-    ));
+    assert!(matches!(bad, Err(SyntaxError::UndeclaredWord { .. })));
 }
 
 // Core clauses from the spec.
 
 /// The clause nodes directly under the select statement, in order, with their text.
 fn clauses_of(source: &str) -> Vec<(SyntaxKind, String)> {
-    let root = parse(source, &Dialect::ansi())
+    let root = parse(source, &ansi::syntax())
         .into_result()
         .expect(source)
         .syntax();
@@ -2304,7 +2315,7 @@ fn the_core_clauses_come_from_the_dialect_spec_and_parse_in_order() {
 fn order_by_items_are_sort_item_nodes_with_direction_and_null_order() {
     let root = parse(
         "SELECT a FROM t ORDER BY a DESC NULLS LAST, b + 1, c ASC",
-        &Dialect::ansi(),
+        &ansi::syntax(),
     )
     .into_result()
     .unwrap()
@@ -2327,7 +2338,7 @@ fn order_by_items_are_sort_item_nodes_with_direction_and_null_order() {
 #[test]
 fn select_distinct_and_all_are_keyword_tokens_in_the_select_core() {
     for source in ["SELECT DISTINCT a", "SELECT ALL a"] {
-        let root = parse(source, &Dialect::ansi())
+        let root = parse(source, &ansi::syntax())
             .into_result()
             .expect(source)
             .syntax();
@@ -2346,7 +2357,7 @@ fn select_distinct_and_all_are_keyword_tokens_in_the_select_core() {
 
 #[test]
 fn core_clauses_out_of_order_or_repeated_are_typed_errors() {
-    let ansi = Dialect::ansi();
+    let ansi = ansi::syntax();
     let error = first_error("SELECT a FROM t ORDER BY a WHERE a > 1", &ansi);
     assert_eq!(
         error.kind(),
@@ -2401,7 +2412,7 @@ fn a_dialect_clause_sits_among_the_core_clauses_and_where_still_parses_in_a_subq
     assert!(
         parse(
             "SELECT a FROM (SELECT b FROM u WHERE b > 1 LIMIT 3) AS s WHERE a IN (SELECT c FROM v WHERE c IS NOT NULL)",
-            &Dialect::ansi()
+            &ansi::syntax()
         ).into_result()
         .is_ok()
     );
@@ -2409,7 +2420,7 @@ fn a_dialect_clause_sits_among_the_core_clauses_and_where_still_parses_in_a_subq
 
 // Rule-described expression forms.
 
-fn kinds_of(source: &str, dialect: &Dialect, wanted: &[SyntaxKind]) -> Vec<(SyntaxKind, String)> {
+fn kinds_of(source: &str, dialect: &Syntax, wanted: &[SyntaxKind]) -> Vec<(SyntaxKind, String)> {
     parse(source, dialect)
         .into_result()
         .unwrap_or_else(|e| panic!("{source}: {e:?}"))
@@ -2422,7 +2433,7 @@ fn kinds_of(source: &str, dialect: &Dialect, wanted: &[SyntaxKind]) -> Vec<(Synt
 
 #[test]
 fn cast_case_and_extract_come_from_the_dialect_spec() {
-    let d = Dialect::ansi();
+    let d = ansi::syntax();
     let found = kinds_of(
         "SELECT CAST(a + 1 AS numeric(10, 2)), EXTRACT(year FROM d), CASE x WHEN 1 THEN 'a' WHEN 2 THEN 'b' ELSE 'c' END",
         &d,
@@ -2464,7 +2475,7 @@ fn cast_case_and_extract_come_from_the_dialect_spec() {
 #[test]
 fn a_form_word_without_its_second_token_is_still_a_name() {
     // `cast` and `extract` begin a form only when `(` follows, so they remain usable as names.
-    let d = Dialect::ansi();
+    let d = ansi::syntax();
     assert!(
         parse("SELECT cast, extract FROM t", &d)
             .into_result()
@@ -2479,7 +2490,7 @@ fn a_form_word_without_its_second_token_is_still_a_name() {
 
 #[test]
 fn incomplete_forms_are_typed_errors_that_say_what_was_expected() {
-    let d = Dialect::ansi();
+    let d = ansi::syntax();
     assert_eq!(
         first_error("SELECT CAST(a int)", &d).expected(),
         Some(&Expectation::Word(Word::other("AS")))
@@ -2507,7 +2518,7 @@ fn incomplete_forms_are_typed_errors_that_say_what_was_expected() {
 
 #[test]
 fn a_dialect_declares_its_own_expression_form_and_repeats_with_many() {
-    let dialect = Dialect::builder("forms", Dialect::ansi().lexical().clone())
+    let dialect = TestDialect::builder("forms", ansi::syntax().lexical().clone())
         .reserve([Word::other("ARRAY"), Word::other("DECODE")])
         .expression_form(FormSpec::new(
             name!("decode"),
@@ -2531,7 +2542,7 @@ fn a_dialect_declares_its_own_expression_form_and_repeats_with_many() {
     // The ANSI dialect does not have it: `decode(` is a call there.
     assert!(
         !kinds_in(
-            &parse("SELECT decode(a, 1)", &Dialect::ansi())
+            &parse("SELECT decode(a, 1)", &ansi::syntax())
                 .into_result()
                 .unwrap()
         )
@@ -2541,7 +2552,7 @@ fn a_dialect_declares_its_own_expression_form_and_repeats_with_many() {
 
 #[test]
 fn a_repeated_rule_must_begin_with_a_terminal_and_form_names_are_unique() {
-    let many_of_expr = Dialect::builder("x", Dialect::ansi().lexical().clone())
+    let many_of_expr = TestDialect::builder("x", ansi::syntax().lexical().clone())
         .reserve([Word::other("FOO")])
         .expression_form(FormSpec::new(
             name!("foo"),
@@ -2551,9 +2562,9 @@ fn a_repeated_rule_must_begin_with_a_terminal_and_form_names_are_unique() {
         .build();
     assert!(matches!(
         many_of_expr,
-        Err(chronicle_dialect::DialectError::RuleMustStartWithTerminal { .. })
+        Err(SyntaxError::RuleMustStartWithTerminal { .. })
     ));
-    let duplicate = Dialect::builder("x", Dialect::ansi().lexical().clone())
+    let duplicate = TestDialect::builder("x", ansi::syntax().lexical().clone())
         .expression_form(FormSpec::new(
             name!("cast"),
             NodeRef::Private(node_name!("Another")),
@@ -2568,7 +2579,7 @@ fn a_repeated_rule_must_begin_with_a_terminal_and_form_names_are_unique() {
 
 #[test]
 fn like_takes_an_optional_escape_and_is_predicates_cover_true_false_unknown() {
-    let d = Dialect::ansi();
+    let d = ansi::syntax();
     assert_eq!(grouping("a LIKE b ESCAPE c", &d), "(LIKE a b c)");
     assert_eq!(grouping("a LIKE b", &d), "(LIKE a b)");
     assert_eq!(
@@ -2602,7 +2613,7 @@ fn like_takes_an_optional_escape_and_is_predicates_cover_true_false_unknown() {
 
 // Joins and comma-separated tables.
 
-fn from_items(source: &str, dialect: &Dialect) -> Vec<(SyntaxKind, String)> {
+fn from_items(source: &str, dialect: &Syntax) -> Vec<(SyntaxKind, String)> {
     let root = parse(source, dialect)
         .into_result()
         .unwrap_or_else(|e| panic!("{source}: {e:?}"))
@@ -2620,7 +2631,7 @@ fn from_items(source: &str, dialect: &Dialect) -> Vec<(SyntaxKind, String)> {
 fn joins_and_comma_separated_tables_are_siblings_in_the_from_clause() {
     let items = from_items(
         "SELECT a FROM t x, u LEFT OUTER JOIN v y ON x.a = y.a NATURAL JOIN w CROSS JOIN z",
-        &Dialect::ansi(),
+        &ansi::syntax(),
     );
     let kinds: Vec<_> = items.iter().map(|(kind, _)| *kind).collect();
     assert_eq!(
@@ -2639,7 +2650,7 @@ fn joins_and_comma_separated_tables_are_siblings_in_the_from_clause() {
 
 #[test]
 fn every_ansi_join_kind_parses_with_its_condition() {
-    let d = Dialect::ansi();
+    let d = ansi::syntax();
     for kind in [
         "JOIN",
         "INNER JOIN",
@@ -2681,7 +2692,7 @@ fn every_ansi_join_kind_parses_with_its_condition() {
 
 #[test]
 fn a_join_word_is_not_taken_as_an_alias_and_a_missing_piece_is_a_typed_error() {
-    let d = Dialect::ansi();
+    let d = ansi::syntax();
     let aliases = kinds_of("SELECT a FROM t LEFT JOIN u ON a", &d, &[SyntaxKind::Alias]);
     assert!(aliases.is_empty(), "{aliases:?}");
     assert_eq!(
@@ -2704,7 +2715,7 @@ fn a_join_word_is_not_taken_as_an_alias_and_a_missing_piece_is_a_typed_error() {
 
 #[test]
 fn a_dialect_adds_a_join_form_and_its_word_is_not_an_alias() {
-    let dialect = Dialect::builder("asof", Dialect::ansi().lexical().clone())
+    let dialect = TestDialect::builder("asof", ansi::syntax().lexical().clone())
         .non_reserved([Word::other("ASOF")])
         .reserve([Word::other("MATCH_CONDITION")])
         .join_form(FormSpec::new(
@@ -2731,14 +2742,14 @@ fn a_dialect_adds_a_join_form_and_its_word_is_not_an_alias() {
         "ASOF is not an alias for t"
     );
     // The ANSI dialect reads the same text differently: `ASOF` is an alias.
-    assert!(parse(source, &Dialect::ansi()).into_result().is_err());
+    assert!(parse(source, &ansi::syntax()).into_result().is_err());
 }
 
 // CTE column lists and materialization hints.
 
 #[test]
 fn a_cte_may_name_its_columns_and_carry_a_materialization_hint() {
-    let d = Dialect::ansi();
+    let d = ansi::syntax();
     let found = kinds_of(
         "WITH c (a, b) AS MATERIALIZED (SELECT 1, 2), e AS NOT MATERIALIZED (SELECT 3) SELECT 1",
         &d,
@@ -2783,7 +2794,7 @@ fn a_cte_may_name_its_columns_and_carry_a_materialization_hint() {
 
 #[test]
 fn a_cte_column_list_reports_what_is_missing() {
-    let d = Dialect::ansi();
+    let d = ansi::syntax();
     assert_eq!(
         first_error("WITH c (a, ) AS (SELECT 1) SELECT 1", &d).expected(),
         Some(&Expectation::Name(super::NamePosition::Column))
@@ -2801,7 +2812,7 @@ fn a_cte_column_list_reports_what_is_missing() {
 // Statements, CST shape and recovery.
 
 fn recovered(source: &str) -> super::Parse {
-    let parsed = parse(source, &Dialect::ansi());
+    let parsed = parse(source, &ansi::syntax());
     assert_eq!(parsed.syntax().text().to_string(), source, "stays lossless");
     parsed
 }
@@ -2818,7 +2829,7 @@ fn nodes(parsed: &super::Parse, kind: SyntaxKind) -> Vec<String> {
 #[test]
 fn a_file_is_a_list_of_statements_and_semicolons_belong_to_the_root() {
     let source = "SELECT 1; SELECT 2;; ; WITH c AS (SELECT 3) SELECT * FROM c";
-    let parsed = parse(source, &Dialect::ansi()).into_result().unwrap();
+    let parsed = parse(source, &ansi::syntax()).into_result().unwrap();
     let root = parsed.syntax();
     let statements: Vec<_> = root
         .children()
@@ -2844,7 +2855,7 @@ fn a_file_is_a_list_of_statements_and_semicolons_belong_to_the_root() {
     // An empty file, and a file of only separators, have no statements and no errors.
     for source in ["", "  -- nothing\n", ";;"] {
         assert!(
-            parse(source, &Dialect::ansi()).into_result().is_ok(),
+            parse(source, &ansi::syntax()).into_result().is_ok(),
             "{source:?}"
         );
     }
@@ -2852,7 +2863,7 @@ fn a_file_is_a_list_of_statements_and_semicolons_belong_to_the_root() {
 
 #[test]
 fn the_tree_has_no_wrapper_nodes_around_a_lone_select() {
-    let root = parse("SELECT x FROM t WHERE x", &Dialect::ansi())
+    let root = parse("SELECT x FROM t WHERE x", &ansi::syntax())
         .into_result()
         .unwrap()
         .syntax();
@@ -2889,7 +2900,7 @@ fn intersect_binds_tighter_than_union_and_except_and_each_level_is_left_associat
                 _ => node.children().map(|c| go(&c)).collect::<Vec<_>>().join(""),
             }
         }
-        let root = parse(source, &Dialect::ansi())
+        let root = parse(source, &ansi::syntax())
             .into_result()
             .unwrap()
             .syntax();
@@ -2924,7 +2935,7 @@ fn intersect_binds_tighter_than_union_and_except_and_each_level_is_left_associat
 
 #[test]
 fn create_statements_come_from_the_dialect_spec_with_defining_names() {
-    let d = Dialect::ansi();
+    let d = ansi::syntax();
     let parsed = parse("CREATE OR REPLACE TEMP VIEW s.v (a, b) AS SELECT 1, 2", &d)
         .into_result()
         .unwrap();
@@ -2960,7 +2971,7 @@ fn create_statements_come_from_the_dialect_spec_with_defining_names() {
 
 #[test]
 fn a_dialect_declares_its_own_statement() {
-    let dialect = Dialect::builder("pragma", Dialect::ansi().lexical().clone())
+    let dialect = TestDialect::builder("pragma", ansi::syntax().lexical().clone())
         .reserve([Word::other("PRAGMA")])
         .statement_form(FormSpec::new(
             name!("pragma"),
@@ -2988,7 +2999,7 @@ fn a_dialect_declares_its_own_statement() {
             .count(),
         2
     );
-    assert!(parse("PRAGMA x", &Dialect::ansi()).into_result().is_err());
+    assert!(parse("PRAGMA x", &ansi::syntax()).into_result().is_err());
 }
 
 #[test]
@@ -3138,7 +3149,7 @@ fn recovery_always_terminates_and_stays_lossless_on_hostile_input() {
             for c in pieces {
                 for sep in [" ", ""] {
                     let source = format!("{a}{sep}{b}{sep}{c}");
-                    let parsed = parse(&source, &Dialect::ansi());
+                    let parsed = parse(&source, &ansi::syntax());
                     assert_eq!(parsed.syntax().text().to_string(), source);
                     count += 1;
                 }
@@ -3150,7 +3161,7 @@ fn recovery_always_terminates_and_stays_lossless_on_hostile_input() {
 
 #[test]
 fn a_name_rule_reports_the_position_the_dialect_gave_it() {
-    let dialect = Dialect::builder("x", Dialect::ansi().lexical().clone())
+    let dialect = TestDialect::builder("x", ansi::syntax().lexical().clone())
         .reserve([Word::other("PIVOT")])
         .select_clause(clause(
             "pivot",
@@ -3176,8 +3187,8 @@ fn a_name_rule_reports_the_position_the_dialect_gave_it() {
 
 #[test]
 fn a_dialect_adds_a_set_operator_that_binds_like_an_existing_one() {
-    use chronicle_dialect::operators::SetPlacement;
-    let dialect = Dialect::builder("oracleish", Dialect::ansi().lexical().clone())
+    use crate::operators::SetPlacement;
+    let dialect = TestDialect::builder("oracleish", ansi::syntax().lexical().clone())
         .reserve([Word::other("MINUS")])
         .set_operator(
             Word::other("MINUS"),
@@ -3210,20 +3221,20 @@ fn a_dialect_adds_a_set_operator_that_binds_like_an_existing_one() {
         .count();
     assert_eq!(inner, 2, "the INTERSECT nests inside the MINUS");
     assert!(matches!(
-        Dialect::builder("bad", Dialect::ansi().lexical().clone())
+        TestDialect::builder("bad", ansi::syntax().lexical().clone())
             .reserve([Word::other("MINUS")])
             .set_operator(
                 Word::other("MINUS"),
                 SetPlacement::SameLevelAs(Word::other("NOPE"))
             )
             .build(),
-        Err(chronicle_dialect::DialectError::UnknownSetOperator { .. })
+        Err(SyntaxError::UnknownSetOperator { .. })
     ));
 }
 
 // Data types from the dialect's type catalog.
 
-fn data_types_in(source: &str, dialect: &Dialect) -> Vec<String> {
+fn data_types_in(source: &str, dialect: &Syntax) -> Vec<String> {
     parse(source, dialect)
         .into_result()
         .unwrap()
@@ -3236,7 +3247,7 @@ fn data_types_in(source: &str, dialect: &Dialect) -> Vec<String> {
 
 #[test]
 fn multi_word_and_parameterised_types_parse_as_one_data_type() {
-    let ansi = Dialect::ansi();
+    let ansi = ansi::syntax();
     assert_eq!(
         data_types_in("SELECT CAST(a AS DOUBLE PRECISION)", &ansi),
         ["DOUBLE PRECISION"]
@@ -3253,7 +3264,7 @@ fn multi_word_and_parameterised_types_parse_as_one_data_type() {
 
 #[test]
 fn array_and_struct_types_nest() {
-    let ansi = Dialect::ansi();
+    let ansi = ansi::syntax();
     let types = data_types_in(
         "SELECT CAST(a AS ARRAY<STRUCT<id BIGINT, tags ARRAY<TEXT>, DOUBLE PRECISION>>)",
         &ansi,
@@ -3268,45 +3279,46 @@ fn array_and_struct_types_nest() {
 
 #[test]
 fn an_unclosed_angle_bracket_is_an_error_naming_the_missing_token() {
-    let error = first_error("SELECT CAST(a AS ARRAY<INT)", &Dialect::ansi());
+    let error = first_error("SELECT CAST(a AS ARRAY<INT)", &ansi::syntax());
     assert_eq!(error.expected(), Some(&Expectation::Symbol(Symbol::Gt)));
 }
 
 #[test]
 fn a_type_no_catalog_names_is_still_a_name_and_a_dialect_can_add_spellings() {
-    let ansi = Dialect::ansi();
+    let ansi = ansi::syntax();
     assert_eq!(
         data_types_in("SELECT CAST(a AS my_schema.money)", &ansi),
         ["my_schema.money"]
     );
-    let bigquery = Dialect::builder("bq", Dialect::ansi().lexical().clone())
-        .data_type(chronicle_dialect::type_catalog::TypeSpec::new(
+    let bigquery = TestDialect::builder("bq", ansi::syntax().lexical().clone())
+        .data_type(chronicle_language::TypeSpec::new(
             [Word::other("INT64")],
-            chronicle_dialect::type_catalog::TypeForm::Fixed(chronicle_types::DataType::Int(
+            chronicle_language::TypeForm::Fixed(chronicle_types::DataType::Int(
                 chronicle_types::IntWidth::W64,
             )),
         ))
         .build()
         .unwrap();
     assert_eq!(data_types_in("SELECT a::INT64", &bigquery), ["INT64"]);
-    assert!(matches!(
-        Dialect::builder("dup", Dialect::ansi().lexical().clone())
-            .data_type(chronicle_dialect::type_catalog::TypeSpec::new(
+    // A spelling the base already has is the type data's error, not the parser's.
+    assert_eq!(
+        chronicle_language::TypeSpellings::builder()
+            .extends(&ansi::type_spellings())
+            .spelling(chronicle_language::TypeSpec::new(
                 [Word::other("int")],
-                chronicle_dialect::type_catalog::TypeForm::Decimal
+                chronicle_language::TypeForm::Decimal
             ))
             .build(),
-        Err(chronicle_dialect::DialectError::DuplicateName {
-            what: chronicle_dialect::Construct::Type,
-            ..
+        Err(chronicle_language::TypeSpellingsError::DuplicateSpelling {
+            spelling: "INT".to_owned()
         })
-    ));
+    );
 }
 
 // M2.6: window functions, quantified comparisons, special calls, set-operation tails.
 
 fn std_kinds(source: &str) -> Vec<SyntaxKind> {
-    kinds_in(&parse(source, &Dialect::ansi()).into_result().unwrap())
+    kinds_in(&parse(source, &ansi::syntax()).into_result().unwrap())
 }
 
 #[test]
@@ -3335,7 +3347,7 @@ fn over_takes_a_name_or_a_window_with_partition_order_and_frame() {
 
 #[test]
 fn a_window_frame_needs_a_bound() {
-    let error = first_error("SELECT sum(a) OVER (ROWS) FROM t", &Dialect::ansi());
+    let error = first_error("SELECT sum(a) OVER (ROWS) FROM t", &ansi::syntax());
     assert!(error.expected().is_some(), "{error:?}");
 }
 
@@ -3381,7 +3393,7 @@ fn order_by_and_limit_after_a_parenthesised_query_belong_to_the_query() {
         "(SELECT 1 UNION SELECT 2) ORDER BY 1 LIMIT 3",
         "SELECT 1 UNION (SELECT 2) ORDER BY 1",
     ] {
-        let tree = parse(source, &Dialect::ansi())
+        let tree = parse(source, &ansi::syntax())
             .into_result()
             .unwrap()
             .syntax();
@@ -3397,7 +3409,7 @@ fn order_by_and_limit_after_a_parenthesised_query_belong_to_the_query() {
         );
     }
     // After a bare SELECT the select keeps its clauses, as before.
-    let tree = parse("SELECT 1 ORDER BY 1", &Dialect::ansi())
+    let tree = parse("SELECT 1 ORDER BY 1", &ansi::syntax())
         .into_result()
         .unwrap()
         .syntax();
@@ -3415,7 +3427,7 @@ fn order_by_and_limit_after_a_parenthesised_query_belong_to_the_query() {
 // M2.6: DML and DDL.
 
 fn statement_kinds(source: &str) -> Vec<SyntaxKind> {
-    let tree = parse(source, &Dialect::ansi())
+    let tree = parse(source, &ansi::syntax())
         .into_result()
         .unwrap()
         .syntax();
@@ -3446,7 +3458,7 @@ fn dml_statements_parse_into_their_own_nodes() {
 
 #[test]
 fn an_update_without_set_names_what_it_needed() {
-    let error = first_error("UPDATE t WHERE a = 1", &Dialect::ansi());
+    let error = first_error("UPDATE t WHERE a = 1", &ansi::syntax());
     assert!(
         matches!(error.expected(), Some(Expectation::Word(word)) if word.text() == "SET")
             || matches!(error.expected(), Some(Expectation::Keyword(_))),
@@ -3472,7 +3484,7 @@ fn ddl_statements_parse_columns_constraints_and_alterations() {
     );
     let tree = parse(
         "CREATE TABLE t (id BIGINT NOT NULL, PRIMARY KEY (id))",
-        &Dialect::ansi(),
+        &ansi::syntax(),
     )
     .into_result()
     .unwrap()
@@ -3491,7 +3503,7 @@ fn ddl_statements_parse_columns_constraints_and_alterations() {
 #[test]
 fn a_bare_create_table_needs_columns_or_a_query() {
     assert!(
-        parse("CREATE TABLE t", &Dialect::ansi())
+        parse("CREATE TABLE t", &ansi::syntax())
             .into_result()
             .is_err()
     );
@@ -3515,7 +3527,7 @@ fn a_failed_parenthesised_expression_also_reports_the_missing_closer() {
 
 #[test]
 fn the_grammar_limits_of_m2_are_closed() {
-    let d = Dialect::ansi();
+    let d = ansi::syntax();
     for source in [
         "CREATE TABLE t (a PRIMARY KEY, b date NOT NULL, c UNIQUE, d int DEFAULT 1)",
         "UPDATE t x SET a = 1 WHERE x.a = 2 RETURNING a",
@@ -3547,8 +3559,8 @@ fn the_grammar_limits_of_m2_are_closed() {
 
 #[test]
 fn brackets_are_subscripts_unless_the_dialect_quotes_with_them() {
-    let pg = Dialect::builder("pg", Dialect::ansi().lexical().clone())
-        .extends(Dialect::ansi())
+    let pg = TestDialect::builder("pg", ansi::syntax().lexical().clone())
+        .extends(ansi::syntax())
         .build()
         .unwrap();
     let parsed = parse(
@@ -3580,17 +3592,17 @@ fn brackets_are_subscripts_unless_the_dialect_quotes_with_them() {
     );
     // ANSI SQL has no bracket quoting, so `[a]` is not an identifier there.
     assert!(
-        !parse("SELECT [a] FROM t", &Dialect::ansi())
+        !parse("SELECT [a] FROM t", &ansi::syntax())
             .errors()
             .is_empty()
     );
     // T-SQL quotes with brackets and has no subscripts.
-    let tsql = Dialect::builder(
+    let tsql = TestDialect::builder(
         "tsql",
         chronicle_lexer::LexicalConfig {
             identifier_quotes: vec![IdentifierQuote::DoubleQuote, IdentifierQuote::Bracket],
             symbols: Vec::new(),
-            ..Dialect::ansi().lexical().clone()
+            ..ansi::syntax().lexical().clone()
         },
     )
     .build()
@@ -3599,11 +3611,11 @@ fn brackets_are_subscripts_unless_the_dialect_quotes_with_them() {
     assert!(!parse("SELECT x ] FROM t", &tsql).errors().is_empty());
     // The two are independent declarations, so a dialect may have both: `[` after a type is a
     // subscript and `[` elsewhere quotes.
-    let both = Dialect::builder(
+    let both = TestDialect::builder(
         "both",
         chronicle_lexer::LexicalConfig {
             identifier_quotes: vec![IdentifierQuote::DoubleQuote, IdentifierQuote::Bracket],
-            ..Dialect::ansi().lexical().clone()
+            ..ansi::syntax().lexical().clone()
         },
     )
     .build()
@@ -3612,35 +3624,35 @@ fn brackets_are_subscripts_unless_the_dialect_quotes_with_them() {
     assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
 }
 
-fn lexical_dialect() -> Dialect {
-    let ansi = Dialect::ansi().lexical().clone();
+fn lexical_dialect() -> Syntax {
+    let ansi = ansi::syntax().lexical().clone();
     let lexical = chronicle_lexer::LexicalConfig {
         symbols: [ansi.symbols.clone(), vec![Symbol::LongArrow]].concat(),
         string_escapes: chronicle_lexer::Escapes::DoubledOrBackslash,
         block_comments: chronicle_lexer::BlockComment::Nested,
         string_prefixes: vec![
-            chronicle_dialect::StringPrefix::new(
+            chronicle_lexer::StringPrefix::new(
                 "E",
                 chronicle_lexer::StringContent::Text,
                 chronicle_lexer::Escapes::DoubledOrBackslash,
             )
             .unwrap(),
-            chronicle_dialect::StringPrefix::new(
+            chronicle_lexer::StringPrefix::new(
                 "X",
                 chronicle_lexer::StringContent::Hex,
                 chronicle_lexer::Escapes::Doubled,
             )
             .unwrap(),
         ],
-        parameters: chronicle_dialect::ParameterStyles {
+        parameters: crate::ParameterStyles {
             dollar_number: true,
             colon_name: true,
             question_mark: true,
         },
         ..ansi
     };
-    Dialect::builder("lexical", lexical)
-        .extends(Dialect::ansi())
+    TestDialect::builder("lexical", lexical)
+        .extends(ansi::syntax())
         .operator(AnsiLevel::Additive, Operator::infix(Symbol::Arrow))
         .operator(AnsiLevel::Additive, Operator::infix(Symbol::LongArrow))
         .build()
@@ -3668,13 +3680,13 @@ fn dialect_lexical_options_reach_the_parser() {
     assert!(
         !parse(
             "SELECT a FROM t WHERE b = $1 AND c = :name",
-            &Dialect::ansi()
+            &ansi::syntax()
         )
         .errors()
         .is_empty()
     );
     assert!(
-        !parse("SELECT j -> 'k'", &Dialect::ansi())
+        !parse("SELECT j -> 'k'", &ansi::syntax())
             .errors()
             .is_empty()
     );
@@ -3684,27 +3696,27 @@ fn dialect_lexical_options_reach_the_parser() {
 fn bad_lexical_declarations_are_rejected_when_the_dialect_is_built() {
     use chronicle_lexer::{Escapes, StringContent};
     assert!(
-        chronicle_dialect::StringPrefix::new("U&&", StringContent::Text, Escapes::Doubled).is_err()
+        chronicle_lexer::StringPrefix::new("U&&", StringContent::Text, Escapes::Doubled).is_err()
     );
     assert!(
-        chronicle_dialect::StringPrefix::new("U&", StringContent::Text, Escapes::Doubled).is_ok()
+        chronicle_lexer::StringPrefix::new("U&", StringContent::Text, Escapes::Doubled).is_ok()
     );
-    assert!(chronicle_dialect::operator_form::Symbol::custom("a>").is_err());
+    assert!(crate::operator_form::Symbol::custom("a>").is_err());
     // An operator may use only a symbol the lexer reads: the common set or a declared one.
-    let undeclared = Dialect::builder("undeclared", Dialect::ansi().lexical().clone())
+    let undeclared = TestDialect::builder("undeclared", ansi::syntax().lexical().clone())
         .operator(AnsiLevel::Additive, Operator::infix(Symbol::LongArrow))
         .build();
     assert_eq!(
         undeclared.err(),
-        Some(chronicle_dialect::DialectError::UndeclaredSymbol {
+        Some(SyntaxError::UndeclaredSymbol {
             symbol: Symbol::LongArrow,
             used_by: "the operator `->>`".to_owned(),
         })
     );
 }
 
-fn subscript_dialect() -> Dialect {
-    Dialect::ansi()
+fn subscript_dialect() -> Syntax {
+    ansi::syntax()
 }
 
 #[test]
@@ -3726,7 +3738,7 @@ fn arrays_parse_where_brackets_are_punctuation() {
 
 #[test]
 fn interval_typed_literals_and_structs_parse_as_one_expression_each() {
-    let dialect = Dialect::ansi();
+    let dialect = ansi::syntax();
     for source in [
         "SELECT INTERVAL '1' DAY",
         "SELECT INTERVAL '1-2' YEAR TO MONTH",
@@ -3748,7 +3760,7 @@ fn interval_typed_literals_and_structs_parse_as_one_expression_each() {
 
 #[test]
 fn a_column_named_like_a_literal_word_is_still_a_column() {
-    let dialect = Dialect::ansi();
+    let dialect = ansi::syntax();
     for source in [
         "SELECT date FROM t",
         "SELECT interval, array, struct, time FROM t",
@@ -3765,7 +3777,7 @@ fn a_column_named_like_a_literal_word_is_still_a_column() {
 
 #[test]
 fn a_malformed_interval_is_reported() {
-    let error = parse("SELECT INTERVAL '1' DAY TO", &Dialect::ansi())
+    let error = parse("SELECT INTERVAL '1' DAY TO", &ansi::syntax())
         .into_result()
         .unwrap_err();
     assert!(!error.first().to_string().is_empty());
@@ -3775,11 +3787,11 @@ fn a_malformed_interval_is_reported() {
 #[derive(Debug)]
 struct PragmaValue;
 
-impl chronicle_dialect::extension::ParserExtension for PragmaValue {
+impl crate::extension::ParserExtension for PragmaValue {
     fn parse(
         &self,
-        cx: &mut dyn chronicle_dialect::extension::ExtensionContext,
-    ) -> Result<(), chronicle_dialect::extension::ExtensionFailed> {
+        cx: &mut dyn crate::extension::ExtensionContext,
+    ) -> Result<(), crate::extension::ExtensionFailed> {
         if cx.at_word(0, "ON") || cx.at_word(0, "OFF") {
             cx.bump_keyword();
             Ok(())
@@ -3790,9 +3802,9 @@ impl chronicle_dialect::extension::ParserExtension for PragmaValue {
     }
 }
 
-fn pragma_dialect() -> Dialect {
+fn pragma_dialect() -> Syntax {
     use spec::{extension, name, seq, symbol, word};
-    Dialect::builder("pragma", Dialect::ansi().lexical().clone())
+    TestDialect::builder("pragma", ansi::syntax().lexical().clone())
         .reserve([Word::other("PRAGMA")])
         .extension(name!("pragma_value"), PragmaValue)
         .statement_form(FormSpec::new(
@@ -3841,7 +3853,7 @@ fn an_extension_failure_is_reported_where_it_happened() {
 #[test]
 fn a_rule_naming_an_unregistered_extension_is_rejected_at_build() {
     use spec::{extension, seq, word};
-    let result = Dialect::builder("bad", Dialect::ansi().lexical().clone())
+    let result = TestDialect::builder("bad", ansi::syntax().lexical().clone())
         .reserve([Word::other("PRAGMA")])
         .statement_form(FormSpec::new(
             name!("pragma"),
@@ -3849,15 +3861,12 @@ fn a_rule_naming_an_unregistered_extension_is_rejected_at_build() {
             seq([word(Word::other("PRAGMA")), extension(name!("missing"))]),
         ))
         .build();
-    assert!(matches!(
-        result,
-        Err(chronicle_dialect::DialectError::UnknownExtension { .. })
-    ));
+    assert!(matches!(result, Err(SyntaxError::UnknownExtension { .. })));
 }
 
 #[test]
 fn the_ansi_dialect_adds_no_constructs() {
-    assert!(super::added_constructs(&Dialect::ansi()).is_empty());
+    assert!(super::added_constructs(&ansi::syntax()).is_empty());
 }
 
 #[test]
@@ -3893,7 +3902,7 @@ fn added_constructs_list_what_a_dialect_adds_with_the_kinds_parse_produces() {
 
 #[test]
 fn a_uescape_clause_follows_a_unicode_name_or_string_in_the_tree() {
-    for dialect in [Dialect::ansi(), u_ampersand_only_dialect()] {
+    for dialect in [ansi::syntax(), u_ampersand_only_dialect()] {
         let found = kinds_of(
             r#"SELECT U&'a!0062' UESCAPE '!', U&"c\0031" FROM U&"t!+000031" UESCAPE '!'"#,
             &dialect,
@@ -3920,11 +3929,11 @@ fn a_uescape_clause_follows_a_unicode_name_or_string_in_the_tree() {
 
 /// A dialect that declares only the `U&` prefixes, unlike `ansi`, which also declares `N` and
 /// `X`: the grammar keys on the token, never on the dialect.
-fn u_ampersand_only_dialect() -> Dialect {
+fn u_ampersand_only_dialect() -> Syntax {
     use chronicle_lexer::{
         Escapes, IdentifierContent, IdentifierPrefix, LexicalConfig, StringContent, StringPrefix,
     };
-    let ansi = Dialect::ansi().lexical().clone();
+    let ansi = ansi::syntax().lexical().clone();
     let lexical = LexicalConfig {
         string_prefixes: vec![
             StringPrefix::new("U&", StringContent::UnicodeEscapes, Escapes::Doubled).unwrap(),
@@ -3934,8 +3943,8 @@ fn u_ampersand_only_dialect() -> Dialect {
         ],
         ..ansi
     };
-    Dialect::builder("unicode", lexical)
-        .extends(Dialect::ansi())
+    TestDialect::builder("unicode", lexical)
+        .extends(ansi::syntax())
         .build()
         .unwrap()
 }
@@ -3971,7 +3980,7 @@ fn a_bad_unicode_escape_is_one_error_at_the_escape() {
             "'ab'",
         ),
     ] {
-        let errors = parse(source, &Dialect::ansi()).into_result().unwrap_err();
+        let errors = parse(source, &ansi::syntax()).into_result().unwrap_err();
         assert_eq!(errors.iter().count(), 1, "{source}: {errors:?}");
         let first = errors.first();
         assert_eq!(
@@ -3997,7 +4006,7 @@ fn escapes_are_read_with_the_named_escape_character_only() {
         "SELECT U&'a\\0062'\n  'c\\0064'",
     ] {
         assert!(
-            parse(source, &Dialect::ansi()).errors().is_empty(),
+            parse(source, &ansi::syntax()).errors().is_empty(),
             "{source}"
         );
     }
@@ -4005,7 +4014,7 @@ fn escapes_are_read_with_the_named_escape_character_only() {
 
 #[test]
 fn uescape_needs_a_string_after_it() {
-    let errors = parse("SELECT U&'x' UESCAPE", &Dialect::ansi())
+    let errors = parse("SELECT U&'x' UESCAPE", &ansi::syntax())
         .into_result()
         .unwrap_err();
     assert_eq!(errors.first().expected(), Some(&Expectation::Literal));
@@ -4013,7 +4022,7 @@ fn uescape_needs_a_string_after_it() {
 
 #[test]
 fn a_type_size_written_as_a_unicode_string_has_its_escapes_checked() {
-    let errors = parse(r"SELECT CAST(a AS VARCHAR(U&'\00zz'))", &Dialect::ansi())
+    let errors = parse(r"SELECT CAST(a AS VARCHAR(U&'\00zz'))", &ansi::syntax())
         .into_result()
         .unwrap_err();
     assert_eq!(
@@ -4026,7 +4035,7 @@ fn a_type_size_written_as_a_unicode_string_has_its_escapes_checked() {
 fn an_escape_error_beside_non_ascii_text_renders_without_panicking() {
     // The span ends on a character boundary, so the renderer can slice the source with it.
     let source = r"SELECT U&'\0éé'";
-    let errors = parse(source, &Dialect::ansi()).into_result().unwrap_err();
+    let errors = parse(source, &ansi::syntax()).into_result().unwrap_err();
     let error = errors.first();
     assert_eq!(&source[error.span()], r"\0éé");
     let rendered = chronicle_diagnostics::render(&[error.to_diagnostic(source)], "q.sql", source);
@@ -4038,7 +4047,7 @@ fn a_grammar_rule_may_use_only_a_symbol_its_dialect_lexes() {
     // `->>` is outside the common set: a rule that uses it, in a dialect that does not declare
     // it, would build and then never match, so the build fails.
     let pragma = |lexical: chronicle_lexer::LexicalConfig| {
-        Dialect::builder("pragma", lexical)
+        TestDialect::builder("pragma", lexical)
             .reserve([Word::other("PRAGMA")])
             .statement_form(FormSpec::new(
                 name!("pragma"),
@@ -4052,13 +4061,13 @@ fn a_grammar_rule_may_use_only_a_symbol_its_dialect_lexes() {
             .build()
     };
     assert_eq!(
-        pragma(Dialect::ansi().lexical().clone()).err(),
-        Some(chronicle_dialect::DialectError::UndeclaredSymbol {
+        pragma(ansi::syntax().lexical().clone()).err(),
+        Some(SyntaxError::UndeclaredSymbol {
             symbol: Symbol::LongArrow,
             used_by: "pragma".to_owned(),
         })
     );
-    let ansi = Dialect::ansi().lexical().clone();
+    let ansi = ansi::syntax().lexical().clone();
     let declared = chronicle_lexer::LexicalConfig {
         symbols: [ansi.symbols.clone(), vec![Symbol::LongArrow]].concat(),
         ..ansi
@@ -4075,7 +4084,7 @@ fn ansi_with_prefixes(
         chronicle_lexer::StringContent,
         chronicle_lexer::Escapes,
     )],
-) -> Dialect {
+) -> Syntax {
     let lexical = chronicle_lexer::LexicalConfig {
         string_prefixes: prefixes
             .iter()
@@ -4083,10 +4092,10 @@ fn ansi_with_prefixes(
                 chronicle_lexer::StringPrefix::new(spelling, content, escapes).unwrap()
             })
             .collect(),
-        ..Dialect::ansi().lexical().clone()
+        ..ansi::syntax().lexical().clone()
     };
-    Dialect::builder("prefixes", lexical)
-        .extends(Dialect::ansi())
+    TestDialect::builder("prefixes", lexical)
+        .extends(ansi::syntax())
         .build()
         .unwrap()
 }
@@ -4131,7 +4140,7 @@ fn a_string_is_checked_by_the_content_kind_its_prefix_declares_never_by_its_spel
 
 /// `ansi`'s lexing with Unicode escapes spelled `UE`, and `U&` declared as plain text, for strings
 /// and for quoted names.
-fn ansi_with_unicode_spelled_ue() -> Dialect {
+fn ansi_with_unicode_spelled_ue() -> Syntax {
     use chronicle_lexer::{Escapes::Doubled, IdentifierContent, IdentifierPrefix, StringPrefix};
     let lexical = chronicle_lexer::LexicalConfig {
         string_prefixes: vec![
@@ -4147,10 +4156,10 @@ fn ansi_with_unicode_spelled_ue() -> Dialect {
             IdentifierPrefix::new("UE", IdentifierContent::UnicodeEscapes).unwrap(),
             IdentifierPrefix::new("U&", IdentifierContent::Text).unwrap(),
         ],
-        ..Dialect::ansi().lexical().clone()
+        ..ansi::syntax().lexical().clone()
     };
-    Dialect::builder("unicode-ue", lexical)
-        .extends(Dialect::ansi())
+    TestDialect::builder("unicode-ue", lexical)
+        .extends(ansi::syntax())
         .build()
         .unwrap()
 }
@@ -4237,7 +4246,7 @@ fn unicode_escapes_are_read_by_the_declared_content_kind_never_by_the_prefix_spe
 
 #[test]
 fn a_length_is_the_large_object_size_and_no_value() {
-    let dialect = Dialect::ansi();
+    let dialect = ansi::syntax();
     let parsed = parse("CREATE TABLE t (b BLOB(10K))", &dialect);
     assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
     let source = "SELECT 10K";

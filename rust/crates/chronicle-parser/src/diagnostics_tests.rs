@@ -1,11 +1,11 @@
 //! The diagnostics a parse produces: all of them in one pass, each with the fix a person would
 //! make by hand.
 
-use super::{Dialect, parse};
+use super::{ansi, parse};
 use chronicle_diagnostics::Diagnostic;
 
 fn diagnose(source: &str) -> Vec<Diagnostic> {
-    parse(source, &Dialect::ansi())
+    parse(source, &ansi::syntax())
         .errors()
         .iter()
         .map(|error| error.to_diagnostic(source))

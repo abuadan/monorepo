@@ -10,16 +10,18 @@
 //! use chronicle_authoring::names::AnsiLevel;
 //! use chronicle_authoring::spec::{self, Anchor, ClauseSpec, CoreClause, NodeRef, Role, SourceSpec};
 //! use chronicle_authoring::{Dialect, LexicalConfig, parse};
+//! use chronicle_dialects::ansi;
 //!
 //! // A dialect states its whole lexing. This one reads `|>` too, makes `@` a word prefix (so
 //! // `@stage` is one token), and takes `ansi`'s other choices.
-//! let ansi = Dialect::ansi().lexical().clone();
+//! let ansi = ansi::dialect().lexical().clone();
 //! let lexical = LexicalConfig {
 //!     symbols: [ansi.symbols.clone(), vec![Symbol::PipeForward]].concat(),
 //!     word_prefixes: vec![Symbol::At],
 //!     ..ansi
 //! };
 //! let acme = Dialect::builder("acme", lexical)
+//!     .extends(&ansi::dialect())
 //!     .reserve([Word::other("QUALIFY")])
 //!     .token_form(name!("stage"), Symbol::At)
 //!     .table_source(SourceSpec::new(
@@ -68,6 +70,11 @@
 pub use chronicle_diagnostics::{
     Applicability, Edit, Label, LabelRole, Severity, Suggestion, closest_match,
 };
+mod dialect;
+
+pub use chronicle_language::{
+    DialectLabel, Fold, NameRules, QuotedName, TypeForm, TypeSpec, TypeSpellings, Words, keywords,
+};
 /// The lexical choices a dialect declares, all of them, with no defaults (D91).
 pub use chronicle_lexer::config as lexical;
 pub use chronicle_lexer::{
@@ -76,16 +83,20 @@ pub use chronicle_lexer::{
     SourceTooLarge, StringParts, StringPrefix, StringQuoting, StringShape, TextRange, TextSize,
     Token, TokenKind,
 };
+/// SCAFFOLD(M20-12): remove when M20-12 moves ANSI's parts into `chronicle-dialects`. ANSI's
+/// lexing, which the parser holds until then. Only `chronicle_dialects::ansi` reads it.
+pub use chronicle_parser::ansi::lexical as ansi_lexical;
 pub use chronicle_parser::{
-    AddedConstruct, CheckedContent, Code, Construct, Delimiter, Diagnostic, Dialect,
-    DialectBuilder, DialectError, DialectForm, EmptyErrorList, Expectation, FoundToken, Help,
-    KeywordClass, NamePosition, Parse, ParseError, ParseErrorKind, ParseErrors, QuotedName,
-    RelatedKind, added_constructs, parse,
+    AddedConstruct, CheckedContent, Code, Construct, Delimiter, Diagnostic, DialectForm,
+    EmptyErrorList, Expectation, FoundToken, Help, KeywordClass, NamePosition, Parse, ParseError,
+    ParseErrorKind, ParseErrors, RelatedKind, added_constructs,
 };
+pub use chronicle_parser::{Syntax, SyntaxError};
+pub use dialect::{Dialect, DialectBuilder, DialectError, parse};
 // The vocabulary for describing a dialect's syntax: `spec` (rules, clauses, sources, roles) and
 // `operators` (levels and operators). See `Dialect::builder`.
 pub use chronicle_parser::{
-    DollarQuotes, Fold, IdentifierQuote, Keyword, ParameterStyles, extension, hook, name, names,
+    DollarQuotes, IdentifierQuote, Keyword, ParameterStyles, extension, hook, name, names,
     node_name, operator_form, operators, spec,
 };
 pub use chronicle_source::{
@@ -131,10 +142,19 @@ pub fn render_parse_error(error: &ParseError, source_name: &str, source: &str) -
 mod tests {
     use super::{Dialect, parse, render_parse_error};
 
+    /// SCAFFOLD(M20-12): remove when M20-12 moves ANSI's parts into `chronicle-dialects`. The ANSI
+    /// dialect, as `chronicle_dialects::ansi::dialect` builds it.
+    pub(super) fn ansi() -> Dialect {
+        Dialect::builder("ansi", chronicle_parser::ansi::lexical())
+            .ansi_grammar()
+            .build()
+            .unwrap()
+    }
+
     #[test]
     fn renders_unexpected_token_with_primary_span() {
         let source = "SELECT FROM t";
-        let error = parse(source, &Dialect::ansi()).into_result().unwrap_err();
+        let error = parse(source, &ansi()).into_result().unwrap_err();
         let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(rendered.contains("expected a select item"), "{rendered}");
@@ -149,7 +169,7 @@ mod tests {
     #[test]
     fn renders_zero_width_end_of_input_location() {
         let source = "SELECT x FROM";
-        let error = parse(source, &Dialect::ansi()).into_result().unwrap_err();
+        let error = parse(source, &ansi()).into_result().unwrap_err();
         let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(
@@ -166,7 +186,7 @@ mod tests {
     #[test]
     fn renders_invalid_character_location() {
         let source = "SELECT x @ y";
-        let error = parse(source, &Dialect::ansi()).into_result().unwrap_err();
+        let error = parse(source, &ansi()).into_result().unwrap_err();
         let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(rendered.contains("unexpected character"), "{rendered}");
@@ -177,7 +197,7 @@ mod tests {
     #[test]
     fn renders_unterminated_string_range() {
         let source = "SELECT 'oops";
-        let error = parse(source, &Dialect::ansi()).into_result().unwrap_err();
+        let error = parse(source, &ansi()).into_result().unwrap_err();
         let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(
@@ -194,7 +214,7 @@ mod tests {
     #[test]
     fn renders_unterminated_block_comment_range() {
         let source = "SELECT x /* open";
-        let error = parse(source, &Dialect::ansi()).into_result().unwrap_err();
+        let error = parse(source, &ansi()).into_result().unwrap_err();
         let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(
@@ -211,7 +231,7 @@ mod tests {
     #[test]
     fn renders_byte_span_after_non_ascii_sql_text() {
         let source = "SELECT 'é', FROM t";
-        let error = parse(source, &Dialect::ansi()).into_result().unwrap_err();
+        let error = parse(source, &ansi()).into_result().unwrap_err();
         let rendered = render_parse_error(error.first(), "query.sql", source);
 
         assert!(rendered.contains("query.sql:1:"), "{rendered}");
@@ -221,12 +241,13 @@ mod tests {
 
 #[cfg(test)]
 mod short_tests {
-    use super::{Dialect, SourceMap, Span, parse, render_short};
+    use super::tests::ansi;
+    use super::{SourceMap, Span, parse, render_short};
 
     #[test]
     fn short_form_has_file_line_column_code_and_message() {
         let source = "SELECT x\nFROM";
-        let errors = parse(source, &Dialect::ansi()).into_result().unwrap_err();
+        let errors = parse(source, &ansi()).into_result().unwrap_err();
         assert_eq!(
             render_short(&errors, "q.sql", source),
             "q.sql:2:5: error[chronicle::parse::unexpected_eof]: expected a table reference, found end of input\n"
@@ -236,7 +257,7 @@ mod short_tests {
     #[test]
     fn short_form_columns_are_utf8_bytes_and_every_error_gets_a_line() {
         let source = "SELECT 'é', FROM t £";
-        let errors = parse(source, &Dialect::ansi()).into_result().unwrap_err();
+        let errors = parse(source, &ansi()).into_result().unwrap_err();
         let rendered = render_short(&errors, "q.sql", source);
         let from = source.find("FROM").unwrap() + 1;
         let pound = source.find('£').unwrap() + 1;
@@ -254,7 +275,7 @@ mod short_tests {
         let mut map = SourceMap::new();
         let source = "SELECT x\nFROM t AS u junk";
         let file = map.add("b.sql", source).unwrap();
-        let errors = parse(source, &Dialect::ansi()).into_result().unwrap_err();
+        let errors = parse(source, &ansi()).into_result().unwrap_err();
         let span = Span {
             file,
             range: errors.first().span(),

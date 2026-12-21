@@ -1,135 +1,60 @@
-//! A SQL dialect as data: which words are keywords and which cannot be names, plus the syntax it
-//! adds to the ANSI one: token forms (a punctuation prefix glued to a word), operator levels,
-//! select clauses and table sources (see [`crate::spec`] and [`crate::operators`]).
+//! A SQL dialect: its name, its language data (words, name rules, type spellings) and the syntax
+//! the parser reads, assembled from a base and a list of differences (D90).
 //!
-//! A [`Dialect`] is built with [`Dialect::builder`], which starts from the ANSI baseline (or any
-//! other dialect, with [`DialectBuilder::extends`]) and states only the differences:
+//! A [`Dialect`] is built with [`Dialect::builder`]. There is no default base (D74): a dialect
+//! names the one it starts from with [`DialectBuilder::extends`] and states only the differences,
+//! or extends nothing and registers everything it parses.
 //!
 //! ```
-//! use chronicle_dialect::name;
-//! use chronicle_dialect::operator_form::Word;
-//! use chronicle_dialect::{Dialect, KeywordClass};
+//! use chronicle_authoring::name;
+//! use chronicle_authoring::operator_form::Word;
+//! use chronicle_authoring::{Dialect, KeywordClass};
 //!
-//! use chronicle_dialect::operator_form::Symbol;
-//! use chronicle_dialect::LexicalConfig;
+//! use chronicle_authoring::operator_form::Symbol;
+//! use chronicle_authoring::LexicalConfig;
+//! use chronicle_dialects::ansi;
 //!
 //! // `@` is a word prefix: lexing, which a dialect states in full (D91).
 //! let lexing = LexicalConfig {
 //!     word_prefixes: vec![Symbol::At],
-//!     ..Dialect::ansi().lexical().clone()
+//!     ..ansi::dialect().lexical().clone()
 //! };
 //! let acme = Dialect::builder("acme", lexing)
-//!     .extends(Dialect::ansi())
+//!     .extends(&ansi::dialect())
 //!     .reserve([Word::other("QUALIFY")])       // a new reserved word
 //!     .unreserve([Word::other("USER")])        // an ANSI word this dialect allows as a name
 //!     .token_form(name!("stage"), Symbol::At)   // the grammar's name for `@stage`
 //!     .build()?;
 //!
-//! assert_eq!(acme.keyword_class("qualify"), Some(KeywordClass::Reserved));
-//! assert!(!acme.is_reserved_as_name("user"));
-//! # Ok::<(), chronicle_dialect::DialectError>(())
+//! assert_eq!(acme.words().keyword_class("qualify"), Some(KeywordClass::Reserved));
+//! assert!(!acme.words().is_reserved_as_name("user"));
+//! # Ok::<(), chronicle_authoring::DialectError>(())
 //! ```
 //!
 //! `build` validates, so a typo fails when the dialect is constructed, not in the middle of a parse.
 
-use crate::extension::{ExtensionSlot, ParserExtension};
-use crate::hook::{HookSlot, SyntaxHook};
-use crate::keywords::{self, KeywordClass};
-use crate::names::{ClauseKey, LevelKey, Name};
-use crate::operator_form::{Form, Symbol, Word};
-use crate::operators::{
-    Level, LevelPlacement, Operator, OperatorTable, SetOperators, SetPlacement,
+use chronicle_language::{
+    DialectLabel, Fold, NameRules, NameRulesBuilder, NameRulesError, TypeSpellings,
+    TypeSpellingsBuilder, TypeSpellingsError, Words, WordsBuilder, WordsError,
 };
-use crate::spec::{
-    ClauseSlot, ClauseSpec, FormSlot, FormSpec, Role, SourceSlot, SourceSpec, TokenForm,
-};
-use crate::syntax::{self, SyntaxConfig, SyntaxInput};
-use crate::type_catalog::TypeSpec;
-use chronicle_syntax::SyntaxKind;
-use std::any::TypeId;
-use std::{collections::BTreeMap, error::Error, fmt, sync::Arc, sync::LazyLock};
+use chronicle_lexer::IdentifierQuote;
+use chronicle_parser::extension::ParserExtension;
+use chronicle_parser::hook::SyntaxHook;
+use chronicle_parser::names::{ClauseKey, LevelKey, Name};
+use chronicle_parser::operator_form::{Form, Symbol, Word};
+use chronicle_parser::operators::{Level, LevelPlacement, Operator, SetPlacement};
+use chronicle_parser::spec::{ClauseSpec, FormSpec, Role, SourceSpec};
+use chronicle_parser::{Parse, Syntax, SyntaxBuilder, SyntaxError, ansi};
+use std::{error::Error, fmt, sync::Arc};
 
-/// Words a name can never be, because a clause or statement begins with them. A dialect adds its own
-/// reserved words to this set and can remove words from it with [`DialectBuilder::unreserve`].
-///
-/// This is deliberately smaller than the 376-word SQL reserved list: `date`, `user` and `value` are
-/// reserved there but are accepted as names here. This is the decided policy: a dialect that wants more
-/// calls `reserve`, and checking the full list is a lint rule (M13). See chronicle/decisions.md.
-const NAME_RESERVED: &[&str] = &[
-    "ALL",
-    "ALTER",
-    "AS",
-    "CASE",
-    "CREATE",
-    "DELETE",
-    "DISTINCT",
-    "DROP",
-    "ELSE",
-    "END",
-    "EXCEPT",
-    "FROM",
-    "GROUP",
-    "HAVING",
-    "INSERT",
-    "INTERSECT",
-    "INTO",
-    "JOIN",
-    "LIMIT",
-    "ON",
-    "ORDER",
-    "RECURSIVE",
-    "RETURNING",
-    "SELECT",
-    "SET",
-    "THEN",
-    "UNION",
-    "UPDATE",
-    "USING",
-    "VALUES",
-    "WHEN",
-    "WHERE",
-    "WITH",
-];
-
-/// How a dialect treats one word, overriding the ANSI baseline.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct WordRule {
-    class: Option<KeywordClass>,
-    reserved_as_name: bool,
-}
+pub use chronicle_parser::Construct;
 
 #[derive(Debug, PartialEq, Eq)]
 struct DialectConfig {
     name: Box<str>,
-    /// Overrides of the ANSI baseline, keyed by upper-case spelling.
-    words: BTreeMap<Box<str>, WordRule>,
-    fold: Fold,
-    default_schema: Option<Box<str>>,
-    name_parts: u8,
-    /// The identifier quotes whose text is a dotted path.
-    quoted_paths: Vec<chronicle_lexer::IdentifierQuote>,
-    syntax: SyntaxConfig,
-}
-
-/// How a dialect normalises an unquoted name before comparing it. A quoted name is always kept as
-/// written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Fold {
-    /// `orders` and `ORDERS` both mean `ORDERS` (ANSI SQL, Snowflake).
-    Upper,
-    /// `orders` and `ORDERS` both mean `orders` (PostgreSQL).
-    Lower,
-    /// Unquoted names are kept as written, so `orders` and `ORDERS` differ.
-    None,
-}
-
-/// How a dialect reads the text inside one identifier quote.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum QuotedName {
-    /// The quoted text is one name part, dots included (`"a.b"` in PostgreSQL).
-    OnePart,
-    /// The quoted text is a dotted path of name parts (`` `my-project.test.table` `` in BigQuery).
-    Path,
+    name_rules: NameRules,
+    /// The grammar with the words, lexing, type spellings and label it is read with.
+    syntax: Syntax,
 }
 
 /// A SQL dialect. Cheap to clone (it is reference counted) and `Send + Sync`.
@@ -143,206 +68,62 @@ impl Dialect {
     pub fn builder(name: &str, lexical: chronicle_lexer::LexicalConfig) -> DialectBuilder {
         DialectBuilder {
             name: name.to_owned(),
-            lexical,
-            base: None,
-            reserve: Vec::new(),
-            non_reserved: Vec::new(),
-            unreserve: Vec::new(),
-            fold: None,
-            default_schema: None,
-            name_parts: None,
+            identifier_quotes: lexical.identifier_quotes.clone(),
+            base: Base::Nothing,
+            words: Words::builder(),
+            name_rules: NameRules::builder(),
             quoted_paths: Vec::new(),
-            input: SyntaxInput::default(),
+            types: TypeSpellings::builder(),
+            syntax: Syntax::builder(DialectLabel::new(name), lexical),
         }
     }
 
-    /// The ANSI SQL baseline (ISO/IEC 9075), the default dialect.
-    pub fn ansi() -> Self {
-        static ANSI: LazyLock<Dialect> = LazyLock::new(|| {
-            Dialect(Arc::new(DialectConfig {
-                name: "ansi".into(),
-                words: BTreeMap::new(),
-                fold: Fold::Upper,
-                default_schema: None,
-                name_parts: 3,
-                quoted_paths: Vec::new(),
-                syntax: syntax::ansi(),
-            }))
-        });
-        ANSI.clone()
+    /// Parse `source` with this dialect's syntax.
+    pub fn parse(&self, source: &str) -> Parse {
+        chronicle_parser::parse(source, &self.0.syntax)
     }
 
-    /// The operators and their precedence, loosest level first.
-    /// The data types this dialect spells, ANSI ones first.
-    pub fn data_types(&self) -> &[TypeSpec] {
-        &self.0.syntax.types
+    /// What the parser reads to parse this dialect. For tools and tests that inspect the grammar;
+    /// to parse, call [`Dialect::parse`].
+    pub fn syntax(&self) -> &Syntax {
+        &self.0.syntax
+    }
+
+    /// The data types this dialect spells, in declaration order: those of the dialect it extends
+    /// first, then its own. A dialect with no base has only its own (D74).
+    pub fn type_spellings(&self) -> &TypeSpellings {
+        self.0.syntax.type_spellings()
+    }
+
+    /// The words this dialect declares.
+    pub fn words(&self) -> &Words {
+        self.0.syntax.words()
+    }
+
+    /// How this dialect reads and writes names.
+    pub fn name_rules(&self) -> &NameRules {
+        &self.0.name_rules
+    }
+
+    /// This dialect's name, for messages: it can be shown but not compared (D21).
+    pub fn label(&self) -> &DialectLabel {
+        self.0.syntax.label()
     }
 
     /// The lexical choices this dialect makes (what `[` means, ...).
     pub fn lexical(&self) -> &chronicle_lexer::LexicalConfig {
-        &self.0.syntax.lexical
+        self.0.syntax.lexical()
     }
 
-    pub fn set_operators(&self) -> &SetOperators {
-        &self.0.syntax.set_operators
-    }
-
-    pub fn operators(&self) -> &OperatorTable {
-        &self.0.syntax.operators
-    }
-
-    /// The select clause slots after the select list, in the order a SELECT must have them.
-    pub fn select_clauses(&self) -> &[ClauseSlot] {
-        &self.0.syntax.clauses
-    }
-
-    /// The extension registered under `name`, if any.
-    pub fn extension(&self, name: &Name) -> Option<&dyn ParserExtension> {
-        self.0
-            .syntax
-            .extensions
-            .iter()
-            .find(|slot| &slot.name == name)
-            .map(|slot| &*slot.extension)
-    }
-
-    /// The forms of statement other than a query, by first words.
-    pub fn statement_forms(&self) -> &[FormSlot] {
-        &self.0.syntax.statements
-    }
-
-    /// The forms of join in `FROM`, by first words.
-    pub fn join_forms(&self) -> &[FormSlot] {
-        &self.0.syntax.joins
-    }
-
-    /// The forms of expression (`CAST`, `CASE`, `EXTRACT`, and a dialect's own), by first words.
-    pub fn expression_forms(&self) -> &[FormSlot] {
-        &self.0.syntax.forms
-    }
-
-    /// The extra forms a table in `FROM` can take, beyond a name or a subquery.
-    pub fn table_sources(&self) -> &[SourceSlot] {
-        &self.0.syntax.sources
-    }
-
-    /// The token forms this dialect's grammar names: a word prefix and the name rules use.
-    pub fn token_forms(&self) -> &[TokenForm] {
-        &self.0.syntax.token_forms
-    }
-
-    /// The node kind a token of the form `name` is wrapped in where it is parsed (`StageName` for
-    /// `stage`), whether by a rule or a hook. `None` if this dialect declares no such form.
-    pub fn token_form_kind(&self, name: &Name) -> Option<SyntaxKind> {
-        let form = self.token_forms().iter().find(|form| &form.name == name)?;
-        self.private_kind(form.kind_name().as_str())
-            .map(SyntaxKind::from_raw)
-    }
-
-    /// The number allocated to a private node kind (at or above [`SyntaxKind::CORE_END`]).
-    pub fn private_kind(&self, name: &str) -> Option<u16> {
-        let index = self
-            .0
-            .syntax
-            .private_kinds
-            .iter()
-            .position(|kind| kind.as_str() == name)?;
-        u16::try_from(index)
-            .ok()
-            .and_then(|index| SyntaxKind::CORE_END.checked_add(index))
-    }
-
-    /// The name of a private node kind number, if this dialect allocated it: a declared node's
-    /// name, or a hook's type name.
-    pub fn private_kind_name(&self, raw: u16) -> Option<&str> {
-        let index = usize::from(raw.checked_sub(SyntaxKind::CORE_END)?);
-        let private = &self.0.syntax.private_kinds;
-        match private.get(index) {
-            Some(name) => Some(name.as_str()),
-            None => self
-                .0
-                .syntax
-                .statement_hooks
-                .iter()
-                .find(|slot| slot.kind().raw() == raw)
-                .map(HookSlot::name),
-        }
-    }
-
-    /// The node kind allocated for hook type `H` when this dialect was built, or `None` if the
-    /// dialect does not register it.
-    pub fn hook_kind<H: SyntaxHook>(&self) -> Option<SyntaxKind> {
-        let id = TypeId::of::<H>();
-        self.0
-            .syntax
-            .statement_hooks
-            .iter()
-            .find(|slot| slot.type_id() == id)
-            .map(HookSlot::kind)
-    }
-
-    /// The statement hooks, in the order they were registered (a base dialect's first).
-    pub fn statement_hooks(&self) -> &[HookSlot] {
-        &self.0.syntax.statement_hooks
-    }
-
+    /// The name the dialect was built with, as written.
     pub fn name(&self) -> &str {
         &self.0.name
     }
+}
 
-    /// How this dialect normalises unquoted names.
-    pub fn fold(&self) -> Fold {
-        self.0.fold
-    }
-
-    /// The schema an unqualified relation name belongs to, or `None` when the session decides (the
-    /// ANSI baseline). It is stored as declared and folded like an unquoted name when a key is
-    /// made.
-    pub fn default_schema(&self) -> Option<&str> {
-        self.0.default_schema.as_deref()
-    }
-
-    /// The most parts a relation name may have: `catalog.schema.name` is 3 (the baseline).
-    pub fn name_parts(&self) -> u8 {
-        self.0.name_parts
-    }
-
-    /// How the text inside `quote` is read: one name part unless the dialect declared it a path
-    /// with [`DialectBuilder::quoted_path`].
-    pub fn quoted_name(&self, quote: chronicle_lexer::IdentifierQuote) -> QuotedName {
-        if self.0.quoted_paths.contains(&quote) {
-            QuotedName::Path
-        } else {
-            QuotedName::OnePart
-        }
-    }
-
-    fn rule(&self, word: &str) -> Option<WordRule> {
-        self.0
-            .words
-            .iter()
-            .find(|(spelling, _)| spelling.eq_ignore_ascii_case(word))
-            .map(|(_, rule)| *rule)
-    }
-
-    /// How this dialect classifies `word` (ASCII case-insensitive): `Reserved` and `NonReserved`
-    /// words are keywords, anything else is `None`.
-    pub fn keyword_class(&self, word: &str) -> Option<KeywordClass> {
-        match self.rule(word) {
-            Some(rule) => rule.class,
-            None => keywords::classify(word),
-        }
-    }
-
-    /// Whether `word`, written unquoted, cannot be used as a name in this dialect.
-    pub fn is_reserved_as_name(&self, word: &str) -> bool {
-        match self.rule(word) {
-            Some(rule) => rule.reserved_as_name,
-            None => NAME_RESERVED
-                .iter()
-                .any(|reserved| word.eq_ignore_ascii_case(reserved)),
-        }
-    }
+/// Parse `source` with `dialect`'s syntax: [`Dialect::parse`] as a free function.
+pub fn parse(source: &str, dialect: &Dialect) -> Parse {
+    dialect.parse(source)
 }
 
 impl fmt::Debug for Dialect {
@@ -357,70 +138,21 @@ impl fmt::Display for Dialect {
     }
 }
 
-impl Default for Dialect {
-    fn default() -> Self {
-        Self::ansi()
-    }
-}
-
-/// What kind of declaration an error is about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Construct {
-    Node,
-    TokenForm,
-    OperatorLevel,
-    Type,
-    SetOperator,
-    Clause,
-    TableSource,
-    Extension,
-    ExpressionForm,
-    JoinForm,
-    StatementForm,
-}
-
-impl Construct {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Node => "node",
-            Self::TokenForm => "token form",
-            Self::OperatorLevel => "operator level",
-            Self::Type => "type",
-            Self::SetOperator => "set operator",
-            Self::Clause => "clause",
-            Self::TableSource => "table source",
-            Self::Extension => "extension",
-            Self::ExpressionForm => "expression form",
-            Self::JoinForm => "join form",
-            Self::StatementForm => "statement form",
-        }
-    }
-}
-
-impl fmt::Display for Construct {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
 /// Why a dialect could not be built.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DialectError {
+    /// The name is empty or only whitespace.
     EmptyName,
+    /// The dialect extends no other dialect and registers no statement, so it has nothing to
+    /// parse (D74).
+    NoStatements,
     /// Not a valid keyword spelling: letters, digits, `_` and `-`, starting with a letter.
-    InvalidWord {
-        word: String,
-    },
+    InvalidWord { word: String },
     /// Listed more than once across `reserve`, `non_reserved` and `unreserve`.
-    ConflictingWord {
-        word: String,
-    },
+    ConflictingWord { word: String },
     /// A token form's prefix is not a word prefix in the dialect's `LexicalConfig`, so the lexer
     /// never makes the token the form names.
-    UndeclaredWordPrefix {
-        prefix: Symbol,
-        form: Name,
-    },
+    UndeclaredWordPrefix { prefix: Symbol, form: Name },
     /// A word prefix in the dialect's `LexicalConfig` can never make a prefixed word, or would
     /// change how the common lexical set is read.
     InvalidWordPrefix {
@@ -434,40 +166,21 @@ pub enum DialectError {
         conflict: chronicle_lexer::StringPrefixConflict,
     },
     /// A name (of a level, clause, source, token form, node or extension) is not well formed.
-    InvalidName {
-        what: Construct,
-        name: String,
-    },
+    InvalidName { what: Construct, name: String },
     /// A name was declared twice.
-    DuplicateName {
-        what: Construct,
-        name: String,
-    },
+    DuplicateName { what: Construct, name: String },
     /// A placement names an operator level that does not exist.
-    UnknownLevel {
-        level: LevelKey,
-    },
+    UnknownLevel { level: LevelKey },
     /// A placement names a set operator that does not exist.
-    UnknownSetOperator {
-        operator: Word,
-    },
+    UnknownSetOperator { operator: Word },
     /// A placement names a select clause that does not exist.
-    UnknownClause {
-        clause: ClauseKey,
-    },
+    UnknownClause { clause: ClauseKey },
     /// An operator form is empty, malformed, or a multi-word prefix or postfix operator.
-    InvalidOperator {
-        form: Form,
-    },
+    InvalidOperator { form: Form },
     /// The same operator (same position and form) appears twice.
-    DuplicateOperator {
-        form: Form,
-    },
+    DuplicateOperator { form: Form },
     /// A rule or operator uses a word the dialect does not declare as a keyword.
-    UndeclaredWord {
-        word: Word,
-        used_by: String,
-    },
+    UndeclaredWord { word: Word, used_by: String },
     /// An operator uses a symbol that is neither in the common lexical set nor declared in the
     /// dialect's lexical choices, so the lexer would never read it.
     UndeclaredSymbol {
@@ -476,45 +189,29 @@ pub enum DialectError {
         used_by: String,
     },
     /// Punctuation that is empty or not ASCII punctuation.
-    InvalidSymbol {
-        symbol: String,
-    },
+    InvalidSymbol { symbol: String },
     /// A rule refers to a token form the dialect did not declare.
-    UnknownTokenForm {
-        name: Name,
-    },
+    UnknownTokenForm { name: Name },
     /// A role was used where it does not make sense.
-    RoleMisused {
-        role: Role,
-        construct: String,
-    },
+    RoleMisused { role: Role, construct: String },
     /// A rule does not begin with a word, symbol or token, so the parser cannot choose it by
     /// lookahead.
-    RuleMustStartWithTerminal {
-        construct: String,
-    },
+    RuleMustStartWithTerminal { construct: String },
     /// Two forms begin with the same terminals within the lookahead.
     AmbiguousForms {
         first: String,
         second: String,
         lookahead: String,
     },
-    TooManyLevels {
-        max: usize,
-    },
+    /// The operator table has more precedence levels than the parser supports, `max`.
+    TooManyLevels { max: usize },
     /// The same hook type was registered twice. `hook` is its type name.
-    DuplicateHook {
-        hook: String,
-    },
+    DuplicateHook { hook: String },
     /// A rule names an extension that was not registered.
-    UnknownExtension {
-        name: String,
-    },
+    UnknownExtension { name: String },
     /// [`DialectBuilder::name_parts`] was given a value outside 1 to 3: a relation key has a
     /// catalog, a schema and a name, no more and no fewer than one.
-    InvalidNameParts {
-        parts: u8,
-    },
+    InvalidNameParts { parts: u8 },
     /// [`DialectBuilder::quoted_path`] named a quote the dialect does not declare as an
     /// identifier quote.
     QuotedPathForUndeclaredQuote {
@@ -526,6 +223,9 @@ impl fmt::Display for DialectError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyName => f.write_str("a dialect needs a name"),
+            Self::NoStatements => {
+                f.write_str("a dialect that extends no other dialect must register a statement")
+            }
             Self::InvalidNameParts { parts } => write!(
                 f,
                 "a relation name has 1 to 3 parts (catalog, schema, name), not {parts}"
@@ -634,23 +334,41 @@ impl Error for DialectError {}
 #[derive(Debug, Clone)]
 pub struct DialectBuilder {
     name: String,
-    lexical: chronicle_lexer::LexicalConfig,
-    base: Option<Dialect>,
-    reserve: Vec<Word>,
-    non_reserved: Vec<Word>,
-    unreserve: Vec<Word>,
-    fold: Option<Fold>,
-    default_schema: Option<String>,
-    name_parts: Option<u8>,
-    quoted_paths: Vec<chronicle_lexer::IdentifierQuote>,
-    input: SyntaxInput,
+    /// The lexing's identifier quotes, which name rules write names with.
+    identifier_quotes: Vec<IdentifierQuote>,
+    base: Base,
+    words: WordsBuilder,
+    name_rules: NameRulesBuilder,
+    /// Kept beside `name_rules` too, to check each against the dialect's identifier quotes.
+    quoted_paths: Vec<IdentifierQuote>,
+    types: TypeSpellingsBuilder,
+    syntax: SyntaxBuilder,
+}
+
+/// What a dialect starts from.
+#[derive(Debug, Clone)]
+enum Base {
+    /// Nothing: the dialect has only what it registers (D74).
+    Nothing,
+    /// SCAFFOLD(M20-12): remove when M20-12 moves ANSI's parts into `chronicle-dialects`. The
+    /// parser's ANSI parts.
+    AnsiGrammar,
+    Dialect(Dialect),
 }
 
 impl DialectBuilder {
-    /// Start from `base` instead of the ANSI baseline. Its words, syntax and prefixes are
-    /// inherited; its lexing is not.
-    pub fn extends(mut self, base: Dialect) -> Self {
-        self.base = Some(base);
+    /// Start from `base`: its words, name rules, type spellings and syntax are inherited, and this
+    /// dialect states its differences. Its lexing is not inherited (D91).
+    pub fn extends(mut self, base: &Dialect) -> Self {
+        self.base = Base::Dialect(base.clone());
+        self
+    }
+
+    /// SCAFFOLD(M20-12): remove when M20-12 moves ANSI's parts into `chronicle-dialects`. Start
+    /// from the ANSI parts the parser holds (its words, name rules, type spellings and grammar
+    /// tables). Only `chronicle_dialects::ansi` calls this; every other dialect extends a dialect.
+    pub fn ansi_grammar(mut self) -> Self {
+        self.base = Base::AnsiGrammar;
         self
     }
 
@@ -660,275 +378,285 @@ impl DialectBuilder {
         I: IntoIterator<Item = W>,
         W: Into<Word>,
     {
-        self.reserve.extend(words.into_iter().map(Into::into));
+        self.words = self.words.reserve(words);
         self
     }
 
-    /// Words that are keywords in this dialect but can still be used as names.
+    /// Words that are keywords in this dialect but may still be names.
     pub fn non_reserved<I, W>(mut self, words: I) -> Self
     where
         I: IntoIterator<Item = W>,
         W: Into<Word>,
     {
-        self.non_reserved.extend(words.into_iter().map(Into::into));
+        self.words = self.words.non_reserved(words);
         self
     }
 
-    /// Words that this dialect allows as names even though the base does not.
+    /// Base words this dialect allows as names; they keep their keyword class.
     pub fn unreserve<I, W>(mut self, words: I) -> Self
     where
         I: IntoIterator<Item = W>,
         W: Into<Word>,
     {
-        self.unreserve.extend(words.into_iter().map(Into::into));
+        self.words = self.words.unreserve(words);
         self
     }
 
-    /// Declare a token form: the grammar's name for a `PrefixedWord` token with `prefix`, which
-    /// rules refer to by `name`. The prefix is lexical: the dialect's `LexicalConfig` declares it
-    /// in `word_prefixes`, so that `@stage` is one token. Where a rule parses the token, it is
-    /// wrapped in a node named after the form (`stage` gives `StageName`) (D91).
+    /// Name a prefixed word: `name` is how rules refer to a `PrefixedWord` token with `prefix`
+    /// (`stage` for `@stage`). The prefix must be one of the dialect's word prefixes.
     pub fn token_form(mut self, name: Name, prefix: Symbol) -> Self {
-        self.input.token_forms.push(TokenForm { name, prefix });
+        self.syntax = self.syntax.token_form(name, prefix);
         self
     }
 
-    /// Add an operator precedence level, placed relative to an existing one. Levels placed
-    /// relative to the same level are applied in the order declared, so the later one sits
-    /// nearer to it.
+    /// Add an operator level, placed relative to an existing one.
     pub fn operator_level(mut self, level: Level, placement: LevelPlacement) -> Self {
-        self.input.level_inserts.push((level, placement));
+        self.syntax = self.syntax.operator_level(level, placement);
         self
     }
 
-    /// Add an operator to an existing level (including one added by this builder).
+    /// Add an operator to an existing level.
     pub fn operator(mut self, level: impl Into<LevelKey>, operator: Operator) -> Self {
-        self.input.operator_adds.push((level.into(), operator));
+        self.syntax = self.syntax.operator(level, operator);
         self
     }
 
-    /// Add a type spelling, such as BigQuery's `INT64`.
-    pub fn data_type(mut self, spec: TypeSpec) -> Self {
-        self.input.types.push(spec);
+    /// Add a data type spelling.
+    pub fn data_type(mut self, spec: chronicle_language::TypeSpec) -> Self {
+        self.types = self.types.spelling(spec);
         self
     }
 
-    /// How unquoted names are normalised; inherited from the base if not given ([`Fold::Upper`] in
-    /// ANSI SQL).
+    /// How unquoted names fold (inherited when not set).
     pub fn fold(mut self, fold: Fold) -> Self {
-        self.fold = Some(fold);
+        self.name_rules = self.name_rules.fold(fold);
         self
     }
 
-    /// The schema an unqualified relation name belongs to (`"public"` for PostgreSQL, `"PUBLIC"`
-    /// for Snowflake), in any case: it is folded with the dialect's [`Fold`] when a key is made.
-    /// Inherited from the base if not given. The ANSI baseline has none, so the session
-    /// decides.
+    /// SCAFFOLD(M21-03): remove when binding options state the schemas an engine searches (D50).
+    /// The schema an unqualified name resolves in.
     pub fn default_schema(mut self, schema: &str) -> Self {
-        self.default_schema = Some(schema.to_owned());
+        self.name_rules = self.name_rules.default_schema(schema);
         self
     }
 
-    /// The most parts a relation name may have (SQLite has 2: no catalog level); inherited from
-    /// the base if not given (3 in ANSI SQL).
-    ///
-    /// [`build`](Self::build) rejects a value outside 1 to 3 with [`DialectError::InvalidNameParts`].
+    /// How many parts a relation name may have, 1 to 3.
     pub fn name_parts(mut self, parts: u8) -> Self {
-        self.name_parts = Some(parts);
+        self.name_rules = self.name_rules.name_parts(parts);
         self
     }
 
-    /// Read the text inside `quote` as a dotted path of name parts rather than one part (BigQuery:
-    /// `` `my-project.test.table` `` is `` `my-project`.test.table ``). Adds to the base's paths.
-    ///
-    /// [`build`](Self::build) rejects a quote the dialect does not declare as an identifier quote
-    /// with [`DialectError::QuotedPathForUndeclaredQuote`].
-    pub fn quoted_path(mut self, quote: chronicle_lexer::IdentifierQuote) -> Self {
+    /// Read a name quoted with `quote` as a dotted path rather than one part.
+    pub fn quoted_path(mut self, quote: IdentifierQuote) -> Self {
         self.quoted_paths.push(quote);
+        self.name_rules = self.name_rules.quoted_path(quote);
         self
     }
 
-    /// Add a set operator such as Oracle's `MINUS`, placed relative to one that exists. Reserve
-    /// the word too, or it reads as an alias.
+    /// Add a set operator, placed relative to an existing one.
     pub fn set_operator(mut self, word: impl Into<Word>, placement: SetPlacement) -> Self {
-        self.input.set_operator_adds.push((word.into(), placement));
+        self.syntax = self.syntax.set_operator(word, placement);
         self
     }
 
-    /// Add a select clause, placed relative to an existing one.
+    /// Add a clause to SELECT, placed relative to an existing clause.
     pub fn select_clause(mut self, clause: ClauseSpec) -> Self {
-        self.input.clauses.push(clause);
+        self.syntax = self.syntax.select_clause(clause);
         self
     }
 
-    /// Add a form of statement, chosen by the words it begins with.
+    /// Add a statement form, chosen by its first words.
     pub fn statement_form(mut self, form: FormSpec) -> Self {
-        self.input.statements.push(form);
+        self.syntax = self.syntax.statement_form(form);
         self
     }
 
-    /// Add a form of join, chosen by the words it begins with.
+    /// Add a join form to `FROM`, chosen by its first words.
     pub fn join_form(mut self, form: FormSpec) -> Self {
-        self.input.joins.push(form);
+        self.syntax = self.syntax.join_form(form);
         self
     }
 
-    /// Add a statement parsed by a [`SyntaxHook`], chosen by its first words. The hook's node kind
-    /// is allocated for its type when the dialect is built.
+    /// Add a statement parsed by a hook, chosen by the hook's first words (D73).
     pub fn statement(mut self, hook: impl SyntaxHook) -> Self {
-        self.input.statement_hooks.push(HookSlot::new(hook));
+        self.syntax = self.syntax.statement(hook);
         self
     }
 
-    /// Register Rust code that a rule can run with [`crate::spec::extension`].
+    /// Register an extension under `name`, for rules to run with `Primitive::Extension`.
     pub fn extension(mut self, name: Name, extension: impl ParserExtension + 'static) -> Self {
-        self.input.extensions.push(ExtensionSlot {
-            name,
-            extension: Arc::new(extension),
-        });
+        self.syntax = self.syntax.extension(name, extension);
         self
     }
 
-    /// Add a form of expression, chosen by the words it begins with.
+    /// Add an expression form, chosen by its first words.
     pub fn expression_form(mut self, form: FormSpec) -> Self {
-        self.input.forms.push(form);
+        self.syntax = self.syntax.expression_form(form);
         self
     }
 
     /// Add a form a table in `FROM` can take.
     pub fn table_source(mut self, source: SourceSpec) -> Self {
-        self.input.sources.push(source);
+        self.syntax = self.syntax.table_source(source);
         self
     }
 
+    /// Check every part against the others and assemble the dialect; each layer's errors come out
+    /// as [`DialectError`] variants.
     pub fn build(self) -> Result<Dialect, DialectError> {
         if self.name.trim().is_empty() {
             return Err(DialectError::EmptyName);
         }
-        if let Some(parts) = self.name_parts.filter(|parts| !(1..=3).contains(parts)) {
-            return Err(DialectError::InvalidNameParts { parts });
+        let (mut name_rules, mut words, mut types, mut syntax) =
+            (self.name_rules, self.words, self.types, self.syntax);
+        match &self.base {
+            Base::Nothing => {}
+            Base::AnsiGrammar => {
+                name_rules = name_rules.extends(&ansi::name_rules());
+                words = words.extends(&ansi::words());
+                types = types.extends(&ansi::type_spellings());
+                syntax = syntax.ansi_grammar();
+            }
+            Base::Dialect(base) => {
+                name_rules = name_rules.extends(base.name_rules());
+                words = words.extends(base.words());
+                types = types.extends(base.type_spellings());
+                syntax = syntax.extends(base.syntax());
+            }
         }
-        let mut seen = std::collections::BTreeSet::new();
-        let mut normalized = |words: &[Word]| -> Result<Vec<Box<str>>, DialectError> {
-            words
-                .iter()
-                .map(|word| {
-                    let upper = word.text().to_owned();
-                    if !is_valid_word(&upper) {
-                        return Err(DialectError::InvalidWord { word: upper });
-                    }
-                    if !seen.insert(upper.clone()) {
-                        return Err(DialectError::ConflictingWord { word: upper });
-                    }
-                    Ok(upper.into_boxed_str())
-                })
-                .collect()
-        };
-        let reserve = normalized(&self.reserve)?;
-        let non_reserved = normalized(&self.non_reserved)?;
-        let unreserve = normalized(&self.unreserve)?;
-
-        let base = self.base.unwrap_or_else(Dialect::ansi);
-        let mut words = base.0.words.clone();
-
-        for word in reserve {
-            words.insert(
-                word,
-                WordRule {
-                    class: Some(KeywordClass::Reserved),
-                    reserved_as_name: true,
-                },
-            );
+        let name_rules = name_rules
+            .identifier_quotes(self.identifier_quotes.iter().copied())
+            .build()?;
+        let syntax = syntax.build(words.build()?, types.build()?)?;
+        if !syntax.has_statements() {
+            return Err(DialectError::NoStatements);
         }
-        for word in non_reserved {
-            words.insert(
-                word,
-                WordRule {
-                    class: Some(KeywordClass::NonReserved),
-                    reserved_as_name: false,
-                },
-            );
-        }
-        for word in unreserve {
-            // Keeps whatever the base says the word is; only its use as a name changes.
-            let class = match words.get(&word) {
-                Some(rule) => rule.class,
-                None => keywords::classify(&word),
-            };
-            words.insert(
-                word,
-                WordRule {
-                    class,
-                    reserved_as_name: false,
-                },
-            );
-        }
-        let declared = |word: &str| match words.get(word) {
-            Some(rule) => rule.class.is_some(),
-            None => keywords::classify(word).is_some(),
-        };
-        let syntax = syntax::compile(&base.0.syntax, self.lexical, self.input, &declared)?;
-        // A base's path rule has nothing to apply to when the child no longer declares its quote.
-        let mut quoted_paths: Vec<_> = base
-            .0
+        if let Some(quote) = self
             .quoted_paths
-            .iter()
-            .copied()
-            .filter(|quote| syntax.lexical.has_quote(*quote))
-            .collect();
-        for quote in self.quoted_paths {
-            if !syntax.lexical.has_quote(quote) {
-                return Err(DialectError::QuotedPathForUndeclaredQuote { quote });
-            }
-            if !quoted_paths.contains(&quote) {
-                quoted_paths.push(quote);
-            }
+            .into_iter()
+            .find(|quote| !self.identifier_quotes.contains(quote))
+        {
+            return Err(DialectError::QuotedPathForUndeclaredQuote { quote });
         }
         Ok(Dialect(Arc::new(DialectConfig {
             name: self.name.into_boxed_str(),
-            words,
-            fold: self.fold.unwrap_or(base.0.fold),
-            default_schema: self
-                .default_schema
-                .map(String::into_boxed_str)
-                .or_else(|| base.0.default_schema.clone()),
-            name_parts: self.name_parts.unwrap_or(base.0.name_parts),
-            quoted_paths,
+            name_rules,
             syntax,
         })))
     }
 }
 
-fn is_valid_word(word: &str) -> bool {
-    word.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
-        && word
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+impl From<WordsError> for DialectError {
+    fn from(error: WordsError) -> Self {
+        match error {
+            WordsError::InvalidWord { word } => Self::InvalidWord { word },
+            WordsError::ConflictingWord { word } => Self::ConflictingWord { word },
+        }
+    }
+}
+
+impl From<NameRulesError> for DialectError {
+    fn from(error: NameRulesError) -> Self {
+        match error {
+            NameRulesError::InvalidNameParts { parts } => Self::InvalidNameParts { parts },
+        }
+    }
+}
+
+impl From<TypeSpellingsError> for DialectError {
+    fn from(error: TypeSpellingsError) -> Self {
+        match error {
+            TypeSpellingsError::InvalidSpelling { spelling } => Self::InvalidName {
+                what: Construct::Type,
+                name: spelling,
+            },
+            TypeSpellingsError::DuplicateSpelling { spelling } => Self::DuplicateName {
+                what: Construct::Type,
+                name: spelling,
+            },
+        }
+    }
+}
+
+impl From<SyntaxError> for DialectError {
+    fn from(error: SyntaxError) -> Self {
+        match error {
+            SyntaxError::InvalidWordPrefix { prefix, conflict } => {
+                Self::InvalidWordPrefix { prefix, conflict }
+            }
+            SyntaxError::InvalidStringPrefix { prefix, conflict } => {
+                Self::InvalidStringPrefix { prefix, conflict }
+            }
+            SyntaxError::UndeclaredWordPrefix { prefix, form } => {
+                Self::UndeclaredWordPrefix { prefix, form }
+            }
+            SyntaxError::InvalidName { what, name } => Self::InvalidName { what, name },
+            SyntaxError::DuplicateName { what, name } => Self::DuplicateName { what, name },
+            SyntaxError::UnknownLevel { level } => Self::UnknownLevel { level },
+            SyntaxError::UnknownSetOperator { operator } => Self::UnknownSetOperator { operator },
+            SyntaxError::UnknownClause { clause } => Self::UnknownClause { clause },
+            SyntaxError::InvalidOperator { form } => Self::InvalidOperator { form },
+            SyntaxError::DuplicateOperator { form } => Self::DuplicateOperator { form },
+            SyntaxError::UndeclaredWord { word, used_by } => Self::UndeclaredWord { word, used_by },
+            SyntaxError::UndeclaredSymbol { symbol, used_by } => {
+                Self::UndeclaredSymbol { symbol, used_by }
+            }
+            SyntaxError::InvalidSymbol { symbol } => Self::InvalidSymbol { symbol },
+            SyntaxError::UnknownTokenForm { name } => Self::UnknownTokenForm { name },
+            SyntaxError::RoleMisused { role, construct } => Self::RoleMisused { role, construct },
+            SyntaxError::RuleMustStartWithTerminal { construct } => {
+                Self::RuleMustStartWithTerminal { construct }
+            }
+            SyntaxError::AmbiguousForms {
+                first,
+                second,
+                lookahead,
+            } => Self::AmbiguousForms {
+                first,
+                second,
+                lookahead,
+            },
+            SyntaxError::TooManyLevels { max } => Self::TooManyLevels { max },
+            SyntaxError::DuplicateHook { hook } => Self::DuplicateHook { hook },
+            SyntaxError::UnknownExtension { name } => Self::UnknownExtension { name },
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Keyword;
+    use crate::QuotedName;
     use crate::names::NodeName;
     use crate::names::{AnsiLevel, ClauseKey};
     use crate::operator_form::{Form, Symbol, Word};
     use crate::operators::{Assoc, OpKind};
     use crate::spec::{self, Anchor, CoreClause, NodeRef};
-    use crate::{name, node_name};
+    use chronicle_language::{Keyword, KeywordClass};
     use chronicle_lexer::DollarQuotes;
+    use chronicle_parser::{name, node_name};
+    use chronicle_syntax::SyntaxKind;
+
+    /// SCAFFOLD(M20-12): remove when M20-12 moves ANSI's parts into `chronicle-dialects`. The ANSI
+    /// dialect, as `chronicle_dialects::ansi::dialect` builds it.
+    fn ansi() -> Dialect {
+        Dialect::builder("ansi", chronicle_parser::ansi::lexical())
+            .ansi_grammar()
+            .build()
+            .unwrap()
+    }
 
     /// ANSI's lexing with the word prefixes `prefixes`.
     fn lexing_with(prefixes: &[Symbol]) -> chronicle_lexer::LexicalConfig {
         chronicle_lexer::LexicalConfig {
             word_prefixes: prefixes.to_vec(),
-            ..Dialect::ansi().lexical().clone()
+            ..ansi().lexical().clone()
         }
     }
 
     /// `ansi`'s lexing, plus `symbols` declared.
     fn declaring(symbols: &[Symbol]) -> chronicle_lexer::LexicalConfig {
-        let ansi = Dialect::ansi().lexical().clone();
+        let ansi = ansi().lexical().clone();
         chronicle_lexer::LexicalConfig {
             symbols: [ansi.symbols.clone(), symbols.to_vec()].concat(),
             ..ansi
@@ -937,68 +665,82 @@ mod tests {
 
     #[test]
     fn the_ansi_baseline_matches_the_keyword_tables() {
-        let ansi = Dialect::ansi();
+        let ansi = ansi();
         assert_eq!(ansi.name(), "ansi");
-        assert_eq!(ansi.keyword_class("select"), Some(KeywordClass::Reserved));
         assert_eq!(
-            ansi.keyword_class("ABSOLUTE"),
+            ansi.words().keyword_class("select"),
+            Some(KeywordClass::Reserved)
+        );
+        assert_eq!(
+            ansi.words().keyword_class("ABSOLUTE"),
             Some(KeywordClass::NonReserved)
         );
-        assert_eq!(ansi.keyword_class("qualify"), None);
-        assert_eq!(ansi.keyword_class("frobnicate"), None);
-        assert!(ansi.is_reserved_as_name("From"));
+        assert_eq!(ansi.words().keyword_class("qualify"), None);
+        assert_eq!(ansi.words().keyword_class("frobnicate"), None);
+        assert!(ansi.words().is_reserved_as_name("From"));
         // Reserved in SQL:2023 but allowed as a name here, as before.
-        assert_eq!(ansi.keyword_class("date"), Some(KeywordClass::Reserved));
-        assert!(!ansi.is_reserved_as_name("date"));
-        assert!(!ansi.is_reserved_as_name("qualify"));
-        assert!(ansi.token_forms().is_empty());
+        assert_eq!(
+            ansi.words().keyword_class("date"),
+            Some(KeywordClass::Reserved)
+        );
+        assert!(!ansi.words().is_reserved_as_name("date"));
+        assert!(!ansi.words().is_reserved_as_name("qualify"));
+        assert!(ansi.syntax().token_forms().is_empty());
     }
 
     #[test]
     fn a_dialect_states_only_its_differences() {
         let acme = Dialect::builder("acme", lexing_with(&[Symbol::At]))
+            .extends(&ansi())
             .reserve([Word::other("sample")])
             .non_reserved([Word::other("Vector")])
             .unreserve([Word::other("set"), Word::other("user")])
             .token_form(name!("at"), Symbol::At)
             .build()
             .unwrap();
-        assert_eq!(acme.keyword_class("SAMPLE"), Some(KeywordClass::Reserved));
-        assert!(acme.is_reserved_as_name("sample"));
         assert_eq!(
-            acme.keyword_class("vector"),
+            acme.words().keyword_class("SAMPLE"),
+            Some(KeywordClass::Reserved)
+        );
+        assert!(acme.words().is_reserved_as_name("sample"));
+        assert_eq!(
+            acme.words().keyword_class("vector"),
             Some(KeywordClass::NonReserved)
         );
-        assert!(!acme.is_reserved_as_name("vector"));
+        assert!(!acme.words().is_reserved_as_name("vector"));
         // `SET` stays a keyword but may be a name; `USER` is untouched apart from that.
-        assert_eq!(acme.keyword_class("set"), Some(KeywordClass::Reserved));
-        assert!(!acme.is_reserved_as_name("SET"));
-        assert_eq!(acme.keyword_class("user"), Some(KeywordClass::Reserved));
-        assert!(!acme.is_reserved_as_name("user"));
-        assert_eq!(acme.token_forms()[0].prefix, Symbol::At);
+        assert_eq!(
+            acme.words().keyword_class("set"),
+            Some(KeywordClass::Reserved)
+        );
+        assert!(!acme.words().is_reserved_as_name("SET"));
+        assert_eq!(
+            acme.words().keyword_class("user"),
+            Some(KeywordClass::Reserved)
+        );
+        assert!(!acme.words().is_reserved_as_name("user"));
+        assert_eq!(acme.syntax().token_forms()[0].prefix, Symbol::At);
         // Everything else is the baseline.
-        assert!(acme.is_reserved_as_name("select"));
-        assert_eq!(acme.keyword_class("qualify"), None);
+        assert!(acme.words().is_reserved_as_name("select"));
+        assert_eq!(acme.words().keyword_class("qualify"), None);
     }
 
     /// A dialect states its whole lexing; extending another inherits its syntax, never its lexing
     /// (D91).
     #[test]
     fn lexing_is_stated_by_each_dialect_and_never_inherited() {
-        assert_eq!(
-            Dialect::ansi().lexical().dollar_quotes,
-            DollarQuotes::Absent
-        );
+        assert_eq!(ansi().lexical().dollar_quotes, DollarQuotes::Absent);
         let quoting_lexical = chronicle_lexer::LexicalConfig {
             dollar_quotes: DollarQuotes::Strings,
-            ..Dialect::ansi().lexical().clone()
+            ..ansi().lexical().clone()
         };
         let quoting = Dialect::builder("quoting", quoting_lexical.clone())
+            .extends(&ansi())
             .build()
             .unwrap();
         assert_eq!(quoting.lexical(), &quoting_lexical);
-        let child = Dialect::builder("child", Dialect::ansi().lexical().clone())
-            .extends(quoting)
+        let child = Dialect::builder("child", ansi().lexical().clone())
+            .extends(&quoting)
             .build()
             .unwrap();
         assert_eq!(child.lexical().dollar_quotes, DollarQuotes::Absent);
@@ -1006,57 +748,60 @@ mod tests {
 
     #[test]
     fn unquoted_names_fold_to_upper_case_unless_the_dialect_says_otherwise() {
-        assert_eq!(Dialect::ansi().fold(), Fold::Upper);
-        let lower = Dialect::builder("lower", Dialect::ansi().lexical().clone())
+        assert_eq!(ansi().name_rules().fold(), Fold::Upper);
+        let lower = Dialect::builder("lower", ansi().lexical().clone())
+            .extends(&ansi())
             .fold(Fold::Lower)
             .build()
             .unwrap();
-        assert_eq!(lower.fold(), Fold::Lower);
-        let child = Dialect::builder("child", Dialect::ansi().lexical().clone())
-            .extends(lower)
+        assert_eq!(lower.name_rules().fold(), Fold::Lower);
+        let child = Dialect::builder("child", ansi().lexical().clone())
+            .extends(&lower)
             .build()
             .unwrap();
-        assert_eq!(child.fold(), Fold::Lower);
-        let exact = Dialect::builder("exact", Dialect::ansi().lexical().clone())
-            .extends(child)
+        assert_eq!(child.name_rules().fold(), Fold::Lower);
+        let exact = Dialect::builder("exact", ansi().lexical().clone())
+            .extends(&child)
             .fold(Fold::None)
             .build()
             .unwrap();
-        assert_eq!(exact.fold(), Fold::None);
+        assert_eq!(exact.name_rules().fold(), Fold::None);
     }
 
     #[test]
     fn default_schema_and_name_parts_are_declared_and_inherited() {
-        assert_eq!(Dialect::ansi().default_schema(), None);
-        assert_eq!(Dialect::ansi().name_parts(), 3);
-        let base = Dialect::builder("base", Dialect::ansi().lexical().clone())
+        assert_eq!(ansi().name_rules().default_schema(), None);
+        assert_eq!(ansi().name_rules().name_parts(), 3);
+        let base = Dialect::builder("base", ansi().lexical().clone())
+            .extends(&ansi())
             .default_schema("public")
             .name_parts(2)
             .build()
             .unwrap();
-        assert_eq!(base.default_schema(), Some("public"));
-        assert_eq!(base.name_parts(), 2);
-        let child = Dialect::builder("child", Dialect::ansi().lexical().clone())
-            .extends(base)
+        assert_eq!(base.name_rules().default_schema(), Some("public"));
+        assert_eq!(base.name_rules().name_parts(), 2);
+        let child = Dialect::builder("child", ansi().lexical().clone())
+            .extends(&base)
             .build()
             .unwrap();
-        assert_eq!(child.default_schema(), Some("public"));
-        assert_eq!(child.name_parts(), 2);
-        let grandchild = Dialect::builder("grandchild", Dialect::ansi().lexical().clone())
-            .extends(child)
+        assert_eq!(child.name_rules().default_schema(), Some("public"));
+        assert_eq!(child.name_rules().name_parts(), 2);
+        let grandchild = Dialect::builder("grandchild", ansi().lexical().clone())
+            .extends(&child)
             .default_schema("main")
             .name_parts(3)
             .build()
             .unwrap();
-        assert_eq!(grandchild.default_schema(), Some("main"));
-        assert_eq!(grandchild.name_parts(), 3);
+        assert_eq!(grandchild.name_rules().default_schema(), Some("main"));
+        assert_eq!(grandchild.name_rules().name_parts(), 3);
     }
 
     #[test]
     fn name_parts_outside_one_to_three_is_rejected() {
         for parts in [0, 4, 255] {
             assert_eq!(
-                Dialect::builder("d", Dialect::ansi().lexical().clone())
+                Dialect::builder("d", ansi().lexical().clone())
+                    .extends(&ansi())
                     .name_parts(parts)
                     .build()
                     .unwrap_err(),
@@ -1065,7 +810,8 @@ mod tests {
         }
         for parts in 1..=3 {
             assert!(
-                Dialect::builder("d", Dialect::ansi().lexical().clone())
+                Dialect::builder("d", ansi().lexical().clone())
+                    .extends(&ansi())
                     .name_parts(parts)
                     .build()
                     .is_ok()
@@ -1080,25 +826,33 @@ mod tests {
             "bq",
             chronicle_lexer::LexicalConfig {
                 identifier_quotes: vec![Backtick],
-                ..Dialect::ansi().lexical().clone()
+                ..ansi().lexical().clone()
             },
         )
+        .extends(&ansi())
         .quoted_path(Backtick)
         .build()
         .unwrap();
-        assert_eq!(bigquery.quoted_name(Backtick), QuotedName::Path);
-        assert_eq!(bigquery.quoted_name(DoubleQuote), QuotedName::OnePart);
         assert_eq!(
-            Dialect::ansi().quoted_name(DoubleQuote),
+            bigquery.name_rules().quoted_name(Backtick),
+            QuotedName::Path
+        );
+        assert_eq!(
+            bigquery.name_rules().quoted_name(DoubleQuote),
+            QuotedName::OnePart
+        );
+        assert_eq!(
+            ansi().name_rules().quoted_name(DoubleQuote),
             QuotedName::OnePart
         );
         let child = Dialect::builder("child", bigquery.lexical().clone())
-            .extends(bigquery)
+            .extends(&bigquery)
             .build()
             .unwrap();
-        assert_eq!(child.quoted_name(Backtick), QuotedName::Path);
+        assert_eq!(child.name_rules().quoted_name(Backtick), QuotedName::Path);
         assert_eq!(
-            Dialect::builder("d", Dialect::ansi().lexical().clone())
+            Dialect::builder("d", ansi().lexical().clone())
+                .extends(&ansi())
                 .quoted_path(Bracket)
                 .build()
                 .unwrap_err(),
@@ -1113,9 +867,10 @@ mod tests {
             "bq",
             chronicle_lexer::LexicalConfig {
                 identifier_quotes: vec![Backtick],
-                ..Dialect::ansi().lexical().clone()
+                ..ansi().lexical().clone()
             },
         )
+        .extends(&ansi())
         .quoted_path(Backtick)
         .build()
         .unwrap();
@@ -1123,18 +878,22 @@ mod tests {
             "child",
             chronicle_lexer::LexicalConfig {
                 identifier_quotes: vec![DoubleQuote],
-                ..Dialect::ansi().lexical().clone()
+                ..ansi().lexical().clone()
             },
         )
-        .extends(base)
+        .extends(&base)
         .build()
         .unwrap();
-        assert_eq!(child.quoted_name(Backtick), QuotedName::OnePart);
+        assert_eq!(
+            child.name_rules().quoted_name(Backtick),
+            QuotedName::OnePart
+        );
     }
 
     #[test]
     fn extends_inherits_a_base_and_later_layers_win() {
         let base = Dialect::builder("base", lexing_with(&[Symbol::At]))
+            .extends(&ansi())
             .reserve([Word::other("QUALIFY")])
             .token_form(name!("at"), Symbol::At)
             .build()
@@ -1143,43 +902,46 @@ mod tests {
             "derived",
             lexing_with(&[Symbol::At, Symbol::custom("#").unwrap()]),
         )
-        .extends(base.clone())
+        .extends(&base.clone())
         .unreserve([Word::other("qualify")])
         .token_form(name!("hash"), Symbol::custom("#").unwrap())
         .build()
         .unwrap();
-        assert!(base.is_reserved_as_name("qualify"));
-        assert!(!derived.is_reserved_as_name("qualify"));
+        assert!(base.words().is_reserved_as_name("qualify"));
+        assert!(!derived.words().is_reserved_as_name("qualify"));
         assert_eq!(
-            derived.keyword_class("qualify"),
+            derived.words().keyword_class("qualify"),
             Some(KeywordClass::Reserved)
         );
-        assert_eq!(derived.token_forms().len(), 2);
+        assert_eq!(derived.syntax().token_forms().len(), 2);
     }
 
     #[test]
     fn build_rejects_mistakes_with_a_message_that_names_them() {
         let err = |builder: DialectBuilder| builder.build().unwrap_err();
         assert_eq!(
-            err(Dialect::builder("  ", Dialect::ansi().lexical().clone())),
+            err(Dialect::builder("  ", ansi().lexical().clone()).extends(&ansi())),
             DialectError::EmptyName
         );
         assert_eq!(
-            err(Dialect::builder("x", Dialect::ansi().lexical().clone())
+            err(Dialect::builder("x", ansi().lexical().clone())
+                .extends(&ansi())
                 .reserve([Word::other("not a word")])),
             DialectError::InvalidWord {
                 word: "NOT A WORD".into()
             }
         );
         assert_eq!(
-            err(Dialect::builder("x", Dialect::ansi().lexical().clone())
+            err(Dialect::builder("x", ansi().lexical().clone())
+                .extends(&ansi())
                 .reserve([Word::other("1abc")])),
             DialectError::InvalidWord {
                 word: "1ABC".into()
             }
         );
         assert_eq!(
-            err(Dialect::builder("x", Dialect::ansi().lexical().clone())
+            err(Dialect::builder("x", ansi().lexical().clone())
+                .extends(&ansi())
                 .reserve([Word::other("SAMPLE")])
                 .unreserve([Word::other("sample")])),
             DialectError::ConflictingWord {
@@ -1187,14 +949,16 @@ mod tests {
             }
         );
         assert_eq!(
-            err(Dialect::builder("x", Dialect::ansi().lexical().clone())
+            err(Dialect::builder("x", ansi().lexical().clone())
+                .extends(&ansi())
                 .reserve([Word::other("A"), Word::other("a")])),
             DialectError::ConflictingWord { word: "A".into() }
         );
         // A token form names a word prefix the lexing declares; otherwise the lexer never makes
         // the token it names.
         assert_eq!(
-            err(Dialect::builder("x", Dialect::ansi().lexical().clone())
+            err(Dialect::builder("x", ansi().lexical().clone())
+                .extends(&ansi())
                 .token_form(name!("stage"), Symbol::At)),
             DialectError::UndeclaredWordPrefix {
                 prefix: Symbol::At,
@@ -1209,13 +973,13 @@ mod tests {
     }
 
     #[test]
-    fn a_dialect_prints_its_name_and_the_default_is_ansi() {
-        assert_eq!(Dialect::ansi().to_string(), "ansi");
-        assert_eq!(Dialect::default(), Dialect::ansi());
+    fn a_dialect_prints_its_name() {
+        assert_eq!(ansi().to_string(), "ansi");
     }
 
     fn names(dialect: &Dialect) -> Vec<&str> {
         dialect
+            .syntax()
             .select_clauses()
             .iter()
             .map(|slot| slot.key.as_str())
@@ -1232,16 +996,17 @@ mod tests {
 
     #[test]
     fn ansi_has_the_core_clause_order_and_operator_levels_and_nothing_private() {
-        let ansi = Dialect::ansi();
+        let ansi = ansi();
         assert_eq!(
             names(&ansi),
             [
                 "from", "where", "group_by", "having", "window", "order_by", "limit"
             ]
         );
-        assert!(ansi.table_sources().is_empty());
-        assert_eq!(ansi.private_kind("StageName"), None);
+        assert!(ansi.syntax().table_sources().is_empty());
+        assert_eq!(ansi.syntax().private_kind("StageName"), None);
         let levels: Vec<_> = ansi
+            .syntax()
             .operators()
             .levels()
             .iter()
@@ -1267,6 +1032,7 @@ mod tests {
     #[test]
     fn a_dialect_adds_precedence_relative_to_existing_levels_and_operators_to_levels() {
         let flux = Dialect::builder("flux", declaring(&[Symbol::PipeForward]))
+            .extends(&ansi())
             .operator_level(
                 pipe_level(),
                 LevelPlacement::TighterThan(AnsiLevel::Additive.into()),
@@ -1283,13 +1049,14 @@ mod tests {
             .build()
             .unwrap();
         let levels: Vec<_> = flux
+            .syntax()
             .operators()
             .levels()
             .iter()
             .map(|l| l.name.as_str())
             .collect();
         assert_eq!(levels[6..9], ["additive", "pipe", "multiplicative"]);
-        let table = flux.operators();
+        let table = flux.syntax().operators();
         let pipe = table.longest_match(OpKind::Infix, &["|>"]).unwrap().1;
         let plus = table.longest_match(OpKind::Infix, &["+"]).unwrap().1;
         let times = table.longest_match(OpKind::Infix, &["*"]).unwrap().1;
@@ -1298,10 +1065,14 @@ mod tests {
             .longest_match(OpKind::Infix, &["is", "of", "type", "x"])
             .unwrap();
         assert_eq!(used, 3);
-        assert_eq!(flux.private_kind("PipeExpr"), Some(SyntaxKind::CORE_END));
+        assert_eq!(
+            flux.syntax().private_kind("PipeExpr"),
+            Some(SyntaxKind::CORE_END)
+        );
         // The base is not changed by a derived dialect.
         assert!(
-            Dialect::ansi()
+            ansi()
+                .syntax()
                 .operators()
                 .longest_match(OpKind::Infix, &["|>"])
                 .is_none()
@@ -1318,12 +1089,14 @@ mod tests {
         );
         let lexical = declaring(&[Symbol::Contains, Symbol::ContainedBy]);
         let base = Dialect::builder("base", lexical.clone())
+            .extends(&ansi())
             .operator_level(a, LevelPlacement::TighterThan(AnsiLevel::Additive.into()))
             .operator_level(b, LevelPlacement::TighterThan(AnsiLevel::Additive.into()))
             .build()
             .unwrap();
         let order = |d: &Dialect| -> Vec<String> {
-            d.operators()
+            d.syntax()
+                .operators()
                 .levels()
                 .iter()
                 .map(|l| l.name.to_string())
@@ -1335,7 +1108,7 @@ mod tests {
             ["additive", "b", "a", "multiplicative"]
         );
         let derived = Dialect::builder("derived", lexical)
-            .extends(base)
+            .extends(&base)
             .operator_level(
                 Level::new(name!("c"), Assoc::Right, [Operator::infix(Symbol::Caret)]),
                 LevelPlacement::LooserThan(AnsiLevel::Multiplicative.into()),
@@ -1361,15 +1134,17 @@ mod tests {
                 ]),
             )
         };
-        let ok = Dialect::builder("x", Dialect::ansi().lexical().clone())
+        let ok = Dialect::builder("x", ansi().lexical().clone())
+            .extends(&ansi())
             .reserve([Word::other("SAMPLE")])
             .select_clause(grouped(NodeRef::Private(node_name!("SampleSize"))))
             .build()
             .unwrap();
-        assert!(ok.private_kind("SampleSize").is_some());
+        assert!(ok.syntax().private_kind("SampleSize").is_some());
         // A clause role cannot be used for a node inside a rule, and a role meant for inside a
         // rule cannot be a clause.
-        let bad = Dialect::builder("x", Dialect::ansi().lexical().clone())
+        let bad = Dialect::builder("x", ansi().lexical().clone())
+            .extends(&ansi())
             .reserve([Word::other("SAMPLE")])
             .select_clause(grouped(NodeRef::Role(Role::Where)))
             .build();
@@ -1377,7 +1152,8 @@ mod tests {
             matches!(bad, Err(DialectError::RoleMisused { .. })),
             "{bad:?}"
         );
-        let bad = Dialect::builder("x", Dialect::ansi().lexical().clone())
+        let bad = Dialect::builder("x", ansi().lexical().clone())
+            .extends(&ansi())
             .reserve([Word::other("SAMPLE")])
             .select_clause(ClauseSpec::new(
                 name!("sample"),
@@ -1398,7 +1174,8 @@ mod tests {
     #[test]
     fn a_clause_and_a_source_may_share_a_name_and_a_first_word() {
         // They are chosen in different places, so they never compete.
-        let dialect = Dialect::builder("x", Dialect::ansi().lexical().clone())
+        let dialect = Dialect::builder("x", ansi().lexical().clone())
+            .extends(&ansi())
             .reserve([Word::other("SAMPLE")])
             .select_clause(ClauseSpec::new(
                 name!("sample"),
@@ -1417,74 +1194,74 @@ mod tests {
 
     #[test]
     fn clauses_are_placed_before_or_after_and_inherited() {
-        let clause = |name: &str, anchor| ClauseSpec {
-            name: Name::new(name).unwrap(),
-            anchor,
-            node: NodeRef::Private(
-                NodeName::new(&format!("{}Clause", name.to_uppercase())).unwrap(),
-            ),
-            rule: spec::seq([spec::word(Word::other(name)), spec::expr()]),
+        let clause = |name: &str, anchor| {
+            ClauseSpec::new(
+                Name::new(name).unwrap(),
+                anchor,
+                NodeRef::Private(NodeName::new(&format!("{}Clause", name.to_uppercase())).unwrap()),
+                spec::seq([spec::word(Word::other(name)), spec::expr()]),
+            )
         };
-        let dialect = Dialect::builder("x", Dialect::ansi().lexical().clone())
+        let dialect = Dialect::builder("x", ansi().lexical().clone())
+            .extends(&ansi())
             .reserve([Word::other("SAMPLE"), Word::other("LOOKUP")])
             .select_clause(clause("sample", Anchor::Before(CoreClause::Where.into())))
             .select_clause(clause("lookup", Anchor::After(name!("sample").into())))
             .build()
             .unwrap();
         assert_eq!(names(&dialect)[..4], ["from", "sample", "lookup", "where"]);
-        let derived = Dialect::builder("y", Dialect::ansi().lexical().clone())
-            .extends(dialect)
+        let derived = Dialect::builder("y", ansi().lexical().clone())
+            .extends(&dialect)
             .build()
             .unwrap();
         assert_eq!(names(&derived)[1], "sample");
         assert_eq!(
-            derived.private_kind("LOOKUPClause"),
+            derived.syntax().private_kind("LOOKUPClause"),
             Some(SyntaxKind::CORE_END + 1)
         );
     }
 
     #[test]
     fn syntax_mistakes_are_rejected_with_a_message_that_names_them() {
-        let clause = |name: &str, anchor: Anchor, node: NodeRef, rule: spec::Rule| ClauseSpec {
-            name: Name::new(name).unwrap(),
-            anchor,
-            node,
-            rule,
+        let clause = |name: &str, anchor: Anchor, node: NodeRef, rule: spec::Rule| {
+            ClauseSpec::new(Name::new(name).unwrap(), anchor, node, rule)
         };
         let after = |name: &str| Anchor::After(ClauseKey::from(Name::new(name).unwrap()));
         let private = |name: &str| NodeRef::Private(NodeName::new(name).unwrap());
         let err = |b: DialectBuilder| b.build().unwrap_err();
         let sample_rule = || spec::seq([spec::word(Word::other("SAMPLE")), spec::expr()]);
         let sampled = || {
-            Dialect::builder("x", Dialect::ansi().lexical().clone())
+            Dialect::builder("x", ansi().lexical().clone())
+                .extends(&ansi())
                 .reserve([Word::other("SAMPLE")])
         };
 
         assert_eq!(
-            err(
-                Dialect::builder("x", Dialect::ansi().lexical().clone()).operator_level(
+            err(Dialect::builder("x", ansi().lexical().clone())
+                .extends(&ansi())
+                .operator_level(
                     pipe_level(),
                     LevelPlacement::TighterThan(name!("nope").into())
-                )
-            ),
+                )),
             DialectError::UnknownLevel {
                 level: LevelKey::from(name!("nope"))
             }
         );
         assert_eq!(
-            err(
-                Dialect::builder("x", Dialect::ansi().lexical().clone()).operator(
+            err(Dialect::builder("x", ansi().lexical().clone())
+                .extends(&ansi())
+                .operator(
                     name!("nope"),
                     Operator::infix(Symbol::custom("??").unwrap())
-                )
-            ),
+                )),
             DialectError::UnknownLevel {
                 level: LevelKey::from(name!("nope"))
             }
         );
         // An operator may use only a symbol the dialect's lexing reads.
         assert_eq!(
-            err(Dialect::builder("x", Dialect::ansi().lexical().clone())
+            err(Dialect::builder("x", ansi().lexical().clone())
+                .extends(&ansi())
                 .operator(AnsiLevel::Additive, Operator::infix(Symbol::PipeForward))),
             DialectError::UndeclaredSymbol {
                 symbol: Symbol::PipeForward,
@@ -1493,36 +1270,38 @@ mod tests {
         );
         assert!(
             Dialect::builder("x", declaring(&[Symbol::PipeForward]))
+                .extends(&ansi())
                 .operator(AnsiLevel::Additive, Operator::infix(Symbol::PipeForward))
                 .build()
                 .is_ok()
         );
         assert_eq!(
-            err(Dialect::builder("x", Dialect::ansi().lexical().clone())
+            err(Dialect::builder("x", ansi().lexical().clone())
+                .extends(&ansi())
                 .operator(AnsiLevel::Additive, Operator::infix(Symbol::Plus))),
             DialectError::DuplicateOperator {
                 form: Symbol::Plus.into()
             }
         );
         assert_eq!(
-            err(
-                Dialect::builder("x", Dialect::ansi().lexical().clone()).operator(
+            err(Dialect::builder("x", ansi().lexical().clone())
+                .extends(&ansi())
+                .operator(
                     AnsiLevel::Additive,
                     Operator::infix(Word::other("FROBNICATE"))
-                )
-            ),
+                )),
             DialectError::UndeclaredWord {
                 word: Word::other("FROBNICATE"),
                 used_by: "operator `FROBNICATE`".into()
             }
         );
         assert_eq!(
-            err(
-                Dialect::builder("x", Dialect::ansi().lexical().clone()).operator(
+            err(Dialect::builder("x", ansi().lexical().clone())
+                .extends(&ansi())
+                .operator(
                     AnsiLevel::Additive,
                     Operator::prefix(Form::words([Keyword::Is, Keyword::Not]))
-                )
-            ),
+                )),
             DialectError::InvalidOperator {
                 form: Form::words([Keyword::Is, Keyword::Not])
             }
@@ -1539,14 +1318,14 @@ mod tests {
             }
         );
         assert_eq!(
-            err(
-                Dialect::builder("x", Dialect::ansi().lexical().clone()).select_clause(clause(
+            err(Dialect::builder("x", ansi().lexical().clone())
+                .extends(&ansi())
+                .select_clause(clause(
                     "sample",
                     after("having"),
                     private("Sample"),
                     sample_rule()
-                ))
-            ),
+                ))),
             DialectError::UndeclaredWord {
                 word: Word::other("SAMPLE"),
                 used_by: "sample".into()
@@ -1652,8 +1431,9 @@ mod tests {
         );
         // A clause cannot shadow a core clause.
         assert_eq!(
-            err(
-                Dialect::builder("x", Dialect::ansi().lexical().clone()).select_clause(clause(
+            err(Dialect::builder("x", ansi().lexical().clone())
+                .extends(&ansi())
+                .select_clause(clause(
                     "again",
                     after("having"),
                     private("Again"),
@@ -1662,8 +1442,7 @@ mod tests {
                         spec::word(Keyword::By),
                         spec::expr()
                     ])
-                ))
-            ),
+                ))),
             DialectError::AmbiguousForms {
                 first: "group_by".into(),
                 second: "again".into(),
@@ -1672,7 +1451,8 @@ mod tests {
         );
         // But a longer form beginning with a core word is fine: `LIMIT BY`.
         assert!(
-            Dialect::builder("x", Dialect::ansi().lexical().clone())
+            Dialect::builder("x", ansi().lexical().clone())
+                .extends(&ansi())
                 .select_clause(clause(
                     "limit_by",
                     after("limit"),
@@ -1687,13 +1467,13 @@ mod tests {
                 .is_ok()
         );
         assert_eq!(
-            err(
-                Dialect::builder("x", Dialect::ansi().lexical().clone()).table_source(SourceSpec {
-                    name: name!("s"),
-                    node: private("S"),
-                    rule: spec::token(name!("stage"))
-                })
-            ),
+            err(Dialect::builder("x", ansi().lexical().clone())
+                .extends(&ansi())
+                .table_source(SourceSpec::new(
+                    name!("s"),
+                    private("S"),
+                    spec::token(name!("stage"))
+                ))),
             DialectError::UnknownTokenForm {
                 name: name!("stage")
             }
@@ -1703,6 +1483,7 @@ mod tests {
                 "x",
                 lexing_with(&[Symbol::At, Symbol::custom("#").unwrap()])
             )
+            .extends(&ansi())
             .token_form(name!("stage"), Symbol::At)
             .token_form(name!("stage"), Symbol::custom("#").unwrap())),
             DialectError::DuplicateName {
@@ -1720,16 +1501,17 @@ mod tests {
     }
 
     fn stage_source(name: &str, node: &str, form: &str) -> SourceSpec {
-        SourceSpec {
-            name: Name::new(name).unwrap(),
-            node: NodeRef::Private(NodeName::new(node).unwrap()),
-            rule: spec::token(Name::new(form).unwrap()),
-        }
+        SourceSpec::new(
+            Name::new(name).unwrap(),
+            NodeRef::Private(NodeName::new(node).unwrap()),
+            spec::token(Name::new(form).unwrap()),
+        )
     }
 
     #[test]
     fn two_token_forms_with_one_prefix_collide_in_the_same_grammar_position() {
         let both = Dialect::builder("x", lexing_with(&[Symbol::At]))
+            .extends(&ansi())
             .token_form(name!("stage"), Symbol::At)
             .token_form(name!("variable"), Symbol::At)
             .table_source(stage_source("stage_source", "StageSource", "stage"))
@@ -1754,15 +1536,16 @@ mod tests {
     fn two_token_forms_with_one_prefix_in_different_positions_do_not_collide() {
         // `@stage` as a table, and `@variable value` as a clause after HAVING (D91).
         let dialect = Dialect::builder("x", lexing_with(&[Symbol::At]))
+            .extends(&ansi())
             .token_form(name!("stage"), Symbol::At)
             .token_form(name!("variable"), Symbol::At)
             .table_source(stage_source("stage_source", "StageSource", "stage"))
-            .select_clause(ClauseSpec {
-                name: name!("variable_clause"),
-                anchor: Anchor::After(CoreClause::Having.into()),
-                node: NodeRef::Private(node_name!("VariableClause")),
-                rule: spec::seq([spec::token(name!("variable")), spec::expr()]),
-            })
+            .select_clause(ClauseSpec::new(
+                name!("variable_clause"),
+                Anchor::After(CoreClause::Having.into()),
+                NodeRef::Private(node_name!("VariableClause")),
+                spec::seq([spec::token(name!("variable")), spec::expr()]),
+            ))
             .build();
         assert!(dialect.is_ok(), "{dialect:?}");
     }
@@ -1773,11 +1556,13 @@ mod tests {
         let custom_at = Symbol::Custom("@".into());
         assert!(
             Dialect::builder("x", lexing_with(std::slice::from_ref(&custom_at)))
+                .extends(&ansi())
                 .token_form(name!("stage"), Symbol::At)
                 .build()
                 .is_ok()
         );
         let both = Dialect::builder("x", lexing_with(&[Symbol::At]))
+            .extends(&ansi())
             .token_form(name!("stage"), Symbol::At)
             .token_form(name!("variable"), custom_at)
             .table_source(stage_source("stage_source", "StageSource", "stage"))
@@ -1797,7 +1582,9 @@ mod tests {
     fn a_word_prefix_that_can_never_work_fails_the_build() {
         use chronicle_lexer::WordPrefixConflict;
         assert_eq!(
-            Dialect::builder("x", lexing_with(&[Symbol::Dot])).build(),
+            Dialect::builder("x", lexing_with(&[Symbol::Dot]))
+                .extends(&ansi())
+                .build(),
             Err(DialectError::InvalidWordPrefix {
                 prefix: Symbol::Dot,
                 conflict: WordPrefixConflict::CommonSymbol,
@@ -1816,10 +1603,10 @@ mod tests {
         let ue = |escapes| StringPrefix::new("UE", StringContent::UnicodeEscapes, escapes).unwrap();
         let declaring = |prefix: StringPrefix| chronicle_lexer::LexicalConfig {
             string_prefixes: vec![prefix],
-            ..Dialect::ansi().lexical().clone()
+            ..ansi().lexical().clone()
         };
         let error = Dialect::builder("x", declaring(ue(Escapes::DoubledOrBackslash)))
-            .extends(Dialect::ansi())
+            .extends(&ansi())
             .build()
             .unwrap_err();
         assert_eq!(
@@ -1835,10 +1622,118 @@ mod tests {
         }
         assert!(
             Dialect::builder("x", declaring(ue(Escapes::Doubled)))
-                .extends(Dialect::ansi())
+                .extends(&ansi())
                 .build()
                 .is_ok()
         );
+    }
+
+    /// `VACUUM [schema]`: a statement hook that needs one word.
+    #[derive(Debug)]
+    struct Vacuum;
+
+    impl chronicle_parser::hook::SyntaxHook for Vacuum {
+        fn first_words(&self) -> chronicle_parser::hook::FirstWords {
+            chronicle_parser::hook::FirstWords::word(Word::other("VACUUM"))
+        }
+
+        fn parse(
+            &self,
+            p: &mut chronicle_parser::hook::ParserApi<'_>,
+        ) -> Result<(), chronicle_parser::hook::Reported> {
+            p.wrap(p.node::<Self>(), |p| {
+                p.expect(&spec::Terminal::Word(Word::other("VACUUM")))
+            })
+        }
+    }
+
+    /// A dialect that extends nothing holds only what it registers (D74): its one word and its
+    /// one statement, and none of ANSI's words, operator levels or statement forms.
+    #[test]
+    fn a_dialect_with_no_base_holds_only_what_it_registers() {
+        let vacuum = Dialect::builder("vacuum", ansi().lexical().clone())
+            .non_reserved([Word::other("VACUUM")])
+            .statement(Vacuum)
+            .build()
+            .unwrap();
+        assert!(vacuum.words().is_declared("vacuum"));
+        assert!(!vacuum.words().is_declared("select"));
+        assert_eq!(vacuum.words().keyword_class("from"), None);
+        assert!(vacuum.syntax().operators().levels().is_empty());
+        assert!(vacuum.syntax().statement_forms().is_empty());
+        assert!(vacuum.syntax().select_clauses().is_empty());
+        assert_eq!(vacuum.syntax().statement_hooks().len(), 1);
+        assert!(vacuum.parse("VACUUM").errors().is_empty());
+        assert!(!vacuum.parse("SELECT 1").errors().is_empty());
+    }
+
+    /// The same dialect extending ANSI has ANSI's words, levels and statements too.
+    #[test]
+    fn a_dialect_that_extends_ansi_has_ansi_too() {
+        let vacuum = Dialect::builder("vacuum", ansi().lexical().clone())
+            .extends(&ansi())
+            .non_reserved([Word::other("VACUUM")])
+            .statement(Vacuum)
+            .build()
+            .unwrap();
+        assert!(vacuum.words().is_declared("vacuum"));
+        assert_eq!(
+            vacuum.words().keyword_class("select"),
+            Some(KeywordClass::Reserved)
+        );
+        assert_eq!(
+            vacuum.syntax().operators().levels().len(),
+            ansi().syntax().operators().levels().len()
+        );
+        assert_eq!(
+            vacuum.syntax().statement_forms().len(),
+            ansi().syntax().statement_forms().len()
+        );
+        assert!(vacuum.parse("VACUUM").errors().is_empty());
+        assert!(vacuum.parse("SELECT 1").errors().is_empty());
+    }
+
+    /// A dialect that extends nothing and registers no statement has nothing to parse (D74).
+    #[test]
+    fn a_dialect_with_no_base_and_no_statement_fails_to_build() {
+        let empty = Dialect::builder("empty", ansi().lexical().clone())
+            .non_reserved([Word::other("VACUUM")])
+            .build();
+        assert_eq!(empty, Err(DialectError::NoStatements));
+        assert_eq!(
+            DialectError::NoStatements.to_string(),
+            "a dialect that extends no other dialect must register a statement"
+        );
+    }
+
+    /// Each layer's validation comes out as a variant of the one `DialectError` (R3): the parser's
+    /// (a duplicate hook), the lexer's (an invalid word prefix) and authoring's own.
+    #[test]
+    fn every_layer_s_error_is_a_variant_of_dialect_error() {
+        let parser = Dialect::builder("x", ansi().lexical().clone())
+            .extends(&ansi())
+            .non_reserved([Word::other("VACUUM")])
+            .statement(Vacuum)
+            .statement(Vacuum)
+            .build();
+        assert!(
+            matches!(&parser, Err(DialectError::DuplicateHook { hook }) if hook == "Vacuum"),
+            "{parser:?}"
+        );
+        let lexer = Dialect::builder("x", lexing_with(&[Symbol::Dot]))
+            .extends(&ansi())
+            .build();
+        assert_eq!(
+            lexer,
+            Err(DialectError::InvalidWordPrefix {
+                prefix: Symbol::Dot,
+                conflict: chronicle_lexer::WordPrefixConflict::CommonSymbol,
+            })
+        );
+        let authoring = Dialect::builder(" ", ansi().lexical().clone())
+            .extends(&ansi())
+            .build();
+        assert_eq!(authoring, Err(DialectError::EmptyName));
     }
 
     #[test]
@@ -1847,7 +1742,7 @@ mod tests {
         assert_send_sync::<Dialect>();
         assert_send_sync::<DialectBuilder>();
         assert_send_sync::<DialectError>();
-        let dialect = Dialect::ansi();
+        let dialect = ansi();
         let name = std::thread::spawn({
             let dialect = dialect.clone();
             move || dialect.name().to_owned()
@@ -1855,5 +1750,185 @@ mod tests {
         .join()
         .unwrap();
         assert_eq!(name, "ansi");
+    }
+}
+
+/// Each layer's error keeps its text when it becomes a [`DialectError`]: the variants are flattened
+/// (R3), so their `Display` is written out again here, and this pins the two to each other.
+#[cfg(test)]
+mod display_parity {
+    use super::{Construct, DialectError, SyntaxError};
+    use chronicle_language::{Keyword, NameRulesError, TypeSpellingsError, Word, WordsError};
+    use chronicle_lexer::{
+        Escapes, LexicalConfigError, StringContent, StringPrefix, StringPrefixConflict, Symbol,
+        WordPrefixConflict,
+    };
+    use chronicle_parser::name;
+    use chronicle_parser::names::{AnsiLevel, ClauseKey, LevelKey};
+    use chronicle_parser::operator_form::Form;
+    use chronicle_parser::spec::Role;
+    use std::fmt::{Debug, Display};
+
+    fn assert_same_text<E: Display + Debug + Clone + Into<DialectError>>(errors: &[E]) {
+        for error in errors {
+            let converted: DialectError = error.clone().into();
+            assert_eq!(converted.to_string(), error.to_string(), "{error:?}");
+        }
+    }
+
+    fn string_prefix() -> StringPrefix {
+        StringPrefix::new(
+            "UE",
+            StringContent::UnicodeEscapes,
+            Escapes::DoubledOrBackslash,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn words_errors() {
+        assert_same_text(&[
+            WordsError::InvalidWord { word: "1x".into() },
+            WordsError::ConflictingWord {
+                word: "qualify".into(),
+            },
+        ]);
+    }
+
+    #[test]
+    fn name_rules_errors() {
+        assert_same_text(&[NameRulesError::InvalidNameParts { parts: 4 }]);
+    }
+
+    #[test]
+    fn type_spellings_errors() {
+        assert_same_text(&[
+            TypeSpellingsError::InvalidSpelling {
+                spelling: "1int".into(),
+            },
+            TypeSpellingsError::DuplicateSpelling {
+                spelling: "int".into(),
+            },
+        ]);
+    }
+
+    #[test]
+    fn lexical_config_errors() {
+        let errors = [
+            LexicalConfigError::InvalidWordPrefix {
+                prefix: Symbol::Dot,
+                conflict: WordPrefixConflict::CommonSymbol,
+            },
+            LexicalConfigError::InvalidStringPrefix {
+                prefix: string_prefix(),
+                conflict: StringPrefixConflict::UnicodeEscapesWithBackslashQuotes,
+            },
+        ];
+        for error in errors {
+            let through_syntax = DialectError::from(SyntaxError::from(error.clone()));
+            assert_eq!(through_syntax.to_string(), error.to_string(), "{error:?}");
+        }
+    }
+
+    /// Every variant, so a new one is added here too.
+    fn every_syntax_error() -> Vec<SyntaxError> {
+        let errors = vec![
+            SyntaxError::InvalidWordPrefix {
+                prefix: Symbol::Dot,
+                conflict: WordPrefixConflict::CommonSymbol,
+            },
+            SyntaxError::InvalidStringPrefix {
+                prefix: string_prefix(),
+                conflict: StringPrefixConflict::UnicodeEscapesWithBackslashQuotes,
+            },
+            SyntaxError::UndeclaredWordPrefix {
+                prefix: Symbol::At,
+                form: name!("stage"),
+            },
+            SyntaxError::InvalidName {
+                what: Construct::Clause,
+                name: "Bad".into(),
+            },
+            SyntaxError::DuplicateName {
+                what: Construct::Node,
+                name: "Pragma".into(),
+            },
+            SyntaxError::UnknownLevel {
+                level: LevelKey::Ansi(AnsiLevel::Or),
+            },
+            SyntaxError::UnknownSetOperator {
+                operator: Word::other("minus"),
+            },
+            SyntaxError::UnknownClause {
+                clause: ClauseKey::Custom(name!("qualify")),
+            },
+            SyntaxError::InvalidOperator {
+                form: Form::words(Vec::<Word>::new()),
+            },
+            SyntaxError::DuplicateOperator {
+                form: Symbol::Plus.into(),
+            },
+            SyntaxError::UndeclaredWord {
+                word: Keyword::Select.into(),
+                used_by: "the operator `x`".into(),
+            },
+            SyntaxError::UndeclaredSymbol {
+                symbol: Symbol::custom("??").unwrap(),
+                used_by: "the operator `??`".into(),
+            },
+            SyntaxError::InvalidSymbol { symbol: "a".into() },
+            SyntaxError::UnknownTokenForm {
+                name: name!("hash"),
+            },
+            SyntaxError::RoleMisused {
+                role: Role::WindowFilter,
+                construct: "pragma".into(),
+            },
+            SyntaxError::RuleMustStartWithTerminal {
+                construct: "pragma".into(),
+            },
+            SyntaxError::AmbiguousForms {
+                first: "a".into(),
+                second: "b".into(),
+                lookahead: "X".into(),
+            },
+            SyntaxError::TooManyLevels { max: 64 },
+            SyntaxError::DuplicateHook {
+                hook: "Pragma".into(),
+            },
+            SyntaxError::UnknownExtension {
+                name: "variable".into(),
+            },
+        ];
+        for error in &errors {
+            match error {
+                SyntaxError::InvalidWordPrefix { .. }
+                | SyntaxError::InvalidStringPrefix { .. }
+                | SyntaxError::UndeclaredWordPrefix { .. }
+                | SyntaxError::InvalidName { .. }
+                | SyntaxError::DuplicateName { .. }
+                | SyntaxError::UnknownLevel { .. }
+                | SyntaxError::UnknownSetOperator { .. }
+                | SyntaxError::UnknownClause { .. }
+                | SyntaxError::InvalidOperator { .. }
+                | SyntaxError::DuplicateOperator { .. }
+                | SyntaxError::UndeclaredWord { .. }
+                | SyntaxError::UndeclaredSymbol { .. }
+                | SyntaxError::InvalidSymbol { .. }
+                | SyntaxError::UnknownTokenForm { .. }
+                | SyntaxError::RoleMisused { .. }
+                | SyntaxError::RuleMustStartWithTerminal { .. }
+                | SyntaxError::AmbiguousForms { .. }
+                | SyntaxError::TooManyLevels { .. }
+                | SyntaxError::DuplicateHook { .. }
+                | SyntaxError::UnknownExtension { .. } => {}
+            }
+        }
+        errors
+    }
+
+    #[test]
+    fn syntax_errors() {
+        assert_same_text(&every_syntax_error());
     }
 }

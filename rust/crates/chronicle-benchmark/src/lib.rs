@@ -65,7 +65,7 @@ pub fn upstream_cases() -> Vec<(&'static str, Vec<Case>)> {
 pub fn upstream_dialect(name: &str) -> chronicle::Dialect {
     match name {
         "snowflake" => chronicle_dialects::snowflake::dialect(),
-        _ => chronicle::Dialect::ansi(),
+        _ => chronicle_dialects::ansi::dialect(),
     }
 }
 
@@ -91,7 +91,7 @@ mod tests {
     use super::{
         ansi_cases, pending_dialect_cases, snowflake_cases, upstream_accepted_ids, upstream_cases,
     };
-    use chronicle::{Dialect, parse};
+    use chronicle::parse;
     use std::collections::BTreeSet;
 
     const ACCEPTED: &str = include_str!("../corpus/upstream/accepted.txt");
@@ -169,7 +169,7 @@ mod tests {
                 .iter()
                 .find(|case| case.id == id)
                 .expect("smoke case exists");
-            let _ = parse(&case.sql, &Dialect::ansi())
+            let _ = parse(&case.sql, &chronicle_dialects::ansi::dialect())
                 .into_result()
                 .unwrap_or_else(|error| panic!("smoke case {id} failed: {error:?}"));
         }
@@ -228,7 +228,7 @@ mod tests {
         use chronicle::{Dialect, Lexer, SourceText, parse};
         let sets: Vec<(Dialect, Vec<super::Case>)> = {
             let mut sets = vec![
-                (Dialect::ansi(), ansi_cases()),
+                (chronicle_dialects::ansi::dialect(), ansi_cases()),
                 (chronicle_dialects::snowflake::dialect(), snowflake_cases()),
             ];
             for (name, cases) in upstream_cases() {

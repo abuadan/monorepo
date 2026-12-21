@@ -1,6 +1,7 @@
 //! Event-stream recursive-descent SQL parser prototype.
 //!
-//! The public API is [`parse`], [`Parse`], the error types and the dialect re-exports. The grammar
+//! The public API is [`parse`], [`Parse`], the error types, and [`Syntax`]: what the parser reads
+//! to parse a dialect, with the grammar types it is built from and the hook API. The grammar
 //! emits a flat `Event` stream that `tree::build_tree` turns into a green tree; both are
 //! crate-private, because the event stream exists to place trivia in one place, not to be consumed
 //! by callers.
@@ -8,29 +9,35 @@
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+pub mod ansi;
 mod constructs;
+#[cfg(test)]
+mod diagnostics_tests;
 mod error;
 mod event;
+mod expectation;
+pub mod extension;
 mod grammar;
+pub mod hook;
 #[cfg(test)]
 mod hook_tests;
 mod input;
-pub use chronicle_dialect::{
-    extension, hook, keywords, name, names, node_name, operator_form, operators, spec,
-};
-#[cfg(test)]
-mod diagnostics_tests;
+pub mod names;
+pub mod operator_form;
+pub mod operators;
 mod parser;
+pub mod spec;
+mod syntax;
+#[cfg(test)]
+mod test_dialect;
 #[cfg(test)]
 mod tests;
 mod tree;
 pub mod unicode;
 
 pub use chronicle_diagnostics::{Code, Diagnostic};
-pub use chronicle_dialect::{
-    Construct, Dialect, DialectBuilder, DialectError, DollarQuotes, Fold, IdentifierQuote, Keyword,
-    KeywordClass, LexicalConfig, ParameterStyles, QuotedName,
-};
+pub use chronicle_language::{DialectLabel, Keyword, KeywordClass, keywords, name};
+pub use chronicle_lexer::{DollarQuotes, IdentifierQuote, LexicalConfig, ParameterStyles};
 pub use constructs::{AddedConstruct, DialectForm, added_constructs};
 pub use error::{
     CheckedContent, Delimiter, EmptyErrorList, Expectation, FoundToken, Help, NamePosition,
@@ -38,6 +45,7 @@ pub use error::{
 };
 use event::Event;
 use input::Input;
+pub use syntax::{Construct, Syntax, SyntaxBuilder, SyntaxError};
 
 use chronicle_lexer::{Lexer, Shape, SourceText, SourceTooLarge};
 use chronicle_syntax::{GreenNode, SyntaxKind, SyntaxNode, SyntaxToken};
@@ -52,28 +60,36 @@ use chronicle_syntax::{GreenNode, SyntaxKind, SyntaxNode, SyntaxToken};
 pub struct Parse {
     green: GreenNode,
     errors: Vec<ParseError>,
-    /// The dialect that produced the tree: it names the dialect's private node kinds.
-    dialect: Dialect,
+    /// The syntax that produced the tree: it names the dialect's private node kinds and lexes a
+    /// token again for its shape.
+    syntax: Syntax,
 }
 
 impl Parse {
-    fn new(green: GreenNode, errors: Vec<ParseError>, dialect: &Dialect) -> Self {
+    fn new(green: GreenNode, errors: Vec<ParseError>, syntax: &Syntax) -> Self {
         Self {
             green,
             errors,
-            dialect: dialect.clone(),
+            syntax: syntax.clone(),
         }
     }
 
-    /// The dialect this was parsed with.
-    pub fn dialect(&self) -> &Dialect {
-        &self.dialect
+    /// The name of the dialect this was parsed with, so a tool can say which dialect produced the
+    /// tree (D90). It can be shown, not compared (D21).
+    pub fn dialect(&self) -> &DialectLabel {
+        self.syntax.label()
+    }
+
+    /// Every construct the dialect this was parsed with adds to ANSI's grammar (see
+    /// [`added_constructs`]).
+    pub fn added_constructs(&self) -> Vec<AddedConstruct> {
+        added_constructs(&self.syntax)
     }
 
     /// The name of a node or token kind in this tree: a core kind's own name, or the name its
     /// dialect gave a private kind (`SyntaxKind`'s own `Debug` can only print `Ext(n)`).
     pub fn kind_name(&self, kind: SyntaxKind) -> String {
-        match self.dialect.private_kind_name(kind.raw()) {
+        match self.syntax.private_kind_name(kind.raw()) {
             Some(name) => name.to_owned(),
             None => format!("{kind:?}"),
         }
@@ -89,7 +105,7 @@ impl Parse {
     /// lowering and tools, not for a hot loop.
     pub fn shape(&self, token: &SyntaxToken) -> Option<Shape> {
         let text = SourceText::try_from(token.text()).ok()?;
-        let mut lexer = Lexer::new(text, self.dialect.lexical().clone());
+        let mut lexer = Lexer::new(text, self.syntax.lexical().clone());
         match (lexer.next(), lexer.next()) {
             (Some(only), None) => Some(only.shape()),
             _ => None,
@@ -116,8 +132,8 @@ impl Parse {
     }
 
     /// An empty `Root` plus the one error explaining why nothing was parsed.
-    fn source_too_large(error: SourceTooLarge, dialect: &Dialect) -> Self {
-        Self::new(tree::empty_root(), vec![ParseError::from(error)], dialect)
+    fn source_too_large(error: SourceTooLarge, syntax: &Syntax) -> Self {
+        Self::new(tree::empty_root(), vec![ParseError::from(error)], syntax)
     }
 }
 
@@ -135,17 +151,17 @@ impl<'a> IntoIterator for &'a Parse {
 ///
 /// This is the one parse entry point. It always returns a tree, with the errors beside it: an
 /// editor uses the partial tree, a batch tool calls [`Parse::into_result`]. The `Ok` value of that
-/// is the same [`Parse`], so the tree stays paired with the dialect that names its private kinds.
+/// is the same [`Parse`], so the tree stays paired with the syntax that names its private kinds.
 ///
 /// The tree reproduces the source exactly, with one documented exception: a source longer than
 /// `SourceText::MAX_LEN` cannot be indexed, so it yields an empty `Root` and one error.
-pub fn parse(source: &str, dialect: &Dialect) -> Parse {
+pub fn parse(source: &str, syntax: &Syntax) -> Parse {
     let source = match SourceText::try_from(source) {
         Ok(source) => source,
-        Err(too_large) => return Parse::source_too_large(too_large, dialect),
+        Err(too_large) => return Parse::source_too_large(too_large, syntax),
     };
-    let input = Input::new(source, dialect);
+    let input = Input::new(source, syntax);
     let (events, errors) = grammar::parse_events(&input);
     let green = tree::build_tree(events, &input);
-    Parse::new(green, errors, dialect)
+    Parse::new(green, errors, syntax)
 }

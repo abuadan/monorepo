@@ -16,6 +16,7 @@ rust_library(
     edition = "2024",
     lint_config = ":lints",
     deps = [
+        "//rust/crates/chronicle-language",
         "//rust/crates/chronicle-lexer",
         "//rust/crates/chronicle-parser",
         "//rust/crates/chronicle-source",

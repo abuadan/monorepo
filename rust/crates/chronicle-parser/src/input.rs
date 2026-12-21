@@ -4,7 +4,8 @@
 //! tree sink can place them (see `sink.rs`), which keeps trivia placement a single policy in a
 //! single place instead of a call in every production.
 
-use chronicle_dialect::{Dialect, KeywordClass};
+use crate::Syntax;
+use chronicle_language::KeywordClass;
 use chronicle_lexer::{Lexer, SourceText, TextSize, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
 
@@ -19,12 +20,12 @@ pub struct Input<'src> {
     all: Vec<Token<'src>>,
     /// Indices into `all` of the tokens the grammar sees.
     significant: Vec<usize>,
-    dialect: Dialect,
+    syntax: Syntax,
 }
 
 impl<'src> Input<'src> {
-    pub fn new(source: SourceText<'src>, dialect: &Dialect) -> Self {
-        let all = lex(source, dialect);
+    pub fn new(source: SourceText<'src>, syntax: &Syntax) -> Self {
+        let all = lex(source, syntax);
         let significant = all
             .iter()
             .enumerate()
@@ -34,12 +35,12 @@ impl<'src> Input<'src> {
         Self {
             all,
             significant,
-            dialect: dialect.clone(),
+            syntax: syntax.clone(),
         }
     }
 
-    pub fn dialect(&self) -> &Dialect {
-        &self.dialect
+    pub fn syntax(&self) -> &Syntax {
+        &self.syntax
     }
 
     /// The `n`th significant token.
@@ -68,12 +69,12 @@ impl<'src> Input<'src> {
     pub fn is_keyword(&self, token: Token<'src>, spelling: &str) -> bool {
         token.kind() == TokenKind::Word
             && token.text.eq_ignore_ascii_case(spelling)
-            && self.dialect.keyword_class(token.text) == Some(KeywordClass::Reserved)
+            && self.syntax.words().keyword_class(token.text) == Some(KeywordClass::Reserved)
     }
 
     /// Whether the unquoted `word` may not be a name in this input's dialect.
     pub fn is_reserved_as_name(&self, word: &str) -> bool {
-        self.dialect.is_reserved_as_name(word)
+        self.syntax.words().is_reserved_as_name(word)
     }
 
     /// Whether `token` is a word the lexer found to be a name under the dialect's repertoire. The
@@ -98,7 +99,8 @@ impl<'src> Input<'src> {
         }
         match token.kind() {
             TokenKind::Word
-                if self.dialect.keyword_class(token.text) == Some(KeywordClass::Reserved) =>
+                if self.syntax.words().keyword_class(token.text)
+                    == Some(KeywordClass::Reserved) =>
             {
                 SyntaxKind::Keyword
             }
@@ -138,6 +140,6 @@ fn is_trivia(token: Token<'_>) -> bool {
 
 /// Every token of `source`, as the lexer classified it under the dialect's lexing. Nothing is
 /// glued or reclassified here: the lexer runs the dialect's token shapes (D91).
-fn lex<'src>(source: SourceText<'src>, dialect: &Dialect) -> Vec<Token<'src>> {
-    Lexer::new(source, dialect.lexical().clone()).collect()
+fn lex<'src>(source: SourceText<'src>, syntax: &Syntax) -> Vec<Token<'src>> {
+    Lexer::new(source, syntax.lexical().clone()).collect()
 }

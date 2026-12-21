@@ -18,9 +18,9 @@ mod symbol;
 pub use config::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarQuotes, DollarSign,
     Escapes, IdentifierContent, IdentifierPrefix, IdentifierQuote, InvalidStringPrefix,
-    LeadingUnderscore, LengthMultipliers, LexicalConfig, LineComment, Names, NumberForms,
-    ParameterStyles, PointNumbers, RadixIntegers, Repertoire, StringContent, StringContinuation,
-    StringPrefix, StringPrefixConflict, Whitespace, WordPrefixConflict,
+    LeadingUnderscore, LengthMultipliers, LexicalConfig, LexicalConfigError, LineComment, Names,
+    NumberForms, ParameterStyles, PointNumbers, RadixIntegers, Repertoire, StringContent,
+    StringContinuation, StringPrefix, StringPrefixConflict, Whitespace, WordPrefixConflict,
 };
 pub use shape::{
     Multiplier, NumberShape, ParameterStyle, PrefixedWordShape, QuotedIdentifierShape, Radix,
@@ -1829,7 +1829,14 @@ mod lexical_config_tests {
     fn a_word_prefix_that_is_read_another_way_first_is_refused() {
         let check = |config: &LexicalConfig, text: &str| {
             let prefix = Symbol::custom(text).unwrap_or_else(|_| Symbol::Custom(text.into()));
-            config.check_word_prefix(&prefix)
+            let declaring = LexicalConfig {
+                word_prefixes: vec![prefix],
+                ..config.clone()
+            };
+            declaring.check().map_err(|error| match error {
+                LexicalConfigError::InvalidWordPrefix { conflict, .. } => conflict,
+                other => panic!("not a word prefix error: {other:?}"),
+            })
         };
         let plain = test_config();
         for fine in ["@", "#", "@%", "<@", "?", ":"] {

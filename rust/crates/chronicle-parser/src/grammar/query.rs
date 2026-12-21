@@ -47,7 +47,7 @@ use chronicle_syntax::SyntaxKind;
 
 /// The binding powers of the set operator at the next token, from the dialect's table.
 fn set_operator_at(p: &Parser<'_>) -> Option<(u8, u8)> {
-    let operators = p.dialect().set_operators();
+    let operators = p.syntax().set_operators();
     operators
         .words()
         .find(|word| p.nth_is_word(0, word.text()))

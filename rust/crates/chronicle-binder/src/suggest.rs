@@ -3,8 +3,17 @@
 use chronicle_ast::{Ident, Loc, ObjectName, Quote};
 use chronicle_catalog::{Name, ObjectKey, Qualifier, RelationInfo};
 use chronicle_diagnostics::closest_match;
-use chronicle_dialect::{Dialect, IdentifierQuote, QuotedName};
+use chronicle_language::{NameRules, QuotedName, Words};
+use chronicle_lexer::IdentifierQuote;
 use chronicle_source::{FileId, Span};
+
+/// What writing a name the way a dialect reads it back needs: its name rules (folding, name parts,
+/// quoting) and its words (whether a bare word is reserved). Never the dialect itself (D21).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Writing<'a> {
+    pub(crate) names: &'a NameRules,
+    pub(crate) words: &'a Words,
+}
 
 /// How far from the looked-up key a candidate may be. Tiers are tried in order and the first one
 /// with a close match wins, so a nearer tier beats any closer-spelled name in a farther one.
@@ -154,15 +163,15 @@ pub(crate) fn suggest(
     wanted: &ObjectKey,
     candidates: &[&RelationInfo],
     written: usize,
-    dialect: &Dialect,
+    writing: Writing<'_>,
 ) -> Similar {
     let usable: Vec<(&ObjectKey, Similar)> = candidates
         .iter()
         .filter_map(|info| {
             let key = info.key();
-            match written_form(info, written, dialect) {
+            match written_form(info, written, writing) {
                 Some(form) => Some((key, Similar::Written(form))),
-                None if !can_be_written(key, dialect) => {
+                None if !can_be_written(key, writing) => {
                     Some((key, Similar::CannotBeWritten(text(key, 3))))
                 }
                 None => None,
@@ -188,7 +197,7 @@ pub(crate) struct SameNamed {
 pub(crate) fn same_named(
     wanted: &ObjectKey,
     candidates: &[&RelationInfo],
-    dialect: &Dialect,
+    writing: Writing<'_>,
 ) -> SameNamed {
     let wanted_name = levels(wanted).name;
     let mut seen: Vec<&ObjectKey> = Vec::new();
@@ -204,9 +213,9 @@ pub(crate) fn same_named(
         seen.push(key);
         // The shortest form that keys back: a reference with more levels than the key still
         // lists it.
-        match written_form(info, 1, dialect) {
+        match written_form(info, 1, writing) {
             Some(form) => found.written.push(form),
-            None if !can_be_written(key, dialect) => found.cannot_be_written.push(text(key, 3)),
+            None if !can_be_written(key, writing) => found.cannot_be_written.push(text(key, 3)),
             None => {}
         }
     }
@@ -214,7 +223,7 @@ pub(crate) fn same_named(
 }
 
 /// Whether every named level of `key` has a spelling in the dialect that reads as that one part.
-fn can_be_written(key: &ObjectKey, dialect: &Dialect) -> bool {
+fn can_be_written(key: &ObjectKey, writing: Writing<'_>) -> bool {
     let Levels {
         catalog,
         schema,
@@ -223,7 +232,7 @@ fn can_be_written(key: &ObjectKey, dialect: &Dialect) -> bool {
     [named(catalog), named(schema), Some(name.as_str())]
         .into_iter()
         .flatten()
-        .all(|level| render_part(&part(level, level, dialect), dialect).is_some())
+        .all(|level| render_part(&part(level, level, writing), writing).is_some())
 }
 
 /// How `info` would be written so that it keys back, under `dialect`, to exactly its own key: as
@@ -231,7 +240,7 @@ fn can_be_written(key: &ObjectKey, dialect: &Dialect) -> bool {
 /// never written, so a table that no written form reaches has none. Each part is written as the
 /// definition spelled it, quoted only when it must be (it is not a plain identifier that folds
 /// to the key's text, or it is a reserved word).
-fn written_form(info: &RelationInfo, written: usize, dialect: &Dialect) -> Option<String> {
+fn written_form(info: &RelationInfo, written: usize, writing: Writing<'_>) -> Option<String> {
     let key = info.key();
     let Levels {
         catalog,
@@ -248,7 +257,7 @@ fn written_form(info: &RelationInfo, written: usize, dialect: &Dialect) -> Optio
         Some(part(
             ident.map_or(key_text, |ident| ident.value.as_str()),
             key_text,
-            dialect,
+            writing,
         ))
     };
     let parts = [
@@ -256,7 +265,7 @@ fn written_form(info: &RelationInfo, written: usize, dialect: &Dialect) -> Optio
         spelled(2, named(schema)),
         spelled(1, Some(name.as_str())),
     ];
-    let most = usize::from(dialect.name_parts()).min(parts.len());
+    let most = usize::from(writing.names.name_parts()).min(parts.len());
     for count in written.clamp(1, 3)..=most {
         let Some(tail) = parts.get(parts.len() - count..) else {
             continue;
@@ -265,10 +274,10 @@ fn written_form(info: &RelationInfo, written: usize, dialect: &Dialect) -> Optio
             // A session-decided level is in the way, and every longer form includes it.
             return None;
         };
-        let Some(candidate) = object_name(idents, dialect) else {
+        let Some(candidate) = object_name(idents, writing) else {
             continue;
         };
-        if ObjectKey::relation(&candidate, dialect).as_ref() == Ok(key) {
+        if ObjectKey::relation(&candidate, writing.names).as_ref() == Ok(key) {
             return Some(candidate.written);
         }
     }
@@ -284,14 +293,14 @@ fn no_loc() -> Loc {
 
 /// `spelling` bare if it is a plain, non-reserved identifier that the dialect folds to
 /// `key_text`; otherwise `key_text` quoted, which always keys back to itself.
-fn part(spelling: &str, key_text: &str, dialect: &Dialect) -> Ident {
+fn part(spelling: &str, key_text: &str, writing: Writing<'_>) -> Ident {
     let bare = is_plain(spelling)
-        && !dialect.is_reserved_as_name(spelling)
-        && Name::fold(&ident(spelling, Quote::Unquoted), dialect.fold()).as_str() == key_text;
+        && !writing.words.is_reserved_as_name(spelling)
+        && Name::fold(&ident(spelling, Quote::Unquoted), writing.names.fold()).as_str() == key_text;
     if bare {
         ident(spelling, Quote::Unquoted)
     } else {
-        ident(key_text, Quote::Delimited(writing_quote(dialect)))
+        ident(key_text, Quote::Delimited(writing_quote(writing)))
     }
 }
 
@@ -305,29 +314,29 @@ fn ident(value: &str, quote: Quote) -> Ident {
 
 /// The quote the dialect writes a name part with: its first identifier quote that reads the
 /// quoted text as one part, else its first quote of any kind.
-fn writing_quote(dialect: &Dialect) -> IdentifierQuote {
-    let quotes = &dialect.lexical().identifier_quotes;
+fn writing_quote(writing: Writing<'_>) -> IdentifierQuote {
+    let quotes = writing.names.identifier_quotes();
     quotes
         .iter()
         .copied()
-        .find(|quote| dialect.quoted_name(*quote) == QuotedName::OnePart)
+        .find(|quote| writing.names.quoted_name(*quote) == QuotedName::OnePart)
         .or_else(|| quotes.first().copied())
         .unwrap_or(IdentifierQuote::DoubleQuote)
 }
 
 /// A part of a key written as the dialect would read back to that part: bare when it is a plain,
 /// non-reserved identifier that folds to itself, otherwise quoted.
-pub(crate) fn written_part(key_text: &str, dialect: &Dialect) -> String {
-    render_part(&part(key_text, key_text, dialect), dialect).unwrap_or_else(|| key_text.to_owned())
+pub(crate) fn written_part(key_text: &str, writing: Writing<'_>) -> String {
+    render_part(&part(key_text, key_text, writing), writing).unwrap_or_else(|| key_text.to_owned())
 }
 
 /// `part` as source text. `None` when its quote reads the text as a dotted path and the text has a
 /// dot, so no spelling in that quote means this one part.
-fn render_part(part: &Ident, dialect: &Dialect) -> Option<String> {
+fn render_part(part: &Ident, writing: Writing<'_>) -> Option<String> {
     match part.quote {
         Quote::Unquoted => Some(part.value.clone()),
         Quote::Delimited(quote) => {
-            let one_part = dialect.quoted_name(quote) == QuotedName::OnePart;
+            let one_part = writing.names.quoted_name(quote) == QuotedName::OnePart;
             (one_part || !part.value.contains('.')).then(|| quote.quote(&part.value))
         }
     }
@@ -335,10 +344,10 @@ fn render_part(part: &Ident, dialect: &Dialect) -> Option<String> {
 
 /// The name made of `parts`, with `written` the parts as the dialect writes them. `None` when a
 /// part has no written form (see [`render_part`]).
-fn object_name(parts: Vec<Ident>, dialect: &Dialect) -> Option<ObjectName> {
+fn object_name(parts: Vec<Ident>, writing: Writing<'_>) -> Option<ObjectName> {
     let texts: Option<Vec<String>> = parts
         .iter()
-        .map(|part| render_part(part, dialect))
+        .map(|part| render_part(part, writing))
         .collect();
     Some(ObjectName {
         written: texts?.join("."),
@@ -358,6 +367,15 @@ fn is_plain(part: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chronicle_authoring::Dialect;
+
+    /// The parts of `dialect` the binder writes names with.
+    fn w(dialect: &Dialect) -> Writing<'_> {
+        Writing {
+            names: dialect.name_rules(),
+            words: dialect.words(),
+        }
+    }
 
     fn level(text: &str) -> Qualifier {
         if text.is_empty() {
@@ -385,7 +403,8 @@ mod tests {
             .collect();
         RelationInfo::new(
             key(catalog, schema, name),
-            object_name(parts, &Dialect::ansi()).expect("unquoted parts have a written form"),
+            object_name(parts, w(&chronicle_dialects::ansi::dialect()))
+                .expect("unquoted parts have a written form"),
             Span {
                 file: FileId(0),
                 range: <_>::default(),
@@ -470,7 +489,7 @@ mod tests {
         assert_eq!(best(&wanted, &candidates, 1), candidates.get(1));
     }
 
-    fn form(candidate: &RelationInfo, written: usize, dialect: &Dialect) -> Option<String> {
+    fn form(candidate: &RelationInfo, written: usize, dialect: Writing<'_>) -> Option<String> {
         written_form(candidate, written, dialect)
     }
 
@@ -479,17 +498,20 @@ mod tests {
         let postgres = chronicle_dialects::postgres::dialect();
         let same = info("", "public", "orders");
         let other = info("", "analytics", "orders");
-        assert_eq!(form(&same, 1, &postgres).as_deref(), Some("orders"));
-        assert_eq!(form(&same, 2, &postgres).as_deref(), Some("public.orders"));
+        assert_eq!(form(&same, 1, w(&postgres)).as_deref(), Some("orders"));
         assert_eq!(
-            form(&other, 1, &postgres).as_deref(),
+            form(&same, 2, w(&postgres)).as_deref(),
+            Some("public.orders")
+        );
+        assert_eq!(
+            form(&other, 1, w(&postgres)).as_deref(),
             Some("analytics.orders")
         );
         let catalogued = info("db", "analytics", "orders");
         // `analytics.orders` would key to the session's catalog, not to `db`.
         for written in [1, 2, 3] {
             assert_eq!(
-                form(&catalogued, written, &postgres).as_deref(),
+                form(&catalogued, written, w(&postgres)).as_deref(),
                 Some("db.analytics.orders")
             );
         }
@@ -500,25 +522,25 @@ mod tests {
         // Under postgres an unqualified name means `public`, and a session-decided schema cannot
         // be written: no spelling keys to (session, session, orders).
         let postgres = chronicle_dialects::postgres::dialect();
-        assert_eq!(form(&info("", "", "orders"), 1, &postgres), None);
-        assert_eq!(form(&info("", "", "orders"), 2, &postgres), None);
+        assert_eq!(form(&info("", "", "orders"), 1, w(&postgres)), None);
+        assert_eq!(form(&info("", "", "orders"), 2, w(&postgres)), None);
         let session = info("", "", "ORDERS");
         // A dialect without a default schema keys the bare name to it, but a reference that wrote
         // a schema starts from two levels and a session-decided one cannot be written.
-        let ansi = Dialect::ansi();
-        assert_eq!(form(&session, 1, &ansi).as_deref(), Some("ORDERS"));
-        assert_eq!(form(&session, 2, &ansi), None);
+        let ansi = chronicle_dialects::ansi::dialect();
+        assert_eq!(form(&session, 1, w(&ansi)).as_deref(), Some("ORDERS"));
+        assert_eq!(form(&session, 2, w(&ansi)), None);
         let wanted = key("", "s", "ordrs");
         let candidates = [&session];
-        assert_eq!(suggest(&wanted, &candidates, 2, &ansi), Similar::Nothing);
+        assert_eq!(suggest(&wanted, &candidates, 2, w(&ansi)), Similar::Nothing);
     }
 
     #[test]
     fn a_reserved_word_is_quoted_even_when_it_is_plain() {
         let postgres = chronicle_dialects::postgres::dialect();
-        assert!(postgres.is_reserved_as_name("order"));
+        assert!(postgres.words().is_reserved_as_name("order"));
         assert_eq!(
-            form(&info("", "public", "order"), 1, &postgres).as_deref(),
+            form(&info("", "public", "order"), 1, w(&postgres)).as_deref(),
             Some("\"order\"")
         );
     }
@@ -526,21 +548,21 @@ mod tests {
     #[test]
     fn a_part_is_bare_only_if_the_dialect_folds_it_back() {
         let postgres = chronicle_dialects::postgres::dialect();
-        let bare = |spelling: &str, key_text: &str, dialect: &Dialect| {
+        let bare = |spelling: &str, key_text: &str, dialect: Writing<'_>| {
             part(spelling, key_text, dialect).quote == Quote::Unquoted
         };
-        assert!(bare("orders", "orders", &postgres));
-        assert!(bare("Orders", "orders", &postgres));
-        assert!(!bare("Orders", "Orders", &postgres));
-        assert!(!bare("my orders", "my orders", &postgres));
-        assert!(!bare("1st", "1st", &postgres));
-        let ansi = Dialect::ansi();
-        assert!(bare("orders", "ORDERS", &ansi));
-        assert!(!bare("orders", "orders", &ansi));
+        assert!(bare("orders", "orders", w(&postgres)));
+        assert!(bare("Orders", "orders", w(&postgres)));
+        assert!(!bare("Orders", "Orders", w(&postgres)));
+        assert!(!bare("my orders", "my orders", w(&postgres)));
+        assert!(!bare("1st", "1st", w(&postgres)));
+        let ansi = chronicle_dialects::ansi::dialect();
+        assert!(bare("orders", "ORDERS", w(&ansi)));
+        assert!(!bare("orders", "orders", w(&ansi)));
         // Quoting doubles an inner quote.
-        let quoted = part("a\"b", "a\"b", &postgres);
+        let quoted = part("a\"b", "a\"b", w(&postgres));
         assert_eq!(
-            object_name(vec![quoted], &postgres).map(|name| name.written),
+            object_name(vec![quoted], w(&postgres)).map(|name| name.written),
             Some("\"a\"\"b\"".to_owned())
         );
     }
@@ -549,45 +571,48 @@ mod tests {
     fn a_name_is_quoted_with_the_first_quote_that_reads_as_one_part() {
         let dialect = Dialect::builder(
             "bq",
-            chronicle_dialect::LexicalConfig {
+            chronicle_authoring::LexicalConfig {
                 identifier_quotes: vec![IdentifierQuote::Backtick, IdentifierQuote::DoubleQuote],
-                ..Dialect::ansi().lexical().clone()
+                ..chronicle_dialects::ansi::dialect().lexical().clone()
             },
         )
+        .extends(&chronicle_dialects::ansi::dialect())
         .quoted_path(IdentifierQuote::Backtick)
         .build()
         .unwrap();
-        assert_eq!(written_part("a.b", &dialect), "\"a.b\"");
+        assert_eq!(written_part("a.b", w(&dialect)), "\"a.b\"");
         let only_paths = Dialect::builder(
             "paths",
-            chronicle_dialect::LexicalConfig {
+            chronicle_authoring::LexicalConfig {
                 identifier_quotes: vec![IdentifierQuote::Backtick],
-                ..Dialect::ansi().lexical().clone()
+                ..chronicle_dialects::ansi::dialect().lexical().clone()
             },
         )
+        .extends(&chronicle_dialects::ansi::dialect())
         .quoted_path(IdentifierQuote::Backtick)
         .build()
         .unwrap();
         // A dotted part cannot be written as one part in a path-only dialect.
-        let dotted = part("a.b", "a.b", &only_paths);
-        assert_eq!(render_part(&dotted, &only_paths), None);
-        assert_eq!(written_part("A B", &only_paths), "`A B`");
+        let dotted = part("a.b", "a.b", w(&only_paths));
+        assert_eq!(render_part(&dotted, w(&only_paths)), None);
+        assert_eq!(written_part("A B", w(&only_paths)), "`A B`");
     }
 
     #[test]
     fn the_dialects_first_identifier_quote_is_used() {
         let backtick = Dialect::builder(
             "ticks",
-            chronicle_dialect::LexicalConfig {
+            chronicle_authoring::LexicalConfig {
                 identifier_quotes: vec![IdentifierQuote::Backtick],
-                ..Dialect::ansi().lexical().clone()
+                ..chronicle_dialects::ansi::dialect().lexical().clone()
             },
         )
+        .extends(&chronicle_dialects::ansi::dialect())
         .build()
         .unwrap();
         let quoted = object_name(
             vec![ident("a`b", Quote::Delimited(IdentifierQuote::Backtick))],
-            &backtick,
+            w(&backtick),
         );
         assert_eq!(quoted.map(|name| name.written), Some("`a``b`".to_owned()));
     }

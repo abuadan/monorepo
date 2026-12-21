@@ -110,7 +110,9 @@ pub fn lexical() -> LexicalConfig {
 fn build() -> Dialect {
     let word = |text: &'static str| Word::other(text);
     let not = Word::from(Keyword::Not);
+    // SQLite extends ANSI until 12 makes it register ANSI's constructs one by one (D74).
     let mut builder = Dialect::builder("sqlite", lexical())
+        .extends(&crate::ansi::dialect())
         .reserve([word("PRAGMA")])
         // `main` is the default database; there is no catalog level above schema.
         .default_schema("main")
@@ -188,8 +190,8 @@ mod tests {
 
     #[test]
     fn unqualified_names_are_in_main_and_names_have_two_parts() {
-        assert_eq!(dialect().default_schema(), Some("main"));
-        assert_eq!(dialect().name_parts(), 2);
+        assert_eq!(dialect().name_rules().default_schema(), Some("main"));
+        assert_eq!(dialect().name_rules().name_parts(), 2);
     }
 
     /// The tree as `Kind@range "text"` lines, private kinds named by the dialect.
@@ -339,7 +341,7 @@ mod tests {
     #[test]
     fn pragma_parses_through_its_hook_with_the_kind_allocated_for_it() {
         let sqlite = dialect();
-        let kind = sqlite.hook_kind::<PragmaStatement>().unwrap();
+        let kind = sqlite.syntax().hook_kind::<PragmaStatement>().unwrap();
         let parsed = parse("PRAGMA synchronous; PRAGMA foo = 1", &sqlite);
         assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
         let statements: Vec<_> = parsed
@@ -358,9 +360,9 @@ mod tests {
         let pragma = AddedConstruct {
             name: "PragmaStatement".to_owned(),
             form: DialectForm::Statement,
-            kind: sqlite.hook_kind::<PragmaStatement>().unwrap(),
+            kind: sqlite.syntax().hook_kind::<PragmaStatement>().unwrap(),
         };
-        let added = added_constructs(&sqlite);
+        let added = added_constructs(sqlite.syntax());
         assert_eq!(
             added
                 .iter()

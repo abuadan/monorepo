@@ -30,7 +30,7 @@ fn report(name: &str, cases: Vec<Case>, dialect: &Dialect) {
 
 fn main() {
     println!("Chronicle corpus report (informational; not a pass/fail parity check)");
-    report("ANSI", ansi_cases(), &Dialect::ansi());
+    report("ANSI", ansi_cases(), &chronicle_dialects::ansi::dialect());
     report(
         "Snowflake POC",
         snowflake_cases(),

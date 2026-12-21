@@ -16,8 +16,8 @@ rust_library(
     edition = "2024",
     lint_config = ":lints",
     deps = [
+        "//rust/crates/chronicle-authoring",
         "//rust/crates/chronicle-diagnostics",
-        "//rust/crates/chronicle-parser",
     ],
 )
 
@@ -25,4 +25,5 @@ rust_test(
     name = "chronicle_dialect_testing_test",
     crate = ":chronicle-dialect-testing",
     lint_config = ":lints",
+    deps = ["//rust/crates/chronicle-dialects"],
 )

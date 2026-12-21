@@ -19,13 +19,13 @@ list, not a conformance authority.
 Refresh the newest edition listed by Modern SQL, from the repository root, with:
 
 ```sh
-python3 rust/crates/chronicle-dialect/scripts/update_keywords.py
+python3 rust/crates/chronicle-language/scripts/update_keywords.py
 ```
 
 Check whether the checked-in source list is current without changing it (also from the repository root):
 
 ```sh
-python3 rust/crates/chronicle-dialect/scripts/update_keywords.py --check
+python3 rust/crates/chronicle-language/scripts/update_keywords.py --check
 ```
 
 The updater discovers the newest SQL edition on Modern SQL's standards index,
@@ -43,7 +43,7 @@ Chronicle keeps its baseline list ANSI-only; dialect additions such as
 Snowflake's `QUALIFY` belong to the dialect definition, one module per dialect in `chronicle-dialects`.
 
 **What the list is for** (decisions.md D82). `ansi` reserves only a small structural set of
-words; every dialect that does not extend `ansi` declares its own, with no built-in fallback. Using a word from this full SQL:2023
+words (in the parser's scaffold `ansi` module until M20-12); every dialect that does not extend `ansi` declares its own, with no built-in fallback. Using a word from this full SQL:2023
 reserved list as an unquoted name is a habits lint, not a parse error.
 
 LakeSail's 2025 parser article describes its `TreeParser` procedural macro and
@@ -55,8 +55,9 @@ pattern described above is verified from Sail's current `build.rs`,
 
 `data/non_reserved.txt` lists SQL **non-reserved** words (330): words a dialect may use as names
 without quoting, most of which are contextual keywords. `build.rs` generates `keywords::NON_RESERVED`
-from it and rejects a file that is unsorted, malformed, or overlaps `keywords.txt`;
-`keywords::classify` returns `Reserved`, `NonReserved` or `None` for a spelling.
+from it and rejects a file that is unsorted, malformed, or overlaps `keywords.txt`. The lists are
+data, not a default (D82): a spelling's class comes from the dialect's `Words`, through
+`Words::keyword_class`, and ANSI's words are built from these lists.
 
 **Provenance, and why it is a union.** ISO's text is not available here, so the list is seeded from
 two public sources and has not been verified against ISO/IEC 9075-2:2023 clause 5.2:

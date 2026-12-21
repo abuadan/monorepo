@@ -1,4 +1,7 @@
-//! The ANSI SQL keyword enum, generated from the checked-in word list.
+//! The SQL:2023 keyword lists: the reserved words as the [`Keyword`] enum, generated from the
+//! checked-in word list, and the non-reserved words as [`NON_RESERVED`]. They are vocabulary, not
+//! a dialect's words: a dialect's [`Words`](crate::Words) say which words it has (D82), and
+//! `ansi` builds its own from these lists.
 //!
 //! `build.rs` reads `data/keywords.txt` and defines `for_all_keywords!` in the
 //! build output. This callback macro turns the source list into the enum and
@@ -94,30 +97,13 @@ impl Keyword {
 
 include!(concat!(env!("OUT_DIR"), "/non_reserved.rs"));
 
-/// How ANSI SQL treats a keyword spelling.
+/// How a dialect treats a keyword spelling.
 ///
-/// Reserved words cannot be names without quoting; non-reserved words are keywords only in a
-/// grammar position that expects them and are ordinary names elsewhere. Dialect keywords are not
-/// classified here: they belong to the dialect.
-// SCAFFOLD(M6): the per-dialect word table will answer this question per dialect; until then this
-// is the ANSI baseline it will be built from.
+/// Reserved words are keywords wherever they appear; non-reserved words are keywords only in a
+/// grammar position that expects them and are ordinary names elsewhere. Which class a word has is
+/// each dialect's word data ([`crate::Words`]), never a built-in default (D82).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeywordClass {
     Reserved,
     NonReserved,
-}
-
-/// The ANSI class of `word` (ASCII case-insensitive), or `None` if it is not an ANSI keyword.
-pub fn classify(word: &str) -> Option<KeywordClass> {
-    if Keyword::from_word(word).is_some() {
-        return Some(KeywordClass::Reserved);
-    }
-    NON_RESERVED
-        .binary_search_by(|candidate| {
-            candidate
-                .bytes()
-                .cmp(word.bytes().map(|byte| byte.to_ascii_uppercase()))
-        })
-        .is_ok()
-        .then_some(KeywordClass::NonReserved)
 }

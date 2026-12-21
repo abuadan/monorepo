@@ -43,7 +43,7 @@ _Avoid_: flavour
 The piece of a dialect one layer reads, and the only piece it receives: language data (many layers), `Syntax` (the parser: syntax hooks and grammar tables), `Lowering` (the AST layer: lowering hooks) and dialect declarations (layers above authoring).
 
 **Language data**:
-The properties of a SQL language that more than the parser reads, as separate validated values: its words, name rules, type spellings and binding options.
+The properties of a SQL language that more than the parser reads, as separate validated values in `chronicle-language`: its words, name rules, type spellings and binding options.
 _Avoid_: language facts, dialect facts (a fact is a catalog fact)
 
 **Dialect label**:

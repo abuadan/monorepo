@@ -2,14 +2,13 @@
 //! here, not in the parser, because a syntax hook builds one (D73) and this crate does not depend
 //! on the parser.
 
-use crate::keywords::Keyword;
 use crate::operator_form::{Symbol, Word};
 use crate::spec::{NamePosition, Terminal};
+use chronicle_language::Keyword;
 use std::fmt;
 
 /// What the grammar wanted at this point.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum Expectation {
     /// A statement: a query, or a form the dialect declares.
     Statement,

@@ -41,7 +41,7 @@ These are not rules but fallbacks, used to check that a change stays consistent 
 
 **R4. Panics only for our own bugs.** Caller data (source, files, configuration) never reaches `unwrap`, `expect` or an unchecked slice. Library crates carry `#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]` with a reasoned `#[allow]` at each documented invariant.
 
-**R5. Parse, don't validate.** Validate input once into a type (`SourceText`, `Keyword`, `Dialect`, `Name`) through `FromStr` or `TryFrom`; code downstream cannot see an invalid value.
+**R5. Parse, don't validate.** Validate input once into a type (`SourceText`, `Keyword`, `Name`, `Words`, `NameRules`, `TypeSpellings`) through `FromStr`, `TryFrom` or a builder's `build`; code downstream cannot see an invalid value.
 
 **R6. Standard traits where they mean something.** `Display`, `Error`, `FromStr`, `From`, `TryFrom`, `Iterator`, `IntoIterator`, `FromIterator`, `Extend`, `Default`, `Hash`, `Ord`: implement when the type has that meaning, not for completeness.
 

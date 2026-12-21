@@ -133,12 +133,10 @@ impl crate::OrderByClause {
 mod tests {
     use super::*;
     use crate::{Root, Statement};
-    use chronicle_dialect::Dialect;
+    use chronicle_parser::{ansi, parse};
 
     fn first_select(sql: &str) -> crate::Select {
-        let parse = chronicle_parser::parse(sql, &Dialect::ansi())
-            .into_result()
-            .unwrap();
+        let parse = parse(sql, &ansi::syntax()).into_result().unwrap();
         let root = Root::cast(parse.syntax()).unwrap();
         let Some(Statement::Query(query)) = root.statements().next() else {
             panic!("expected a query");

@@ -1,7 +1,7 @@
 # M20-10 Split the dialect layer: `chronicle-language`, the hook API in the parser, `Dialect` in authoring
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: chronicle-m20-base/09
 
 ## Goal
@@ -19,10 +19,10 @@ A dialect is built with `chronicle_authoring::Dialect::builder("acme", acme_lexi
 - `chronicle-parser`: the grammar half of `chronicle-dialect` becomes `Syntax`, validated by the parser with its own `SyntaxError`:
   - moves in: `spec.rs`, `syntax.rs`, operator levels, set operators, `type_catalog.rs`'s grammar use, and `extension.rs` (`ParserExtension`, `ExtensionContext`, the same inversion as `HookEngine`, kept until 03 deletes the interpreter); from `names.rs` and `operator_form.rs`, `Form`, `Part`, `NodeName` with `node_name!`, `ClauseKey`, `LevelKey` and `AnsiLevel`; `Construct`, for the parser's errors
   - the hook API moves here and `ParserApi` wraps `&mut Parser`; `HookEngine`, `hook::run` and `ErrorId` are deleted
-  - `Syntax` is built from the dialect's `Words`, `LexicalConfig` and `DialectLabel` and holds them (shared, not copied): dispatch and the reserved-word checks need the words, lexing needs the config, and a parse names its dialect. So `parse(source, &syntax) -> Parse` takes nothing else, and `Dialect` hands the same `Words` to the layers above
+  - `Syntax` is built from the dialect's `Words`, `LexicalConfig`, `TypeSpellings` and `DialectLabel` and holds them (shared, not copied): dispatch and the reserved-word checks need the words, lexing needs the config, the `data_type` grammar needs the type spellings, and a parse names its dialect. So `parse(source, &syntax) -> Parse` takes nothing else, and `Dialect` hands the same `Words` to the layers above
   - building `Syntax` runs `LexicalConfig::check`, and `SyntaxError` flattens `LexicalConfigError`'s variants into its own (R3); it checks grammar against lexing itself: a token form's prefix that is not a declared word prefix (`UndeclaredWordPrefix`), an operator symbol neither in the common set nor declared (`UndeclaredSymbol`), and a word the dialect does not declare (`UndeclaredWord`)
   - `Parse` keeps its `Syntax`: it names kinds, `Parse::shape` re-lexes a token with the `LexicalConfig` the `Syntax` holds, and `Parse::dialect()` returns the `DialectLabel`, so tools can say which dialect produced a tree (D90)
-  - `SCAFFOLD(M20-12)`: a `chronicle_parser::ansi` module holds every ANSI part 12 moves out: its lexing (`ansi_lexical.rs`), its words (the SQL:2023 keyword lists and the structural reserved list, D82), name rules, type spellings and grammar tables, with `ansi::syntax()` for the parser's tests and `added_constructs`. The crate map already lets the parser hold ANSI's grammar until 12
+  - `SCAFFOLD(M20-12)`: a `chronicle_parser::ansi` module holds every ANSI part 12 moves out: its lexing (`ansi/lexical.rs`), its words (the SQL:2023 keyword lists and the structural reserved list, D82), name rules, type spellings and grammar tables, with `ansi::syntax()` for the parser's tests and `added_constructs`; authoring re-exports its lexing as `ansi_lexical` for `chronicle_dialects::ansi`. Each scaffold item is marked `SCAFFOLD(M20-12): remove when M20-12 moves ANSI's parts into chronicle-dialects` (R14). The crate map already lets the parser hold ANSI's grammar until 12
 - `chronicle-authoring`: `Dialect` (name, language data, `Syntax`, a place for declarations), its one builder, and one `DialectError` that flattens each layer's errors into its own variants (R3: embed, not wrap): `LexicalConfigError` (through `SyntaxError`), `SyntaxError`, the three language errors, and its own:
   - `EmptyName`;
   - `QuotedPathForUndeclaredQuote`, since only the assembly sees name rules and lexing together;
@@ -78,3 +78,15 @@ Tests first (conventions.md).
   - D74 now says a dialect that extends nothing must register a statement (`NoStatements`), and the word fallbacks go here rather than in 12;
   - the binder and catalog depend on `chronicle-language` until they read declarations, and the crate map develops as lexing, parsing and authoring settle;
   - `extension.rs` and the split of `names.rs` and `operator_form.rs`, missing before, are listed.
+
+## Answer
+
+Built 21 December 2026; awaiting review. Verified with `cargo test --locked` (595 tests in 43 binaries), `cargo clippy --locked --all-targets -- -D warnings`, `cargo doc --locked --no-deps` and `bazel test //rust/crates/...` (30 targets). Rulings and choices made while building:
+
+- `Syntax` holds `TypeSpellings` too (D90 amended), since the parser's `data_type` grammar reads them; `Dialect` hands the same value to the layers above.
+- `Parse` has no public `&Syntax` accessor: `Parse::syntax()` stays the tree root, and a narrow `Parse::added_constructs()` sits beside the free `added_constructs(&Syntax)`.
+- `ParserApi` is lent the parser itself for the length of a construct (it holds the `Parser`, moved out and back), because a `&mut Parser<'a>` cannot be narrowed to the one lifetime a hook's signature names; `Reported` carries the boxed `ParseError`.
+- The views and AST tests build the parts they need from the parser's scaffold `ansi` module rather than becoming integration tests; the binder and catalog tests use `chronicle-dialects`.
+- R13: removing `#[non_exhaustive]` from `Expectation`, `Delimiter` and `RelatedKind` left no `_ =>` arm to delete; no crate outside the parser matched them with a wildcard.
+- Open, out of scope: a dialect with no base cannot add an operator level, since every placement is relative to an existing level.
+- Review (`.scratch/chronicle-reviews/2026-12-21-docs/m20-10-panel/judge.md`), 21 December 2026: J1 to J6 and J8 to J14 are applied. J1 restored six parser messages and the code `chronicle::dialect::hook_made_no_progress` that the build had reworded, now pinned by tests; `DialectError`'s text is pinned to each source error's; `Syntax` equality ignores the label; `DialectBuilder::extends` takes `&Dialect`. J7, J8's remainder and J16 are in 12, J15 in 07.

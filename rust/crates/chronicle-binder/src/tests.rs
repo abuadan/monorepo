@@ -1,18 +1,18 @@
 use chronicle_ast::{DialectForm, FromItem, NotCheckedReason, StatementKind, lower};
+use chronicle_authoring::Dialect;
+use chronicle_authoring::parse;
 use chronicle_catalog::{
     Catalog, Completeness, InMemoryCatalog, Listing, Lookup, ObjectKey, RelationInfo,
     UnknownReason, schema_changes,
 };
-use chronicle_dialect::Dialect;
-use chronicle_parser::parse;
 use chronicle_source::FileId;
 
 use crate::{BindError, BindErrorKind, KeyLookup, Model, Resolution, SameName, bind};
 
 fn catalog_of(ddl: &str, dialect: &Dialect, completeness: Completeness) -> InMemoryCatalog {
-    let statements = lower(&parse(ddl, dialect), FileId(0));
+    let statements = lower(&parse(ddl, dialect), dialect.name_rules(), FileId(0));
     let mut catalog = InMemoryCatalog::new(completeness);
-    for change in schema_changes(&statements, dialect) {
+    for change in schema_changes(&statements, dialect.name_rules()) {
         catalog.apply(&change);
     }
     catalog
@@ -24,8 +24,14 @@ fn bind_sql(ddl: &str, sql: &str, dialect: &Dialect) -> Model {
 }
 
 fn bind_with(catalog: &dyn Catalog, sql: &str, dialect: &Dialect) -> Model {
-    let statements = lower(&parse(sql, dialect), FileId(1));
-    bind(&statements, catalog, dialect)
+    let statements = lower(&parse(sql, dialect), dialect.name_rules(), FileId(1));
+    bind(
+        &statements,
+        catalog,
+        dialect.name_rules(),
+        dialect.words(),
+        dialect.label(),
+    )
 }
 
 fn postgres() -> Dialect {
@@ -63,6 +69,7 @@ fn table_of(item: FromItem) -> Option<chronicle_ast::ObjectName> {
 fn assert_keys_back_to_a_stored_table(written: &str, catalog: &InMemoryCatalog, dialect: &Dialect) {
     let statements = lower(
         &parse(&format!("SELECT * FROM {written}"), dialect),
+        dialect.name_rules(),
         FileId(2),
     );
     let name = statements
@@ -74,7 +81,7 @@ fn assert_keys_back_to_a_stored_table(written: &str, catalog: &InMemoryCatalog, 
             _ => None,
         })
         .unwrap_or_else(|| panic!("`{written}` does not read back as a table name"));
-    let key = ObjectKey::relation(&name, dialect).expect("a key");
+    let key = ObjectKey::relation(&name, dialect.name_rules()).expect("a key");
     assert!(
         matches!(catalog.relation(&key), Lookup::Found(_)),
         "`{written}` keys to {key:?}, which the catalog does not have exactly"
@@ -187,7 +194,7 @@ fn a_suggestion_needing_quotes_is_quoted() {
 
 #[test]
 fn another_catalog_is_only_a_last_resort() {
-    let dialect = Dialect::ansi();
+    let dialect = chronicle_dialects::ansi::dialect();
     // Nothing else is near: a different catalog is suggested, fully qualified.
     assert_eq!(
         suggested(
@@ -223,14 +230,18 @@ fn folding_resolves_upper_case_references_under_postgres() {
     };
     let postgres = postgres();
     let expected = ObjectKey::relation(
-        &lower(&parse("SELECT * FROM public.orders", &postgres), FileId(0))
-            .into_iter()
-            .find_map(|s| match s {
-                chronicle_ast::Statement::Query(q) => q.select.from.into_iter().find_map(table_of),
-                _ => None,
-            })
-            .expect("a table"),
-        &postgres,
+        &lower(
+            &parse("SELECT * FROM public.orders", &postgres),
+            postgres.name_rules(),
+            FileId(0),
+        )
+        .into_iter()
+        .find_map(|s| match s {
+            chronicle_ast::Statement::Query(q) => q.select.from.into_iter().find_map(table_of),
+            _ => None,
+        })
+        .expect("a table"),
+        postgres.name_rules(),
     )
     .expect("key");
     assert_eq!(model.key(*id), Ok(&expected));
@@ -363,7 +374,7 @@ fn a_quoted_table_is_not_found_by_its_unquoted_name_under_postgres() {
 #[test]
 fn suggestions_use_the_definition_spelling() {
     // The baseline folds to upper case, so the key is `ORDERS`; the definition wrote `orders`.
-    let dialect = Dialect::ansi();
+    let dialect = chronicle_dialects::ansi::dialect();
     assert_eq!(
         suggested(
             "create table orders (id int)",
@@ -403,7 +414,7 @@ fn every_suggestion_keys_back_to_its_table() {
     let postgres = postgres();
     let snowflake = chronicle_dialects::snowflake::dialect();
     let sqlite = chronicle_dialects::sqlite::dialect();
-    let ansi = Dialect::ansi();
+    let ansi = chronicle_dialects::ansi::dialect();
     let cases: [(&Dialect, &str, &str); 9] = [
         (
             &postgres,
@@ -464,9 +475,13 @@ fn a_table_no_written_form_reaches_gets_no_suggestion() {
     // A catalog entry whose schema the session decides: under postgres no spelling keys to it.
     let postgres = postgres();
     let mut catalog = InMemoryCatalog::new(Completeness::Complete);
-    let session = chronicle_dialect::Dialect::ansi();
-    let statements = lower(&parse("CREATE TABLE orders (id int)", &session), FileId(0));
-    for change in schema_changes(&statements, &session) {
+    let session = chronicle_dialects::ansi::dialect();
+    let statements = lower(
+        &parse("CREATE TABLE orders (id int)", &session),
+        session.name_rules(),
+        FileId(0),
+    );
+    for change in schema_changes(&statements, session.name_rules()) {
         catalog.apply(&change);
     }
     let model = bind_with(&catalog, "SELECT * FROM s.ordrs", &postgres);
@@ -504,7 +519,7 @@ fn an_unknown_unqualified_name_says_which_default_schema_it_used() {
     let model = bind_sql(
         "CREATE TABLE t (a int)",
         "SELECT * FROM orders",
-        &Dialect::ansi(),
+        &chronicle_dialects::ansi::dialect(),
     );
     assert_eq!(model.errors()[0].default_schema_note(), None);
 }
@@ -550,7 +565,7 @@ fn quoted_names_must_match_exactly_under_postgres() {
 
 #[test]
 fn a_fully_qualified_bigquery_style_name_resolves() {
-    let dialect = Dialect::ansi();
+    let dialect = chronicle_dialects::ansi::dialect();
     let model = bind_sql(
         "CREATE TABLE analytics.events.page_views (id int)",
         "SELECT * FROM analytics.events.page_views",
@@ -565,7 +580,7 @@ fn a_fully_qualified_bigquery_style_name_resolves() {
 
 #[test]
 fn a_name_qualified_differently_from_its_definition_is_unknown_not_an_error() {
-    let dialect = Dialect::ansi();
+    let dialect = chronicle_dialects::ansi::dialect();
     let model = bind_sql(
         "CREATE TABLE events.page_views (id int)",
         "SELECT * FROM analytics.events.page_views",
@@ -796,14 +811,15 @@ fn the_default_schema_note_writes_the_name_with_the_dialects_quoting() {
 
 #[test]
 fn a_path_quote_dialect_shows_the_name_as_written_and_suggests_the_stored_table() {
-    use chronicle_dialect::{Fold, IdentifierQuote};
+    use chronicle_authoring::{Fold, IdentifierQuote};
     let bigquery = Dialect::builder(
         "bq",
-        chronicle_dialect::LexicalConfig {
+        chronicle_authoring::LexicalConfig {
             identifier_quotes: vec![IdentifierQuote::Backtick],
-            ..Dialect::ansi().lexical().clone()
+            ..chronicle_dialects::ansi::dialect().lexical().clone()
         },
     )
+    .extends(&chronicle_dialects::ansi::dialect())
     .quoted_path(IdentifierQuote::Backtick)
     .fold(Fold::None)
     .build()
@@ -906,16 +922,17 @@ fn too_many_name_parts_has_nothing_listed() {
 /// table whose name part contains a dot, which no spelling in that dialect reads back as.
 fn dotted_catalog() -> (Dialect, InMemoryCatalog) {
     use chronicle_ast::{Ident, Loc, ObjectName, Quote};
+    use chronicle_authoring::{Fold, IdentifierQuote};
     use chronicle_catalog::{Name, Qualifier, SchemaChange};
-    use chronicle_dialect::{Fold, IdentifierQuote};
     use chronicle_source::Span;
     let dialect = Dialect::builder(
         "paths",
-        chronicle_dialect::LexicalConfig {
+        chronicle_authoring::LexicalConfig {
             identifier_quotes: vec![IdentifierQuote::Backtick],
-            ..Dialect::ansi().lexical().clone()
+            ..chronicle_dialects::ansi::dialect().lexical().clone()
         },
     )
+    .extends(&chronicle_dialects::ansi::dialect())
     .quoted_path(IdentifierQuote::Backtick)
     .fold(Fold::None)
     .build()
@@ -972,16 +989,17 @@ fn a_same_named_table_is_listed_when_the_reference_has_more_levels() {
 #[test]
 fn a_dotted_schema_part_that_cannot_be_written_is_a_note_once() {
     use chronicle_ast::{Ident, Loc, ObjectName, Quote};
+    use chronicle_authoring::{Fold, IdentifierQuote};
     use chronicle_catalog::{Name, Qualifier, SchemaChange};
-    use chronicle_dialect::{Fold, IdentifierQuote};
     use chronicle_source::Span;
     let dialect = Dialect::builder(
         "paths",
-        chronicle_dialect::LexicalConfig {
+        chronicle_authoring::LexicalConfig {
             identifier_quotes: vec![IdentifierQuote::Backtick],
-            ..Dialect::ansi().lexical().clone()
+            ..chronicle_dialects::ansi::dialect().lexical().clone()
         },
     )
+    .extends(&chronicle_dialects::ansi::dialect())
     .quoted_path(IdentifierQuote::Backtick)
     .fold(Fold::None)
     .build()

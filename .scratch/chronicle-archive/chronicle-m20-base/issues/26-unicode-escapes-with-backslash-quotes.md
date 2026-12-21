@@ -1,7 +1,7 @@
 # M20-26 Unicode escapes never pair with backslash-escaped quotes
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: none (25 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/25-unicode-escapes-as-content-kind.md`)
 
 ## Goal
@@ -45,3 +45,7 @@ Tests first (conventions.md).
 
 - decoding string values for lowering (M23's notes)
 - Postgres surrogate pairs (roadmap, Known gaps)
+
+## Answer
+
+Built in e5bdadf (21 December 2026). `StringPrefix::check` refuses `UnicodeEscapes` with backslash escapes (`StringPrefixConflict`), and building a dialect runs it; since M20-10 it runs through `LexicalConfig::check`, which replaced `check_word_prefix`. D91 states the rule. `chronicle-parser/src/tests.rs` pins `UE'it''s'` as `it's`.

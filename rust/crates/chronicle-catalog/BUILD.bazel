@@ -17,7 +17,7 @@ rust_library(
     lint_config = ":lints",
     deps = [
         "//rust/crates/chronicle-ast",
-        "//rust/crates/chronicle-dialect",
+        "//rust/crates/chronicle-language",
         "//rust/crates/chronicle-source",
     ],
 )
@@ -27,7 +27,7 @@ rust_test(
     crate = ":chronicle-catalog",
     lint_config = ":lints",
     deps = [
+        "//rust/crates/chronicle-authoring",
         "//rust/crates/chronicle-dialects",
-        "//rust/crates/chronicle-parser",
     ],
 )

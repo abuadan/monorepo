@@ -12,9 +12,9 @@
 //! [`Applicability::MaybeIncorrect`].
 
 use super::{Expectation, FoundToken, Help, ParseError, ParseErrorKind, RelatedKind};
+use crate::operator_form::Symbol;
+use crate::spec::Terminal;
 use chronicle_diagnostics::{Applicability, Diagnostic, Edit, Label, Suggestion, closest_match};
-use chronicle_dialect::operator_form::Symbol;
-use chronicle_dialect::spec::Terminal;
 use chronicle_lexer::{LexErrorKind, TextRange, TextSize};
 
 impl ParseError {

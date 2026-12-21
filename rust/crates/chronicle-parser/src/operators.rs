@@ -6,10 +6,10 @@
 //! binding powers for a Pratt parser, so the parser reads the same table whether the operator is
 //! ANSI or added by a dialect.
 
-use crate::Keyword;
 use crate::names::{AnsiLevel, LevelKey, NodeName};
 use crate::operator_form::{Form, Symbol, Word};
 use crate::spec::{NodeRef, Primitive, Role, Rule};
+use chronicle_language::Keyword;
 
 /// How operators on one level group when chained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -519,6 +519,11 @@ impl SetPlacement {
 }
 
 impl SetOperators {
+    /// Set operators in `levels`, loosest first.
+    pub(crate) fn new(levels: Vec<Vec<Word>>) -> Self {
+        Self { levels }
+    }
+
     /// The ANSI set operators: `INTERSECT` binds tighter than `UNION` and `EXCEPT`.
     pub fn ansi() -> Self {
         Self {

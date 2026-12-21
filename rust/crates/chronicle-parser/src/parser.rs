@@ -88,6 +88,13 @@ impl<'a> Parser<'a> {
         self.open
     }
 
+    /// This parser, leaving a fresh one over the same input in its place: how a hook is lent the
+    /// parser (`ParserApi`). Put it back with `*parser = lent` when the hook returns.
+    pub(crate) fn lend(&mut self) -> Self {
+        let fresh = Self::new(self.input);
+        std::mem::replace(self, fresh)
+    }
+
     /// The events and errors, consuming the parser.
     pub(crate) fn into_parts(self) -> (Vec<Event>, Vec<ParseError>) {
         (self.events, self.errors)
@@ -115,7 +122,7 @@ impl<'a> Parser<'a> {
             {
                 ParseError::reserved_word_as_name(
                     token,
-                    self.dialect().lexical().identifier_quotes.first().copied(),
+                    self.syntax().lexical().identifier_quotes.first().copied(),
                 )
             }
             _ => self.error(Expectation::Name(position)),
@@ -199,10 +206,10 @@ impl<'a> Parser<'a> {
         self.input.nth(self.pos + n)
     }
 
-    /// The dialect being parsed. It outlives the parser's own borrow, so it can be held while the
+    /// The syntax being parsed with. It outlives the parser's own borrow, so it can be held while the
     /// parser is advanced.
-    pub(crate) fn dialect(&self) -> &'a chronicle_dialect::Dialect {
-        self.input.dialect()
+    pub(crate) fn syntax(&self) -> &'a crate::Syntax {
+        self.input.syntax()
     }
 
     /// The next significant token, without consuming it.
@@ -248,7 +255,8 @@ impl<'a> Parser<'a> {
     pub(crate) fn is_bare_alias(&self, token: Token<'a>) -> bool {
         self.is_name(token)
             && (token.kind() == TokenKind::QuotedIdentifier
-                || self.input.dialect().keyword_class(token.text) != Some(KeywordClass::Reserved))
+                || self.input.syntax().words().keyword_class(token.text)
+                    != Some(KeywordClass::Reserved))
     }
 
     pub(crate) fn is_name_or_literal(&self, token: Token<'a>) -> bool {

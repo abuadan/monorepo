@@ -17,22 +17,20 @@
 //! does not build.
 
 use super::{engine, name, query};
+use crate::Syntax;
 use crate::error::Delimiter;
 use crate::keywords::Keyword;
+use crate::operator_form::{Form, Part};
+use crate::operators::{Binding, LeftOperand, MAX_FORM_LEN, OpKind, Operand, Operator, Position};
 use crate::parser::{Parser, is_literal, is_quoted_or_literal};
+use crate::spec::NodeRef;
 use crate::{Expectation, NamePosition, ParseError};
-use chronicle_dialect::Dialect;
-use chronicle_dialect::operator_form::{Form, Part};
-use chronicle_dialect::operators::{
-    Binding, LeftOperand, MAX_FORM_LEN, OpKind, Operand, Operator, Position,
-};
-use chronicle_dialect::spec::NodeRef;
 use chronicle_lexer::{TextRange, TokenKind};
 use chronicle_syntax::SyntaxKind;
 
 pub(super) fn parse_expr(parser: &mut Parser<'_>) -> Result<(), ParseError> {
-    let dialect = parser.dialect();
-    expr_bp(parser, dialect, 0)
+    let syntax = parser.syntax();
+    expr_bp(parser, syntax, 0)
 }
 
 /// Whether the next token can begin an expression: a name, a literal, `(`, or a prefix operator.
@@ -40,7 +38,7 @@ pub(super) fn at_expr_start(parser: &Parser<'_>) -> bool {
     parser.peek().is_some_and(|token| {
         parser.is_name_or_literal(token)
             || (token.error().is_none() && token.kind() == TokenKind::LParen)
-    }) || operator_at(parser, parser.dialect(), OpKind::Prefix).is_some()
+    }) || operator_at(parser, parser.syntax(), OpKind::Prefix).is_some()
         || engine::at_expression_form(parser)
 }
 
@@ -62,8 +60,8 @@ struct Lookahead<'t> {
 }
 
 impl<'t> Lookahead<'t> {
-    fn scan(parser: &Parser<'t>, dialect: &Dialect) -> Self {
-        let wanted = dialect.operators().max_form_len().min(MAX_FORM_LEN);
+    fn scan(parser: &Parser<'t>, syntax: &Syntax) -> Self {
+        let wanted = syntax.operators().max_form_len().min(MAX_FORM_LEN);
         let mut texts = [""; MAX_FORM_LEN];
         let mut count = 0;
         while count < wanted {
@@ -80,18 +78,18 @@ impl<'t> Lookahead<'t> {
     }
 }
 
-fn operator_at<'d>(parser: &Parser<'_>, dialect: &'d Dialect, kind: OpKind) -> Option<Found<'d>> {
-    operator_in(parser, dialect, &Lookahead::scan(parser, dialect), kind)
+fn operator_at<'d>(parser: &Parser<'_>, syntax: &'d Syntax, kind: OpKind) -> Option<Found<'d>> {
+    operator_in(parser, syntax, &Lookahead::scan(parser, syntax), kind)
 }
 
 /// The operator of `kind` that begins at the next tokens, given their already scanned `texts`.
 fn operator_in<'d>(
     parser: &Parser<'_>,
-    dialect: &'d Dialect,
+    syntax: &'d Syntax,
     look: &Lookahead<'_>,
     kind: OpKind,
 ) -> Option<Found<'d>> {
-    let (operator, binding, len) = dialect
+    let (operator, binding, len) = syntax
         .operators()
         .longest_match(kind, &look.texts[..look.count])?;
     let first = parser.nth(0)?;
@@ -105,11 +103,11 @@ fn operator_in<'d>(
 }
 
 /// The kind of node an operator builds.
-fn node_kind(dialect: &Dialect, operator: &Operator) -> SyntaxKind {
+fn node_kind(syntax: &Syntax, operator: &Operator) -> SyntaxKind {
     match &operator.node {
-        Some(node @ NodeRef::Role(_)) => return engine::node_kind(dialect, node),
+        Some(node @ NodeRef::Role(_)) => return engine::node_kind(syntax, node),
         Some(NodeRef::Private(name)) => {
-            if let Some(raw) = dialect.private_kind(name.as_str()) {
+            if let Some(raw) = syntax.private_kind(name.as_str()) {
                 return SyntaxKind::from_raw(raw);
             }
         }
@@ -125,29 +123,29 @@ fn node_kind(dialect: &Dialect, operator: &Operator) -> SyntaxKind {
     }
 }
 
-fn expr_bp(parser: &mut Parser<'_>, dialect: &Dialect, min_bp: u8) -> Result<(), ParseError> {
-    parser.nested(|parser| expr_bp_at_depth(parser, dialect, min_bp))
+fn expr_bp(parser: &mut Parser<'_>, syntax: &Syntax, min_bp: u8) -> Result<(), ParseError> {
+    parser.nested(|parser| expr_bp_at_depth(parser, syntax, min_bp))
 }
 
 fn expr_bp_at_depth(
     parser: &mut Parser<'_>,
-    dialect: &Dialect,
+    syntax: &Syntax,
     min_bp: u8,
 ) -> Result<(), ParseError> {
     let start = parser.checkpoint();
-    prefix_or_atom(parser, dialect, start)?;
+    prefix_or_atom(parser, syntax, start)?;
     // The last infix operator applied at this level, to reject chaining a non-associative one.
     let mut previous: Option<(Binding, TextRange)> = None;
     loop {
-        let look = Lookahead::scan(parser, dialect);
-        if let Some(found) = operator_in(parser, dialect, &look, OpKind::Postfix)
+        let look = Lookahead::scan(parser, syntax);
+        if let Some(found) = operator_in(parser, syntax, &look, OpKind::Postfix)
             && found.binding.left >= min_bp
         {
             bump_tokens(parser, found.len);
-            parser.start_at(start, node_kind(dialect, found.operator));
+            parser.start_at(start, node_kind(syntax, found.operator));
             continue;
         }
-        let Some(found) = operator_in(parser, dialect, &look, OpKind::Infix) else {
+        let Some(found) = operator_in(parser, syntax, &look, OpKind::Infix) else {
             break;
         };
         if found.binding.left < min_bp {
@@ -172,7 +170,7 @@ fn expr_bp_at_depth(
         let mut third = false;
         match &found.operator.position {
             Position::Infix(Operand::Rule(rule)) => {
-                engine::parse_rule(parser, dialect, rule)?;
+                engine::parse_rule(parser, syntax, rule)?;
             }
             Position::Infix(Operand::Primitive(primitive)) => {
                 engine::parse_primitive(parser, *primitive)?;
@@ -181,23 +179,23 @@ fn expr_bp_at_depth(
                 separator,
                 optional,
             }) => {
-                expr_bp(parser, dialect, found.binding.right)?;
+                expr_bp(parser, syntax, found.binding.right)?;
                 // An optional third operand (`LIKE ... ESCAPE ...`) is there only if its
                 // separator is.
                 if !*optional || at_form(parser, separator) {
                     expect_form(parser, separator)?;
-                    expr_bp(parser, dialect, found.binding.right)?;
+                    expr_bp(parser, syntax, found.binding.right)?;
                     third = true;
                 }
             }
             Position::Infix(Operand::Expression) | Position::Prefix | Position::Postfix => {
-                expr_bp(parser, dialect, found.binding.right)?;
+                expr_bp(parser, syntax, found.binding.right)?;
             }
         }
         let kind = if third && found.operator.node.is_none() {
             SyntaxKind::TernaryExpression
         } else {
-            node_kind(dialect, found.operator)
+            node_kind(syntax, found.operator)
         };
         parser.start_at(start, kind);
         previous = Some((found.binding, found.span));
@@ -240,13 +238,13 @@ fn bump_tokens(parser: &mut Parser<'_>, count: usize) {
 
 fn prefix_or_atom(
     parser: &mut Parser<'_>,
-    dialect: &Dialect,
+    syntax: &Syntax,
     start: usize,
 ) -> Result<(), ParseError> {
-    if let Some(found) = operator_at(parser, dialect, OpKind::Prefix) {
+    if let Some(found) = operator_at(parser, syntax, OpKind::Prefix) {
         bump_tokens(parser, found.len);
-        expr_bp(parser, dialect, found.binding.right)?;
-        parser.start_at(start, node_kind(dialect, found.operator));
+        expr_bp(parser, syntax, found.binding.right)?;
+        parser.start_at(start, node_kind(syntax, found.operator));
         return Ok(());
     }
     // A form the dialect declares (`CAST(...)`, `CASE ... END`) wins over a name, but only if it
@@ -259,7 +257,7 @@ fn prefix_or_atom(
             // A name is a column, or the name of a function if arguments follow.
             name::parse_path(parser, NamePosition::Column)?;
             if parser.at_kind(SyntaxKind::LParen) {
-                parse_arg_list(parser, dialect)?;
+                parse_arg_list(parser, syntax)?;
                 parser.start_at(start, SyntaxKind::CallExpr);
             } else {
                 parser.start_at(start, SyntaxKind::ColumnRef);
@@ -278,10 +276,10 @@ fn prefix_or_atom(
                 // More than one expression is a row, as in `(a, b) IN ((1, 2))`.
                 parser.start(SyntaxKind::ParenthesizedExpression);
                 parser.delimited(Delimiter::Parenthesis, |parser| {
-                    expr_bp(parser, dialect, 0)?;
+                    expr_bp(parser, syntax, 0)?;
                     while parser.at_kind(SyntaxKind::Comma) {
                         parser.bump();
-                        expr_bp(parser, dialect, 0)?;
+                        expr_bp(parser, syntax, 0)?;
                     }
                     Ok(())
                 })?;
@@ -294,7 +292,7 @@ fn prefix_or_atom(
 }
 
 /// `( [DISTINCT | ALL] expr {, expr} )`, `( * )`, `( query )` or `()`.
-fn parse_arg_list(parser: &mut Parser<'_>, dialect: &Dialect) -> Result<(), ParseError> {
+fn parse_arg_list(parser: &mut Parser<'_>, syntax: &Syntax) -> Result<(), ParseError> {
     parser.start(SyntaxKind::ArgList);
     parser.delimited(Delimiter::Parenthesis, |parser| {
         if parser.at_kind(SyntaxKind::RParen) {
@@ -310,10 +308,10 @@ fn parse_arg_list(parser: &mut Parser<'_>, dialect: &Dialect) -> Result<(), Pars
         if parser.at_keyword(Keyword::Distinct) || parser.at_keyword(Keyword::All) {
             parser.bump();
         }
-        expr_bp(parser, dialect, 0)?;
+        expr_bp(parser, syntax, 0)?;
         while parser.at_kind(SyntaxKind::Comma) {
             parser.bump();
-            expr_bp(parser, dialect, 0)?;
+            expr_bp(parser, syntax, 0)?;
         }
         Ok(())
     })?;

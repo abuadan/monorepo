@@ -16,13 +16,14 @@
 //!
 //! // A dialect states its whole lexing. This one reads `|>` too, makes `@` a word prefix (so
 //! // `@stage` is one token), and takes `ansi`'s other choices.
-//! let ansi = Dialect::ansi().lexical().clone();
+//! let ansi = chronicle::dialects::ansi::dialect().lexical().clone();
 //! let lexical = LexicalConfig {
 //!     symbols: [ansi.symbols.clone(), vec![Symbol::PipeForward]].concat(),
 //!     word_prefixes: vec![Symbol::At],
 //!     ..ansi
 //! };
 //! let acme = Dialect::builder("acme", lexical)
+//!     .extends(&chronicle::dialects::ansi::dialect())
 //!     .reserve([Word::other("QUALIFY")])
 //!     .token_form(name!("stage"), Symbol::At)
 //!     .table_source(SourceSpec::new(

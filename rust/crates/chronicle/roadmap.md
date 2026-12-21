@@ -7,19 +7,19 @@ When each part of Chronicle gets built, and where things stand. What Chronicle i
 **Built and verified** (M0 to M5, M6-01, M6-02, M7-01, M20-01, M20-02; tickets in `.scratch/chronicle-archive/`):
 
 - the parser half: a lossless Rowan CST with UTF-8 byte spans; a two-stage lexer configured by `LexicalConfig`; a recursive-descent grammar with a Pratt expression parser reading the dialect's operator levels; queries, set operations, CTEs, joins, windows, DML and DDL; multi-statement files with recovery, including after stray punctuation;
-- dialects built with `Dialect::builder` and validated once, with typed statement hooks (SQLite `PRAGMA`); `chronicle-dialects` with ANSI (`ansi`, the default), a minimal Postgres, Snowflake and SQLite; the conformance harness in `chronicle-dialect-testing`;
+- dialects assembled in `chronicle-authoring` with `Dialect::builder` from language data (`chronicle-language`) and a `Syntax` the parser validates, with no default base and typed statement hooks (SQLite `PRAGMA`); `chronicle-dialects` with ANSI (`ansi`, which the others extend), a minimal Postgres, Snowflake and SQLite; the conformance harness in `chronicle-dialect-testing`;
 - typed CST views, one diagnostic model with suggestions, `chronicle --check`;
 - the first owned AST, catalog and binder: table references in one file or piece of SQL resolve against the tables it creates, with `ObjectKey`s, names compared by folded parts, and "did you mean" help.
 
-**Verification** (the rule is in [conventions.md](conventions.md)) was met in the real repository workspace with Rust 1.100.1 (checked 14 December 2026):
+**Verification** (the rule is in [conventions.md](conventions.md)) was met in the real repository workspace with Rust 1.100.1 (checked 21 December 2026):
 
 - `cargo build --locked --all-targets`: no warnings; `rust/Cargo.lock` is current.
-- `cargo test --locked`: 477 tests in 40 test binaries (unit, integration and doc tests) pass.
+- `cargo test --locked`: 595 tests in 43 test binaries (unit, integration and doc tests) pass.
 - `cargo clippy --locked --all-targets -- -D warnings`: clean, with the workspace lints inherited.
 - `cargo doc --locked --no-deps`: no warnings.
-- `bazel test //rust/crates/...`: 26 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
+- `bazel test //rust/crates/...`: 30 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
 
-Known gap: Bazel's clippy check does not cover `cargo_build_script` targets (`chronicle-dialect/build.rs`); `cargo clippy` does.
+Known gap: Bazel's clippy check does not cover `cargo_build_script` targets (`chronicle-language/build.rs`); `cargo clippy` does.
 
 Re-run before quoting these counts.
 
@@ -28,7 +28,7 @@ Re-run before quoting these counts.
 | Today | Decided | Fixed in |
 |---|---|---|
 | dialect grammar is a `Rule` interpreter linked by name strings | typed hooks (D73) | M20 |
-| `chronicle-dialect` holds language data, grammar, hooks and `Dialect` below the parser; ANSI's grammar is inside the parser; crates below authoring take the whole `Dialect` and test with `Dialect::ansi()` | language data in `chronicle-language`, `Syntax` in the parser, `Lowering` in the AST layer, `Dialect` assembled in authoring; ANSI a dialect in `chronicle-dialects` (D90) | M20 |
+| ANSI's lexing, words, name rules, type spellings and grammar sit in the parser's scaffold `ansi` module, and `chronicle_dialects::ansi` builds them with authoring's `ansi_grammar` step; there is no `Lowering` | ANSI a dialect in `chronicle-dialects` that registers its constructs; `Lowering` in the AST layer (D90) | M20 (12, 07) |
 | lowering has no dialect hooks | dialect hooks own lowering (D21) | M20 |
 | missing name levels filled from dialect defaults (`public`, `main`) or `Qualifier::SessionDefault` | a stated, layered resolution context; nothing assumed (D46, D48, D50) | M21 |
 | `--project` takes one file or quoted SQL; no folders, no project description | `chronicle.toml` and one environment per run (D49, D52) | M21 |
@@ -44,7 +44,7 @@ Numbered from M20 so they never collide with the archived M0 to M15 (D70). Each 
 
 | Milestone | A user can then | Decisions | Tickets | State |
 |---|---|---|---|---|
-| **M20 Base foundations** | parse real-world Postgres (95% of a frozen corpus) into a complete owned AST through typed dialect hooks, with `--dialect ansi` | D2, D21, D38, D42, D43, D57 (mapped spans), D72, D73, D74, D90, D91 | `.scratch/chronicle-m20-base/` | in progress: `ansi` renamed (01), statement hooks with SQLite `PRAGMA` (02), the dialect layer groomed (09, D90), the lexer knows only the common lexical set (22, D91) and lexes declared token shapes (23), a token carries the shape it matched (24), Unicode escapes are a declared content kind (25), and a string prefix that pairs them with backslash escapes fails the dialect's build (26); next, the dialect layer split (10) |
+| **M20 Base foundations** | parse real-world Postgres (95% of a frozen corpus) into a complete owned AST through typed dialect hooks, with `--dialect ansi` | D2, D21, D38, D42, D43, D57 (mapped spans), D72, D73, D74, D90, D91 | `.scratch/chronicle-m20-base/` | in progress: `ansi` renamed (01), statement hooks with SQLite `PRAGMA` (02), the dialect layer groomed (09, D90), the lexer knows only the common lexical set (22, D91) and lexes declared token shapes (23), a token carries the shape it matched (24), Unicode escapes are a declared content kind (25), and a string prefix that pairs them with backslash escapes fails the dialect's build (26); the dialect layer is split (10): language data in `chronicle-language`, `Syntax` and the hook API in the parser, `Dialect` in authoring with no default base, which unblocks 04 and 16 |
 | **M21 Project description** | run `chronicle --env dev` against a `chronicle.toml` with environments, engines and folder rules | D46 to D50, D52 | `.scratch/chronicle-m21-project/` | planned |
 | **M22 Binding a project** | see every unknown table, column, CTE and `*` input across a project and the projects it reads, with certainty and fixes, as `text` | D8, D9, D10, D28, D29, D34, D42, D51, D53, D63, D77, D79, D89 | `.scratch/chronicle-m22-binding/` | planned |
 | **M23 Types and constraints** | see type mismatches, invalid literals and invalid `GROUP BY`s | D4 to D7, D24 | `.scratch/chronicle-m23-types/` | planned |

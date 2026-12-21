@@ -1,16 +1,15 @@
 //! From the syntax of a data type to its logical type.
 
 use crate::{AstNode, DataType, Name, children};
-use chronicle_dialect::Dialect;
-use chronicle_dialect::type_catalog::TypeForm;
+use chronicle_language::{TypeForm, TypeSpellings};
 use chronicle_syntax::{SyntaxElement, SyntaxKind};
 use chronicle_types as logical;
 
 impl DataType {
-    /// What this type means in `dialect`: the logical type its spelling names there. A type the
-    /// dialect's catalog does not spell (a user-defined one) is [`logical::DataType::Other`] with
-    /// the name as written, upper-cased.
-    pub fn logical(&self, dialect: &Dialect) -> logical::DataType {
+    /// What this type means under `spellings`, a dialect's type spellings: the logical type its
+    /// spelling names there. A type the spellings do not name (a user-defined one) is
+    /// [`logical::DataType::Other`] with the name as written, upper-cased.
+    pub fn logical(&self, spellings: &TypeSpellings) -> logical::DataType {
         let words: Vec<String> = self
             .0
             .children_with_tokens()
@@ -22,9 +21,9 @@ impl DataType {
         if words.is_empty()
             && let Some(element) = children::<DataType>(&self.0).next()
         {
-            return logical::DataType::array_of(element.logical(dialect));
+            return logical::DataType::array_of(element.logical(spellings));
         }
-        let spec = dialect.data_types().iter().find(|spec| {
+        let spec = spellings.iter().find(|spec| {
             !words.is_empty()
                 && spec
                     .words
@@ -49,7 +48,7 @@ impl DataType {
             TypeForm::Array => {
                 let element = children::<DataType>(&self.0).next().map_or_else(
                     || logical::DataType::Other("UNKNOWN".into()),
-                    |t| t.logical(dialect),
+                    |t| t.logical(spellings),
                 );
                 logical::DataType::array_of(element)
             }
@@ -62,7 +61,7 @@ impl DataType {
                     } else if let Some(member) = DataType::cast(child) {
                         fields.push(logical::Field {
                             name: pending.take(),
-                            data_type: member.logical(dialect),
+                            data_type: member.logical(spellings),
                         });
                     }
                 }

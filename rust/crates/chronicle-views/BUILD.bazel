@@ -16,7 +16,7 @@ rust_library(
     edition = "2024",
     lint_config = ":lints",
     deps = [
-        "//rust/crates/chronicle-dialect",
+        "//rust/crates/chronicle-language",
         "//rust/crates/chronicle-syntax",
         "//rust/crates/chronicle-types",
     ],
@@ -27,7 +27,6 @@ rust_test(
     crate = ":chronicle-views",
     lint_config = ":lints",
     deps = [
-        "//rust/crates/chronicle-dialect",
         "//rust/crates/chronicle-parser",
     ],
 )

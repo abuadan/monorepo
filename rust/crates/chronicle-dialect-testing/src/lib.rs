@@ -20,11 +20,11 @@
 //! invariants in [`check_invariants`], so a dialect that breaks one on any input is caught by the
 //! cases that happen to reach it.
 
+use chronicle_authoring::Dialect;
 use chronicle_diagnostics::Applicability;
-use chronicle_parser::{Dialect, parse};
 use std::fmt;
 
-pub use chronicle_parser::Dialect as DialectUnderTest;
+pub use chronicle_authoring::Dialect as DialectUnderTest;
 
 /// What a fixture case expects.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,7 +137,7 @@ pub fn parse_fixture(fixture: &str) -> Result<Vec<Case>, FixtureError> {
 /// - every suggestion's edits apply to the source,
 /// - a machine-applicable suggestion leaves the parse with no more errors than before.
 pub fn check_invariants(dialect: &Dialect, sql: &str) -> Result<(), String> {
-    let parsed = parse(sql, dialect);
+    let parsed = dialect.parse(sql);
     let rebuilt = parsed.syntax().to_string();
     if rebuilt != sql {
         return Err(format!(
@@ -160,7 +160,7 @@ pub fn check_invariants(dialect: &Dialect, sql: &str) -> Result<(), String> {
                 ));
             };
             if suggestion.applicability == Applicability::MachineApplicable {
-                let after = parse(&fixed, dialect).errors().len();
+                let after = dialect.parse(&fixed).errors().len();
                 if after > before {
                     return Err(format!(
                         "machine-applicable suggestion {:?} turns {before} error(s) into {after}",
@@ -186,7 +186,7 @@ pub fn run_fixture(dialect: &Dialect, fixture: &str) -> Result<Vec<Failure>, Fix
             failures.push(fail(problem));
             continue;
         }
-        let parsed = parse(&case.sql, dialect);
+        let parsed = dialect.parse(&case.sql);
         match (&case.expect, parsed.errors().first()) {
             (Expect::Ok, None) | (Expect::Error(None), Some(_)) => {}
             (Expect::Ok, Some(error)) => {
@@ -262,13 +262,13 @@ SELECT FROM t
 
     #[test]
     fn the_ansi_dialect_meets_the_fixture() {
-        assert_fixture(&Dialect::ansi(), FIXTURE);
+        assert_fixture(&chronicle_dialects::ansi::dialect(), FIXTURE);
     }
 
     #[test]
     fn failing_cases_are_reported_with_their_line() {
         let failures = run_fixture(
-            &Dialect::ansi(),
+            &chronicle_dialects::ansi::dialect(),
             "--! ok\nSELECT FROM t\n\n--! error\nSELECT 1\n",
         )
         .unwrap();
@@ -279,7 +279,7 @@ SELECT FROM t
 
     #[test]
     fn invariants_hold_for_a_spread_of_broken_inputs() {
-        let dialect = Dialect::ansi();
+        let dialect = chronicle_dialects::ansi::dialect();
         for sql in [
             "SELECT (1 +",
             "SELECT 'é, FROM",

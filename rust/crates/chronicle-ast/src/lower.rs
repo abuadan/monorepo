@@ -1,9 +1,9 @@
+use chronicle_language::{NameRules, QuotedName};
 use chronicle_lexer::{
     IdentifierContent, IdentifierQuote, Shape, TextRange, TextSize, unquote_identifier,
 };
-use chronicle_parser::QuotedName;
 use chronicle_parser::unicode::{DEFAULT_ESCAPE, UnicodeLiteral, unicode_escape_character};
-use chronicle_parser::{AddedConstruct, Dialect, Parse, added_constructs};
+use chronicle_parser::{AddedConstruct, Parse};
 use chronicle_source::{FileId, Span};
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
 use chronicle_views::{self as views, AstNode};
@@ -13,15 +13,16 @@ use crate::{
     Quote, Select, Statement, StatementKind, TableBody, TableConstraint,
 };
 
-/// Lower every statement of `parse`. Never fails: a broken statement becomes
+/// Lower every statement of `parse`, reading quoted names with the dialect's `name_rules`. Never
+/// fails: a broken statement becomes
 /// [`Statement::Error`] and the statements around it still lower.
 ///
 /// A statement is broken when a parse error is attributed to it, when its subtree holds an error
 /// node, or when a part it needs is missing. A parse error belongs to a statement when it starts
 /// inside it, or after it with only whitespace and comments in between; an error with anything
 /// else in between (a `;`, say) belongs to no statement and marks none as broken.
-pub fn lower(parse: &Parse, file: FileId) -> Vec<Statement> {
-    let dialect = DialectNodes::of(parse);
+pub fn lower(parse: &Parse, name_rules: &NameRules, file: FileId) -> Vec<Statement> {
+    let dialect = DialectNodes::of(parse, name_rules);
     let root = parse.syntax();
     let Some(root) = views::Root::cast(root) else {
         return Vec::new();
@@ -112,18 +113,17 @@ struct DialectNodes<'p> {
     /// For reading the shape of a quoted name's token, with the dialect it was parsed with.
     parse: &'p Parse,
     /// For reading the text of a quoted name.
-    names: Dialect,
+    names: NameRules,
     constructs: Vec<AddedConstruct>,
 }
 
 impl<'p> DialectNodes<'p> {
-    fn of(parse: &'p Parse) -> Self {
-        let dialect = parse.dialect();
+    fn of(parse: &'p Parse, name_rules: &NameRules) -> Self {
         Self {
-            dialect: dialect.name().to_owned(),
+            dialect: parse.dialect().to_string(),
             parse,
-            names: dialect.clone(),
-            constructs: added_constructs(dialect),
+            names: name_rules.clone(),
+            constructs: parse.added_constructs(),
         }
     }
 
@@ -710,10 +710,108 @@ fn unquoted(
 mod tests {
     use super::*;
     use chronicle_lexer::IdentifierQuote;
-    use chronicle_parser::{Dialect, parse};
+    use chronicle_parser::{Syntax, SyntaxBuilder, ansi};
+
+    /// The parts lowering reads, built from the parser's ANSI parts (`chronicle-ast` sits below
+    /// `chronicle-authoring`, which assembles dialects): a syntax and its name rules.
+    struct TestDialect {
+        syntax: Syntax,
+        name_rules: NameRules,
+    }
+
+    impl TestDialect {
+        fn ansi() -> Self {
+            Self {
+                syntax: ansi::syntax(),
+                name_rules: ansi::name_rules(),
+            }
+        }
+
+        /// ANSI's words, names and grammar, with `lexical` and the test's differences.
+        fn builder(name: &str, lexical: chronicle_lexer::LexicalConfig) -> TestDialectBuilder {
+            TestDialectBuilder {
+                quotes: lexical.identifier_quotes.clone(),
+                name_rules: NameRules::builder().extends(&ansi::name_rules()),
+                words: chronicle_language::Words::builder().extends(&ansi::words()),
+                syntax: Syntax::builder(chronicle_language::DialectLabel::new(name), lexical)
+                    .extends(&ansi::syntax()),
+            }
+        }
+
+        fn lexical(&self) -> &chronicle_lexer::LexicalConfig {
+            self.syntax.lexical()
+        }
+
+        fn name_rules(&self) -> &NameRules {
+            &self.name_rules
+        }
+    }
+
+    struct TestDialectBuilder {
+        quotes: Vec<IdentifierQuote>,
+        name_rules: chronicle_language::NameRulesBuilder,
+        words: chronicle_language::WordsBuilder,
+        syntax: SyntaxBuilder,
+    }
+
+    impl TestDialectBuilder {
+        /// ANSI is always the base here.
+        fn extends(self, _ansi: TestDialect) -> Self {
+            self
+        }
+
+        fn quoted_path(mut self, quote: IdentifierQuote) -> Self {
+            self.name_rules = self.name_rules.quoted_path(quote);
+            self
+        }
+
+        fn reserve(mut self, words: impl IntoIterator<Item = chronicle_language::Word>) -> Self {
+            self.words = self.words.reserve(words);
+            self
+        }
+
+        fn token_form(
+            mut self,
+            name: chronicle_language::Name,
+            prefix: chronicle_lexer::Symbol,
+        ) -> Self {
+            self.syntax = self.syntax.token_form(name, prefix);
+            self
+        }
+
+        fn table_source(mut self, source: chronicle_parser::spec::SourceSpec) -> Self {
+            self.syntax = self.syntax.table_source(source);
+            self
+        }
+
+        fn select_clause(mut self, clause: chronicle_parser::spec::ClauseSpec) -> Self {
+            self.syntax = self.syntax.select_clause(clause);
+            self
+        }
+
+        fn build(self) -> Result<TestDialect, chronicle_parser::SyntaxError> {
+            let words = self.words.build().expect("a test's words are valid");
+            Ok(TestDialect {
+                syntax: self.syntax.build(words, ansi::type_spellings())?,
+                name_rules: self
+                    .name_rules
+                    .identifier_quotes(self.quotes)
+                    .build()
+                    .expect("a test's name rules are valid"),
+            })
+        }
+    }
+
+    fn parse(source: &str, dialect: &TestDialect) -> Parse {
+        chronicle_parser::parse(source, &dialect.syntax)
+    }
 
     fn lowered(sql: &str) -> Vec<Statement> {
-        lower(&parse(sql, &Dialect::ansi()), FileId(0))
+        lower(
+            &parse(sql, &TestDialect::ansi()),
+            TestDialect::ansi().name_rules(),
+            FileId(0),
+        )
     }
 
     fn not_checked_reasons(sql: &str) -> Vec<NotCheckedReason> {
@@ -765,17 +863,17 @@ mod tests {
 
     /// `ansi`'s lexing with Unicode escapes spelled `UE` and `U&` declared as plain text, for
     /// quoted names.
-    fn ansi_with_unicode_spelled_ue() -> Dialect {
+    fn ansi_with_unicode_spelled_ue() -> TestDialect {
         use chronicle_lexer::{IdentifierContent, IdentifierPrefix, LexicalConfig};
         let lexical = LexicalConfig {
             identifier_prefixes: vec![
                 IdentifierPrefix::new("UE", IdentifierContent::UnicodeEscapes).unwrap(),
                 IdentifierPrefix::new("U&", IdentifierContent::Text).unwrap(),
             ],
-            ..Dialect::ansi().lexical().clone()
+            ..TestDialect::ansi().lexical().clone()
         };
-        Dialect::builder("unicode-ue", lexical)
-            .extends(Dialect::ansi())
+        TestDialect::builder("unicode-ue", lexical)
+            .extends(TestDialect::ansi())
             .build()
             .unwrap()
     }
@@ -789,7 +887,7 @@ mod tests {
             (r#"SELECT a FROM U&"x""#, "x"),
             (r#"SELECT a FROM U&"d\0061""#, r"d\0061"),
         ] {
-            let statements = lower(&parse(sql, &dialect), FileId(0));
+            let statements = lower(&parse(sql, &dialect), dialect.name_rules(), FileId(0));
             let [Statement::Query(query)] = statements.as_slice() else {
                 panic!("{sql}: {statements:?}");
             };
@@ -875,12 +973,12 @@ mod tests {
         );
     }
 
-    fn bigquery_like() -> Dialect {
-        Dialect::builder(
+    fn bigquery_like() -> TestDialect {
+        TestDialect::builder(
             "bq",
             chronicle_lexer::LexicalConfig {
                 identifier_quotes: vec![IdentifierQuote::Backtick],
-                ..Dialect::ansi().lexical().clone()
+                ..TestDialect::ansi().lexical().clone()
             },
         )
         .quoted_path(IdentifierQuote::Backtick)
@@ -898,7 +996,7 @@ mod tests {
         ];
         for sql in spellings {
             let source = format!("SELECT * FROM {sql}");
-            let statements = lower(&parse(&source, &dialect), FileId(0));
+            let statements = lower(&parse(&source, &dialect), dialect.name_rules(), FileId(0));
             let [Statement::Query(query)] = statements.as_slice() else {
                 panic!("{source}: {statements:?}");
             };
@@ -912,7 +1010,11 @@ mod tests {
     #[test]
     fn a_path_quote_keeps_empty_segments_as_empty_parts() {
         let dialect = bigquery_like();
-        let statements = lower(&parse("SELECT * FROM `a..b`", &dialect), FileId(0));
+        let statements = lower(
+            &parse("SELECT * FROM `a..b`", &dialect),
+            dialect.name_rules(),
+            FileId(0),
+        );
         let [Statement::Query(query)] = statements.as_slice() else {
             panic!("{statements:?}");
         };
@@ -942,7 +1044,7 @@ mod tests {
         let dialect = bigquery_like();
         let name = |sql: &str| {
             let source = format!("SELECT * FROM {sql}");
-            let statements = lower(&parse(&source, &dialect), FileId(0));
+            let statements = lower(&parse(&source, &dialect), dialect.name_rules(), FileId(0));
             let [Statement::Query(query)] = statements.as_slice() else {
                 panic!("{source}: {statements:?}");
             };
@@ -1304,7 +1406,7 @@ mod tests {
 
     /// A snowflake-shaped dialect: `QUALIFY` after `HAVING` and `@stage` as a table source.
     /// (Snowflake itself lives in `chronicle-dialects`, which this crate cannot depend on.)
-    fn snowflake_like() -> Dialect {
+    fn snowflake_like() -> TestDialect {
         use chronicle_parser::operator_form::{Symbol, Word};
         use chronicle_parser::spec::{
             self, Anchor, ClauseSpec, CoreClause, NodeRef, Role, SourceSpec,
@@ -1312,10 +1414,10 @@ mod tests {
         use chronicle_parser::{name, node_name};
         let lexing = chronicle_lexer::LexicalConfig {
             word_prefixes: vec![Symbol::At],
-            ..Dialect::ansi().lexical().clone()
+            ..TestDialect::ansi().lexical().clone()
         };
-        Dialect::builder("snowflake", lexing)
-            .extends(Dialect::ansi())
+        TestDialect::builder("snowflake", lexing)
+            .extends(TestDialect::ansi())
             .reserve([Word::other("QUALIFY")])
             .token_form(name!("stage"), Symbol::At)
             .table_source(SourceSpec::new(
@@ -1333,11 +1435,11 @@ mod tests {
             .expect("the test dialect is valid")
     }
 
-    fn lowered_in(sql: &str, dialect: &Dialect) -> Vec<Statement> {
-        lower(&parse(sql, dialect), FileId(0))
+    fn lowered_in(sql: &str, dialect: &TestDialect) -> Vec<Statement> {
+        lower(&parse(sql, dialect), dialect.name_rules(), FileId(0))
     }
 
-    fn dialect_syntax(sql: &str, dialect: &Dialect) -> Vec<(String, String, String)> {
+    fn dialect_syntax(sql: &str, dialect: &TestDialect) -> Vec<(String, String, String)> {
         let mut found = Vec::new();
         for statement in lowered_in(sql, dialect) {
             let Statement::Query(query) = statement else {
@@ -1393,7 +1495,7 @@ mod tests {
     fn ansi_sql_reports_no_dialect_syntax() {
         let sql = "SELECT a FROM t JOIN u ON t.x = u.x WHERE a > 1 GROUP BY a HAVING a > 0 \
                    ORDER BY a LIMIT 1";
-        assert!(dialect_syntax(sql, &Dialect::ansi()).is_empty());
+        assert!(dialect_syntax(sql, &TestDialect::ansi()).is_empty());
         assert!(dialect_syntax(sql, &snowflake_like()).is_empty());
     }
 

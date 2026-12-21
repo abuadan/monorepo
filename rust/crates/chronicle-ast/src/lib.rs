@@ -197,7 +197,7 @@ pub enum NotCheckedReason {
     /// Syntax the dialect added to the grammar (such as Snowflake's `QUALIFY` or `@stage`). The
     /// dialect declares no lowering for it yet (planned with the dialect hooks, M6-03/M6-04).
     DialectSyntax {
-        /// The dialect's name, as `Dialect::name` gives it.
+        /// The dialect's name, as `Parse::dialect` shows it.
         dialect: String,
         /// The name the dialect declared for the construct, such as `qualify`.
         construct: String,

@@ -26,7 +26,9 @@
 //! passes roughly 300 lines or mixes two families.
 
 mod engine;
-pub(crate) use engine::node_kind;
+pub(crate) use engine::{
+    hook_at, hook_at_bare_word, hook_at_number, hook_bump_literal, hook_name_path, node_kind,
+};
 mod expr;
 mod from;
 mod name;

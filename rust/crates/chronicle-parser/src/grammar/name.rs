@@ -16,12 +16,12 @@ use super::engine;
 use crate::CheckedContent;
 use crate::error::Delimiter;
 use crate::keywords::Keyword;
+use crate::operator_form::Symbol;
 use crate::parser::{Parser, is_length, is_literal, is_string};
+use crate::spec::{NameRole, NameShape, NameSpec};
 use crate::unicode::{DEFAULT_ESCAPE, UnicodeLiteral, unicode_escape_character};
 use crate::{Expectation, NamePosition, ParseError};
-use chronicle_dialect::operator_form::Symbol;
-use chronicle_dialect::spec::{NameRole, NameShape, NameSpec};
-use chronicle_dialect::type_catalog::TypeForm;
+use chronicle_language::TypeForm;
 use chronicle_lexer::{Shape, StringQuoting, Token, TokenKind, string_parts};
 use chronicle_syntax::SyntaxKind;
 
@@ -124,7 +124,7 @@ fn check_content(parser: &mut Parser<'_>, literal: Token<'_>) {
     let StringQuoting::Quoted { .. } = shape.quoting() else {
         return;
     };
-    let Some(parts) = string_parts(literal.text, shape, parser.dialect().lexical()) else {
+    let Some(parts) = string_parts(literal.text, shape, parser.syntax().lexical()) else {
         return;
     };
     let valid = parts.into_iter().all(|part| {
@@ -149,7 +149,7 @@ fn unicode_escapes(parser: &mut Parser<'_>, literal: Token<'_>) {
     let unicode = match literal.shape() {
         Shape::QuotedIdentifier(_) => UnicodeLiteral::identifier(literal.text, literal.shape()),
         Shape::String(_) => {
-            UnicodeLiteral::string(literal.text, literal.shape(), parser.dialect().lexical())
+            UnicodeLiteral::string(literal.text, literal.shape(), parser.syntax().lexical())
         }
         Shape::Plain | Shape::Number(_) | Shape::Parameter(_) | Shape::PrefixedWord(_) => None,
     };
@@ -274,8 +274,8 @@ pub(super) fn at_catalog_type(parser: &Parser<'_>) -> bool {
 
 fn longest_type_at(parser: &Parser<'_>, offset: usize) -> Option<(TypeForm, usize)> {
     parser
-        .dialect()
-        .data_types()
+        .syntax()
+        .type_spellings()
         .iter()
         .filter(|spec| {
             spec.words

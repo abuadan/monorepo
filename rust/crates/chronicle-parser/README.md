@@ -10,12 +10,13 @@ Concatenating every token in the tree reproduces the source exactly, including f
 
 ## Public API
 
-- `parse(source, &dialect) -> Parse`: the one entry point. It always returns a tree, plus `errors()`; an editor uses that directly, and a batch tool calls `.into_result()` to get the tree or every error found.
-- `Parse`: the immutable green tree and its dialect (`Send + Sync`). `syntax()` gives a navigable tree; `kind_name()` names dialect-private kinds; `into_result()` turns it into `Result`.
+- `parse(source, &syntax) -> Parse`: the one entry point, given the `Syntax` the parser reads (D90); a dialect's users call `chronicle_authoring::parse(source, &dialect)`. It always returns a tree, plus `errors()`; an editor uses that directly, and a batch tool calls `.into_result()` to get the tree or every error found.
+- `Parse`: the immutable green tree and the `Syntax` it was parsed with (`Send + Sync`). `syntax()` gives a navigable tree; `dialect()` is the label of the dialect that produced it; `kind_name()` names dialect-private kinds; `added_constructs()` lists what the dialect adds to ANSI; `into_result()` turns it into `Result`.
 - `ParseError` / `ParseErrors`: typed errors with exact spans (conventions R8, R9). `ParseError::to_diagnostic(source)` converts to the one diagnostic model in `chronicle-diagnostics`, which also renders it. The `chronicle` facade has `render_parse_errors` and `render_short`.
-- The dialect types are re-exported from `chronicle-dialect`.
+- `Syntax`, its builder and `SyntaxError`, with the grammar vocabulary (`spec`, `operators`, `operator_form`, `names`, `extension`) and the hook API (`hook`: `SyntaxHook`, `ParserApi`, `Reported`). `Dialect` is assembled from a `Syntax` in `chronicle-authoring`.
+- SCAFFOLD(M20-12): `ansi`, ANSI's lexing, words, name rules, type spellings and grammar tables, with `ansi::syntax()` for the parser's tests.
 
-- `added_constructs(&Dialect)` lists the node kinds a dialect adds beyond ANSI, so lowering can report dialect syntax it does not handle by name.
+- `added_constructs(&Syntax)` lists the node kinds a dialect adds beyond ANSI, so lowering can report dialect syntax it does not handle by name.
 
 Nothing else is public: the event stream and the tree builder are internal.
 

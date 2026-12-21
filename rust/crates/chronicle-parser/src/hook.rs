@@ -21,13 +21,10 @@
 //! - **Recovery.** After an error, parsing resumes at a statement start, every hook's first words
 //!   included.
 //!
-//! `ParserApi` lives here rather than in the parser because the parser depends on this crate; the
-//! parser implements the [`HookEngine`] behind it, as it does for parser extensions.
-//!
 //! ```
-//! use chronicle_dialect::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
-//! use chronicle_dialect::operator_form::Word;
-//! use chronicle_dialect::spec::{NamePosition, Terminal};
+//! use chronicle_parser::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
+//! use chronicle_parser::operator_form::Word;
+//! use chronicle_parser::spec::{NamePosition, Terminal};
 //!
 //! /// `VACUUM [schema]`.
 //! #[derive(Debug)]
@@ -50,9 +47,10 @@
 //! }
 //! ```
 
-use crate::Dialect;
+use crate::ParseError;
 use crate::expectation::Expectation;
 use crate::operator_form::Word;
+use crate::parser::Parser;
 use crate::spec::{NamePosition, Terminal};
 use chronicle_syntax::SyntaxKind;
 use std::any::TypeId;
@@ -106,89 +104,66 @@ impl FirstWords {
 /// hook cannot fail without saying what it expected; return it to fail with that error.
 #[must_use = "return it from the hook to fail with the error it records"]
 #[derive(Debug, PartialEq, Eq)]
-pub struct Reported(ErrorId);
+pub struct Reported(Box<ParseError>);
 
-/// Which error an engine recorded. Opaque to hooks; the engine numbers its own errors.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ErrorId(pub usize);
-
-/// The parser behind a [`ParserApi`]: what an engine provides so hooks can parse. Implemented by
-/// the parser; a dialect writes hooks against `ParserApi`, never against this trait.
-///
-/// Errors are recorded by the engine and named by an [`ErrorId`]; the engine returns the one a
-/// hook fails with from [`run`].
-pub trait HookEngine {
-    /// Whether the next token is `terminal`.
-    fn at(&self, terminal: &Terminal) -> bool;
-
-    /// Whether the next token is an unquoted word this dialect does not reserve.
-    fn at_bare_word(&self) -> bool;
-
-    /// Whether the next token is a clean number literal.
-    fn at_number(&self) -> bool;
-
-    /// Consume the next token as the parser classifies it. Nothing happens at the end of input.
-    fn bump(&mut self);
-
-    /// Consume the next token as a keyword of the construct. Nothing happens at the end of input.
-    fn bump_keyword(&mut self);
-
-    /// Consume the next token as a literal, with the `UESCAPE` clause that may follow a `U&`
-    /// string. Nothing happens at the end of input.
-    fn bump_literal(&mut self);
-
-    /// Parse a name, or names joined by dots, used in `position`.
-    fn name_path(&mut self, position: NamePosition) -> Result<(), ErrorId>;
-
-    /// Open a node of `kind`. Every `start` is followed by one `finish`.
-    fn start(&mut self, kind: SyntaxKind);
-
-    /// Close the node opened last.
-    fn finish(&mut self);
-
-    /// Record that `what` was expected at the next token.
-    fn expected(&mut self, what: Expectation) -> ErrorId;
+impl Reported {
+    /// The error the hook failed with, for the parser to report.
+    pub(crate) fn into_error(self) -> ParseError {
+        *self.0
+    }
 }
 
 /// What a hook can see and do while it parses: peek and consume tokens, parse the grammar's
 /// building blocks, open nodes, and fail with an [`Expectation`].
+///
+/// It is the parser itself, lent to the hook for the length of one construct.
 pub struct ParserApi<'p> {
-    engine: &'p mut dyn HookEngine,
-    dialect: &'p Dialect,
+    parser: Parser<'p>,
+}
+
+impl<'p> ParserApi<'p> {
+    /// Lend `parser` to a hook. [`ParserApi::into_parser`] gives it back.
+    pub(crate) fn new(parser: Parser<'p>) -> Self {
+        Self { parser }
+    }
+
+    pub(crate) fn into_parser(self) -> Parser<'p> {
+        self.parser
+    }
 }
 
 impl ParserApi<'_> {
     /// Whether the next token is `terminal`: a word (any case), a symbol, a literal or a token
     /// form.
     pub fn at(&self, terminal: &Terminal) -> bool {
-        self.engine.at(terminal)
+        crate::grammar::hook_at(&self.parser, terminal)
     }
 
     /// Whether the next token is an unquoted word this dialect does not reserve, such as `WAL`.
     pub fn at_bare_word(&self) -> bool {
-        self.engine.at_bare_word()
+        crate::grammar::hook_at_bare_word(&self.parser)
     }
 
     /// Consume `terminal` if it is next, and say whether it was. A word becomes a `Keyword`
     /// token of the construct; a token form is wrapped in its node (`StageName`), as where a rule
     /// parses it.
     pub fn eat(&mut self, terminal: &Terminal) -> bool {
-        if !self.engine.at(terminal) {
+        if !self.at(terminal) {
             return false;
         }
         match terminal {
-            Terminal::Word(_) => self.engine.bump_keyword(),
-            Terminal::Symbol(_) => self.engine.bump(),
-            Terminal::Token(name) => match self.dialect.token_form_kind(name) {
+            Terminal::Word(_) => self.parser.bump_as(SyntaxKind::Keyword),
+            Terminal::Symbol(_) => self.parser.bump(),
+            Terminal::Token(name) => match self.parser.syntax().token_form_kind(name) {
                 Some(kind) => {
-                    self.engine.start(kind);
-                    self.engine.bump();
-                    self.engine.finish();
+                    self.parser.start(kind);
+                    self.parser.bump();
+                    self.parser.finish();
                 }
                 // `at` matched, so the form exists; a bare token keeps the input lossless.
-                None => self.engine.bump(),
+                None => self.parser.bump(),
             },
-            Terminal::Literal => self.engine.bump_literal(),
+            Terminal::Literal => crate::grammar::hook_bump_literal(&mut self.parser),
         }
         true
     }
@@ -210,36 +185,40 @@ impl ParserApi<'_> {
     /// Consume an unquoted word this dialect does not reserve, as a `Keyword` token of the
     /// construct, if one is next; say whether it was.
     pub fn eat_bare_word(&mut self) -> bool {
-        if !self.engine.at_bare_word() {
+        if !self.at_bare_word() {
             return false;
         }
-        self.engine.bump_keyword();
+        self.parser.bump_as(SyntaxKind::Keyword);
         true
     }
 
     /// Consume a number literal, or fail expecting [`Expectation::Number`].
     pub fn expect_number(&mut self) -> Result<(), Reported> {
-        if !self.engine.at_number() {
+        if !crate::grammar::hook_at_number(&self.parser) {
             return Err(self.expected(Expectation::Number));
         }
-        self.engine.bump();
+        self.parser.bump();
         Ok(())
     }
 
     /// Consume the next token as the parser classifies it (an operator stays an operator).
     pub fn bump(&mut self) {
-        self.engine.bump();
+        self.parser.bump();
     }
 
     /// Parse a name, or names joined by dots (`main.user_version`), used in `position`.
     pub fn name_path(&mut self, position: NamePosition) -> Result<(), Reported> {
-        self.engine.name_path(position).map_err(Reported)
+        crate::grammar::hook_name_path(&mut self.parser, position)
+            .map_err(|error| Reported(Box::new(error)))
     }
 
     /// The node kind allocated for hook type `H` when the dialect was built. A type this dialect
     /// does not register has none, and gets `SyntaxKind::Error`.
     pub fn node<H: SyntaxHook>(&self) -> SyntaxKind {
-        self.dialect.hook_kind::<H>().unwrap_or(SyntaxKind::Error)
+        self.parser
+            .syntax()
+            .hook_kind::<H>()
+            .unwrap_or(SyntaxKind::Error)
     }
 
     /// Run `inner` inside a node of `kind`. The node is closed whether `inner` succeeds or fails,
@@ -249,26 +228,16 @@ impl ParserApi<'_> {
         kind: SyntaxKind,
         inner: impl FnOnce(&mut Self) -> Result<T, Reported>,
     ) -> Result<T, Reported> {
-        self.engine.start(kind);
+        self.parser.start(kind);
         let result = inner(self);
-        self.engine.finish();
+        self.parser.finish();
         result
     }
 
     /// Record that `what` was expected at the next token, and return the proof to fail with.
     pub fn expected(&mut self, what: Expectation) -> Reported {
-        Reported(self.engine.expected(what))
+        Reported(Box::new(self.parser.error(what)))
     }
-}
-
-/// Run `hook` against `engine`. On failure, the error the hook failed with. For the parser.
-pub fn run(
-    hook: &dyn SyntaxHook,
-    engine: &mut dyn HookEngine,
-    dialect: &Dialect,
-) -> Result<(), ErrorId> {
-    let mut api = ParserApi { engine, dialect };
-    hook.parse(&mut api).map_err(|Reported(id)| id)
 }
 
 /// A registered hook: its type, the name shown for it, and the node kind allocated for it.

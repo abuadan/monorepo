@@ -197,6 +197,7 @@ dependencies = [
 name = "chronicle-ast"
 version = "0.1.0"
 dependencies = [
+ "chronicle-language",
  "chronicle-lexer",
  "chronicle-parser",
  "chronicle-source",
@@ -209,6 +210,8 @@ name = "chronicle-authoring"
 version = "0.1.0"
 dependencies = [
  "chronicle-diagnostics",
+ "chronicle-dialects",
+ "chronicle-language",
  "chronicle-lexer",
  "chronicle-parser",
  "chronicle-source",
@@ -232,11 +235,12 @@ name = "chronicle-binder"
 version = "0.1.0"
 dependencies = [
  "chronicle-ast",
+ "chronicle-authoring",
  "chronicle-catalog",
  "chronicle-diagnostics",
- "chronicle-dialect",
  "chronicle-dialects",
- "chronicle-parser",
+ "chronicle-language",
+ "chronicle-lexer",
  "chronicle-source",
 ]
 
@@ -245,9 +249,9 @@ name = "chronicle-catalog"
 version = "0.1.0"
 dependencies = [
  "chronicle-ast",
- "chronicle-dialect",
+ "chronicle-authoring",
  "chronicle-dialects",
- "chronicle-parser",
+ "chronicle-language",
  "chronicle-source",
 ]
 
@@ -273,20 +277,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "chronicle-dialect"
-version = "0.1.0"
-dependencies = [
- "chronicle-lexer",
- "chronicle-syntax",
- "chronicle-types",
-]
-
-[[package]]
 name = "chronicle-dialect-testing"
 version = "0.1.0"
 dependencies = [
+ "chronicle-authoring",
  "chronicle-diagnostics",
- "chronicle-parser",
+ "chronicle-dialects",
 ]
 
 [[package]]
@@ -295,6 +291,14 @@ version = "0.1.0"
 dependencies = [
  "chronicle-authoring",
  "chronicle-dialect-testing",
+]
+
+[[package]]
+name = "chronicle-language"
+version = "0.1.0"
+dependencies = [
+ "chronicle-lexer",
+ "chronicle-types",
 ]
 
 [[package]]
@@ -310,7 +314,7 @@ name = "chronicle-parser"
 version = "0.1.0"
 dependencies = [
  "chronicle-diagnostics",
- "chronicle-dialect",
+ "chronicle-language",
  "chronicle-lexer",
  "chronicle-syntax",
  "chronicle-types",
@@ -338,7 +342,7 @@ version = "0.1.0"
 name = "chronicle-views"
 version = "0.1.0"
 dependencies = [
- "chronicle-dialect",
+ "chronicle-language",
  "chronicle-parser",
  "chronicle-syntax",
  "chronicle-types",

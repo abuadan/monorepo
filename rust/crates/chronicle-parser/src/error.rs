@@ -12,12 +12,12 @@
 mod diagnose;
 
 use crate::Input;
+pub use crate::expectation::Expectation;
+use crate::names::ClauseKey;
+use crate::operator_form::{Form, Symbol, Word};
+pub use crate::spec::NamePosition;
 use crate::unicode::UnicodeEscapeError;
 use chronicle_diagnostics::Code;
-pub use chronicle_dialect::Expectation;
-use chronicle_dialect::names::ClauseKey;
-use chronicle_dialect::operator_form::{Form, Symbol, Word};
-pub use chronicle_dialect::spec::NamePosition;
 use chronicle_lexer::{
     IdentifierQuote, LexError, LexErrorKind, NumberShape, Shape, SourceTooLarge, StringContent,
     TextRange, TextSize, Token,
@@ -117,7 +117,6 @@ impl CheckedContent {
 
 /// A paired delimiter. More are added as the grammar grows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum Delimiter {
     Parenthesis,
 }
@@ -146,7 +145,6 @@ impl fmt::Display for Delimiter {
 
 /// Why a second span is attached to an error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum RelatedKind {
     /// The opening delimiter that the error is about.
     OpeningDelimiter(Delimiter),
@@ -794,4 +792,71 @@ impl Error for ParseErrors {}
 /// so the fallback is for a token it could not have made.
 fn symbol_of(text: &str) -> Symbol {
     Symbol::from_text(text).unwrap_or_else(|| Symbol::Custom(text.into()))
+}
+
+#[cfg(test)]
+mod wording_tests {
+    //! The words these errors show a person, pinned: M20-10 moved the code and promised the text
+    //! stays as it was.
+
+    use super::{Help, ParseError, ParseErrorKind};
+    use crate::ansi;
+    use chronicle_lexer::{LexErrorKind, Lexer, SourceText, TextRange, Token};
+
+    fn token(source: &str) -> Token<'_> {
+        let source = SourceText::try_from(source).expect("small source");
+        Lexer::new(source, ansi::lexical())
+            .next()
+            .expect("one token")
+    }
+
+    fn lexical(kind: LexErrorKind) -> ParseError {
+        ParseError {
+            kind: ParseErrorKind::Lexical(kind),
+            span: TextRange::default(),
+            help: None,
+            related: None,
+            previous_word: None,
+        }
+    }
+
+    #[test]
+    fn a_hook_that_consumed_nothing_keeps_its_code_and_wording() {
+        let error = ParseError::hook_made_no_progress("pragma", token("PRAGMA"));
+        assert_eq!(
+            error.code().as_str(),
+            "chronicle::dialect::hook_made_no_progress"
+        );
+        assert_eq!(
+            error.to_string(),
+            "the dialect's `pragma` hook consumed no input"
+        );
+        assert_eq!(
+            error.help().map(Help::to_string).as_deref(),
+            Some(
+                "this is a fault in the dialect: its hook must consume the words it was chosen by"
+            )
+        );
+    }
+
+    #[test]
+    fn a_reserved_word_with_no_quote_keeps_its_help() {
+        let error = ParseError::reserved_word_as_name(token("select"), None);
+        assert_eq!(
+            error.help().map(Help::to_string).as_deref(),
+            Some("this dialect has no way to quote an identifier, so choose another name")
+        );
+    }
+
+    #[test]
+    fn lexical_labels_keep_their_wording() {
+        assert_eq!(
+            lexical(LexErrorKind::InvalidName).label(),
+            "not a name in this dialect"
+        );
+        assert_eq!(
+            lexical(LexErrorKind::MalformedNumber).label(),
+            "not a number in this dialect"
+        );
+    }
 }

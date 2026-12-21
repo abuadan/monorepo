@@ -4,12 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-chronicle-dialect = { path = "../chronicle-dialect" }
+chronicle-language = { path = "../chronicle-language" }
 chronicle-lexer = { path = "../chronicle-lexer" }
 chronicle-syntax = { path = "../chronicle-syntax" }
 chronicle-diagnostics = { path = "../chronicle-diagnostics" }
-
-[dev-dependencies]
 chronicle-types = { path = "../chronicle-types" }
 
 [lints]

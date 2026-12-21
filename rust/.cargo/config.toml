@@ -1,0 +1,9 @@
+# Cargo only; Bazel builds with its own pinned toolchain and ignores this file.
+#
+# On macOS, C code that build scripts compile with `-flto` (criterion's `alloca`) must be built
+# by Apple's clang: Apple's `ld` reads only its own LLVM's bitcode, so a newer Homebrew clang on
+# PATH (`CC=clang`) breaks the link. The `cc` crate reads `CC_<target>` before `CC`, so this
+# applies only to macOS targets and leaves other platforms alone.
+[env]
+CC_aarch64_apple_darwin = "/usr/bin/clang"
+CC_x86_64_apple_darwin = "/usr/bin/clang"

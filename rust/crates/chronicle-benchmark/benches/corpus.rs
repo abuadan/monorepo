@@ -34,7 +34,12 @@ fn benchmark_cases(
 }
 
 fn benchmark_corpus(c: &mut Criterion) {
-    benchmark_cases(c, "ansi", ansi_cases(), &Dialect::ansi());
+    benchmark_cases(
+        c,
+        "ansi",
+        ansi_cases(),
+        &chronicle_dialects::ansi::dialect(),
+    );
     benchmark_cases(
         c,
         "snowflake_poc",

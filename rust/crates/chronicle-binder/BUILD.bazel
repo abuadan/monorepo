@@ -19,7 +19,8 @@ rust_library(
         "//rust/crates/chronicle-ast",
         "//rust/crates/chronicle-catalog",
         "//rust/crates/chronicle-diagnostics",
-        "//rust/crates/chronicle-dialect",
+        "//rust/crates/chronicle-language",
+        "//rust/crates/chronicle-lexer",
         "//rust/crates/chronicle-source",
     ],
 )
@@ -29,7 +30,7 @@ rust_test(
     crate = ":chronicle-binder",
     lint_config = ":lints",
     deps = [
+        "//rust/crates/chronicle-authoring",
         "//rust/crates/chronicle-dialects",
-        "//rust/crates/chronicle-parser",
     ],
 )

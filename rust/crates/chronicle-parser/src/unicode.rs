@@ -107,9 +107,9 @@ impl<'a> UnicodeLiteral<'a> {
     ///
     /// ```
     /// use chronicle_parser::unicode::{DEFAULT_ESCAPE, UnicodeForm, UnicodeLiteral};
-    /// use chronicle_parser::{Dialect, parse};
+    /// use chronicle_parser::{ansi, parse};
     ///
-    /// let parsed = parse(r#"SELECT 1 FROM U&"d\0061t\+000061""#, &Dialect::ansi());
+    /// let parsed = parse(r#"SELECT 1 FROM U&"d\0061t\+000061""#, &ansi::syntax());
     /// let token = parsed
     ///     .syntax()
     ///     .descendants_with_tokens()
@@ -301,7 +301,7 @@ mod tests {
 
     /// `text` as a Unicode name or string, strings lexed as `ansi` lexes them.
     fn parse(text: &str) -> Option<UnicodeLiteral<'_>> {
-        let ansi = crate::Dialect::ansi();
+        let ansi = crate::ansi::syntax();
         let shape = chronicle_lexer::Lexer::new(
             chronicle_lexer::SourceText::try_from(text).unwrap(),
             ansi.lexical().clone(),

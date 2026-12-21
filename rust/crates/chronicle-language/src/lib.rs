@@ -1,0 +1,43 @@
+//! The words and rules of a SQL language that every layer reads (D90): language data as separate
+//! validated types, the SQL vocabulary, and a dialect's display-only label.
+//!
+//! - [`Words`]: which words are keywords, of which class, and which cannot be bare names. There is
+//!   no built-in fallback: a dialect has exactly the words it declares (D82).
+//! - [`NameRules`]: how names fold, how many parts a relation name has, how quoted text is read
+//!   (D75).
+//! - [`TypeSpellings`]: the data types a dialect spells.
+//! - The vocabulary: [`Word`], [`Keyword`] and the SQL:2023 keyword lists
+//!   (`KEYWORDS.md`), and [`Name`] with [`name!`]. `Symbol` stays in the lexer.
+//! - [`DialectLabel`]: a dialect's name, shown in messages but never compared (D21).
+//!
+//! Each type is built and validated on its own, with its own error (conventions.md R5). This
+//! crate holds no grammar and names no dialect: the parts are assembled into a dialect in
+//! `chronicle-authoring`, and each layer takes only the ones it reads.
+
+// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
+#[macro_use]
+mod keyword_macros {
+    include!(concat!(env!("OUT_DIR"), "/keywords.rs"));
+}
+pub mod keywords;
+mod label;
+mod name;
+mod name_rules;
+mod type_spellings;
+mod word;
+mod words;
+
+pub use keywords::{Keyword, KeywordClass};
+pub use label::DialectLabel;
+pub use name::{InvalidName, Name};
+pub use name_rules::{Fold, NameRules, NameRulesBuilder, NameRulesError, QuotedName};
+pub use type_spellings::{
+    MAX_SPELLING_WORDS, TypeForm, TypeSpec, TypeSpellings, TypeSpellingsBuilder, TypeSpellingsError,
+};
+pub use word::Word;
+pub use words::{AsName, Words, WordsBuilder, WordsError};
+
+#[cfg(test)]
+mod tests;

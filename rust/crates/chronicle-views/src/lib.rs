@@ -575,12 +575,10 @@ fn token_text_is(token: &SyntaxToken, word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chronicle_dialect::Dialect;
+    use chronicle_parser::{ansi, parse};
 
     fn root(sql: &str) -> Root {
-        let parse = chronicle_parser::parse(sql, &Dialect::ansi())
-            .into_result()
-            .unwrap();
+        let parse = parse(sql, &ansi::syntax()).into_result().unwrap();
         Root::cast(parse.syntax()).unwrap()
     }
 
@@ -683,22 +681,19 @@ mod tests {
 #[cfg(test)]
 mod data_type_tests {
     use super::*;
-    use chronicle_dialect::Dialect;
+    use chronicle_parser::{ansi, parse};
     use chronicle_types::{DataType as Logical, FloatWidth, IntWidth};
 
     /// The logical type of the first `DataType` node in `CAST(a AS <ty>)`.
     fn logical_of(ty: &str) -> Logical {
-        let dialect = Dialect::ansi();
+        let dialect = ansi::syntax();
         let sql = format!("SELECT CAST(a AS {ty})");
-        let tree = chronicle_parser::parse(&sql, &dialect)
-            .into_result()
-            .unwrap()
-            .syntax();
+        let tree = parse(&sql, &dialect).into_result().unwrap().syntax();
         let node = tree
             .descendants()
             .find_map(DataType::cast)
             .expect("a data type");
-        node.logical(&dialect)
+        node.logical(dialect.type_spellings())
     }
 
     #[test]
@@ -778,14 +773,11 @@ impl NamedWindow {
 #[cfg(test)]
 mod window_tests {
     use super::*;
-    use chronicle_dialect::Dialect;
+    use chronicle_parser::{ansi, parse};
 
     #[test]
     fn windows_are_walked_by_type() {
-        let parse = chronicle_parser::parse(
-            "SELECT sum(a) OVER (PARTITION BY b ORDER BY c ROWS UNBOUNDED PRECEDING) FROM t WINDOW w AS (ORDER BY a)",
-            &Dialect::ansi(),
-        )
+        let parse = parse("SELECT sum(a) OVER (PARTITION BY b ORDER BY c ROWS UNBOUNDED PRECEDING) FROM t WINDOW w AS (ORDER BY a)", &ansi::syntax())
         .into_result()
         .unwrap();
         let root = Root::cast(parse.syntax()).unwrap();
@@ -908,13 +900,11 @@ impl DropStatement {
 #[cfg(test)]
 mod dml_tests {
     use super::*;
-    use chronicle_dialect::Dialect;
+    use chronicle_parser::{ansi, parse};
     use chronicle_types::{DataType as Logical, IntWidth};
 
     fn statements(sql: &str) -> Vec<Statement> {
-        let parse = chronicle_parser::parse(sql, &Dialect::ansi())
-            .into_result()
-            .unwrap();
+        let parse = parse(sql, &ansi::syntax()).into_result().unwrap();
         Root::cast(parse.syntax()).unwrap().statements().collect()
     }
 
@@ -946,7 +936,10 @@ mod dml_tests {
         let columns: Vec<_> = create.columns().collect();
         assert_eq!(columns.len(), 2);
         assert_eq!(
-            columns[0].data_type().unwrap().logical(&Dialect::ansi()),
+            columns[0]
+                .data_type()
+                .unwrap()
+                .logical(ansi::syntax().type_spellings()),
             Logical::Int(IntWidth::W64)
         );
         assert_eq!(columns[0].constraints().count(), 1);
@@ -975,21 +968,21 @@ mod dml_tests {
 #[cfg(test)]
 mod array_suffix_tests {
     use super::*;
-    use chronicle_dialect::Dialect;
+    use chronicle_parser::{ansi, parse};
     use chronicle_types::{DataType as Logical, IntWidth};
 
     #[test]
     fn a_bracket_suffix_is_an_array_of_the_type_before_it() {
-        let dialect = Dialect::builder("pg", Dialect::ansi().lexical().clone())
-            .extends(Dialect::ansi())
-            .build()
-            .unwrap();
-        let tree = chronicle_parser::parse("SELECT CAST(a AS bigint[][])", &dialect)
+        let dialect = ansi::syntax();
+        let tree = parse("SELECT CAST(a AS bigint[][])", &dialect)
             .into_result()
             .unwrap()
             .syntax();
         let ty = tree.descendants().find_map(DataType::cast).unwrap();
         let once = Logical::array_of(Logical::Int(IntWidth::W64));
-        assert_eq!(ty.logical(&dialect), Logical::array_of(once));
+        assert_eq!(
+            ty.logical(dialect.type_spellings()),
+            Logical::array_of(once)
+        );
     }
 }

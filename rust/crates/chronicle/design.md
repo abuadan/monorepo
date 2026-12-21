@@ -27,18 +27,18 @@ The only place crate responsibilities are fixed (D27). A row comes before a crat
 | Crate | Category | Aim | Owns | Must not | Core aim served | Status |
 |---|---|---|---|---|---|---|
 | `chronicle-source` | core (base) | give every byte of input a file and a position | `FileId`, `SourceText`, line index, spans, mapped spans (D72, D57); the source-set interface (D38) | read git; know about SQL | understand | exists; source set and mapped spans planned |
-| `chronicle-lexer` | core (base) | cut text into tokens | scanner, `Token`, `TokenKind`, `Shape` (the form each token matched, D91), lexical errors, `LexicalConfig` (with each declared prefix's content kind and escape rule) and its validation (`LexicalConfigError`, from M20-10), the common lexical set (D91) | decide keywords (the dialect does); hold symbols, tables or defaults beyond the common lexical set; know a specific token form such as a stage (it runs declared token shapes only); pass unclassified tokens on (D91) | understand | exists |
+| `chronicle-lexer` | core (base) | cut text into tokens | scanner, `Token`, `TokenKind`, `Shape` (the form each token matched, D91), lexical errors, `LexicalConfig` (with each declared prefix's content kind and escape rule) and its validation (`LexicalConfig::check`, `LexicalConfigError`), the common lexical set (D91) | decide keywords (the dialect does); hold symbols, tables or defaults beyond the common lexical set; know a specific token form such as a stage (it runs declared token shapes only); pass unclassified tokens on (D91) | understand | exists |
 | `chronicle-syntax` | core (base) | name the shapes of the CST | `SyntaxKind`, the Rowan language | hold grammar | understand | exists |
 | `chronicle-diagnostics` | core (base) | one way to describe and render a problem | `Diagnostic`, labels, help, rendering (D85) | decide what is a problem | expose | exists |
-| `chronicle-language` | core (base) | the words and rules of a SQL language that every layer reads | language data as separate validated types (`Words`, `NameRules`, `TypeSpellings`, `BindingOptions`), the SQL vocabulary (`Word`, `Keyword`, `Name`; `Symbol` stays in the lexer) and `DialectLabel`, a dialect's name that can be shown but not compared (D21, D75, D90) | hold grammar; name a dialect | understand | exists as `chronicle-dialect`, which also holds grammar, hooks and `Dialect`; split in M20-10 |
+| `chronicle-language` | core (base) | the words and rules of a SQL language that every layer reads | language data as separate validated types (`Words`, `NameRules`, `TypeSpellings`, `BindingOptions`), the SQL vocabulary (`Word`, `Keyword`, `Name`; `Symbol` stays in the lexer) and `DialectLabel`, a dialect's name that can be shown but not compared (D21, D75, D90) | hold grammar; name a dialect | understand | exists (M20-10); `BindingOptions` planned (M21-03) |
 | `chronicle-types` | core (base) | the open type mechanism | type capability traits, casts, SQL-defined type kinds (D4 to D6); the signature type shared by built-in declarations and catalog entries, and computed return types (D90) | hold a closed list of types | bind and type | exists as a closed `DataType`; to be rewritten (D4) |
-| `chronicle-parser` | core (base) | turn tokens into a lossless CST with a dialect's grammar | the parser engine: events, recovery, dispatch, clause slots, the Pratt loop (D71, D78); `Syntax` (holding the `Words`, `LexicalConfig` and `DialectLabel` it was built from), `SyntaxHook`, `ParserApi`, `Expectation` (D90); `Parse::dialect`, the label of the dialect that produced a tree; what a Unicode literal's escapes mean (`unicode`), read where a token's shape says its prefix declared `UnicodeEscapes`, since that depends on grammar; `Parse::shape`, which asks the lexer for a syntax token's shape | hold SQL words; name a dialect; lower or bind | understand | exists; holds ANSI's grammar until M20-12, and from M20-10 ANSI's lexing, words, name rules and type spellings too, in a scaffold `ansi` module; the hook API is in `chronicle-dialect` until M20-10 |
+| `chronicle-parser` | core (base) | turn tokens into a lossless CST with a dialect's grammar | the parser engine: events, recovery, dispatch, clause slots, the Pratt loop (D71, D78); `Syntax` (holding the `Words`, `LexicalConfig`, `TypeSpellings` and `DialectLabel` it was built from) and `SyntaxError`, `SyntaxHook`, `ParserApi`, `Expectation` (D90); `Parse::dialect`, the label of the dialect that produced a tree; what a Unicode literal's escapes mean (`unicode`), read where a token's shape says its prefix declared `UnicodeEscapes`, since that depends on grammar; `Parse::shape`, which asks the lexer for a syntax token's shape | hold SQL words; name a dialect; lower or bind | understand | exists; holds ANSI's lexing, words, name rules, type spellings and grammar in a scaffold `ansi` module until M20-12 |
 | `chronicle-views` | core (base) | typed read-only access to the CST | view structs and enums over `SyntaxNode` | copy the tree | expose | exists |
 | `chronicle-ast` | core (base) | the owned AST and lowering | AST types with spans beside them, written equality, visitors, lowering through dialect hooks: `Lowering`, `LowerHook` (D2, D21, D24, D42, D90) | resolve names; name a dialect | understand | exists; lowering through hooks planned (M20-07) |
-| `chronicle-binder` | core (base) | binding: build the semantic model | side tables, the operator tree, `*` expansion, unknown-name help, meaning equality (D28, D42, D77) | read the catalog (D29); rewrite or cost; take the whole dialect rather than the language data it reads (D21) | bind and type | exists for relations; today it reads the catalog, which D29 reverses, and takes the whole `Dialect` |
+| `chronicle-binder` | core (base) | binding: build the semantic model | side tables, the operator tree, `*` expansion, unknown-name help, meaning equality (D28, D42, D77) | read the catalog (D29); rewrite or cost; take the whole dialect rather than the language data it reads (D21) | bind and type | exists for relations; today it reads the catalog, which D29 reverses |
 | `chronicle-catalog` | core | facts about named objects per environment | object kinds (core, and dialect kinds built from declarations), `ObjectKey`, property definitions, facts with certainty, `SchemaChange`, lineage properties, ingestion (D11, D26, D30, D31) | parse SQL itself; judge data safety | check correctness; expose | exists (keys, `SchemaChange`, an in-memory store); the rest planned |
 | checks mechanism (crate to be named) | core | one way to run, switch and report rules | rule trait, levels, settings, findings, evidence, fixes, counts; the correctness rules (D8) | hold opinion rules | check correctness | planned |
-| `chronicle-authoring` | core (API) | the toolkit for defining a dialect | `Dialect` and its one builder, `DialectError`; dialect declarations (`Extension` binding needs, statement effects, built-ins, object kinds, retrieval queries); re-exports of the hook traits and language data (D74, D90) | contain a dialect; give a default dialect to extend | expose | exists as re-exports; assembles `Dialect` from M20-10 |
+| `chronicle-authoring` | core (API) | the toolkit for defining a dialect | `Dialect` and its one builder, `DialectError`; dialect declarations (`Extension` binding needs, statement effects, built-ins, object kinds, retrieval queries); re-exports of the hook traits and language data (D74, D90) | contain a dialect; give a default dialect to extend | expose | exists (`Dialect`, its builder and `DialectError`, a scaffold `ansi_grammar` step until M20-12); declarations planned |
 | `chronicle-dialects` | core | the built-in dialects | one module per built-in dialect (usually a folder), ANSI included, and the registry (D43, D74) | be imported by layers below | understand | exists (ANSI, Postgres, Snowflake, SQLite); ANSI's grammar moves here from the parser in M20-12 |
 | `chronicle` | core (facade) | one crate to depend on | re-exports of the authoring API, AST, catalog, binder and dialects | add behaviour | expose | exists |
 | `chronicle-lint` | on top | rule families beyond correctness | habits, data safety, operational, statistics-based and security rules (D8, D62 to D64, D66) | change core facts | (on top) | planned |
@@ -83,7 +83,7 @@ Declarations from ingestion, schema dumps and upstream projects are SQL, so they
 
 ### Crate dependencies
 
-An arrow means "depends on". Solid boxes exist today (each crate's `Cargo.toml`, 14 December 2026); dashed boxes are planned. Two arrows are wrong today and are marked: the binder depends on the catalog, and D29 and D30 reverse that.
+An arrow means "depends on". Solid boxes exist today (each crate's `Cargo.toml`, 21 December 2026); dashed boxes are planned. Two arrows are wrong today and are marked: the binder depends on the catalog, and D29 and D30 reverse that.
 
 ```mermaid
 flowchart BT
@@ -92,25 +92,25 @@ flowchart BT
     types[chronicle-types]
     source[chronicle-source] --> lexer
     diagnostics[chronicle-diagnostics] --> lexer
-    dialect[chronicle-dialect] --> lexer & syntax & types
-    parser[chronicle-parser] --> dialect & lexer & syntax & diagnostics
-    views[chronicle-views] --> dialect & syntax & types
-    ast[chronicle-ast] --> parser & views & source & syntax & lexer
-    catalog[chronicle-catalog] --> ast & dialect & source
-    binder[chronicle-binder] --> ast & dialect & diagnostics & source
+    language[chronicle-language] --> lexer & types
+    parser[chronicle-parser] --> language & lexer & syntax & types & diagnostics
+    views[chronicle-views] --> language & syntax & types
+    ast[chronicle-ast] --> parser & views & language & source & syntax & lexer
+    catalog[chronicle-catalog] --> ast & language & source
+    binder[chronicle-binder] --> ast & language & lexer & diagnostics & source
     binder -- "today; reversed by D29" --> catalog
     catalog -.-> binder
-    authoring[chronicle-authoring] --> parser & views & lexer & source & syntax & diagnostics
+    authoring[chronicle-authoring] --> parser & views & language & lexer & source & syntax & diagnostics
     dialects[chronicle-dialects] --> authoring
     facade[chronicle] --> authoring & ast & catalog & binder & dialects
     cli[chronicle-cli] --> facade & ast & binder & catalog & dialects & diagnostics
-    testing[chronicle-dialect-testing] --> parser & diagnostics
+    testing[chronicle-dialect-testing] --> authoring & diagnostics
     benchmark[chronicle-benchmark] --> facade & dialects
 
     checks[checks mechanism]:::planned -.-> binder & catalog & diagnostics
     lint[chronicle-lint]:::planned -.-> facade & checks
     inspect[chronicle-inspect]:::planned -.-> facade
-    migrations[chronicle-migrations]:::planned -.-> source & dialect
+    migrations[chronicle-migrations]:::planned -.-> source & language
     lsp[language server]:::planned -.-> facade & checks & lint & inspect & migrations
     connect[chronicle-connect]:::planned
     cli -.-> checks & lint & inspect & migrations & connect
@@ -121,7 +121,7 @@ flowchart BT
 
 The catalog's ingestion calls `chronicle-connect`; a side crate may be used by any layer and depends on none. Nothing depends on `chronicle-cli` or the language server.
 
-After the dialect-layer split (D90; M20-10): `chronicle-language` takes `chronicle-dialect`'s place below the parser, and `views` and `ast` depend on it, not on a `Dialect`. `chronicle-authoring` depends on the parser, views, ast, language and types and assembles `Dialect`. `chronicle-binder` and `chronicle-catalog` sit above authoring: once they read declarations they depend on it (until then on `chronicle-language`), yet take only the parts they read (`&NameRules`, `&Words`, `&BindingOptions`, the declarations, a display-only `DialectLabel`), never `Dialect` (D21). `chronicle-dialects` depends on authoring; the binder and catalog may use it in their own unit tests, while crates below authoring use it only through integration tests.
+The dialect layer (D90, M20-10): `chronicle-language` sits below the parser, and `views` and `ast` read its types, never a `Dialect`. `chronicle-authoring` assembles `Dialect` above the parser; it gains the AST layer and types when lowering hooks and declarations arrive (M20-07). `chronicle-binder` and `chronicle-catalog` sit above authoring: once they read declarations they depend on it (until then on `chronicle-language`), yet take only the parts they read (`&NameRules`, `&Words`, `&BindingOptions`, the declarations, a display-only `DialectLabel`), never `Dialect` (D21). `chronicle-dialects` depends on authoring; the binder and catalog use it in their own unit tests, while views and ast test with the parser's scaffold `ansi` parts until M20-12.
 
 ## The structures
 
@@ -175,13 +175,14 @@ A dialect is assembled in `chronicle-authoring` from parts, each owned by the la
 pub struct Dialect {
     name: DialectName,
     language: LanguageData,     // chronicle-language: Words, NameRules, TypeSpellings, BindingOptions (+ the lexer's LexicalConfig)
-    syntax: Syntax,             // chronicle-parser: syntax hooks, slot sets, operator levels, set operators, separators, kinds
+    syntax: Syntax,             // chronicle-parser: syntax hooks, slot sets, operator levels, set operators, separators, kinds;
+                                // shares the Words, LexicalConfig, TypeSpellings and DialectLabel it is read with
     lowering: Lowering,         // chronicle-ast: node kind → LowerHook
     declarations: Declarations, // read above authoring: Extension binding needs, statement effects, built-ins, kinds, retrieval queries
 }
 
 let flux = Dialect::builder("flux", flux_lexical()) // its whole LexicalConfig: no defaults, none inherited (D91)
-    .extends(ansi::dialect())          // no default: name what it extends
+    .extends(&ansi::dialect())         // no default: name what it extends
     .reserve([kw!("PRAGMA")])
     .operator(Level::tighter_than(Level::ADDITIVE), Operator::infix(Symbol::Arrow)) // illustrative API
     .statement(PragmaStatement)        // impl SyntaxHook + LowerHook: one registration per construct
@@ -221,7 +222,7 @@ The engine gives the same guarantees for every hook: a hook that accepted its fi
 
 How the guarantees are kept. A hook opens nodes only through `ParserApi::wrap`, which closes what it opens whether the inner parse succeeds or fails. It fails only with a `Reported`, which only `ParserApi::expected` (or a failed `expect`) makes, so every failure is a typed `Expectation` at the next token; there is no prose fallback. A hook chosen by its first words that consumes nothing is reported as `HookMadeNoProgress` and skipped. At build, a hook's first words must be declared words, must not clash with another statement form or hook, and must not begin a query (`SELECT`, `WITH`), which the hook would otherwise hide; a hook type is registered once. Hook kinds are numbered after the dialect's private kinds and named after the hook's type.
 
-Where the code is today (M20-02). `SyntaxHook`, `ParserApi` and `Expectation` are in `chronicle-dialect`, with `ParserApi` over a `HookEngine` the parser implements; statement hooks exist (SQLite's `PRAGMA`), and everything else still goes through the `Rule` interpreter. M20-10 moves the hook API into the parser, where `ParserApi` wraps `&mut Parser` and `HookEngine`, `hook::run` and `ErrorId` are deleted, and assembles `Dialect` in authoring; M20-11 adds the other places and entry points; M20-12 makes ANSI a dialect; M20-03 ports the other dialects and deletes the interpreter.
+Where the code is today (M20-10). `SyntaxHook`, `ParserApi` and `Expectation` are in the parser, and a hook is lent the parser itself: `ParserApi` holds it for the length of the construct, and the hook's `Reported` carries the `ParseError` it failed with. Statement hooks exist (SQLite's `PRAGMA`), and everything else still goes through the `Rule` interpreter. SQLite extends `ansi` until M20-12 makes it register ANSI's constructs one by one (D74). `Dialect` is assembled in authoring with no default base; ANSI's parts sit in the parser's scaffold `ansi` module, which `chronicle_dialects::ansi` builds into a dialect with authoring's `ansi_grammar` step. M20-11 adds the other places and entry points; M20-12 makes ANSI a dialect that registers its constructs; M20-03 ports the other dialects and deletes the interpreter.
 
 ### Operator precedence
 

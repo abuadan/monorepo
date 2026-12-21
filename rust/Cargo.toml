@@ -101,7 +101,7 @@ default-members = [
   "crates/chronicle-catalog",
   "crates/chronicle-views",
   "crates/chronicle-cli",
-  "crates/chronicle-dialect",
+  "crates/chronicle-language",
   "crates/chronicle-diagnostics",
   "crates/chronicle-dialect-testing",
   "crates/chronicle-dialects",

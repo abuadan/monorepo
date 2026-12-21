@@ -1,49 +1,72 @@
-# Doc review: M20-25 fixes and M20-26 (21 December 2026)
+# Doc review, 21 December 2026: M20-10 (dialect layer split)
 
-Scope: uncommitted changes against `HEAD` (517f316) made since the 20 December review (`2026-12-20-docs/findings-m20-25.md`):
+Scope: the uncommitted changes on `chronicle-roadmap` against `HEAD`:
 
-- D91 (`decisions.md:68`), with "only the `U&` prefix is lexical" dropped;
-- the new "Content kind" entry in `GLOSSARY.md`;
-- `spec.md` notes and the ticket list;
-- the new ticket `issues/26-unicode-escapes-with-backslash-quotes.md`;
-- the `unquoted` doc comment in `chronicle-ast/src/lower.rs`.
+- decisions.md (D90)
+- design.md
+- roadmap.md
+- GLOSSARY.md
+- conventions.md (R5)
+- README.md
+- chronicle-lexer/LEXING.md
+- chronicle-parser/README.md
+- chronicle-benchmark/README.md
+- chronicle-language/KEYWORDS.md (moved)
+- the ticket `.scratch/chronicle-m20-base/issues/10-dialect-layer-split.md`
 
-The review panel's files (`2026-12-20-docs/m20-25-panel/`) are records of the review, so they were not checked.
+These were checked against the open M20 tickets and the code.
 
-Nothing contradicts a decision. Three minor findings, most serious first.
+No decision contradicts another decision. The changed text agrees with D90, D74, D82, D91, D21 and R13. Ranked findings follow, most serious first.
 
-## 1. A doc against the code: the GLOSSARY says only hex is checked
+## 1. Open ticket 16 points at deleted code (stale reference)
 
-- `rust/crates/chronicle/GLOSSARY.md` (Content kind): "the parser checks hex digits and decodes Unicode escapes by the kind on the token's shape".
-- `rust/crates/chronicle-parser/src/grammar/name.rs`, `check_content`: it checks `CheckedContent::Hex` and `CheckedContent::Bits`.
+- `.scratch/chronicle-m20-base/issues/16-harden-hooks.md:11`: "`bump` does nothing at end of input (`HookEngine::bump` and `ParserApi::bump` in `chronicle-dialect/src/hook.rs`; …)"
+- The code: `HookEngine` is deleted. `ParserApi::bump` is at `rust/crates/chronicle-parser/src/hook.rs:205` and `ParserApi::node` at `:217`. The ticket's own "Done when" (10, line 51) says `HookEngine` no longer exists.
 
-Fix: write "the parser checks hex and bit digits and decodes Unicode escapes by the kind on the token's shape".
+Proposed fix: "`ParserApi::bump` in `chronicle-parser/src/hook.rs`, which forwards to `Parser::bump`". The hang is still real, because `bump` still does nothing at end of input.
 
-## 2. Missing: LEXING.md does not list the gap M20-26 fixes
+## 2. Ticket 10 is built but still says `Status: open` (state)
 
-- `rust/crates/chronicle-lexer/LEXING.md:107`, "Where the code is today": "These are the departures from the above, each with the ticket that fixes it."
-- `.scratch/chronicle-m20-base/issues/26-unicode-escapes-with-backslash-quotes.md`, Goal: a dialect can declare `UnicodeEscapes` with `DoubledOrBackslash`, and `decode` misreads it. Conventions "Flag the unknown" says a combination nothing defines is refused.
+- `10-dialect-layer-split.md`: `Status: open`. Its 21 December comment says "built".
+- `docs/agents/issue-tracker.md:31`: to resolve a ticket, append `## Answer`, set `Status: resolved`, and add a pointer in `map.md`. The roadmap's M20 row now reports 10 as done and says it unblocks 04 and 16, which are `Blocked by: …/10`.
 
-Fix: add a bullet to that section: "A string prefix may pair `UnicodeEscapes` with backslash-escaped quotes, which the parser's decoding misreads, so the pair is not refused. Fixed in M20-26."
+Proposed fix: resolve 10 when you commit. Move the "built" comment under `## Answer` and set `Status: resolved`. `chronicle-m20-base` has no `map.md`, so there is no pointer to add. I left the ticket open because resolving and archiving are yours to do.
 
-## 3. One purpose per document: "is next" in spec.md is state
+## 3. Ticket 26 is still `Status: open` though it is built (pre-existing)
 
-- `.scratch/chronicle-m20-base/spec.md:31`: "26 (no Unicode escapes with backslash-escaped quotes) follows 25 and is next."
-- `rust/crates/chronicle/conventions.md:29`: "roadmap.md when and what state"; "Each ticket's `Blocked by` line is the source of truth" (the same note in `spec.md:31`).
+- `26-unicode-escapes-with-backslash-quotes.md:4`: `Status: open`.
+- `roadmap.md:47`: "a string prefix that pairs them with backslash escapes fails the dialect's build (26)". It was committed as `e5bdadf` (M20-26).
+- In the same ticket, line 32 says "the check, beside `check_word_prefix`". M20-10 deleted `check_word_prefix`; both checks are now `LexicalConfig::check`.
 
-Fix: drop "and is next". The order already says 26 follows 25, and 26's `Blocked by` line says the same.
+Proposed fix: resolve 26. The `check_word_prefix` line is history once the ticket is resolved, so leave it.
 
-## Checked, nothing failed
+## 4. Ticket 14's line reference is stale (pre-existing)
 
-- D91 now states the rule once ("A prefix's meaning is its declared content, with no exception"). The sentence the panel flagged is gone, and nothing else in the bullet contradicts it.
-- Ticket 26 against the code:
-  - `check_word_prefix` exists (`chronicle-lexer/src/config.rs:66`), and the dialect build runs it (`chronicle-dialect/src/syntax.rs:169`). That is the pattern the ticket names.
-  - The example `SELECT UE'it\'s!0061' UESCAPE '!'` parses with no error (checked with the panel's probe).
-  - `UE'it''s!0061'` decodes to `it'sa` by `decode`'s doubled-quote rule.
-- Ticket 26 against decisions: option 1, the build failure, follows "flag the unknown" and D91's build-time checks. Recording the ruling in the ticket's Decision section adds no new D-entry, and none is needed, because no decided rule changes. Whether to add a sentence to D91 is left to the build, as the ticket's Touches says.
-- The `unquoted` doc comment in `lower.rs` matches the code: `Text` names are unquoted after their prefix, and `UnicodeEscapes` names are decoded.
-- The spec's ticket list links ticket 26, and the file exists.
+- `14-measured-coverage-in-readme.md:16`: "today only Snowflake is mapped, `src/lib.rs:63-68`"
+- The code: `upstream_dialect` is at `rust/crates/chronicle-benchmark/src/lib.rs:65-69`, and was at the same lines at `HEAD`.
 
-## Outcome
+Proposed fix: cite `upstream_dialect` by name, not by line.
 
-On 21 December 2026 the user ruled that all three fixes be applied as proposed, and they were.
+## 5. The doc-review skill lists the old KEYWORDS.md path (stale reference)
+
+- `.claude/skills/chronicle-doc-review/SKILL.md:13`: "`chronicle-dialect/KEYWORDS.md`"
+- The file is now `rust/crates/chronicle-language/KEYWORDS.md`, as README.md's docs table says.
+
+Proposed fix: change the path in the skill.
+
+## Checked and found consistent
+
+- **The parser's scaffold `ansi` module against D90.** D90 says "no layer names a dialect except authoring…". The module is a ruled `SCAFFOLD(M20-12)`. It is listed in roadmap.md's "where the code differs" table (fixed in M20-12) and in design.md's crate map.
+- **The `lower` signature.** D90 has `lower(&parse, &lowering, &name_rules)`; the code has `lower(&parse, &name_rules, file)`. `Lowering` arrives in M20-07, and the roadmap table names it. This is target against today, not a contradiction.
+- **Benchmark fallback.** `upstream_dialect` falls back to ANSI for unmapped dialects, which is the *handed a dialect* fallback. It predates this change, the benchmark README states it, and ticket 14 owns it.
+- **Code claims in the new text.** `LexicalConfig::check`, `LexicalConfigError`, `WordPrefixConflict` (`chronicle-lexer/src/config.rs:131`), `Parse::dialect`, `Parse::added_constructs`, `Words::keyword_class` and `is_reserved_as_name` all exist as described. The verification counts (584 tests in 43 binaries, 30 Bazel targets) were re-run today.
+
+## Applied (21 December 2026, at the user's request)
+
+All five are fixed:
+
+1. Ticket 16 now names `ParserApi::bump` in `chronicle-parser/src/hook.rs`.
+2. Ticket 10 is resolved, and its build comment is now its `## Answer`.
+3. Ticket 26 is resolved, with an `## Answer` citing e5bdadf and the `UE'it''s'` test.
+4. Ticket 14 cites `upstream_dialect` by name.
+5. The skill's path is now `chronicle-language/KEYWORDS.md`.

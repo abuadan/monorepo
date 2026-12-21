@@ -5,7 +5,7 @@ currently parses. Each case has exactly two fields: `id` and `sql`.
 
 ## Corpus layout
 
-- `corpus/ansi.jsonl`: examples parsed with `Dialect::ansi()`.
+- `corpus/ansi.jsonl`: examples parsed with `chronicle_dialects::ansi::dialect()`.
 - `corpus/snowflake_poc.jsonl`: examples parsed with `chronicle_dialects::snowflake::dialect()`, a small
   wiring example rather than full Snowflake.
 - `corpus/{bigquery,databricks,hive,postgres,snowflake}.jsonl`: examples for
@@ -52,9 +52,11 @@ bazel test //rust/crates/chronicle-benchmark/...
 bazel run -c opt //rust/crates/chronicle-benchmark:corpus_bench
 ```
 
-On macOS, if `CC=clang` resolves to a Homebrew LLVM newer than Apple's, the
-`cargo bench` link fails (criterion's `alloca` builds with `-flto`); prefix
-the cargo command with `CC=/usr/bin/clang`, or use Bazel.
+On macOS, criterion's `alloca` compiles C with `-flto`, which Apple's `ld` can
+link only if Apple's clang built it. `rust/.cargo/config.toml` sets
+`CC_<target>` to `/usr/bin/clang` for macOS targets, so `cargo bench` links even
+when `CC=clang` resolves to a newer Homebrew LLVM. Bazel uses its own pinned
+toolchain.
 
 The tests assert a small ANSI SQL and Snowflake-POC smoke set. The separate
 `corpus_report` command is informational and non-gating: it lists accepted
@@ -64,7 +66,7 @@ unrun until Chronicle has configurations for them.
 
 The upstream corpus is a ratchet, not a parity target. Every upstream case is
 parsed (Snowflake with `chronicle_dialects::snowflake::dialect()`, the rest with
-`Dialect::ansi()` until their dialects exist), and the accepted IDs must
+`chronicle_dialects::ansi::dialect()` until their dialects exist), and the accepted IDs must
 match `accepted.txt` exactly. A case in the list that stops parsing is a
 regression and fails the test. A case that starts parsing also fails the test
 until it is added, so every gain is protected from then on. After a change

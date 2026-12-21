@@ -1,7 +1,7 @@
 //! Parser extensions: Rust code a dialect plugs into a rule when the rule language is not enough.
 //!
 //! A rule names an extension with [`spec::extension`](crate::spec::extension), and the dialect
-//! registers the code with [`DialectBuilder::extension`](crate::DialectBuilder::extension). The
+//! registers the code with [`SyntaxBuilder::extension`](crate::SyntaxBuilder::extension). The
 //! parser runs it when the rule reaches that point, handing it an [`ExtensionContext`]: a small
 //! window onto the token stream and the tree being built. The context is a trait defined here, so
 //! this crate does not depend on the parser; the parser implements it.
@@ -10,8 +10,8 @@
 //! continue one, so a form still begins with a word or symbol the dispatcher can see.
 //!
 //! ```
-//! use chronicle_dialect::extension::{ExtensionContext, ExtensionFailed, ParserExtension};
-//! use chronicle_dialect::operator_form::Symbol;
+//! use chronicle_parser::extension::{ExtensionContext, ExtensionFailed, ParserExtension};
+//! use chronicle_parser::operator_form::Symbol;
 //!
 //! /// Accepts `( ... )` with anything inside, balanced.
 //! #[derive(Debug)]
