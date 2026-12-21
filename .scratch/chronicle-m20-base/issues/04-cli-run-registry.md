@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m20-base/01 (10 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/10-dialect-layer-split.md`)
+Blocked by: chronicle-m20-base/01 (01 and 10 are resolved and archived: `chronicle-archive/chronicle-m20-base/issues/01-rename-standard-to-ansi.md`, `chronicle-archive/chronicle-m20-base/issues/10-dialect-layer-split.md`)
 
 ## Goal
 

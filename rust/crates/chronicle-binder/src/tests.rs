@@ -652,7 +652,8 @@ fn an_unknown_table_inside_ctas_is_an_error() {
 
 #[test]
 fn a_ctas_reading_its_own_name_resolves_to_itself() {
-    // The catalog holds `t` from this very statement. Sequence-aware resolution comes with M7-02.
+    // The catalog holds `t` from this very statement. M22-07 binds the query against the catalog
+    // as it stood before the statement, which makes this an unknown table.
     let sql = "CREATE TABLE t AS SELECT * FROM t";
     let model = bind_sql(sql, sql, &postgres());
     assert!(model.errors().is_empty());

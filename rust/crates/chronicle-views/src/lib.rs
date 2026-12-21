@@ -11,6 +11,9 @@
 //! `Other` variant holding the plain node; code that must handle every case can match it
 //! exhaustively and decide what to do with a kind it does not know.
 
+// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 mod data_type;
 
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};

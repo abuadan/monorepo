@@ -5,7 +5,7 @@ Status: open
 
 ## Goal
 
-The documents claim only what is measured (conventions.md, "Claims match the code"). README.md:27 says "The parser half is complete", but the upstream ratchet accepts 62 of 615 sqlparser-rs cases (20 of 207 Postgres, 29 of 278 Snowflake), and everyday Postgres (`ON CONFLICT`, `RETURNING`, `DISTINCT ON`, `ILIKE`) does not parse. Found by the review panel on 14 December 2026.
+The documents claim only what is measured (conventions.md, "Claims match the code"). README.md's "Today" section says "The parser half is complete", but the upstream ratchet accepts 62 of 615 sqlparser-rs cases (20 of 207 Postgres, 29 of 278 Snowflake), and everyday Postgres (`ON CONFLICT`, `RETURNING`, `DISTINCT ON`, `ILIKE`) does not parse. Found by the review panel on 14 December 2026.
 
 ## Slice
 

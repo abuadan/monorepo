@@ -7,6 +7,9 @@
 //! `CliError::UnknownDialect` (exit 1, not clap's exit 2), with a `help:` line pointing at
 //! `sqlite.rs` as the example for writing a dialect.
 
+// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 mod error;
 
 pub use error::CliError;
@@ -151,11 +154,13 @@ fn check(path: &Path, dialect: &Dialect, short: bool) -> Result<bool, CliError> 
 
 /// `chronicle --project`: parse, then bind every table name against the tables the SQL creates.
 ///
-/// SCAFFOLD(M7-02): one file or one piece of text; projects will span files.
+/// One file or one piece of text.
+///
+/// SCAFFOLD(M21-01): remove when M21-01 makes a project span the files under its folder rules.
 fn check_project(project: &str, dialect: &Dialect) -> Result<bool, CliError> {
     let path = Path::new(project);
     let (name, source) = if path.is_dir() {
-        // SCAFFOLD(M7-02): remove when projects span files
+        // SCAFFOLD(M21-01): remove when M21-01 makes a project span files
         return Err(CliError::ProjectDirectory {
             path: path.to_owned(),
         });

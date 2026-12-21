@@ -1,6 +1,6 @@
 # M5 Simplify
 
-Part of the Chronicle roadmap ([roadmap.md](../../rust/crates/chronicle/roadmap.md)). Design: [design.md](../../rust/crates/chronicle/design.md). Rules: [conventions.md](../../rust/crates/chronicle/conventions.md).
+Part of the Chronicle roadmap ([roadmap.md](../../../rust/crates/chronicle/roadmap.md)). Design: [design.md](../../../rust/crates/chronicle/design.md). Rules: [conventions.md](../../../rust/crates/chronicle/conventions.md).
 
 ## Goal
 

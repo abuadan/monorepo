@@ -357,7 +357,7 @@ Read from `chronicle-lexer/src/scanner.rs`, `symbol.rs`, `lib.rs` (`LexicalConfi
 | `"…"` with `""` (DoubleQuote default) | same | Agrees. |
 | no `U&"…"` | F392 | Missing. |
 | no length limit | < 128 parts | Missing (lint-level). |
-| `Fold::Upper` for `ansi`, via `to_ascii_uppercase` (`chronicle-catalog/src/key.rs:31-32`) | full Unicode upper-case mapping (SR24) | **Departs** for non-ASCII names (`straße` should be `STRASSE`). |
+| `Fold::Upper` for `ansi`, via `to_ascii_uppercase` (`Name::fold_text` in `chronicle-catalog/src/key.rs`) | full Unicode upper-case mapping (SR24) | **Departs** for non-ASCII names (`straße` should be `STRASSE`). |
 | `data/keywords.txt`: 376 reserved words | 376 [ISO-BNF23] | **Identical set** (checked by diff), so the header's "curated source" is now confirmed by the ISO artifact. |
 | `data/non_reserved.txt`: 330 words | 257 [ISO-BNF23] | Superset by 73, and it contains all 257. The extras are words from other parts (SQL/XML: `XMLSCHEMA`, `BASE64`, …; SQL/MED: `FS`, `FILE`, `LINK`, …), 33 words dropped in 2023 (`DESCRIBE_*`, `FINISH_*`, `FULFILL_*`, `START_*`, …) and non-standard `LIMIT`, `OFF`, `ID`, `YES`, …. The header's "unverified against ISO text" can now be settled. |
 | `:name`, `?`, `$1` placeholders off by default | `:name` is two tokens; `?` is one | Agrees by default. |

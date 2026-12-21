@@ -11,7 +11,9 @@ use crate::config::{
 };
 use crate::names::{is_whitespace, is_word_char, starts_word};
 use crate::number::number_len;
-use crate::{LexErrorKind, LexicalConfig, RawKind, RawToken, Symbol, dollar_delimiter};
+use crate::{
+    LexErrorKind, LexicalConfig, ParameterStyle, RawKind, RawToken, Symbol, dollar_delimiter,
+};
 
 /// The symbols of the common lexical set, ISO/IEC 9075-2:2023 Clause 5, that no counted dialect
 /// contradicts (D91), with the kind each is scanned as. The item IDs are those of
@@ -69,15 +71,29 @@ pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Opt
         b'"' if config.has_quote(IdentifierQuote::DoubleQuote) => scan_quoted_identifier(cursor),
         b'`' if config.has_quote(IdentifierQuote::Backtick) => scan_quoted_identifier(cursor),
         b'[' if bracket_quotes_here(cursor, config) => scan_quoted_identifier(cursor),
-        b'?' if config.parameters.question_mark => scan_parameter(cursor, |b| b.is_ascii_digit()),
+        b'?' if config.parameters.question_mark => scan_parameter(
+            cursor,
+            |b| b.is_ascii_digit(),
+            |numbered| {
+                if numbered {
+                    ParameterStyle::QuestionNumber
+                } else {
+                    ParameterStyle::Question
+                }
+            },
+        ),
         b'$' if config.parameters.dollar_number && next_is(cursor, |b| b.is_ascii_digit()) => {
-            scan_parameter(cursor, |b| b.is_ascii_digit())
+            scan_parameter(
+                cursor,
+                |b| b.is_ascii_digit(),
+                |_| ParameterStyle::DollarNumber,
+            )
         }
         b':' if config.parameters.colon_name
             && !cursor.starts_with("::")
             && next_is(cursor, is_word_byte) =>
         {
-            scan_parameter(cursor, is_word_byte)
+            scan_parameter(cursor, is_word_byte, |_| ParameterStyle::ColonName)
         }
         b'0'..=b'9' => scan_number_candidate(cursor, config),
         b'.' if starts_point_number(cursor, config) => scan_number_candidate(cursor, config),
@@ -195,13 +211,19 @@ fn scan_block_comment(
 }
 
 /// A placeholder: the next byte is its sigil, then bytes `tail` accepts (`$1`, `:name`, `?`, `?2`).
+/// `style` is told whether any tail followed the sigil, so the token carries the style it matched.
 fn scan_parameter(
     cursor: &mut Cursor<'_>,
     tail: impl Fn(u8) -> bool,
+    style: impl FnOnce(bool) -> ParameterStyle,
 ) -> (RawKind, Option<LexErrorKind>) {
     cursor.advance_by(1);
+    let after_sigil = cursor.offset();
     cursor.eat_while(tail);
-    (RawKind::Parameter, None)
+    (
+        RawKind::Parameter(style(cursor.offset() > after_sigil)),
+        None,
+    )
 }
 
 /// A `'..'` string whose opening quote is next, with its continuation parts, closed under
@@ -583,8 +605,8 @@ fn scan_symbol(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> (RawKind, Opt
 #[cfg(test)]
 mod tests {
     use super::next_token;
-    use crate::config::DollarQuotes;
-    use crate::{LexicalConfig, RawKind, cursor::Cursor, test_config};
+    use crate::config::{DollarQuotes, ParameterStyles};
+    use crate::{LexicalConfig, ParameterStyle, RawKind, cursor::Cursor, test_config};
 
     #[test]
     fn scanner_returns_whole_unclassified_candidates() {
@@ -608,5 +630,27 @@ mod tests {
         let raw = next_token(&mut cursor, &config).unwrap();
         assert_eq!(raw.kind, RawKind::Candidate);
         assert_eq!(raw.len, source.len());
+    }
+
+    #[test]
+    fn scanner_gives_each_parameter_the_style_it_matched() {
+        let config = LexicalConfig {
+            parameters: ParameterStyles {
+                dollar_number: true,
+                colon_name: true,
+                question_mark: true,
+            },
+            ..test_config()
+        };
+        for (source, style) in [
+            ("$1", ParameterStyle::DollarNumber),
+            ("?", ParameterStyle::Question),
+            ("?2", ParameterStyle::QuestionNumber),
+            (":name", ParameterStyle::ColonName),
+        ] {
+            let raw = next_token(&mut Cursor::new(source), &config).unwrap();
+            assert_eq!(raw.kind, RawKind::Parameter(style), "source: {source}");
+            assert_eq!(raw.len, source.len(), "source: {source}");
+        }
     }
 }

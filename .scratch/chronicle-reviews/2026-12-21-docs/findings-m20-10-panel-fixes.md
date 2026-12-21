@@ -48,3 +48,48 @@ Proposed fix: "its lexing (`ansi/lexical.rs`)".
 ## Outcome
 
 21 December 2026: the user approved all three fixes, and they are applied as proposed.
+
+## Second audit (another source), checked 21 December 2026
+
+A separate audit of the docs, tickets and crates reported more items. Each was checked against the files. The four that hold are below, most serious first, followed by those that do not.
+
+### 4. Ticket M22-02 is blocked by a file that moved (stale reference)
+
+- `.scratch/chronicle-m22-binding/issues/02-binding-reads-semantic-models.md:5`: "Blocked by: chronicle-m20-base/06, chronicle-m20-base/17, chronicle-m20-base/10, chronicle-m21-project/03".
+- Ticket 10 is now at `.scratch/chronicle-archive/chronicle-m20-base/issues/10-dialect-layer-split.md`. The M20 tickets that named it (04, 07, 11, 16, 19) note "(10 is resolved and archived: …)", but M22-02 does not. A frontier scan (`docs/agents/issue-tracker.md:28-29`) cannot find the file there.
+
+Proposed fix: add the same note to M22-02's `Blocked by` line.
+
+### 5. Resolved tickets 01, 02 and 09 are not archived (ticket against decision)
+
+- `rust/crates/chronicle/decisions.md:177` (D69): "Resolved tickets are archived unchanged in `.scratch/chronicle-archive/`."
+- `.scratch/chronicle-m20-base/issues/01-rename-standard-to-ansi.md`, `02-syntax-hook-tracer.md` and `09-groom-dialect-layer-split.md` are `Status: resolved` and still in `issues/`. Tickets 10 and 22 to 26 are archived. `docs/agents/issue-tracker.md:12` says only that resolved tickets "may be moved", but D69 is the stricter rule.
+
+Proposed fix: `git mv` the three tickets into `.scratch/chronicle-archive/chronicle-m20-base/issues/`. Add the archive note to the `Blocked by` lines that name them: 02 (on 01), 09 (on 02), and 04, 05 and 08 (on 01). On its own, a resolved blocker is not stale: a ticket is unblocked when every file it lists is resolved (`issue-tracker.md:28`). So those lines need changing only once the files move.
+
+### 6. Roadmap's "Built and verified" list is out of step with the archive (stale reference)
+
+- `rust/crates/chronicle/roadmap.md:7`: "(M0 to M5, M6-01, M6-02, M7-01, M20-01, M20-02; tickets in `.scratch/chronicle-archive/`)".
+- M20-01 and M20-02 are not in the archive (finding 5). M20-09, M20-10 and M20-22 to M20-26 are built, and the M20 row says so (`roadmap.md:47`), but this list leaves them out.
+
+Proposed fix: "M20-01, M20-02, M20-09, M20-10, M20-22 to M20-26". This becomes true once finding 5 is applied.
+
+### 7. Seven library crates lack R4's lint attribute (claims match the code)
+
+- `rust/crates/chronicle/conventions.md:42` (R4): "Library crates carry `#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]` with a reasoned `#[allow]` at each documented invariant."
+- The attribute is missing from `src/lib.rs` in `chronicle-diagnostics`, `chronicle-types`, `chronicle-views`, `chronicle-dialects`, `chronicle-cli`, `chronicle-dialect-testing` and `chronicle-benchmark`. The other audit named only the first four. The workspace lints (`rust/Cargo.toml:171`) do not cover the gap. The gap predates M20-10: none of the seven had the attribute at f6e6f3a.
+
+Proposed fix: add the attribute to each, run clippy, and give each `unwrap`/`expect` it flags in non-test code either a reasoned `#[allow]` or an error. This is code work, so it could go in a ticket rather than this change.
+
+### Not findings
+
+- "Blocked by 01 is stale" in 04, 05 and 08: a resolved blocker unblocks (`issue-tracker.md:28`). It becomes stale only if 01 moves (finding 5).
+- `README.md:27`, "The parser half is complete": this does contradict "Claims match the code", but it is already open work in `.scratch/chronicle-m20-base/issues/14-measured-coverage-in-readme.md`, which quotes the line. No new action.
+- The audit's other items report no problem: the transitional state (binder to catalog, the closed `DataType`, the SCAFFOLD markers), the layering, and error and panic hygiene.
+
+Outcome, 21 December 2026: the user approved 4 to 7, and all four are applied.
+
+- 4: M22-02 carries the archive note.
+- 5: 01, 02 and 09 are moved with `git mv`. The archive note is on 04, 05 and 08, and on M21-01, which also names 01. The links in `spec.md` point into the archive. The archived tickets themselves are unchanged (D69): their `Blocked by` lines still resolve inside the archive.
+- 6: the roadmap list is updated.
+- 7: the seven crates have the attribute. Clippy flagged one site, `chronicle-benchmark/src/lib.rs` `load`, which reads corpora built in with `include_str!`; it has a reasoned `#[allow]`.

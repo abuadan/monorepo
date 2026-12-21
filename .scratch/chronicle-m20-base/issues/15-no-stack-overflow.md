@@ -5,7 +5,7 @@ Status: open
 
 ## Goal
 
-No input aborts the process (R4, D78). Today a `SELECT 1 + 1 + ...` with 50,000 terms aborts `chronicle --compile` with a stack overflow (exit 134), and 100,000 terms abort `--check` and `--project`. An abort cannot be caught, so it would take down the language server (M30). Nested parentheses and prefix chains are already stopped by the nesting limit (`chronicle-parser/src/parser.rs:42`); left-associative chains are not, because the tree they build is deep while the parse is not. Found by the review panel on 14 December 2026.
+No input aborts the process (R4, D78). Today a `SELECT 1 + 1 + ...` with 50,000 terms aborts `chronicle --compile` with a stack overflow (exit 134), and 100,000 terms abort `--check` and `--project`. An abort cannot be caught, so it would take down the language server (M30). Nested parentheses and prefix chains are already stopped by the nesting limit (`MAX_DEPTH` in `chronicle-parser/src/parser.rs`); left-associative chains are not, because the tree they build is deep while the parse is not. Found by the review panel on 14 December 2026.
 
 ## Slice
 

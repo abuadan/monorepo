@@ -110,7 +110,8 @@ pub fn lexical() -> LexicalConfig {
 fn build() -> Dialect {
     let word = |text: &'static str| Word::other(text);
     let not = Word::from(Keyword::Not);
-    // SQLite extends ANSI until 12 makes it register ANSI's constructs one by one (D74).
+    // SCAFFOLD(M20-12): remove when M20-12 makes SQLite register ANSI's constructs one by one
+    // (D74).
     let mut builder = Dialect::builder("sqlite", lexical())
         .extends(&crate::ansi::dialect())
         .reserve([word("PRAGMA")])

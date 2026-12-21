@@ -9,7 +9,7 @@ Issues and specs for this repo live as markdown files in `.scratch/`.
 - Implementation issues are one file per ticket at `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, numbered from `01`, never a single combined tickets file
 - Comments and conversation history append to the bottom of the file under a `## Comments` heading
 - `Blocked by` may name a ticket in another feature directory as `<feature-slug>/NN`
-- Resolved tickets of a finished effort may be moved unchanged to `.scratch/<project>-archive/<feature-slug>/`
+- Resolved tickets of a finished effort may be moved unchanged to `.scratch/<project>-archive/<feature-slug>/`, repairing only relative links the move breaks
 
 ## When a skill says "publish to the issue tracker"
 

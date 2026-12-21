@@ -1,5 +1,5 @@
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
-load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_doc_test", "rust_library", "rust_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -25,4 +25,9 @@ rust_test(
     name = "chronicle_lexer_test",
     crate = ":chronicle-lexer",
     lint_config = ":lints",
+)
+
+rust_doc_test(
+    name = "chronicle_lexer_doc_test",
+    crate = ":chronicle-lexer",
 )

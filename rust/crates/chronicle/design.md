@@ -44,7 +44,7 @@ The only place crate responsibilities are fixed (D27). A row comes before a crat
 | `chronicle-lint` | on top | rule families beyond correctness | habits, data safety, operational, statistics-based and security rules (D8, D62 to D64, D66) | change core facts | (on top) | planned |
 | `chronicle-inspect` | on top | ask questions of whole states | lineage queries, comparison, state files, renames, orphans, near-duplicate detection (D36 to D41, D66) | write to a database | (on top) | planned |
 | `chronicle-migrations` | on top | render and order migrations for the base | tool kinds, placeholders, the logical source, the tool's own rules (D54 to D57, D88) | bind SQL itself | (on top) | planned |
-| `chronicle-cli` | on top (front end) | the `chronicle` binary | commands, `chronicle_cli::run(registry)`, output formats (D59) | be depended on | (on top) | exists |
+| `chronicle-cli` | on top (front end) | the `chronicle` binary | commands, `chronicle_cli::run(registry)`, output formats (D59) | be depended on | (on top) | exists as `run()` with the built-in dialects; `run(registry)` in M20-04 |
 | language server (crate to be named) | on top (front end) | editor features | hover, go-to-definition, diagnostics, environment switching (D49) | be depended on | (on top) | planned |
 | `chronicle-dialect-testing` | on top | a conformance harness for dialects | fixture files of SQL cases with expected outcomes, `assert_fixture`; the shape contract per core node kind, checked on every dialect (D90) | be needed at run time | (on top) | exists |
 | `chronicle-benchmark` | on top | measure parsing speed | benchmarks | be published | (on top) | exists |
@@ -83,7 +83,7 @@ Declarations from ingestion, schema dumps and upstream projects are SQL, so they
 
 ### Crate dependencies
 
-An arrow means "depends on". Solid boxes exist today (each crate's `Cargo.toml`, 21 December 2026); dashed boxes are planned. Two arrows are wrong today and are marked: the binder depends on the catalog, and D29 and D30 reverse that.
+An arrow means "depends on". Solid boxes exist today (each crate's `Cargo.toml`, 21 December 2026); dashed boxes are planned. One arrow is wrong today and is marked: the binder depends on the catalog, which D29 and D30 reverse.
 
 ```mermaid
 flowchart BT

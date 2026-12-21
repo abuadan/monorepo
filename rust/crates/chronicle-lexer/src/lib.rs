@@ -148,7 +148,8 @@ pub(crate) enum RawKind {
     RBracket,
     Semicolon,
     Operator,
-    Parameter,
+    /// A parameter, with the style the scanner matched.
+    Parameter(ParameterStyle),
     /// A declared word prefix of `prefix_len` bytes and the word directly after it.
     PrefixedWord {
         prefix_len: usize,
@@ -330,11 +331,7 @@ impl<'src> Lexer<'src> {
                 let shape = Shape::PrefixedWord(PrefixedWordShape::new(prefix_len));
                 Token::new(TokenKind::PrefixedWord, shape, error, text, span)
             }
-            RawKind::Parameter => {
-                // Invariant: the scanner emits a parameter only as `$1`, `?`, `?2` or `:name`.
-                let Some(style) = ParameterStyle::of(text) else {
-                    unreachable!("the scanner emits a parameter only in a declared style");
-                };
+            RawKind::Parameter(style) => {
                 let shape = Shape::Parameter(style);
                 Token::new(TokenKind::Parameter, shape, raw.error, text, span)
             }

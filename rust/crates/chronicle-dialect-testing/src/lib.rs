@@ -20,6 +20,9 @@
 //! invariants in [`check_invariants`], so a dialect that breaks one on any input is caught by the
 //! cases that happen to reach it.
 
+// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use chronicle_authoring::Dialect;
 use chronicle_diagnostics::Applicability;
 use std::fmt;

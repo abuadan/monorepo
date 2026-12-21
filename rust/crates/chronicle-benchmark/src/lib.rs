@@ -1,5 +1,8 @@
 //! Shared SQL examples and a readout of Chronicle's current parse failures.
 
+// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -8,6 +11,10 @@ pub struct Case {
     pub sql: String,
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "invariant: the corpora are files built into the crate (`include_str!`), not caller input"
+)]
 fn load(source: &str) -> Vec<Case> {
     source
         .lines()

@@ -22,7 +22,7 @@ Thread the thinnest possible path through every new layer: owned AST, catalog, b
 
 ## Scoping (answered 12 December 2026)
 
-The store and how things are identified are decided in [design.md, identity in the semantic model](../../../rust/crates/chronicle/design.md#identity-in-the-semantic-model) (decisions.md, 12 December 2026). For this ticket:
+The store and how things are identified are decided in [design.md, identity in the semantic model](../../../../rust/crates/chronicle/design.md#identity-in-the-semantic-model) (decisions.md, 12 December 2026). For this ticket:
 
 - the binder's arena holds table definitions and table references only; a definition has a typed `RelationId`, and a reference records what it resolved to (a `RelationId`, or unknown, or not found);
 - every definition stores its `ObjectKey::Relation { catalog, schema, name }`, each part folded with the dialect's `Fold` (Postgres lower; quoted names exact). Levels left out are the dialect's static default (Postgres schema `public`, until `search_path` arrives in M7-07) or `SessionDefault`. A reference that differs from a definition only at a session-decided level is `Unknown`, not an error; more parts than the dialect allows is `TooManyNameParts`;

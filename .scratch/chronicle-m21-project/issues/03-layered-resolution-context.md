@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m21-project/02, chronicle-m20-base/10
+Blocked by: chronicle-m21-project/02, chronicle-m20-base/10 (10 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/10-dialect-layer-split.md`)
 
 ## Goal
 

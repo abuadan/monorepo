@@ -175,21 +175,6 @@ pub enum ParameterStyle {
     ColonName,
 }
 
-impl ParameterStyle {
-    /// The style of a parameter token, from the spelling the scanner accepted for it, or `None` for
-    /// any other spelling.
-    pub(crate) fn of(text: &str) -> Option<Self> {
-        let mut bytes = text.bytes();
-        match (bytes.next()?, bytes.next()) {
-            (b'$', _) => Some(Self::DollarNumber),
-            (b'?', None) => Some(Self::Question),
-            (b'?', Some(_)) => Some(Self::QuestionNumber),
-            (b':', _) => Some(Self::ColonName),
-            _ => None,
-        }
-    }
-}
-
 /// How a prefixed word is written: the declared word prefix, then the word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PrefixedWordShape {

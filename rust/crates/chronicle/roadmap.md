@@ -4,7 +4,7 @@ When each part of Chronicle gets built, and where things stand. What Chronicle i
 
 ## Where we are
 
-**Built and verified** (M0 to M5, M6-01, M6-02, M7-01, M20-01, M20-02; tickets in `.scratch/chronicle-archive/`):
+**Built and verified** (M0 to M5, M6-01, M6-02, M7-01, M20-01, M20-02, M20-09, M20-10, M20-22 to M20-26; tickets in `.scratch/chronicle-archive/`):
 
 - the parser half: a lossless Rowan CST with UTF-8 byte spans; a two-stage lexer configured by `LexicalConfig`; a recursive-descent grammar with a Pratt expression parser reading the dialect's operator levels; queries, set operations, CTEs, joins, windows, DML and DDL; multi-statement files with recovery, including after stray punctuation;
 - dialects assembled in `chronicle-authoring` with `Dialect::builder` from language data (`chronicle-language`) and a `Syntax` the parser validates, with no default base and typed statement hooks (SQLite `PRAGMA`); `chronicle-dialects` with ANSI (`ansi`, which the others extend), a minimal Postgres, Snowflake and SQLite; the conformance harness in `chronicle-dialect-testing`;
@@ -14,10 +14,10 @@ When each part of Chronicle gets built, and where things stand. What Chronicle i
 **Verification** (the rule is in [conventions.md](conventions.md)) was met in the real repository workspace with Rust 1.100.1 (checked 21 December 2026):
 
 - `cargo build --locked --all-targets`: no warnings; `rust/Cargo.lock` is current.
-- `cargo test --locked`: 595 tests in 43 test binaries (unit, integration and doc tests) pass.
+- `cargo test --locked`: 596 tests in 43 test binaries (unit, integration and doc tests) pass.
 - `cargo clippy --locked --all-targets -- -D warnings`: clean, with the workspace lints inherited.
 - `cargo doc --locked --no-deps`: no warnings.
-- `bazel test //rust/crates/...`: 30 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
+- `bazel test //rust/crates/...`: 31 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
 
 Known gap: Bazel's clippy check does not cover `cargo_build_script` targets (`chronicle-language/build.rs`); `cargo clippy` does.
 

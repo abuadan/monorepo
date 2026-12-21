@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m20-base/01, chronicle-m20-base/05
+Blocked by: chronicle-m20-base/01, chronicle-m20-base/05 (01 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/01-rename-standard-to-ansi.md`)
 
 ## Goal
 

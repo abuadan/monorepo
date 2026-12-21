@@ -12,8 +12,8 @@ pub enum CliError {
     NoInput,
     /// The path is neither a file nor a directory.
     PathNotFound { path: PathBuf },
-    /// `--project` was given a directory; projects span files only from M7-02.
-    // SCAFFOLD(M7-02): remove when projects span files
+    /// `--project` was given a directory; projects span files only from M21-01.
+    // SCAFFOLD(M21-01): remove when M21-01 makes a project span files
     ProjectDirectory { path: PathBuf },
     /// The path holds no `.sql` file.
     NoSqlFiles { path: PathBuf },

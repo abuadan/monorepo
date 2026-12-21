@@ -5,6 +5,9 @@
 //! a dialect's type catalog says which [`DataType`] a spelling means. This crate has no parser or
 //! dialect dependency, so a catalog or a connector can use it alone.
 
+// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use std::fmt;
 
 /// The width of an integer.

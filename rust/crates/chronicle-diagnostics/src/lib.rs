@@ -9,6 +9,9 @@
 //! later analysis stage will do the same for its findings, and [`render`] and [`render_short`]
 //! print any of them the same way.
 
+// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 mod render;
 mod suggest;
 
