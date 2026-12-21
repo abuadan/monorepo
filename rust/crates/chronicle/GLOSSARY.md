@@ -46,6 +46,10 @@ The piece of a dialect one layer reads, and the only piece it receives: language
 The properties of a SQL language that more than the parser reads, as separate validated values: its words, name rules, type spellings and binding options.
 _Avoid_: language facts, dialect facts (a fact is a catalog fact)
 
+**Dialect label**:
+A dialect's name as a value that can be shown but not compared: it implements `Display` and nothing else. A `Parse` carries it, so tools can say which dialect produced a tree, and a layer that names the dialect in a message takes it instead of the dialect (D21).
+_Avoid_: dialect name (a string that could be branched on)
+
 **Binding option**:
 A typed choice a dialect makes about how names and outputs resolve, such as where a select-list alias is visible; the only way, besides building blocks and `Extension` declarations, that a dialect affects binding.
 

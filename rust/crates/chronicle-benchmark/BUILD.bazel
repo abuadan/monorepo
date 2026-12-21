@@ -47,3 +47,37 @@ rust_test(
         "@crates//:serde_json",
     ],
 )
+
+# The criterion bench (`cargo bench --bench corpus`). Run it with
+# `bazel run -c opt //rust/crates/chronicle-benchmark:corpus_bench`.
+rust_binary(
+    name = "corpus_bench",
+    srcs = ["benches/corpus.rs"],
+    crate_root = "benches/corpus.rs",
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle-benchmark",
+        "//rust/crates/chronicle",
+        "//rust/crates/chronicle-dialects",
+        "@crates//:criterion",
+    ],
+)
+
+# Runs each benchmark once (criterion's --test mode), so `bazel test` catches a
+# bench that no longer builds or panics.
+rust_test(
+    name = "corpus_bench_test",
+    srcs = ["benches/corpus.rs"],
+    args = ["--test"],
+    crate_root = "benches/corpus.rs",
+    edition = "2024",
+    lint_config = ":lints",
+    use_libtest_harness = False,
+    deps = [
+        ":chronicle-benchmark",
+        "//rust/crates/chronicle",
+        "//rust/crates/chronicle-dialects",
+        "@crates//:criterion",
+    ],
+)

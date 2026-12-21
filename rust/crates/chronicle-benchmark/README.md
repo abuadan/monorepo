@@ -44,6 +44,18 @@ cargo check --manifest-path rust/Cargo.toml -p chronicle-benchmark --benches --o
 cargo bench --manifest-path rust/Cargo.toml -p chronicle-benchmark --bench corpus
 ```
 
+Bazel builds the bench with the pinned toolchain. `corpus_bench_test` runs
+each benchmark once as a check, and `corpus_bench` runs the full benchmark:
+
+```sh
+bazel test //rust/crates/chronicle-benchmark/...
+bazel run -c opt //rust/crates/chronicle-benchmark:corpus_bench
+```
+
+On macOS, if `CC=clang` resolves to a Homebrew LLVM newer than Apple's, the
+`cargo bench` link fails (criterion's `alloca` builds with `-flto`); prefix
+the cargo command with `CC=/usr/bin/clang`, or use Bazel.
+
 The tests assert a small ANSI SQL and Snowflake-POC smoke set. The separate
 `corpus_report` command is informational and non-gating: it lists accepted
 examples and rejected case IDs with byte offsets and expectations. It does not
