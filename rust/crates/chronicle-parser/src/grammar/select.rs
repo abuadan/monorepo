@@ -3,7 +3,7 @@
 //! ```text
 //! select      = "SELECT" [ "DISTINCT" | "ALL" ] select_list [from_clause] dialect_clauses
 //! select_list = select_item ("," select_item)*
-//! select_item = "*" | path "." "*" | expr [ alias ]
+//! select_item = "*" | path "." "*" | expr [ alias ]        a dialect's `* EXCEPT (a)` is an expr form
 //! ```
 //!
 //! One `Select` node holds the select list and every clause. `from_clause` is owned by `from.rs`
@@ -36,7 +36,7 @@ pub(super) fn parse_select(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     if from.is_some() {
         parser.guard(Recover::Clause, at_clause_boundary, from::parse_from);
     }
-    engine::parse_select_clauses(parser, from);
+    engine::parse_clauses(parser, parser.syntax().select_clauses(), from);
     parser.finish();
     Ok(())
 }
@@ -44,14 +44,9 @@ pub(super) fn parse_select(parser: &mut Parser<'_>) -> Result<(), ParseError> {
 /// Whether the next token ends what is being parsed in a `SELECT`: the end of the statement, a set
 /// operator, or the start of a clause (an ANSI one or the dialect's).
 pub(super) fn at_clause_boundary(parser: &Parser<'_>) -> bool {
-    parser.at_kind(SyntaxKind::Semicolon)
+    engine::at_terminator(parser)
         || query::at_set_operator(parser)
         || engine::at_select_clause(parser)
-}
-
-/// Whether the next token ends a select item: a separator, or anything that ends the list.
-fn at_item_boundary(parser: &Parser<'_>) -> bool {
-    parser.at_kind(SyntaxKind::Comma) || at_clause_boundary(parser)
 }
 
 /// Whether the next tokens are `name {. name} . *`, as in `t.*` or `schema.t.*`.
@@ -80,7 +75,12 @@ fn at_qualified_star(parser: &Parser<'_>) -> bool {
 fn parse_list(parser: &mut Parser<'_>) {
     parser.start(SyntaxKind::SelectList);
     loop {
-        parser.guard(Recover::Item, at_item_boundary, parse_item);
+        parser.guard_item(
+            Recover::Item,
+            |parser| parser.at_kind(SyntaxKind::Comma),
+            at_clause_boundary,
+            parse_item,
+        );
         if !parser.at_kind(SyntaxKind::Comma) {
             break;
         }
@@ -91,9 +91,12 @@ fn parse_list(parser: &mut Parser<'_>) {
 
 fn parse_item(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     parser.start(SyntaxKind::SelectItem);
+    // A form the dialect declares (`* EXCEPT (a)`) wins over the bare `*`, but only if it matches
+    // in full.
     if parser
         .peek()
         .is_some_and(|token| token.kind() == TokenKind::Star)
+        && engine::expression_form_at(parser).is_none()
     {
         parser.bump();
     } else if at_qualified_star(parser) {

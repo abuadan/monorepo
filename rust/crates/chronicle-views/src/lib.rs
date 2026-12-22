@@ -118,6 +118,18 @@ node!(ParenthesizedQuery = ParenthesizedQuery);
 node!(SelectList = SelectList);
 node!(SelectItem = SelectItem);
 node!(QualifiedStar = QualifiedStar);
+node!(
+    /// `*` with what a dialect writes after it: `* EXCEPT (a) REPLACE (b + 1 AS b)`.
+    Wildcard = Wildcard
+);
+node!(
+    /// The columns a [`Wildcard`] leaves out.
+    WildcardExcept = WildcardExcept
+);
+node!(
+    /// The columns a [`Wildcard`] replaces.
+    WildcardReplace = WildcardReplace
+);
 node!(FromClause = FromClause);
 node!(TableReference = TableReference);
 node!(JoinClause = JoinClause);
@@ -158,6 +170,10 @@ node!(PrefixExpr = PrefixExpression);
 node!(PostfixExpr = PostfixExpression);
 node!(TernaryExpr = TernaryExpression);
 node!(ParenExpr = ParenthesizedExpression);
+node!(
+    /// A subquery used as a value: `x IN (SELECT 1)`, `(SELECT 1) + 1`.
+    SubqueryExpr = SubqueryExpr
+);
 node!(ColumnRef = ColumnRef);
 node!(CallExpr = CallExpr);
 node!(ArgList = ArgList);
@@ -226,6 +242,7 @@ node_enum!(
         Postfix(PostfixExpr),
         Ternary(TernaryExpr),
         Paren(ParenExpr),
+        Subquery(SubqueryExpr),
         Column(ColumnRef),
         Call(CallExpr),
         Cast(CastExpr),
@@ -373,6 +390,38 @@ impl SelectItem {
     pub fn qualified_star(&self) -> Option<QualifiedStar> {
         child(&self.0)
     }
+    /// The dialect's spelling of `*`, when more than the star is written.
+    pub fn wildcard(&self) -> Option<Wildcard> {
+        child(&self.0)
+    }
+}
+
+impl Wildcard {
+    pub fn except(&self) -> Option<WildcardExcept> {
+        child(&self.0)
+    }
+    pub fn replace(&self) -> Option<WildcardReplace> {
+        child(&self.0)
+    }
+}
+
+impl WildcardExcept {
+    /// The columns left out, in order.
+    pub fn columns(&self) -> impl Iterator<Item = NameRef> + use<> {
+        children(&self.0)
+    }
+}
+
+impl WildcardReplace {
+    /// The values, in order, each beside the column at the same place in
+    /// [`columns`](Self::columns).
+    pub fn values(&self) -> impl Iterator<Item = Operand> + use<> {
+        operands(&self.0)
+    }
+    /// The columns replaced, in order.
+    pub fn columns(&self) -> impl Iterator<Item = NameRef> + use<> {
+        children(&self.0)
+    }
 }
 
 impl QualifiedStar {
@@ -500,8 +549,8 @@ impl BinaryExpr {
         operands(&self.0)
     }
     /// The operators between the node's parts, in order, such as `+` or `IS DISTINCT FROM`. A
-    /// part that is not an expression is not an operand but keeps its operator: `x::int` (a data
-    /// type) and `x IN (SELECT 1)` (a subquery) have one operand and one operator.
+    /// data type is not an operand but keeps its operator: `x::int` has one operand and one
+    /// operator.
     pub fn operators(&self) -> impl Iterator<Item = InfixOperator> + use<> {
         infix_operators(&self.0, |element| Operand::cast(element.clone()).is_some())
     }
@@ -528,7 +577,7 @@ impl InfixOperator {
 
 /// The operators in `node`: each run of tokens between two of its parts, trivia left out. A part
 /// is a child node or an operand token (`is_operand`), so a part that is not an operand, such as
-/// the data type of `x::int` or the subquery of `x IN (SELECT 1)`, still ends an operator's run.
+/// the data type of `x::int`, still ends an operator's run.
 fn infix_operators(
     node: &SyntaxNode,
     is_operand: impl Fn(&SyntaxElement) -> bool,
@@ -580,6 +629,12 @@ impl TernaryExpr {
 impl ParenExpr {
     pub fn inner(&self) -> Option<Operand> {
         operands(&self.0).next()
+    }
+}
+
+impl SubqueryExpr {
+    pub fn query(&self) -> Option<Query> {
+        child(&self.0)
     }
 }
 
@@ -737,20 +792,40 @@ mod tests {
     }
 
     #[test]
-    fn an_operator_beside_a_part_that_is_not_an_operand_is_kept() {
-        // A data type and a subquery are parts of the node but not operands.
-        for (sql, operator) in [
-            ("SELECT x::int", "::"),
-            ("SELECT x IN (SELECT 1)", "IN"),
-            ("SELECT x NOT IN (SELECT 1)", "NOT IN"),
-            ("SELECT (SELECT 1) + 1", "+"),
+    fn an_operator_beside_a_data_type_is_kept() {
+        // A data type is a part of the node but not an operand.
+        let Some(Operand::Expr(Expr::Binary(binary))) = only_expression("SELECT x::int") else {
+            panic!("expected a binary expression");
+        };
+        let operators: Vec<_> = binary.operators().map(|o| o.text()).collect();
+        assert_eq!(operators, ["::"]);
+        assert_eq!(binary.operands().count(), 1);
+    }
+
+    #[test]
+    fn a_subquery_in_an_expression_is_an_operand_that_gives_its_query() {
+        for (sql, operator, at) in [
+            ("SELECT x IN (SELECT 1)", "IN", 1),
+            ("SELECT x NOT IN (SELECT 1)", "NOT IN", 1),
+            ("SELECT (SELECT 1) + 1", "+", 0),
         ] {
             let Some(Operand::Expr(Expr::Binary(binary))) = only_expression(sql) else {
                 panic!("expected a binary expression: {sql}");
             };
             let operators: Vec<_> = binary.operators().map(|o| o.text()).collect();
             assert_eq!(operators, [operator], "{sql}");
-            assert_eq!(binary.operands().count(), 1, "{sql}");
+            let operands: Vec<_> = binary.operands().collect();
+            assert_eq!(operands.len(), 2, "{sql}");
+            let Operand::Expr(Expr::Subquery(subquery)) = &operands[at] else {
+                panic!("expected a subquery: {sql}: {operands:?}");
+            };
+            assert!(
+                matches!(
+                    subquery.query().and_then(|query| query.body()),
+                    Some(QueryBody::Select(_))
+                ),
+                "{sql}"
+            );
         }
     }
 

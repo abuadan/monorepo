@@ -57,13 +57,15 @@ toolchain.
 The tests assert a small ANSI SQL and Snowflake smoke set, and guard the
 Postgres corpus and the upstream corpus with their accepted-lists (below). The separate
 `corpus_report` command is informational and non-gating: it lists accepted
-examples and rejected case IDs with byte offsets and expectations. It does not
+examples and rejected case IDs with byte offsets and expectations, then how many
+cases of each upstream file are accepted (`upstream_coverage`). It does not
 assert that the full corpus passes. Other dialect examples are counted as
 unrun until Chronicle has configurations for them.
 
 The upstream corpus is a ratchet, not a parity target. Every upstream case is
-parsed (Snowflake with `chronicle_dialects::snowflake::dialect()`, the rest with
-`chronicle_dialects::ansi::dialect()`: Postgres until M20-14 maps it to its dialect, BigQuery, Databricks and Hive until they have dialects), and the accepted IDs must
+parsed (Postgres with `chronicle_dialects::postgres::dialect()`, Snowflake with
+`chronicle_dialects::snowflake::dialect()`, and BigQuery, Databricks and Hive with
+`chronicle_dialects::ansi::dialect()` until they have dialects), and the accepted IDs must
 match `accepted.txt` exactly. A case in the list that stops parsing is a
 regression and fails the test. A case that starts parsing also fails the test
 until it is added, so every gain is protected from then on. After a change

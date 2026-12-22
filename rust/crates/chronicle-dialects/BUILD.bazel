@@ -18,6 +18,12 @@ rust_library(
     deps = ["//rust/crates/chronicle-authoring"],
 )
 
+# The conformance fixtures, for the tests of the crates above that run over them.
+filegroup(
+    name = "fixtures",
+    srcs = glob(["tests/*.sql"]),
+)
+
 rust_test(
     name = "chronicle_dialects_test",
     crate = ":chronicle-dialects",

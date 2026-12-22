@@ -1,0 +1,45 @@
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+
+package(default_visibility = ["//visibility:public"])
+
+# [lints] from Cargo.toml (workspace = true), so Bazel matches cargo.
+extract_cargo_lints(
+    name = "lints",
+    manifest = "Cargo.toml",
+    workspace = "//rust:Cargo.toml",
+)
+
+rust_library(
+    name = "acme_dialect",
+    testonly = True,
+    srcs = ["src/lib.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    deps = ["//rust/crates/chronicle"],
+)
+
+rust_binary(
+    name = "acme",
+    testonly = True,
+    srcs = ["src/main.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":acme_dialect",
+        "//rust/crates/chronicle",
+        "//rust/crates/chronicle-cli:chronicle_cli",
+    ],
+)
+
+# Cargo integration test: tests/check_command.rs. It runs the binary; Cargo finds it through
+# CARGO_BIN_EXE_acme, Bazel through ACME_BIN (data + rootpath).
+rust_test(
+    name = "check_command_test",
+    srcs = ["tests/check_command.rs"],
+    data = [":acme"],
+    edition = "2024",
+    env = {"ACME_BIN": "$(rootpath :acme)"},
+    lint_config = ":lints",
+    deps = ["@crates//:tempfile"],
+)

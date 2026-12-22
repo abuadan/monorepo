@@ -19,6 +19,7 @@
 //! [`AnsiLevel`] and [`crate::spec::CoreClause`], and a [`LevelKey`] or [`ClauseKey`] says
 //! which of the two a reference is.
 
+use crate::hook::HookClause;
 use crate::spec::CoreClause;
 pub use chronicle_language::{InvalidName, Name};
 use std::borrow::Cow;
@@ -176,11 +177,14 @@ impl fmt::Display for LevelKey {
     }
 }
 
-/// A clause of a SELECT: one of the core clauses, or one a dialect added.
+/// A clause of a slot set: one of SELECT's core clauses, or one a dialect added.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ClauseKey {
     Core(CoreClause),
+    /// A clause a rule parses, by the name the dialect declared.
     Custom(Name),
+    /// A clause a hook parses: the hook's type, with no name.
+    Hook(HookClause),
 }
 
 impl ClauseKey {
@@ -188,6 +192,7 @@ impl ClauseKey {
         match self {
             Self::Core(core) => core.name(),
             Self::Custom(name) => name.as_str(),
+            Self::Hook(clause) => clause.words(),
         }
     }
 
@@ -195,7 +200,7 @@ impl ClauseKey {
     pub fn core(&self) -> Option<CoreClause> {
         match self {
             Self::Core(core) => Some(*core),
-            Self::Custom(_) => None,
+            Self::Custom(_) | Self::Hook(_) => None,
         }
     }
 }

@@ -28,7 +28,7 @@ D58 rests on three claims about dbt. Each is confirmed or refuted from real buil
 
 - a write-up under `## Answer`, from builds of at least one real open-source dbt project on Postgres, listing each case and what Chronicle should do
 - D58 and D67 confirmed, or a proposed change put to the user before decisions.md changes
-- the project used may be the one M20-18 freezes into the Postgres corpus; it is added as a fixture (or a reduced copy of it) for M22's done-when, with its licence checked
+- this ticket picks its own project (M20-18's corpus holds no dbt source: none of the public projects checked commits its compiled SQL); it is added as a fixture (or a reduced copy of it) for M22's done-when, with its licence checked
 
 ## Out of scope
 

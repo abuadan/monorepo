@@ -23,6 +23,8 @@
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+mod contracts;
+
 use chronicle_authoring::Dialect;
 use chronicle_diagnostics::Applicability;
 use std::fmt;
@@ -138,6 +140,8 @@ pub fn parse_fixture(fixture: &str) -> Result<Vec<Case>, FixtureError> {
 /// - the tree reproduces the source exactly (the parse is lossless, even with errors),
 /// - every error span lies within the source, on character boundaries,
 /// - every suggestion's edits apply to the source,
+/// - in a parse with no errors, every core node has the shape its kind promises (the shape
+///   contracts of D90), whoever emitted it,
 /// - a machine-applicable suggestion leaves the parse with no more errors than before.
 pub fn check_invariants(dialect: &Dialect, sql: &str) -> Result<(), String> {
     let parsed = dialect.parse(sql);
@@ -146,6 +150,9 @@ pub fn check_invariants(dialect: &Dialect, sql: &str) -> Result<(), String> {
         return Err(format!(
             "the tree does not reproduce the source: {rebuilt:?}"
         ));
+    }
+    if parsed.errors().is_empty() {
+        contracts::check(&parsed.syntax()).map_err(|violation| violation.to_string())?;
     }
     let before = parsed.errors().len();
     for error in parsed.errors() {

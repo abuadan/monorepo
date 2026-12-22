@@ -37,7 +37,10 @@ rust_binary(
     crate_name = "chronicle_main",
     edition = "2024",
     lint_config = ":lints",
-    deps = [":chronicle_cli"],
+    deps = [
+        ":chronicle_cli",
+        "//rust/crates/chronicle-dialects",
+    ],
 )
 
 rust_test(

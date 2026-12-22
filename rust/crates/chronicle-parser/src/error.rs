@@ -93,6 +93,13 @@ pub enum ParseErrorKind {
         /// The type name it asked for.
         node: Box<str>,
     },
+    /// A dialect's hook left something it consumed outside the one node it must open itself, so
+    /// neither the typed views nor lowering would see it. This is a fault in the dialect, not in
+    /// the SQL. The span is the hook's first word.
+    HookMadeNoNode {
+        /// The hook's type name.
+        hook: Box<str>,
+    },
     /// A dialect's hook or extension consumed a word without saying whether it is a keyword or a
     /// name, which only the grammar decides (D91). This is a fault in the dialect, not in the SQL.
     WordWithoutKind {
@@ -540,6 +547,20 @@ impl ParseError {
         .into()
     }
 
+    /// The hook `hook`, chosen by the word at `span`, left something it consumed outside its node.
+    pub(crate) fn hook_made_no_node(hook: &str, span: TextRange) -> Self {
+        Details {
+            kind: ParseErrorKind::HookMadeNoNode { hook: hook.into() },
+            span,
+            help: Some(Help::Static(
+                "this is a fault in the dialect: its hook must wrap everything it consumes in the first node it opens",
+            )),
+            related: None,
+            previous_word: None,
+        }
+        .into()
+    }
+
     /// The hook or extension `construct` consumed the word at `span` without saying whether it is
     /// a keyword or a name.
     pub(crate) fn word_without_kind(construct: &str, span: TextRange) -> Self {
@@ -674,6 +695,7 @@ impl ParseError {
             ParseErrorKind::HookNodeNotRegistered { .. } => {
                 "chronicle::dialect::hook_node_not_registered"
             }
+            ParseErrorKind::HookMadeNoNode { .. } => "chronicle::dialect::hook_made_no_node",
             ParseErrorKind::WordWithoutKind { .. } => "chronicle::dialect::word_without_kind",
             ParseErrorKind::InvalidUnicodeEscape { .. } => {
                 "chronicle::parse::invalid_unicode_escape"
@@ -732,6 +754,9 @@ impl ParseError {
             .to_owned(),
             ParseErrorKind::HookNodeNotRegistered { node, .. } => {
                 format!("`{node}` is not registered")
+            }
+            ParseErrorKind::HookMadeNoNode { .. } => {
+                "parsed here, but not all in one node".to_owned()
             }
             ParseErrorKind::WordWithoutKind { .. } => {
                 "neither a keyword nor a name was chosen".to_owned()
@@ -834,6 +859,9 @@ impl fmt::Display for ParseError {
                 f,
                 "the dialect's `{hook}` hook asked for the node of `{node}`, which the dialect does not register"
             ),
+            ParseErrorKind::HookMadeNoNode { hook } => {
+                write!(f, "the dialect's `{hook}` hook left SQL outside its node")
+            }
             ParseErrorKind::WordWithoutKind { construct } => write!(
                 f,
                 "the dialect's `{construct}` consumed a word without choosing keyword or name"

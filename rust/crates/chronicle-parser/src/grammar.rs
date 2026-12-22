@@ -17,8 +17,9 @@
 //! | `statement.rs` | the statement list; a statement is a `Query` or a dialect form such as `CreateStatement` |
 //! | `query.rs` | `Query`, `WithClause`, `CommonTableExpression`, `CteColumnList`, `SetOperation`, `ParenthesizedQuery` |
 //! | `select.rs` | `Select`, `SelectList`, `SelectItem`, `QualifiedStar` |
-//! | `expr.rs` | `BinaryExpression`, `PrefixExpression`, `PostfixExpression`, `ParenthesizedExpression`, `ColumnRef`, `TernaryExpression`, `CallExpr`, `ArgList` |
-//! | `engine.rs` | the node of each clause the dialect spec declares, core ones included (`WhereClause`, `GroupByClause`, `HavingClause`, `OrderByClause`, `LimitClause`, `SortItem`, `CastExpr`, `CaseExpr`, `WhenBranch`, `ExtractExpr`, `WindowFilterClause`, `TableSource`, or a dialect's private kind) |
+//! | `expr.rs` | `BinaryExpression`, `PrefixExpression`, `PostfixExpression`, `ParenthesizedExpression`, `ColumnRef`, `TernaryExpression`, `CallExpr`, `ArgList`, `SubqueryExpr` |
+//! | `engine.rs` | the node of each clause the dialect spec declares, core ones included (`WhereClause`, `GroupByClause`, `HavingClause`, `OrderByClause`, `LimitClause`, `SortItem`, `CastExpr`, `CaseExpr`, `WhenBranch`, `ExtractExpr`, `Wildcard`, `WindowFilterClause`, `TableSource`, or a dialect's private kind) |
+//! | `hooks.rs` | none of its own: the nodes a dialect's hooks open, private or core |
 //! | `from.rs` | `FromClause`, `TableReference` |
 //! | `name.rs` | `Path`, `NameRef`, `Name`, `Alias`, `DataType` |
 //!
@@ -26,11 +27,13 @@
 //! passes roughly 300 lines or mixes two families.
 
 mod engine;
-pub(crate) use engine::{
-    hook_at, hook_at_bare_word, hook_at_number, hook_bump_literal, hook_name_path, node_kind,
-};
+pub(crate) use engine::{hook_at, hook_at_bare_word, hook_at_number, hook_bump_literal, node_kind};
 mod expr;
 mod from;
+mod hooks;
+pub(crate) use hooks::{
+    hook_clauses, hook_data_type, hook_name_path, hook_operand, hook_query, hook_table_reference,
+};
 mod name;
 mod query;
 mod select;
@@ -75,6 +78,7 @@ pub(crate) const NODE_KIND_OWNERS: &[(&str, &[SyntaxKind])] = &[
             SyntaxKind::TernaryExpression,
             SyntaxKind::CallExpr,
             SyntaxKind::ArgList,
+            SyntaxKind::SubqueryExpr,
         ],
     ),
     (
@@ -114,6 +118,9 @@ pub(crate) const NODE_KIND_OWNERS: &[(&str, &[SyntaxKind])] = &[
             SyntaxKind::TypedLiteralExpr,
             SyntaxKind::ArrayExpr,
             SyntaxKind::StructExpr,
+            SyntaxKind::Wildcard,
+            SyntaxKind::WildcardExcept,
+            SyntaxKind::WildcardReplace,
             SyntaxKind::WindowCallExpr,
             SyntaxKind::WindowSpec,
             SyntaxKind::WindowFrame,

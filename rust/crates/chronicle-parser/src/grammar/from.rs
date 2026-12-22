@@ -7,11 +7,16 @@
 //! dialect_source  = a form the dialect declares, such as the token "@stage"
 //! ```
 //!
-//! `dialect_source` is interpreted by `engine.rs`. `parenthesized_query` is owned by `query.rs`; a subquery in `FROM` is the one place the SELECT
-//! grammar calls back into the query grammar. The ANSI join form is declared by the dialect spec, so a dialect adds its own (`ASOF JOIN`).
+//! Each table and each join is parsed under a recovery guard, as a select item is, so a mistake in
+//! one is reported and skipped and the next table or join still parses.
+//!
+//! `dialect_source` is interpreted by `engine.rs`. `parenthesized_query` is owned by `query.rs`; a
+//! subquery in `FROM` is the one place the SELECT grammar calls back into the query grammar. The
+//! ANSI join form is declared by the dialect spec, so a dialect adds its own (`ASOF JOIN`).
 
+use super::{engine, select};
 use crate::keywords::Keyword;
-use crate::parser::Parser;
+use crate::parser::{Parser, Recover};
 use crate::{Expectation, NamePosition, ParseError};
 use chronicle_lexer::TokenKind;
 use chronicle_syntax::SyntaxKind;
@@ -19,13 +24,21 @@ use chronicle_syntax::SyntaxKind;
 pub(super) fn parse_from(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     parser.start(SyntaxKind::FromClause);
     parser.expect_keyword(Keyword::From)?;
-    parse_table_reference(parser)?;
+    parse_table(parser);
     // More tables, comma-separated or joined, in the order written.
     loop {
         if parser.at_kind(SyntaxKind::Comma) {
             parser.bump();
-            parse_table_reference(parser)?;
-        } else if !super::engine::parse_join(parser)? {
+            parse_table(parser);
+        } else if engine::at_partial_join(parser) {
+            // `Clause` recovery always skips the join's first word, so the loop advances.
+            parser.guard_item(
+                Recover::Clause,
+                at_next_table,
+                select::at_clause_boundary,
+                engine::parse_join,
+            );
+        } else {
             break;
         }
     }
@@ -33,11 +46,25 @@ pub(super) fn parse_from(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     Ok(())
 }
 
+fn parse_table(parser: &mut Parser<'_>) {
+    parser.guard_item(
+        Recover::Item,
+        at_next_table,
+        select::at_clause_boundary,
+        parse_table_reference,
+    );
+}
+
+/// Whether the next tokens separate a table or a join in `FROM` from the next one.
+fn at_next_table(parser: &Parser<'_>) -> bool {
+    parser.at_kind(SyntaxKind::Comma) || engine::at_join(parser)
+}
+
 /// One table in `FROM`: a name, a dialect form such as `@stage`, or a subquery.
 pub(super) fn parse_table_reference(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     parser.start(SyntaxKind::TableReference);
     // A form the dialect declares wins over a name, but only if it matches in full.
-    if !super::engine::parse_table_source(parser)? {
+    if !engine::parse_table_source(parser)? {
         match parser.peek() {
             Some(token) if parser.is_name(token) => {
                 super::name::parse_path(parser, NamePosition::Table)?

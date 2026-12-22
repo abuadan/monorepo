@@ -5,6 +5,7 @@
 //! single place instead of a call in every production.
 
 use crate::Syntax;
+use crate::spec::Separator;
 use chronicle_language::KeywordClass;
 use chronicle_lexer::{Lexer, SourceText, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
@@ -20,21 +21,25 @@ pub struct Input<'src> {
     all: Vec<Token<'src>>,
     /// Indices into `all` of the tokens the grammar sees.
     significant: Vec<usize>,
+    /// Which significant tokens are batch separators, in order (`Separator::BatchLine`).
+    batch_lines: Vec<usize>,
     syntax: Syntax,
 }
 
 impl<'src> Input<'src> {
     pub fn new(source: SourceText<'src>, syntax: &Syntax) -> Self {
         let all = lex(source, syntax);
-        let significant = all
+        let significant: Vec<usize> = all
             .iter()
             .enumerate()
             .filter(|(_, token)| !is_trivia(**token))
             .map(|(index, _)| index)
             .collect();
+        let batch_lines = batch_lines(&all, &significant, syntax);
         Self {
             all,
             significant,
+            batch_lines,
             syntax: syntax.clone(),
         }
     }
@@ -46,6 +51,12 @@ impl<'src> Input<'src> {
     /// The `n`th significant token.
     pub fn nth(&self, n: usize) -> Option<Token<'src>> {
         self.significant.get(n).map(|&index| self.all[index])
+    }
+
+    /// The first batch separator at or after the `n`th significant token, as its own number.
+    pub(crate) fn next_batch_line(&self, n: usize) -> Option<usize> {
+        let index = self.batch_lines.partition_point(|&line| line < n);
+        self.batch_lines.get(index).copied()
     }
 
     /// Every token, trivia included, in source order.
@@ -128,6 +139,48 @@ pub enum TreeKind {
     /// A clean word. The grammar consumes it as a `Keyword` or as a name (`Identifier`); nothing
     /// before that decides which (D91).
     Word,
+}
+
+/// The significant tokens that are a batch word of the dialect alone on its line: a line break, or
+/// an end of the source, lies between the word and the tokens on each side.
+fn batch_lines(all: &[Token<'_>], significant: &[usize], syntax: &Syntax) -> Vec<usize> {
+    let words: Vec<&str> = syntax
+        .separators()
+        .iter()
+        .filter_map(|separator| match separator {
+            Separator::BatchLine(word) => Some(word.text()),
+            Separator::Terminator(_) => None,
+        })
+        .collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let breaks =
+        |trivia: &[Token<'_>]| trivia.iter().any(|token| token.text.contains(['\n', '\r']));
+    let alone = |n: usize, index: usize| {
+        let before = n
+            .checked_sub(1)
+            .and_then(|previous| significant.get(previous))
+            .is_none_or(|&previous| breaks(&all[previous + 1..index]));
+        let after = significant
+            .get(n + 1)
+            .is_none_or(|&next| breaks(&all[index + 1..next]));
+        before && after
+    };
+    significant
+        .iter()
+        .enumerate()
+        .filter(|&(n, &index)| {
+            let token = all[index];
+            token.error().is_none()
+                && token.kind() == TokenKind::Word
+                && words
+                    .iter()
+                    .any(|word| token.text.eq_ignore_ascii_case(word))
+                && alone(n, index)
+        })
+        .map(|(n, _)| n)
+        .collect()
 }
 
 /// Trivia the grammar never sees. A comment with a lexical error (unterminated `/*`) is not trivia:

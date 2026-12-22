@@ -26,6 +26,8 @@ pub mod names;
 pub mod operator_form;
 pub mod operators;
 mod parser;
+#[cfg(test)]
+mod place_tests;
 pub mod spec;
 mod syntax;
 #[cfg(test)]
@@ -86,6 +88,17 @@ impl Parse {
         added_constructs(&self.syntax)
     }
 
+    /// The infix, prefix and postfix operators this was parsed with, by level, for telling which
+    /// operators of the tree join one chain.
+    pub fn operators(&self) -> &operators::OperatorTable {
+        self.syntax.operators()
+    }
+
+    /// The set operators this was parsed with, by level; every level is left-associative.
+    pub fn set_operators(&self) -> &operators::SetOperators {
+        self.syntax.set_operators()
+    }
+
     /// The name of a node or token kind in this tree: a core kind's own name, or the name its
     /// dialect gave a private kind (`SyntaxKind`'s own `Debug` can only print `Ext(n)`).
     pub fn kind_name(&self, kind: SyntaxKind) -> String {
@@ -110,6 +123,15 @@ impl Parse {
             (Some(only), None) => Some(only.shape()),
             _ => None,
         }
+    }
+
+    /// Whether `token`, a token directly under the root, separates statements: one of the dialect's
+    /// [`Separator`](spec::Separator)s, such as `;`.
+    pub fn is_separator(&self, token: &SyntaxToken) -> bool {
+        self.syntax
+            .separators()
+            .iter()
+            .any(|separator| token.text().eq_ignore_ascii_case(separator.text()))
     }
 
     /// The root of the tree. It always exists and always reproduces the source text.

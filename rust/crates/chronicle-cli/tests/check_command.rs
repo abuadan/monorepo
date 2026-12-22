@@ -88,7 +88,7 @@ fn check_with_the_sqlite_dialect_accepts_pragma() {
     );
 }
 
-/// The Postgres models M7 checks across files: `orders.sql` defines a table, `revenue.sql` a view
+/// The Postgres models M22 checks across files: `orders.sql` defines a table, `revenue.sql` a view
 /// over it. Embedded so Cargo and Bazel read them the same way.
 const POSTGRES_MODELS: [(&str, &str); 2] = [
     (

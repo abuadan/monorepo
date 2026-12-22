@@ -16,6 +16,7 @@ Snowflake's `QUALIFY` parses through its hook and lowers to the core `QUALIFY` b
 
 - `chronicle-ast`: `LowerHook` and `Lowering` (node kind to `LowerHook`), validated against the dialect's `Syntax`; `lower(&parse, &lowering, &name_rules)` (D90)
 - one registration per construct: `.statement(P)` and the other places need `P: SyntaxHook + LowerHook`. A construct not lowered yet says so in its `LowerHook`, and is counted as `DialectSyntax` (D90; R15)
+- a core kind built with a dialect's own words (`WhereClause`, `GroupByClause`, `CastExpr`) lowers through its hook's `LowerHook`; today `Lowerer::condition` and its neighbours expect ANSI's words and report `Other` (M20 round 1 review, J10)
 - `added_constructs` and `DialectForm` leave `chronicle-ast`: lowering finds a construct's hook through `Lowering`, and `NotCheckedReason` names the construct by its hook type
 - the dialect's name is kept as a `DialectLabel`, not a `String`, where a value carries it: `NotCheckedReason::DialectSyntax { dialect }` in `chronicle-ast`, which is public and comparable, and the binder's `DefaultSchema` (`chronicle-binder/src/error.rs`), so it can be shown but not branched on (D21; M20-10 review, J15)
 - statement-effect declarations in `chronicle-authoring`, as dialect declarations, not code (D90, D23); a dialect statement with no declaration stays `Unknown(NotChecked)`, owned by the dialect (D10 item 15)

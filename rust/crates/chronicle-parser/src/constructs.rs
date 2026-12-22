@@ -1,6 +1,7 @@
 //! What a dialect adds to the ANSI grammar, as a list a tool can walk.
 
 use crate::Syntax;
+use crate::hook::HookPlace;
 use crate::spec::NodeRef;
 use chronicle_syntax::SyntaxKind;
 
@@ -19,6 +20,8 @@ pub enum DialectForm {
     Join,
     /// A kind of expression.
     Expression,
+    /// What can stand where a `SELECT` does.
+    QueryTerm,
 }
 
 /// One construct a dialect adds: its declared name, what kind of thing it is, and the node kind it
@@ -34,9 +37,10 @@ pub struct AddedConstruct {
 }
 
 /// Every construct `dialect` adds, in declaration order: select clauses, table sources, statement
-/// forms, join forms, expression forms, then statement hooks. A rule-based construct whose kind the
+/// forms, join forms, expression forms, then hooks. A rule-based construct whose kind the
 /// ANSI dialect also produces, whose kind is `Error`, or whose name is empty is left out. A hook
-/// always has a kind of its own, so every hook is listed, named by its type.
+/// always has a kind of its own, so every hook is listed: a clause by the words it begins with, any
+/// other by its type.
 pub fn added_constructs(syntax: &Syntax) -> Vec<AddedConstruct> {
     let ansi = crate::ansi::syntax();
     let core: Vec<SyntaxKind> = declared(&ansi)
@@ -50,12 +54,30 @@ pub fn added_constructs(syntax: &Syntax) -> Vec<AddedConstruct> {
                 && construct.kind != SyntaxKind::Error
                 && !construct.name.is_empty()
         })
-        .chain(syntax.statement_hooks().iter().map(|slot| AddedConstruct {
-            name: slot.name().to_owned(),
-            form: DialectForm::Statement,
+        .chain(syntax.hooks().iter().map(|slot| AddedConstruct {
+            name: match slot.place() {
+                HookPlace::Clause { .. } => slot.clause_key().words().to_owned(),
+                _ => slot.name().to_owned(),
+            },
+            form: form_at(slot.place()),
             kind: slot.kind(),
         }))
         .collect()
+}
+
+/// What a hook at `place` adds.
+fn form_at(place: &HookPlace) -> DialectForm {
+    match place {
+        HookPlace::Statement => DialectForm::Statement,
+        HookPlace::Clause { .. } => DialectForm::Clause,
+        HookPlace::Expression
+        | HookPlace::Prefix(_)
+        | HookPlace::Infix(_)
+        | HookPlace::Postfix(_) => DialectForm::Expression,
+        HookPlace::TableFactor => DialectForm::TableSource,
+        HookPlace::Join => DialectForm::Join,
+        HookPlace::QueryTerm => DialectForm::QueryTerm,
+    }
 }
 
 /// Every construct `dialect` declares, before any filtering.
@@ -69,7 +91,7 @@ fn declared(syntax: &Syntax) -> Vec<AddedConstruct> {
         });
     };
     for slot in syntax.select_clauses() {
-        if let Some(spec) = &slot.spec {
+        if let Some(spec) = slot.spec() {
             add(&spec.node, spec.name.as_str(), DialectForm::Clause);
         }
     }

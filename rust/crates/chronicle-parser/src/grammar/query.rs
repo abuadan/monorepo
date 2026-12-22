@@ -20,7 +20,7 @@
 //! with_clause        = "WITH" ["RECURSIVE"] cte ("," cte)*
 //! cte                = name [ "(" name {"," name} ")" ] "AS" [ [ "NOT" ] "MATERIALIZED" ] "(" query ")"
 //! set_expression     = operand (set_operator ["ALL" | "DISTINCT"] set_expression)*   by precedence
-//! operand            = select | parenthesized_query
+//! operand            = select | parenthesized_query | a query term of the dialect
 //! parenthesized_query = "(" query ")"
 //! set_operator       = a word the dialect declares (ANSI: "UNION" | "EXCEPT", then the tighter
 //!                      "INTERSECT"; each level is left-associative)
@@ -29,8 +29,10 @@
 //! The tree is as shallow as the grammar allows: `Query` holds an optional `WithClause` and then the
 //! body, which is a `Select`, a `ParenthesizedQuery`, or a `SetOperation`: the operands of one
 //! level's chain with the operators between them, in order (M20-15).
-//! A lone `SELECT` has no wrapper. A parenthesized query is the same node whether it is a subquery or
-//! a CTE body; the parent gives it meaning.
+//! A lone `SELECT` has no wrapper. A `ParenthesizedQuery` is the same node whether it is a query
+//! term, a subquery in `FROM` or a CTE body; the parent gives it meaning. A subquery used as a value,
+//! in `x IN (SELECT 1)` or `(SELECT 1) + 1`, is an expression: `expr.rs` makes it a `SubqueryExpr`
+//! with the same content.
 //!
 //! ## Why the recursive-descent shape
 //!
@@ -62,7 +64,15 @@ pub(super) fn at_set_operator(p: &Parser<'_>) -> bool {
 
 /// Whether the next tokens can begin a query.
 pub(super) fn at_query_start(p: &Parser<'_>) -> bool {
-    p.at_keyword(Keyword::With) || p.at_keyword(Keyword::Select) || p.at_kind(SyntaxKind::LParen)
+    p.at_kind(SyntaxKind::LParen) || at_query_words(p, 0)
+}
+
+/// Whether the words `offset` tokens ahead begin a query, which tells a subquery apart from an
+/// expression in parentheses.
+pub(super) fn at_query_words(p: &Parser<'_>, offset: usize) -> bool {
+    p.nth_is_keyword(offset, Keyword::With)
+        || p.nth_is_keyword(offset, Keyword::Select)
+        || engine::at_query_term(p, offset)
 }
 
 pub(super) fn parse_query(p: &mut Parser<'_>) -> Result<(), ParseError> {
@@ -163,14 +173,26 @@ fn parse_set_expression(p: &mut Parser<'_>, min_bp: u8) -> Result<(), ParseError
 
 fn parse_set_operand(p: &mut Parser<'_>) -> Result<(), ParseError> {
     if p.at_kind(SyntaxKind::LParen) {
-        parse_parenthesized_query(p)
-    } else {
-        select::parse_select(p)
+        return parse_parenthesized_query(p);
     }
+    if engine::parse_query_term(p)? {
+        return Ok(());
+    }
+    select::parse_select(p)
 }
 
 pub(super) fn parse_parenthesized_query(p: &mut Parser<'_>) -> Result<(), ParseError> {
-    p.start(SyntaxKind::ParenthesizedQuery);
+    bracketed_query(p, SyntaxKind::ParenthesizedQuery)
+}
+
+/// `( query )` where an expression stands: a value, not a query term, so it has a kind of its own
+/// and is an operand like any other expression.
+pub(super) fn parse_subquery_expr(p: &mut Parser<'_>) -> Result<(), ParseError> {
+    bracketed_query(p, SyntaxKind::SubqueryExpr)
+}
+
+fn bracketed_query(p: &mut Parser<'_>, kind: SyntaxKind) -> Result<(), ParseError> {
+    p.start(kind);
     p.delimited(Delimiter::Parenthesis, parse_query)?;
     p.finish();
     Ok(())

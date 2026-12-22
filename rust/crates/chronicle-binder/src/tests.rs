@@ -1,4 +1,6 @@
-use chronicle_ast::{DialectForm, FromItem, NotCheckedReason, StatementKind, lower};
+use chronicle_ast::{
+    Clause, DialectForm, NotCheckedReason, QueryBody, StatementKind, TableSource, lower,
+};
 use chronicle_authoring::Dialect;
 use chronicle_authoring::parse;
 use chronicle_catalog::{
@@ -57,15 +59,19 @@ fn an_unknown_table_is_an_error_at_the_reference() {
     assert_eq!(diagnostic.message, "no table named `order_lines`");
 }
 
-/// The written suggestion, read back with the same dialect, must name a table the catalog has:
-/// following a suggestion must not lead to another unknown table.
-fn table_of(item: FromItem) -> Option<chronicle_ast::ObjectName> {
-    match item {
-        FromItem::Table(name) => Some(name),
-        FromItem::NotChecked(_) => None,
+/// The first table `query` reads, if it is written as a name.
+fn first_table(query: chronicle_ast::Query) -> Option<chronicle_ast::ObjectName> {
+    let QueryBody::Select(select) = query.body else {
+        return None;
+    };
+    match select.from.into_iter().next()?.table.source {
+        TableSource::Name(name) => Some(name),
+        TableSource::Subquery(_) | TableSource::NotChecked(_) => None,
     }
 }
 
+/// The written suggestion, read back with the same dialect, must name a table the catalog has:
+/// following a suggestion must not lead to another unknown table.
 fn assert_keys_back_to_a_stored_table(written: &str, catalog: &InMemoryCatalog, dialect: &Dialect) {
     let statements = lower(
         &parse(&format!("SELECT * FROM {written}"), dialect),
@@ -75,9 +81,7 @@ fn assert_keys_back_to_a_stored_table(written: &str, catalog: &InMemoryCatalog, 
     let name = statements
         .into_iter()
         .find_map(|statement| match statement {
-            chronicle_ast::Statement::Query(query) => {
-                query.select.from.into_iter().find_map(table_of)
-            }
+            chronicle_ast::Statement::Query(query) => first_table(*query),
             _ => None,
         })
         .unwrap_or_else(|| panic!("`{written}` does not read back as a table name"));
@@ -237,7 +241,7 @@ fn folding_resolves_upper_case_references_under_postgres() {
         )
         .into_iter()
         .find_map(|s| match s {
-            chronicle_ast::Statement::Query(q) => q.select.from.into_iter().find_map(table_of),
+            chronicle_ast::Statement::Query(q) => first_table(*q),
             _ => None,
         })
         .expect("a table"),
@@ -679,15 +683,144 @@ fn a_from_item_with_no_name_is_not_checked_and_the_other_tables_still_bind() {
     ));
     assert_eq!(model.errors().len(), 1);
     assert_eq!(model.errors()[0].name(), "b");
-    assert_eq!(model.not_checked().len(), 1);
+    assert_eq!(model.not_checked().len(), 2);
     assert_eq!(
-        model.not_checked()[0].reason,
+        model.not_checked()[1].reason,
         NotCheckedReason::DialectSyntax {
             dialect: "snowflake".to_owned(),
             construct: "stage_reference".to_owned(),
             form: DialectForm::TableSource,
         }
     );
+}
+
+/// The reason and the text of every part of `sql` reported as not checked.
+fn not_checked_parts<'a>(sql: &'a str, model: &crate::Model) -> Vec<(NotCheckedReason, &'a str)> {
+    model
+        .not_checked()
+        .iter()
+        .map(|part| {
+            let range = part.span.range;
+            (
+                part.reason.clone(),
+                &sql[usize::from(range.start())..usize::from(range.end())],
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_select_list_and_the_where_clause_are_reported_as_not_checked() {
+    let sql = "CREATE TABLE t (a int); SELECT nonexistent FROM t WHERE zzz = 1";
+    let model = bind_sql("CREATE TABLE t (a int)", sql, &postgres());
+    assert_eq!(
+        not_checked_parts(sql, &model),
+        [
+            (NotCheckedReason::Clause(Clause::SelectList), "nonexistent"),
+            (NotCheckedReason::Clause(Clause::Where), "WHERE zzz = 1"),
+        ]
+    );
+}
+
+#[test]
+fn every_clause_is_reported_at_its_exact_span() {
+    use Clause::{
+        GroupBy, Having, Join, Limit, OrderBy, Quantifier, SelectList, TableAlias, Where, Window,
+    };
+    let sql = "SELECT DISTINCT a, b FROM t AS x LEFT JOIN u AS y ON x.a = y.a WHERE a = 1 \
+               GROUP BY a HAVING b > 1 WINDOW w AS (ORDER BY a) ORDER BY a LIMIT 1 OFFSET 2";
+    let model = bind_sql(
+        "CREATE TABLE t (a int); CREATE TABLE u (a int)",
+        sql,
+        &postgres(),
+    );
+    assert_eq!(
+        not_checked_parts(sql, &model),
+        [
+            (Quantifier, "DISTINCT"),
+            (SelectList, "a, b"),
+            (TableAlias, "AS x"),
+            (Join, "LEFT JOIN u AS y ON x.a = y.a"),
+            (Where, "WHERE a = 1"),
+            (GroupBy, "GROUP BY a"),
+            (Having, "HAVING b > 1"),
+            (Window, "WINDOW w AS (ORDER BY a)"),
+            (OrderBy, "ORDER BY a"),
+            (Limit, "LIMIT 1 OFFSET 2"),
+        ]
+        .map(|(clause, text)| (NotCheckedReason::Clause(clause), text))
+    );
+    assert_eq!(model.references().len(), 2);
+    assert!(model.errors().is_empty());
+}
+
+#[test]
+fn clauses_after_a_bracketed_select_are_reported() {
+    let sql = "(SELECT 1) ORDER BY 1 LIMIT 2";
+    let model = bind_sql("", sql, &postgres());
+    assert_eq!(
+        not_checked_parts(sql, &model),
+        [
+            (Clause::SelectList, "1"),
+            (Clause::OrderBy, "ORDER BY 1"),
+            (Clause::Limit, "LIMIT 2"),
+        ]
+        .map(|(clause, text)| (NotCheckedReason::Clause(clause), text))
+    );
+}
+
+/// The subqueries and set operations a query reports, without its clauses.
+fn queries_not_checked(sql: &str) -> Vec<(NotCheckedReason, &str)> {
+    let mut parts = not_checked_parts(sql, &bind_sql("", sql, &postgres()));
+    parts.retain(|(reason, _)| !matches!(reason, NotCheckedReason::Clause(_)));
+    parts
+}
+
+#[test]
+fn the_outermost_subqueries_of_every_clause_are_reported() {
+    let sql = "SELECT (SELECT 1), a FROM t JOIN u ON u.x IN (SELECT 2) \
+               WHERE EXISTS (SELECT 3 WHERE x IN (SELECT 4)) GROUP BY (SELECT 5) \
+               HAVING a > (SELECT 6) ORDER BY (SELECT 7) LIMIT (SELECT 8)";
+    let expected = [
+        "(SELECT 1)",
+        "(SELECT 2)",
+        "(SELECT 3 WHERE x IN (SELECT 4))",
+        "(SELECT 5)",
+        "(SELECT 6)",
+        "(SELECT 7)",
+        "(SELECT 8)",
+    ]
+    .map(|text| (NotCheckedReason::SubqueryInExpression, text));
+    assert_eq!(queries_not_checked(sql), expected);
+    // A subquery in `FROM` has a reason of its own, and is not reported twice.
+    let sql = "SELECT a, b + 1 FROM t JOIN u ON t.x = u.x, (SELECT 1) s WHERE a > 1";
+    assert_eq!(
+        queries_not_checked(sql),
+        [(NotCheckedReason::SubqueryInFrom, "(SELECT 1)")]
+    );
+}
+
+#[test]
+fn a_bracketed_query_that_is_not_checked_is_reported_with_its_brackets() {
+    for (sql, whole, reason) in [
+        (
+            "((SELECT 1 UNION SELECT 2))",
+            "((SELECT 1 UNION SELECT 2))",
+            NotCheckedReason::SetOperation,
+        ),
+        (
+            "CREATE TABLE r AS (SELECT a FROM t UNION SELECT a FROM u)",
+            "(SELECT a FROM t UNION SELECT a FROM u)",
+            NotCheckedReason::SetOperation,
+        ),
+        (
+            "(WITH c AS (SELECT 1) SELECT * FROM c)",
+            "(WITH c AS (SELECT 1) SELECT * FROM c)",
+            NotCheckedReason::WithClause,
+        ),
+    ] {
+        assert_eq!(queries_not_checked(sql), [(reason, whole)], "{sql}");
+    }
 }
 
 #[test]
@@ -697,25 +830,16 @@ fn not_checked_parts_are_reported_in_source_order() {
                CREATE TABLE r AS SELECT 1 UNION SELECT 2; \
                INSERT INTO t VALUES (1)";
     let model = bind_sql("CREATE TABLE t (id int)", sql, &postgres());
-    let found: Vec<(NotCheckedReason, &str)> = model
-        .not_checked()
-        .iter()
-        .map(|part| {
-            let range = part.loc.0.range;
-            (
-                part.reason.clone(),
-                &sql[usize::from(range.start())..usize::from(range.end())],
-            )
-        })
-        .collect();
     assert_eq!(
-        found,
+        not_checked_parts(sql, &model),
         [
             (
                 NotCheckedReason::WithClause,
                 "WITH c AS (SELECT 1) SELECT * FROM c"
             ),
+            (NotCheckedReason::Clause(Clause::SelectList), "*"),
             (NotCheckedReason::SubqueryInFrom, "(SELECT 1)"),
+            (NotCheckedReason::Clause(Clause::TableAlias), "s"),
             (NotCheckedReason::SetOperation, "SELECT 1 UNION SELECT 2"),
             (
                 NotCheckedReason::StatementKind(StatementKind::Insert),
@@ -770,9 +894,10 @@ fn column_list_expressions_are_reported_in_source_order() {
     let starts: Vec<u32> = model
         .not_checked()
         .iter()
-        .map(|part| u32::from(part.loc.0.range.start()))
+        .map(|part| u32::from(part.span.range.start()))
         .collect();
-    assert_eq!(model.not_checked().len(), 4, "{:?}", model.not_checked());
+    // The three column expressions, the select list, the `WHERE` clause and its subquery.
+    assert_eq!(model.not_checked().len(), 6, "{:?}", model.not_checked());
     assert!(starts.windows(2).all(|w| w[0] < w[1]), "{starts:?}");
 }
 

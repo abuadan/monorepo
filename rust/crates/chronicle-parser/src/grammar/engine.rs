@@ -5,40 +5,43 @@
 //! table_source    = a form the dialect declares for a table in FROM
 //! ```
 //!
-//! Nothing here knows a dialect's words. The dialect's ordered clause slots (`Syntax::select_clauses`)
-//! say what can follow the core SELECT, and its table sources (`Syntax::table_sources`) say what
-//! else a table can be. This module chooses a construct by up to two tokens of lookahead (the
-//! longest matching form wins), checks order and repetition for clauses, and interprets the
-//! construct's [`Rule`]. It always consumes at least one token for an accepted clause, because every
-//! rule begins with a terminal (checked when the dialect is built).
+//! Nothing here knows a dialect's words. The dialect's ordered clause slots
+//! (`Syntax::select_clauses`) say what can follow the core SELECT, and its table sources
+//! (`Syntax::table_sources`) say what else a table can be. A construct is a form with a [`Rule`] or
+//! a hook. This module chooses one by its first tokens (the longest match wins), checks order and
+//! repetition for clauses, and interprets a form's rule; [`super::hooks`] runs a hook. It always
+//! consumes at least one token for an accepted clause, because every rule begins with a terminal
+//! (checked when the dialect is built).
 //!
 //! `Extension` rules run the Rust code the dialect registered under that name.
 
-use super::{expr, from, name, query, select};
+use super::{expr, from, hooks, name, query, select};
 use crate::Syntax;
 use crate::extension::{ExtensionContext, ExtensionFailed};
-use crate::hook::{HookSlot, ParserApi};
-use crate::keywords::Keyword;
+use crate::hook::{Entry, HookPlace, HookSlot};
 use crate::names::{Name, NodeName};
 use crate::operator_form::Symbol;
 use crate::parser::{Parser, Recover, is_literal, is_number, is_quoted_or_literal};
 use crate::spec::{
-    CoreClause, FormSpec, NamePosition, NameRole, NameShape, NameSpec, NodeRef, Primitive, Role,
-    Rule, Terminal, TokenForm,
+    ClauseSlot, CoreClause, FormSlot, NodeRef, Primitive, Role, Rule, Separator, SlotClause,
+    Terminal, TokenForm,
 };
-use crate::{Expectation, NoProgress, ParseError};
+use crate::{Expectation, ParseError};
 use chronicle_lexer::{TextRange, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
 
-/// Parse the dialect's clauses that follow the core SELECT. `from` is where a `FROM` clause began,
-/// if the core parsed one, so a dialect clause declared before it is reported as out of order.
+/// Parse the clauses of `slots` that follow, in any number. `from` is where a `FROM` clause began,
+/// if the caller parsed one, so a clause declared before it is reported as out of order.
 ///
 /// Each clause is parsed under a recovery guard: a clause that is repeated, out of order or
 /// malformed is reported and skipped up to the next clause, and the rest still parses.
-pub(super) fn parse_select_clauses(parser: &mut Parser<'_>, from: Option<TextRange>) {
+pub(super) fn parse_clauses(
+    parser: &mut Parser<'_>,
+    slots: &[ClauseSlot],
+    from: Option<TextRange>,
+) {
     let syntax = parser.syntax();
-    let slots = syntax.select_clauses();
-    // Slots seen so far in this SELECT, with where each began.
+    // Slots seen so far in this construct, with where each began.
     let mut seen: Vec<(usize, TextRange)> = Vec::new();
     if let Some(span) = from
         && let Some(index) = slots
@@ -47,77 +50,130 @@ pub(super) fn parse_select_clauses(parser: &mut Parser<'_>, from: Option<TextRan
     {
         seen.push((index, span));
     }
+    let boundary = |parser: &Parser<'_>| {
+        select::at_clause_boundary(parser) || clause_at(parser, slots).is_some()
+    };
     while parser.peek().is_some() {
-        let Some(index) = choose(
-            parser,
-            syntax,
-            slots.iter().map(|slot| slot.dispatch.as_slice()),
-            Partial::Choose,
-        ) else {
+        let Some(index) = clause_at(parser, slots) else {
             break;
         };
         let slot = &slots[index];
-        // A clause nothing parses yet (`WINDOW`) still has its order and repetition checked, then
-        // ends the SELECT; the statement reports what is left.
-        let mut unparsed = false;
-        parser.guard(Recover::Clause, select::at_clause_boundary, |parser| {
+        parser.guard(Recover::Clause, boundary, |parser| {
             let Some(token) = parser.peek() else {
                 return Ok(());
             };
             if let Some(&(_, first)) = seen.iter().find(|(seen_index, _)| *seen_index == index) {
-                return Err(ParseError::duplicate_clause(token, &slot.key, first));
+                return Err(ParseError::duplicate_clause(token, &slot.key(), first));
             }
             if let Some(&(later, span)) = seen.iter().find(|(seen_index, _)| *seen_index > index) {
                 return Err(ParseError::clause_out_of_order(
                     token,
-                    &slot.key,
-                    &slots[later].key,
+                    &slot.key(),
+                    &slots[later].key(),
                     span,
                 ));
             }
             seen.push((index, token.span));
-            let Some(spec) = &slot.spec else {
-                unparsed = true;
-                return Ok(());
-            };
-            parser.start(node_kind(syntax, &spec.node));
-            parse_rule(parser, syntax, &spec.rule)?;
-            parser.finish();
-            Ok(())
+            match &slot.clause {
+                SlotClause::From => from::parse_from(parser),
+                SlotClause::Rule(spec) => parse_construct(parser, syntax, &spec.node, &spec.rule),
+                SlotClause::Hook(clause) => match syntax.hook(clause.hook()) {
+                    Some(hook) => hooks::run_hook(parser, hook, Entry::Start),
+                    // The builder registers a clause's hook with its slot.
+                    None => Err(parser.error(Expectation::Named(clause.words().into()))),
+                },
+            }
         });
-        if unparsed {
-            break;
-        }
     }
+}
+
+/// The slot whose clause begins at the next tokens.
+fn clause_at(parser: &Parser<'_>, slots: &[ClauseSlot]) -> Option<usize> {
+    choose(
+        parser,
+        0,
+        slots.iter().map(|slot| slot.dispatch.as_slice()),
+        Partial::Choose,
+    )
+    .map(|choice| choice.index)
 }
 
 /// Whether the next tokens begin a clause of a SELECT (a core one or a dialect's), which tells a
 /// bare alias apart from the clause that follows.
 pub(super) fn at_select_clause(parser: &Parser<'_>) -> bool {
-    let syntax = parser.syntax();
-    choose(
-        parser,
-        syntax,
-        syntax
-            .select_clauses()
-            .iter()
-            .map(|slot| slot.dispatch.as_slice()),
-        Partial::Choose,
-    )
-    .is_some()
+    clause_at(parser, parser.syntax().select_clauses()).is_some()
 }
 
-fn join_at(parser: &Parser<'_>, partial: Partial) -> Option<usize> {
-    let syntax = parser.syntax();
-    choose(
+/// What begins at the next tokens: a form whose rule the engine interprets, or a hook.
+pub(super) enum Start<'d> {
+    Rule { node: &'d NodeRef, rule: &'d Rule },
+    Hook(&'d HookSlot),
+}
+
+/// Something chosen by its first words, and how many tokens chose it.
+pub(super) struct Found<'d> {
+    start: Start<'d>,
+    pub(super) len: usize,
+}
+
+/// The form of `forms`, or the hook at a place `chosen` accepts, that begins `offset` tokens ahead.
+fn start_at<'d>(
+    parser: &Parser<'d>,
+    offset: usize,
+    forms: &'d [FormSlot],
+    chosen: fn(&HookPlace) -> bool,
+    partial: Partial,
+) -> Option<Found<'d>> {
+    let hooks = || {
+        let hooks = parser.syntax().hooks().iter();
+        hooks.filter(|hook| chosen(hook.place()))
+    };
+    let choice = choose(
         parser,
-        syntax,
-        syntax
-            .join_forms()
+        offset,
+        forms
             .iter()
-            .map(|join| join.dispatch.as_slice()),
+            .map(|form| form.dispatch.as_slice())
+            .chain(hooks().map(HookSlot::dispatch)),
         partial,
-    )
+    )?;
+    let start = match forms.get(choice.index) {
+        Some(form) => Start::Rule {
+            node: &form.spec.node,
+            rule: &form.spec.rule,
+        },
+        None => Start::Hook(hooks().nth(choice.index - forms.len())?),
+    };
+    Some(Found {
+        start,
+        len: choice.len,
+    })
+}
+
+/// Parse what [`start_at`] found.
+fn parse_start(parser: &mut Parser<'_>, start: &Start<'_>) -> Result<(), ParseError> {
+    match start {
+        Start::Rule { node, rule } => parse_construct(parser, parser.syntax(), node, rule),
+        Start::Hook(slot) => hooks::run_operand_hook(parser, slot),
+    }
+}
+
+/// Parse `rule` in its node.
+fn parse_construct(
+    parser: &mut Parser<'_>,
+    syntax: &Syntax,
+    node: &NodeRef,
+    rule: &Rule,
+) -> Result<(), ParseError> {
+    parser.start(node_kind(syntax, node));
+    parse_rule(parser, syntax, rule)?;
+    parser.finish();
+    Ok(())
+}
+
+fn join_at<'d>(parser: &Parser<'d>, partial: Partial) -> Option<Found<'d>> {
+    let forms = parser.syntax().join_forms();
+    start_at(parser, 0, forms, |place| *place == HookPlace::Join, partial)
 }
 
 /// Whether the next tokens begin a join, which tells a bare alias apart from the join after it.
@@ -125,65 +181,35 @@ pub(super) fn at_join(parser: &Parser<'_>) -> bool {
     join_at(parser, Partial::Reject).is_some()
 }
 
-/// Parse the join that begins at the next tokens. Returns whether there was one.
-pub(super) fn parse_join(parser: &mut Parser<'_>) -> Result<bool, ParseError> {
-    // A join word on its own (`LEFT u`) is still chosen, so the error says what the join needed.
-    let Some(index) = join_at(parser, Partial::Choose) else {
-        return Ok(false);
-    };
-    let syntax = parser.syntax();
-    let join = &syntax.join_forms()[index].spec;
-    parser.start(node_kind(syntax, &join.node));
-    parse_rule(parser, syntax, &join.rule)?;
-    parser.finish();
-    Ok(true)
+/// Whether the next tokens begin a join, even only by its first word (`LEFT u`), so that parsing it
+/// says what the join needed.
+pub(super) fn at_partial_join(parser: &Parser<'_>) -> bool {
+    join_at(parser, Partial::Choose).is_some()
 }
 
-/// What begins a statement other than a query: a form the engine interprets, or a hook.
-enum StatementStart<'d> {
-    Form(&'d FormSpec),
-    Hook(&'d HookSlot),
+/// Parse the join that begins at the next tokens, if there is one.
+pub(super) fn parse_join(parser: &mut Parser<'_>) -> Result<(), ParseError> {
+    match join_at(parser, Partial::Choose) {
+        Some(found) => parse_start(parser, &found.start),
+        None => Ok(()),
+    }
 }
 
 /// The statement form or hook that begins at the next tokens, if any. A statement word on its own
 /// (`CREATE x`) is still chosen, so the error says what the statement needed next.
-fn statement_at<'d>(parser: &Parser<'d>) -> Option<StatementStart<'d>> {
-    let syntax = parser.syntax();
-    let forms = syntax.statement_forms();
-    let hooks = syntax.statement_hooks();
-    let index = choose(
-        parser,
-        syntax,
-        forms
-            .iter()
-            .map(|form| form.dispatch.as_slice())
-            .chain(hooks.iter().map(HookSlot::dispatch)),
-        Partial::Choose,
-    )?;
-    match index.checked_sub(forms.len()) {
-        None => forms
-            .get(index)
-            .map(|slot| StatementStart::Form(&slot.spec)),
-        Some(hook) => hooks.get(hook).map(StatementStart::Hook),
-    }
+fn statement_at<'d>(parser: &Parser<'d>) -> Option<Found<'d>> {
+    let forms = parser.syntax().statement_forms();
+    let is_statement = |place: &HookPlace| *place == HookPlace::Statement;
+    start_at(parser, 0, forms, is_statement, Partial::Choose)
 }
 
 /// Parse the statement form or hook that begins at the next tokens, if there is one.
 pub(super) fn parse_statement_form(parser: &mut Parser<'_>) -> Result<bool, ParseError> {
-    let syntax = parser.syntax();
-    match statement_at(parser) {
-        None => Ok(false),
-        Some(StatementStart::Form(form)) => {
-            parser.start(node_kind(syntax, &form.node));
-            parse_rule(parser, syntax, &form.rule)?;
-            parser.finish();
-            Ok(true)
-        }
-        Some(StatementStart::Hook(slot)) => {
-            run_hook(parser, slot)?;
-            Ok(true)
-        }
-    }
+    let Some(found) = statement_at(parser) else {
+        return Ok(false);
+    };
+    parse_start(parser, &found.start)?;
+    Ok(true)
 }
 
 /// Whether one of the dialect's statement forms or hooks begins at the next tokens.
@@ -191,108 +217,110 @@ pub(super) fn at_statement_form(parser: &Parser<'_>) -> bool {
     statement_at(parser).is_some()
 }
 
-/// Run a hook chosen by its first words, lending it the parser. A hook that consumed nothing is
-/// reported at the token it was chosen by, so the caller's recovery skips it.
-fn run_hook(parser: &mut Parser<'_>, slot: &HookSlot) -> Result<(), ParseError> {
-    let start = parser.next_span();
-    let before = parser.position();
-    let mut api = ParserApi::new(parser.lend(), slot);
-    let outcome = slot.hook().parse(&mut api);
-    *parser = api.into_parser();
-    match outcome {
-        Err(reported) => Err(reported.into_error()),
-        Ok(()) if parser.position() == before => Err(ParseError::hook_made_no_progress(
-            slot.name(),
-            NoProgress::ConsumedNothing,
-            start,
-        )),
-        Ok(()) => Ok(()),
-    }
+/// Whether the next token is one of the dialect's statement terminators (`;`).
+pub(super) fn at_terminator(parser: &Parser<'_>) -> bool {
+    parser
+        .syntax()
+        .separators()
+        .iter()
+        .any(|separator| match separator {
+            Separator::Terminator(symbol) => at_symbol(parser, 0, symbol.text()),
+            // The parser ends a batch itself (`Parser::bump_batch_line`).
+            Separator::BatchLine(_) => false,
+        })
 }
 
-/// Whether the next token is `terminal`, for [`ParserApi::at`].
+fn query_term_at<'d>(parser: &Parser<'d>, offset: usize, partial: Partial) -> Option<Found<'d>> {
+    let is_term = |place: &HookPlace| *place == HookPlace::QueryTerm;
+    start_at(parser, offset, &[], is_term, partial)
+}
+
+/// Whether one of the dialect's query terms begins `offset` tokens ahead.
+pub(super) fn at_query_term(parser: &Parser<'_>, offset: usize) -> bool {
+    query_term_at(parser, offset, Partial::Reject).is_some()
+}
+
+/// Parse the dialect's query term that begins at the next tokens. Returns whether there was one.
+pub(super) fn parse_query_term(parser: &mut Parser<'_>) -> Result<bool, ParseError> {
+    let Some(found) = query_term_at(parser, 0, Partial::Choose) else {
+        return Ok(false);
+    };
+    parse_start(parser, &found.start)?;
+    Ok(true)
+}
+
+/// Whether the next token is `terminal`, for [`ParserApi::at`](crate::hook::ParserApi::at).
 pub(crate) fn hook_at(parser: &Parser<'_>, terminal: &Terminal) -> bool {
     matches_terminal(parser, parser.syntax(), 0, terminal)
 }
 
 /// Whether the next token is an unquoted word the dialect does not reserve, for
-/// [`ParserApi::at_bare_word`].
+/// [`ParserApi::at_bare_word`](crate::hook::ParserApi::at_bare_word).
 pub(crate) fn hook_at_bare_word(parser: &Parser<'_>) -> bool {
     clean_token(parser, 0)
         .is_some_and(|token| token.kind() == TokenKind::Word && parser.is_name(token))
 }
 
-/// Whether the next token is a clean number literal, for [`ParserApi::expect_number`].
+/// Whether the next token is a clean number literal, for
+/// [`ParserApi::expect_number`](crate::hook::ParserApi::expect_number).
 pub(crate) fn hook_at_number(parser: &Parser<'_>) -> bool {
     clean_token(parser, 0).is_some_and(is_number)
 }
 
 /// Consume a literal with the `UESCAPE` clause that may follow a `U&` string, for
-/// [`ParserApi::eat`].
+/// [`ParserApi::eat`](crate::hook::ParserApi::eat).
 pub(crate) fn hook_bump_literal(parser: &mut Parser<'_>) {
     name::bump_literal(parser);
 }
 
-/// Parse a name, or names joined by dots, for [`ParserApi::name_path`].
-pub(crate) fn hook_name_path(
-    parser: &mut Parser<'_>,
-    position: NamePosition,
-) -> Result<(), ParseError> {
-    let spec = NameSpec::new(NameShape::Path, NameRole::Use, position);
-    name::parse_spec(parser, spec)
+/// The expression form, or the expression or prefix hook, that begins at the next tokens, if any.
+/// Only one that matches in full is chosen, so `cast` on its own is still a column name.
+pub(super) fn expression_form_at<'d>(parser: &Parser<'d>) -> Option<Found<'d>> {
+    let forms = parser.syntax().expression_forms();
+    let is_operand =
+        |place: &HookPlace| matches!(place, HookPlace::Expression | HookPlace::Prefix(_));
+    start_at(parser, 0, forms, is_operand, Partial::Reject)
 }
 
-/// The index of the expression form that begins at the next tokens, if any. Only a form that
-/// matches in full is chosen, so `cast` on its own is still a column name.
-fn expression_form_at(parser: &Parser<'_>) -> Option<usize> {
-    let syntax = parser.syntax();
-    choose(
-        parser,
-        syntax,
-        syntax
-            .expression_forms()
-            .iter()
-            .map(|form| form.dispatch.as_slice()),
-        Partial::Reject,
-    )
+impl Found<'_> {
+    pub(super) fn is_hook(&self) -> bool {
+        matches!(self.start, Start::Hook(_))
+    }
+
+    /// Parse what was found at the next tokens.
+    pub(super) fn parse(&self, parser: &mut Parser<'_>) -> Result<(), ParseError> {
+        parse_start(parser, &self.start)
+    }
 }
 
-/// Whether the next tokens begin one of the dialect's expression forms.
-pub(super) fn at_expression_form(parser: &Parser<'_>) -> bool {
-    expression_form_at(parser).is_some()
-}
-
-/// Parse the expression form that begins at the next tokens. Returns whether there was one.
-pub(super) fn parse_expression_form(parser: &mut Parser<'_>) -> Result<bool, ParseError> {
-    let Some(index) = expression_form_at(parser) else {
-        return Ok(false);
-    };
-    let syntax = parser.syntax();
-    let form = &syntax.expression_forms()[index].spec;
-    parser.start(node_kind(syntax, &form.node));
-    parse_rule(parser, syntax, &form.rule)?;
-    parser.finish();
-    Ok(true)
-}
-
-/// A table in `FROM` that a dialect declares a form for, if the next tokens begin one. Returns
-/// whether one was parsed. Only a form that matches in full is chosen, so a table that merely
+/// A table in `FROM` that a dialect declares a form or a hook for, if the next tokens begin one.
+/// Returns whether one was parsed. Only one that matches in full is chosen, so a table that merely
 /// shares a first word with a form (a table named `unnest`) is still an ordinary name.
 pub(super) fn parse_table_source(parser: &mut Parser<'_>) -> Result<bool, ParseError> {
     let syntax = parser.syntax();
     let sources = syntax.table_sources();
-    let Some(index) = choose(
+    let hooks = || {
+        let hooks = syntax.hooks().iter();
+        hooks.filter(|hook| *hook.place() == HookPlace::TableFactor)
+    };
+    let Some(choice) = choose_full(
         parser,
-        syntax,
-        sources.iter().map(|source| source.dispatch.as_slice()),
-        Partial::Reject,
+        sources
+            .iter()
+            .map(|source| source.dispatch.as_slice())
+            .chain(hooks().map(HookSlot::dispatch)),
     ) else {
         return Ok(false);
     };
-    let source = &sources[index].spec;
-    parser.start(node_kind(syntax, &source.node));
-    parse_rule(parser, syntax, &source.rule)?;
-    parser.finish();
+    match sources.get(choice.index) {
+        Some(source) => parse_construct(parser, syntax, &source.spec.node, &source.spec.rule)?,
+        None => {
+            let Some(hook) = hooks().nth(choice.index - sources.len()) else {
+                return Ok(false);
+            };
+            hooks::run_hook(parser, hook, Entry::Start)?;
+        }
+    }
     Ok(true)
 }
 
@@ -321,6 +349,9 @@ pub(crate) fn node_kind(syntax: &Syntax, node: &NodeRef) -> SyntaxKind {
         NodeRef::Role(Role::TypedLiteral) => SyntaxKind::TypedLiteralExpr,
         NodeRef::Role(Role::ArrayLiteral) => SyntaxKind::ArrayExpr,
         NodeRef::Role(Role::StructLiteral) => SyntaxKind::StructExpr,
+        NodeRef::Role(Role::Wildcard) => SyntaxKind::Wildcard,
+        NodeRef::Role(Role::WildcardExcept) => SyntaxKind::WildcardExcept,
+        NodeRef::Role(Role::WildcardReplace) => SyntaxKind::WildcardReplace,
         NodeRef::Role(Role::WindowCall) => SyntaxKind::WindowCallExpr,
         NodeRef::Role(Role::WindowSpec) => SyntaxKind::WindowSpec,
         NodeRef::Role(Role::WindowFrame) => SyntaxKind::WindowFrame,
@@ -357,40 +388,55 @@ enum Partial {
     Reject,
 }
 
-/// The index of the candidate whose form begins at the next token. The longest form that matches
-/// in full wins; failing that, with [`Partial::Choose`], the first whose first terminal matches.
+/// The candidate chosen by the next tokens, and how many of them its key took.
+pub(super) struct Choice {
+    pub(super) index: usize,
+    pub(super) len: usize,
+}
+
+/// The candidate whose whole form begins at the next tokens; the longest wins.
+pub(super) fn choose_full<'k>(
+    parser: &Parser<'_>,
+    candidates: impl Iterator<Item = &'k [Vec<Terminal>]>,
+) -> Option<Choice> {
+    choose(parser, 0, candidates, Partial::Reject)
+}
+
+/// The candidate whose form begins `offset` tokens ahead. The longest form that matches in full
+/// wins; failing that, with [`Partial::Choose`], the first whose first terminal matches.
 fn choose<'k>(
     parser: &Parser<'_>,
-    syntax: &Syntax,
+    offset: usize,
     candidates: impl Iterator<Item = &'k [Vec<Terminal>]>,
     partial_rule: Partial,
-) -> Option<usize> {
-    let mut full: Option<(usize, usize)> = None;
+) -> Option<Choice> {
+    let syntax = parser.syntax();
+    let mut full: Option<Choice> = None;
     let mut partial: Option<usize> = None;
     for (index, keys) in candidates.enumerate() {
         for key in keys {
             let Some((first, rest)) = key.split_first() else {
                 continue;
             };
-            if !matches_terminal(parser, syntax, 0, first) {
+            if !matches_terminal(parser, syntax, offset, first) {
                 continue;
             }
             partial.get_or_insert(index);
-            let matches = rest
-                .iter()
-                .enumerate()
-                .all(|(offset, terminal)| matches_terminal(parser, syntax, offset + 1, terminal));
-            if matches && full.is_none_or(|(_, len)| key.len() > len) {
-                full = Some((index, key.len()));
+            let matches = rest.iter().enumerate().all(|(place, terminal)| {
+                matches_terminal(parser, syntax, offset + place + 1, terminal)
+            });
+            if matches && full.as_ref().is_none_or(|best| key.len() > best.len) {
+                full = Some(Choice {
+                    index,
+                    len: key.len(),
+                });
             }
         }
     }
-    let partial = if partial_rule == Partial::Choose {
-        partial
-    } else {
-        None
-    };
-    full.map(|(index, _)| index).or(partial)
+    full.or(match partial_rule {
+        Partial::Choose => partial.map(|index| Choice { index, len: 1 }),
+        Partial::Reject => None,
+    })
 }
 
 fn matches_terminal(
@@ -459,11 +505,7 @@ fn starts(parser: &Parser<'_>, syntax: &Syntax, rule: &Rule) -> bool {
             // has no type, because `PRIMARY` is reserved.
             Primitive::DataType => name::at_catalog_type(parser) || parser.is_bare_alias(token),
             Primitive::Literal => is_literal(token),
-            Primitive::Query => {
-                token.kind() == TokenKind::LParen
-                    || parser.at_keyword(Keyword::Select)
-                    || parser.at_keyword(Keyword::With)
-            }
+            Primitive::Query => query::at_query_start(parser),
             Primitive::TableReference => parser.is_name(token) || token.kind() == TokenKind::LParen,
         }),
         Rule::Extension(_) => false,
@@ -740,12 +782,9 @@ pub(super) fn parse_query_tail(parser: &mut Parser<'_>) {
     let syntax = parser.syntax();
     let slots = syntax.select_clauses();
     let mut last: Option<usize> = None;
-    while let Some(index) = choose(
-        parser,
-        syntax,
-        slots.iter().map(|slot| slot.dispatch.as_slice()),
-        Partial::Reject,
-    ) {
+    while let Some(Choice { index, .. }) =
+        choose_full(parser, slots.iter().map(|slot| slot.dispatch.as_slice()))
+    {
         let slot = &slots[index];
         let is_tail = matches!(slot.core(), Some(CoreClause::OrderBy | CoreClause::Limit));
         // A repeated or reordered clause is left for the statement to report.
@@ -754,13 +793,10 @@ pub(super) fn parse_query_tail(parser: &mut Parser<'_>) {
         }
         last = Some(index);
         parser.guard(Recover::Clause, select::at_clause_boundary, |parser| {
-            let Some(spec) = &slot.spec else {
+            let Some(spec) = slot.spec() else {
                 return Ok(());
             };
-            parser.start(node_kind(syntax, &spec.node));
-            parse_rule(parser, syntax, &spec.rule)?;
-            parser.finish();
-            Ok(())
+            parse_construct(parser, syntax, &spec.node, &spec.rule)
         });
     }
 }

@@ -4,11 +4,11 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use chronicle_ast::{NotChecked, ObjectName};
+use chronicle_ast::ObjectName;
 use chronicle_catalog::{ObjectKey, RelationInfo, UnknownReason};
 use chronicle_source::Span;
 
-use crate::BindError;
+use crate::{BindError, ReportedPart};
 
 /// A relation definition in one [`Model`]. It is only valid for the model that made it, and it
 /// cannot be built outside this crate. Keep the [`ObjectKey`] to refer to a relation across runs.
@@ -118,7 +118,7 @@ pub struct Model {
     interned: HashMap<(ObjectKey, Span), RelationId>,
     references: Vec<RelationRef>,
     errors: Vec<BindError>,
-    not_checked: Vec<NotChecked>,
+    not_checked: Vec<ReportedPart>,
 }
 
 static NEXT_BRAND: AtomicU32 = AtomicU32::new(0);
@@ -185,11 +185,11 @@ impl Model {
 
     /// The parts of the SQL that were not analysed, in source order. Not an error: unknown is not
     /// wrong.
-    pub fn not_checked(&self) -> &[NotChecked] {
+    pub fn not_checked(&self) -> &[ReportedPart] {
         &self.not_checked
     }
 
-    pub(crate) fn push_not_checked(&mut self, part: NotChecked) {
+    pub(crate) fn push_not_checked(&mut self, part: ReportedPart) {
         self.not_checked.push(part);
     }
 

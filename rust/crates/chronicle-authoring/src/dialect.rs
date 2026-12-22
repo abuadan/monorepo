@@ -39,11 +39,11 @@ use chronicle_language::{
 };
 use chronicle_lexer::IdentifierQuote;
 use chronicle_parser::extension::ParserExtension;
-use chronicle_parser::hook::SyntaxHook;
+use chronicle_parser::hook::{SlotOwner, SlotPlace, SyntaxHook};
 use chronicle_parser::names::{ClauseKey, LevelKey, Name};
 use chronicle_parser::operator_form::{Form, Symbol, Word};
 use chronicle_parser::operators::{Level, LevelPlacement, Operator, SetPlacement};
-use chronicle_parser::spec::{ClauseSpec, FormSpec, Role, SourceSpec};
+use chronicle_parser::spec::{ClauseSpec, FormSpec, Role, Separator, SourceSpec};
 use chronicle_parser::{Parse, Syntax, SyntaxBuilder, SyntaxError, ansi};
 use std::{error::Error, fmt, sync::Arc};
 
@@ -203,6 +203,9 @@ pub enum DialectError {
         second: String,
         lookahead: String,
     },
+    /// A query term hook begins with a word the dialect does not reserve, so a column of that name
+    /// in brackets (`(series)`) would be read as a query. `hook` is the hook's type name.
+    QueryTermNotReserved { hook: String, word: Word },
     /// The operator table has more precedence levels than the parser supports, `max`.
     TooManyLevels { max: usize },
     /// The dialect's private node kinds and hook kinds together need more numbers than a node
@@ -212,6 +215,9 @@ pub enum DialectError {
     DuplicateHook { hook: String },
     /// A rule names an extension that was not registered.
     UnknownExtension { name: String },
+    /// A clause was added to the slot set of a hook type the dialect does not register. `owner` is
+    /// its type name.
+    UnknownSlotOwner { owner: String },
     /// [`DialectBuilder::name_parts`] was given a value outside 1 to 3: a relation key has a
     /// catalog, a schema and a name, no more and no fewer than one.
     InvalidNameParts { parts: u8 },
@@ -269,6 +275,10 @@ impl fmt::Display for DialectError {
             Self::DuplicateHook { hook } => {
                 write!(f, "the hook `{hook}` is registered more than once")
             }
+            Self::UnknownSlotOwner { owner } => write!(
+                f,
+                "a clause belongs to the hook `{owner}`, which is not registered"
+            ),
             Self::UnknownExtension { name } => write!(
                 f,
                 "a rule uses the extension `{name}`, which was not registered with `extension`"
@@ -278,7 +288,7 @@ impl fmt::Display for DialectError {
                 write!(f, "there is no set operator named `{}`", operator.text())
             }
             Self::UnknownClause { clause } => {
-                write!(f, "there is no select clause named `{clause}`")
+                write!(f, "there is no clause `{clause}` to place another beside")
             }
             Self::InvalidOperator { form } => write!(
                 f,
@@ -322,6 +332,11 @@ impl fmt::Display for DialectError {
             } => write!(
                 f,
                 "`{first}` and `{second}` both begin with `{lookahead}`, so the parser cannot tell them apart"
+            ),
+            Self::QueryTermNotReserved { hook, word } => write!(
+                f,
+                "the query term `{hook}` begins with `{0}`, which the dialect does not reserve; reserve it, or a column named `{0}` in brackets would be read as a query",
+                word.text()
             ),
             Self::TooManyLevels { max } => {
                 write!(f, "a dialect can have at most {max} operator levels")
@@ -489,6 +504,69 @@ impl DialectBuilder {
         self
     }
 
+    /// Add a clause parsed by a hook to the slot set `Owner` owns, at `place` among the clauses it
+    /// has: `.clause::<ansi::Select>(Qualify, After(CoreClause::Having))`. The set is keyed by the
+    /// type that owns it and a clause by its hook's type, so neither has a name (D90).
+    pub fn clause<Owner: SlotOwner>(
+        mut self,
+        hook: impl SyntaxHook,
+        place: impl Into<SlotPlace>,
+    ) -> Self {
+        self.syntax = self.syntax.clause::<Owner>(hook, place);
+        self
+    }
+
+    /// Add an expression that stands by itself, parsed by a hook.
+    pub fn expression(mut self, hook: impl SyntaxHook) -> Self {
+        self.syntax = self.syntax.expression(hook);
+        self
+    }
+
+    /// Add an expression form that takes the operand on its right, binding as `level` does. A plain
+    /// prefix operator belongs in the operator table ([`operator`](Self::operator)).
+    pub fn prefix(mut self, level: impl Into<LevelKey>, hook: impl SyntaxHook) -> Self {
+        self.syntax = self.syntax.prefix(level, hook);
+        self
+    }
+
+    /// Add a form between operands that the operator table cannot express, binding as `level` does.
+    pub fn infix(mut self, level: impl Into<LevelKey>, hook: impl SyntaxHook) -> Self {
+        self.syntax = self.syntax.infix(level, hook);
+        self
+    }
+
+    /// Add a form after an operand that the operator table cannot express, binding as `level` does.
+    pub fn postfix(mut self, level: impl Into<LevelKey>, hook: impl SyntaxHook) -> Self {
+        self.syntax = self.syntax.postfix(level, hook);
+        self
+    }
+
+    /// Add a form a table in `FROM` can take, parsed by a hook. The engine reads the alias after it.
+    pub fn table_factor(mut self, hook: impl SyntaxHook) -> Self {
+        self.syntax = self.syntax.table_factor(hook);
+        self
+    }
+
+    /// Add a join to `FROM`, parsed by a hook.
+    pub fn join(mut self, hook: impl SyntaxHook) -> Self {
+        self.syntax = self.syntax.join(hook);
+        self
+    }
+
+    /// Add a form, parsed by a hook, that can stand where a `SELECT` does: as a query statement, a
+    /// subquery or an operand of a set operator.
+    pub fn query_term(mut self, hook: impl SyntaxHook) -> Self {
+        self.syntax = self.syntax.query_term(hook);
+        self
+    }
+
+    /// Enable a separator between statements, beside those of the base: `;`, or a batch word such
+    /// as T-SQL's `GO`. A dialect that extends nothing has none until it enables one.
+    pub fn separator(mut self, separator: Separator) -> Self {
+        self.syntax = self.syntax.separator(separator);
+        self
+    }
+
     /// Register an extension under `name`, for rules to run with `Primitive::Extension`.
     pub fn extension(mut self, name: Name, extension: impl ParserExtension + 'static) -> Self {
         self.syntax = self.syntax.extension(name, extension);
@@ -622,10 +700,14 @@ impl From<SyntaxError> for DialectError {
                 second,
                 lookahead,
             },
+            SyntaxError::QueryTermNotReserved { hook, word } => {
+                Self::QueryTermNotReserved { hook, word }
+            }
             SyntaxError::TooManyLevels { max } => Self::TooManyLevels { max },
             SyntaxError::TooManyNodeKinds { max } => Self::TooManyNodeKinds { max },
             SyntaxError::DuplicateHook { hook } => Self::DuplicateHook { hook },
             SyntaxError::UnknownExtension { name } => Self::UnknownExtension { name },
+            SyntaxError::UnknownSlotOwner { owner } => Self::UnknownSlotOwner { owner },
         }
     }
 }
@@ -984,12 +1066,12 @@ mod tests {
         assert_eq!(ansi().to_string(), "ansi");
     }
 
-    fn names(dialect: &Dialect) -> Vec<&str> {
+    fn names(dialect: &Dialect) -> Vec<String> {
         dialect
             .syntax()
             .select_clauses()
             .iter()
-            .map(|slot| slot.key.as_str())
+            .map(|slot| slot.key().to_string())
             .collect()
     }
 
@@ -1669,9 +1751,50 @@ mod tests {
         assert!(vacuum.syntax().operators().levels().is_empty());
         assert!(vacuum.syntax().statement_forms().is_empty());
         assert!(vacuum.syntax().select_clauses().is_empty());
-        assert_eq!(vacuum.syntax().statement_hooks().len(), 1);
+        assert_eq!(vacuum.syntax().hooks().len(), 1);
         assert!(vacuum.parse("VACUUM").errors().is_empty());
         assert!(!vacuum.parse("SELECT 1").errors().is_empty());
+    }
+
+    /// Every place's builder method registers the hook at that place.
+    #[test]
+    fn a_hook_is_registered_at_the_place_its_method_names() {
+        use chronicle_parser::hook::{After, HookPlace, HookType};
+        let base = || {
+            Dialect::builder("vacuum", ansi().lexical().clone())
+                .extends(&ansi())
+                .reserve([Word::other("VACUUM")])
+        };
+        let level = || LevelKey::from(AnsiLevel::Unary);
+        let having = || After(CoreClause::Having);
+        let is_clause = |place: &HookPlace| {
+            matches!(place, HookPlace::Clause { owner, at }
+                if HookType::name(owner) == "Select" && *at == having().into())
+        };
+        let place = |builder: DialectBuilder| {
+            let dialect = builder.build().unwrap();
+            dialect.syntax().hooks()[0].place().clone()
+        };
+        assert!(is_clause(&place(
+            base().clause::<ansi::Select>(Vacuum, having())
+        )));
+        for (builder, expected) in [
+            (base().statement(Vacuum), HookPlace::Statement),
+            (base().expression(Vacuum), HookPlace::Expression),
+            (base().prefix(level(), Vacuum), HookPlace::Prefix(level())),
+            (base().infix(level(), Vacuum), HookPlace::Infix(level())),
+            (base().postfix(level(), Vacuum), HookPlace::Postfix(level())),
+            (base().table_factor(Vacuum), HookPlace::TableFactor),
+            (base().join(Vacuum), HookPlace::Join),
+            (base().query_term(Vacuum), HookPlace::QueryTerm),
+        ] {
+            assert_eq!(place(builder), expected);
+        }
+        let batches = base()
+            .separator(Separator::BatchLine(Word::other("VACUUM")))
+            .build()
+            .unwrap();
+        assert_eq!(batches.syntax().separators().len(), 2);
     }
 
     /// A dialect whose node kinds do not fit the numbers above the core's fails `build()` with
@@ -1925,10 +2048,17 @@ mod display_parity {
                 second: "b".into(),
                 lookahead: "X".into(),
             },
+            SyntaxError::QueryTermNotReserved {
+                hook: "Series".into(),
+                word: Word::other("series"),
+            },
             SyntaxError::TooManyLevels { max: 64 },
             SyntaxError::TooManyNodeKinds { max: 65_446 },
             SyntaxError::DuplicateHook {
                 hook: "Pragma".into(),
+            },
+            SyntaxError::UnknownSlotOwner {
+                owner: "Export".into(),
             },
             SyntaxError::UnknownExtension {
                 name: "variable".into(),
@@ -1953,9 +2083,11 @@ mod display_parity {
                 | SyntaxError::RoleMisused { .. }
                 | SyntaxError::RuleMustStartWithTerminal { .. }
                 | SyntaxError::AmbiguousForms { .. }
+                | SyntaxError::QueryTermNotReserved { .. }
                 | SyntaxError::TooManyLevels { .. }
                 | SyntaxError::TooManyNodeKinds { .. }
                 | SyntaxError::DuplicateHook { .. }
+                | SyntaxError::UnknownSlotOwner { .. }
                 | SyntaxError::UnknownExtension { .. } => {}
             }
         }

@@ -11,13 +11,15 @@
 mod lexical;
 mod types;
 
+use crate::hook::HookType;
 use crate::names::Name;
+use crate::operator_form::Symbol;
 use crate::operators::{OperatorTable, SetOperators};
 use crate::spec::{
-    Anchor, ClauseSlot, ClauseSpec, CoreClause, FormSlot, LOOKAHEAD, NodeRef, Terminal, core_forms,
-    core_joins, core_statements,
+    Anchor, ClauseSlot, ClauseSpec, CoreClause, FormSlot, LOOKAHEAD, NodeRef, Separator,
+    SlotClause, Terminal, core_forms, core_joins, core_statements,
 };
-use crate::syntax::{Grammar, Syntax};
+use crate::syntax::{Grammar, SlotSet, Syntax};
 use chronicle_language::keywords::NON_RESERVED;
 use chronicle_language::{
     AsName, DialectLabel, Fold, Keyword, KeywordClass, NameRules, TypeSpellings, Word, Words,
@@ -137,6 +139,11 @@ pub fn type_spellings() -> TypeSpellings {
     types::ansi_types()
 }
 
+/// SCAFFOLD(M20-12): remove when ANSI's `SELECT` is a hook. `SELECT` as the owner of its slot set
+/// (`.clause::<ansi::Select>(..)`); the core grammar still parses it.
+#[derive(Debug, Clone, Copy)]
+pub struct Select;
+
 /// ANSI's grammar tables: its operator levels, set operators, clause slots and forms.
 #[allow(
     clippy::expect_used,
@@ -155,39 +162,44 @@ pub(crate) fn grammar() -> Grammar {
     Grammar {
         operators: OperatorTable::new(crate::operators::ansi_levels()),
         set_operators: SetOperators::ansi(),
-        clauses: CoreClause::ALL
-            .iter()
-            .enumerate()
-            .map(|(index, &core)| {
-                let spec = core.grammar().map(|(role, rule)| {
-                    let anchor = match index.checked_sub(1).and_then(|i| CoreClause::ALL.get(i)) {
-                        Some(previous) => Anchor::After((*previous).into()),
-                        None => Anchor::Before(CoreClause::From.into()),
-                    };
-                    ClauseSpec::new(
-                        Name::new(core.name()).expect("core clause names are snake_case"),
-                        anchor,
-                        NodeRef::Role(role),
-                        rule,
-                    )
-                });
-                let dispatch = match &spec {
-                    Some(spec) => spec.rule.dispatch_keys().into_iter().collect(),
-                    None => vec![
-                        core.words()
-                            .into_iter()
-                            .take(LOOKAHEAD)
-                            .map(Terminal::Word)
-                            .collect(),
-                    ],
-                };
-                ClauseSlot {
-                    key: core.into(),
-                    spec,
-                    dispatch,
-                }
-            })
-            .collect(),
+        slot_sets: vec![SlotSet {
+            owner: HookType::of::<Select>(),
+            slots: CoreClause::ALL
+                .iter()
+                .enumerate()
+                .map(|(index, &core)| {
+                    let spec = core.grammar().map(|(role, rule)| {
+                        let anchor = match index.checked_sub(1).and_then(|i| CoreClause::ALL.get(i))
+                        {
+                            Some(previous) => Anchor::After((*previous).into()),
+                            None => Anchor::Before(CoreClause::From.into()),
+                        };
+                        ClauseSpec::new(
+                            Name::new(core.name()).expect("core clause names are snake_case"),
+                            anchor,
+                            NodeRef::Role(role),
+                            rule,
+                        )
+                    });
+                    match spec {
+                        Some(spec) => ClauseSlot {
+                            dispatch: spec.rule.dispatch_keys().into_iter().collect(),
+                            clause: SlotClause::Rule(spec),
+                        },
+                        None => ClauseSlot {
+                            clause: SlotClause::From,
+                            dispatch: vec![
+                                core.words()
+                                    .into_iter()
+                                    .take(LOOKAHEAD)
+                                    .map(Terminal::Word)
+                                    .collect(),
+                            ],
+                        },
+                    }
+                })
+                .collect(),
+        }],
         sources: Vec::new(),
         forms: slots(core_forms()),
         joins: slots(core_joins()),
@@ -195,6 +207,7 @@ pub(crate) fn grammar() -> Grammar {
         token_forms: Vec::new(),
         private_kinds: Vec::new(),
         extensions: Vec::new(),
-        statement_hooks: Vec::new(),
+        hooks: Vec::new(),
+        separators: vec![Separator::Terminator(Symbol::Semicolon)],
     }
 }

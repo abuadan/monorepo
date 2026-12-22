@@ -49,7 +49,7 @@ fn project_reports_an_unknown_table_and_exits_1() {
     assert!(stderr.contains("unknown_table.sql:2:15"), "{stderr}");
     assert!(stderr.contains("no table named `order_lines`"), "{stderr}");
     assert!(
-        stderr.contains("checked 1 file(s): 1 error(s), 0 part(s) not checked"),
+        stderr.contains("checked 1 file(s): 1 error(s), 1 part(s) not checked"),
         "{stderr}"
     );
 }
@@ -65,7 +65,7 @@ fn project_resolves_a_table_regardless_of_case() {
     assert!(
         String::from_utf8(output.stdout)
             .unwrap()
-            .contains("checked 1 file(s): 0 error(s), 0 part(s) not checked")
+            .contains("checked 1 file(s): 0 error(s), 1 part(s) not checked")
     );
 }
 
@@ -151,8 +151,32 @@ fn project_reports_a_name_error_and_the_parse_error_after_a_stray_statement() {
     assert!(stderr.contains("no table named `zz`"), "{stderr}");
     assert!(stderr.contains("expected"), "{stderr}");
     assert!(
-        stderr.contains("checked 1 file(s): 2 error(s), 0 part(s) not checked"),
+        stderr.contains("checked 1 file(s): 2 error(s), 1 part(s) not checked"),
         "{stderr}"
+    );
+}
+
+#[test]
+fn project_counts_every_clause_it_does_not_check() {
+    let output = run(&[
+        "--project",
+        "CREATE TABLE t (a int); SELECT nonexistent FROM t WHERE zzz = 1",
+    ]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let stderr = stderr(&output);
+    assert!(
+        stderr.contains("the select list is not checked yet"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("the `WHERE` clause is not checked yet"),
+        "{stderr}"
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("checked 1 file(s): 0 error(s), 2 part(s) not checked"),
+        "{stdout}"
     );
 }
 
@@ -168,7 +192,10 @@ fn project_reports_not_checked_parts_without_failing() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let stderr = stderr(&output);
     assert!(stderr.contains("chronicle::bind::not_checked"), "{stderr}");
-    assert!(stderr.contains("M7-04"), "{stderr}");
+    assert!(
+        stderr.contains("`WITH` queries are not checked yet"),
+        "{stderr}"
+    );
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
         stdout.contains("checked 1 file(s): 0 error(s), 1 part(s) not checked"),
@@ -189,7 +216,7 @@ fn project_counts_errors_and_not_checked_parts_separately() {
     let stderr = stderr(&output);
     assert!(stderr.contains("no table named `nope`"), "{stderr}");
     assert!(
-        stderr.contains("checked 1 file(s): 1 error(s), 1 part(s) not checked"),
+        stderr.contains("checked 1 file(s): 1 error(s), 3 part(s) not checked"),
         "{stderr}"
     );
 }
@@ -207,13 +234,16 @@ fn project_reports_a_where_subquery_as_not_checked() {
     let stderr = stderr(&output);
     assert_eq!(
         stderr.matches("chronicle::bind::not_checked").count(),
-        1,
+        3,
         "{stderr}"
     );
-    assert!(stderr.contains("M7-04"), "{stderr}");
+    assert!(
+        stderr.contains("subqueries outside `FROM` are not checked yet"),
+        "{stderr}"
+    );
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
-        stdout.contains("checked 1 file(s): 0 error(s), 1 part(s) not checked"),
+        stdout.contains("checked 1 file(s): 0 error(s), 3 part(s) not checked"),
         "{stdout}"
     );
 }
@@ -235,7 +265,7 @@ fn project_names_dialect_syntax_it_does_not_check() {
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
-        stdout.contains("checked 1 file(s): 0 error(s), 1 part(s) not checked"),
+        stdout.contains("checked 1 file(s): 0 error(s), 2 part(s) not checked"),
         "{stdout}"
     );
 }

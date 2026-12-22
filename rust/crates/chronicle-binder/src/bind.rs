@@ -1,7 +1,9 @@
 //! Binding table references against a catalog.
 
 use chronicle_ast::{
-    CreateTable, FromItem, NotChecked, ObjectName, Query, Quote, Statement, TableBody,
+    Clause, CreateTable, FromItem, Join, JoinCondition, Loc, Located, NotChecked, NotCheckedReason,
+    ObjectName, Query, QueryBody, Quote, Select, Statement, TableBody, TableRef, TableSource,
+    Visit,
 };
 use chronicle_catalog::{Catalog, Listing, Lookup, ObjectKey, Qualifier, TooManyNameParts};
 use chronicle_language::{DialectLabel, NameRules, Words};
@@ -9,7 +11,7 @@ use chronicle_source::Span;
 
 use crate::error::{Alternatives, DefaultSchema, SameName};
 use crate::suggest::{Similar, Writing, same_named, suggest, written_part};
-use crate::{BindError, Model, Resolution};
+use crate::{BindError, Model, ReportedPart, Resolution};
 
 /// Binds the table references of `statements` against `catalog`. Queries, and the queries of
 /// `CREATE TABLE ... AS`, make references; every part not analysed yet is kept in
@@ -35,7 +37,7 @@ pub fn bind(
         match statement {
             Statement::Query(query) => bind_query(&mut model, query, catalog, language),
             Statement::CreateTable(create) => bind_create(&mut model, create, catalog, language),
-            Statement::NotChecked(part) => model.push_not_checked(part.clone()),
+            Statement::NotChecked(part) => model.push_not_checked(part.into()),
             Statement::Error(_) => {}
         }
     }
@@ -57,14 +59,14 @@ fn bind_create(
     language: &Parts<'_>,
 ) {
     let mut references: Vec<&ObjectName> = Vec::new();
-    let mut parts: Vec<NotChecked> = Vec::new();
+    let mut parts: Vec<ReportedPart> = Vec::new();
     for column in &create.columns {
         references.extend(&column.references);
-        parts.extend(column.not_checked.iter().cloned());
+        parts.extend(column.not_checked.iter().map(ReportedPart::from));
     }
     for constraint in &create.constraints {
         references.extend(&constraint.references);
-        parts.extend(constraint.not_checked.iter().cloned());
+        parts.extend(constraint.not_checked.iter().map(ReportedPart::from));
     }
     references.sort_by_key(|name| name.loc.0.range.start());
     for name in references {
@@ -72,26 +74,191 @@ fn bind_create(
     }
     match &create.body {
         TableBody::Query(query) => bind_query(model, query, catalog, language),
-        TableBody::NotChecked(part) => parts.push(part.clone()),
         TableBody::Columns => {}
     }
-    parts.sort_by_key(|part| part.loc.0.range.start());
+    parts.sort_by_key(|part| part.span.range.start());
     for part in parts {
         model.push_not_checked(part);
     }
 }
 
 fn bind_query(model: &mut Model, query: &Query, catalog: &dyn Catalog, language: &Parts<'_>) {
-    let mut parts: Vec<NotChecked> = query.select.not_checked.clone();
-    for item in &query.select.from {
-        match item {
-            FromItem::Table(name) => bind_reference(model, name, catalog, language),
-            FromItem::NotChecked(part) => parts.push(part.clone()),
+    let mut found = Found::default();
+    found.query(query);
+    found.tables.sort_by_key(|name| name.loc.0.range.start());
+    for name in found.tables {
+        bind_reference(model, name, catalog, language);
+    }
+    // Stable, so a clause comes before a subquery that starts where it does.
+    found.parts.sort_by_key(|part| part.span.range.start());
+    for part in found.parts {
+        model.push_not_checked(part);
+    }
+}
+
+/// What a query holds for binding: the tables to bind, and every part binding does not analyse yet.
+///
+/// The owned AST has a place for every part, so what is not analysed is decided here, not in
+/// lowering. Each type is taken apart field by field, without `..`, so a clause added to the AST
+/// does not compile until it is bound or reported. A clause that a slice of M22 binds stops being
+/// reported here.
+#[derive(Default)]
+struct Found<'a> {
+    tables: Vec<&'a ObjectName>,
+    parts: Vec<ReportedPart>,
+}
+
+impl<'a> Found<'a> {
+    fn not_checked(&mut self, reason: NotCheckedReason, loc: &Loc) {
+        self.parts.push(ReportedPart {
+            reason,
+            span: loc.0,
+        });
+    }
+
+    /// Reports `clause`, and separately each outermost subquery and each part lowering kept as not
+    /// checked in what `visit` shows of the clause.
+    fn clause(&mut self, clause: Clause, loc: &Loc, visit: impl FnOnce(&mut Inside<'_>)) {
+        self.not_checked(NotCheckedReason::Clause(clause), loc);
+        visit(&mut Inside(&mut self.parts));
+    }
+
+    fn query(&mut self, query: &'a Query) {
+        let Query {
+            with,
+            body,
+            order_by,
+            limit,
+            loc,
+        } = query;
+        // A CTE's name would read as an unknown table, so nothing in the query binds until M22-06.
+        if with.is_some() {
+            return self.not_checked(NotCheckedReason::WithClause, loc);
+        }
+        match body {
+            QueryBody::Select(select) => self.select(select),
+            QueryBody::Query(inner) => self.query(inner),
+            QueryBody::NotChecked(part) => self.parts.push(part.into()),
+            QueryBody::SetOperation(_) => {
+                return self.not_checked(NotCheckedReason::SetOperation, loc);
+            }
+        }
+        if let Some(Located { value: items, loc }) = order_by {
+            self.clause(Clause::OrderBy, loc, |inside| {
+                items.iter().for_each(|item| inside.visit_sort_item(item));
+            });
+        }
+        if let Some(limit) = limit {
+            self.clause(Clause::Limit, &limit.loc, |inside| {
+                inside.visit_limit(limit)
+            });
         }
     }
-    parts.sort_by_key(|part| part.loc.0.range.start());
-    for part in parts {
-        model.push_not_checked(part);
+
+    fn select(&mut self, select: &'a Select) {
+        let Select {
+            quantifier,
+            items,
+            from,
+            where_clause,
+            group_by,
+            having,
+            windows,
+            not_checked,
+            loc: _,
+        } = select;
+        if let Some(Located { value: _, loc }) = quantifier {
+            self.not_checked(NotCheckedReason::Clause(Clause::Quantifier), loc);
+        }
+        self.clause(Clause::SelectList, &items.loc, |inside| {
+            items
+                .value
+                .iter()
+                .for_each(|item| inside.visit_select_item(item));
+        });
+        for FromItem { table, joins } in from {
+            self.table(table, AliasReport::OnItsOwn);
+            for join in joins {
+                self.join(join);
+            }
+        }
+        for (clause, condition) in [(Clause::Where, where_clause), (Clause::Having, having)] {
+            if let Some(Located { value, loc }) = condition {
+                self.clause(clause, loc, |inside| inside.visit_expr(value));
+            }
+        }
+        if let Some(Located { value: keys, loc }) = group_by {
+            self.clause(Clause::GroupBy, loc, |inside| {
+                keys.iter().for_each(|key| inside.visit_expr(key));
+            });
+        }
+        if let Some(Located { value, loc }) = windows {
+            self.clause(Clause::Window, loc, |inside| {
+                value
+                    .iter()
+                    .for_each(|window| inside.visit_named_window(window));
+            });
+        }
+        self.parts
+            .extend(not_checked.iter().map(ReportedPart::from));
+    }
+
+    fn join(&mut self, join: &'a Join) {
+        let Join {
+            natural: _,
+            kind: _,
+            table,
+            condition,
+            loc,
+        } = join;
+        self.clause(Clause::Join, loc, |inside| match condition {
+            Some(JoinCondition::On(condition)) => inside.visit_expr(condition),
+            Some(JoinCondition::Using(_)) | None => {}
+        });
+        self.table(table, AliasReport::WithItsJoin);
+    }
+
+    fn table(&mut self, table: &'a TableRef, report: AliasReport) {
+        let TableRef {
+            source,
+            alias,
+            loc: _,
+        } = table;
+        match source {
+            TableSource::Name(name) => self.tables.push(name),
+            TableSource::Subquery(query) => {
+                self.not_checked(NotCheckedReason::SubqueryInFrom, &query.loc);
+            }
+            TableSource::NotChecked(part) => self.parts.push(part.into()),
+        }
+        if let (Some(alias), AliasReport::OnItsOwn) = (alias, report) {
+            self.not_checked(NotCheckedReason::Clause(Clause::TableAlias), &alias.loc);
+        }
+    }
+}
+
+/// Which part a table's alias is reported in.
+enum AliasReport {
+    /// A part of its own.
+    OnItsOwn,
+    /// The join that reads the table, which covers the alias.
+    WithItsJoin,
+}
+
+/// Collects the parts inside a clause that are reported beside it.
+struct Inside<'p>(&'p mut Vec<ReportedPart>);
+
+impl Visit for Inside<'_> {
+    /// Only the outermost subquery is reported: it covers everything in it.
+    fn visit_query(&mut self, query: &Query) {
+        self.0.push(ReportedPart {
+            reason: NotCheckedReason::SubqueryInExpression,
+            span: query.loc.0,
+        });
+    }
+
+    fn visit_not_checked(&mut self, part: &NotChecked) {
+        self.0.push(part.into());
     }
 }
 

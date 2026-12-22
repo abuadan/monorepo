@@ -24,9 +24,24 @@ Chronicle is the bottom layer: it understands SQL, and other tools are built on 
 
 ## Today
 
-The parser half is complete, and name checking has started: an owned AST, a catalog and a binder report unknown tables. Columns, types, project descriptions, lineage and everything on top are not built yet; [roadmap.md](roadmap.md) says where things stand and what comes next.
+The parser builds a lossless syntax tree, recovers from errors and lets a dialect add syntax through typed hooks at nine places (the built-in dialects use only a statement hook so far), but it accepts only part of real SQL. Measured on 22 December 2026 over 615 statements harvested from sqlparser-rs's test suites, counting a statement as accepted when it parses without a diagnostic:
 
-The `chronicle-cli` package builds the `chronicle` binary. From `rust/`:
+| Upstream file | Parsed with | Accepted |
+|---|---|---|
+| Postgres | `postgres` | 20 of 207 |
+| Snowflake | `snowflake` | 29 of 278 |
+| BigQuery | `ansi` (no dialect yet) | 2 of 40 |
+| Databricks | `ansi` (no dialect yet) | 5 of 45 |
+| Hive | `ansi` (no dialect yet) | 6 of 45 |
+| All | | 62 of 615 |
+
+Everyday Postgres such as `ON CONFLICT`, `DISTINCT ON`, `ILIKE` and `RETURNING *` does not parse yet. [conventions.md](conventions.md) ("Verify") has the command that measures these again.
+
+Name checking has started: an owned AST, a catalog and a binder report unknown tables. Columns, types, project descriptions, lineage and everything on top are not built yet; [roadmap.md](roadmap.md) says where things stand and what comes next.
+
+The `chronicle-cli` package builds the `chronicle` binary. To use a dialect of your own, build your own binary: a three-line `main` that calls `chronicle_cli::run(Registry::builtin().with(acme::dialect()))` accepts `--dialect acme` and otherwise behaves as `chronicle` ([design.md](design.md#your-own-dialect-without-a-release); the `acme-dialect` crate is an example).
+
+From `rust/`:
 
 ```sh
 cargo run -p chronicle-cli -- --query "SELECT t.a + b FROM t"            # print the CST of some SQL

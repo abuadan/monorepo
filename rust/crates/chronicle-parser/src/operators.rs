@@ -339,6 +339,13 @@ impl OperatorTable {
         self.levels.iter().position(|l| &l.name == level)
     }
 
+    /// How an operator of `kind` on `level` binds, for a hook placed on the level. `None` if the
+    /// table has no such level.
+    pub(crate) fn binding_at(&self, level: &LevelKey, kind: OpKind) -> Option<Binding> {
+        let index = self.position(level)?;
+        Some(binding(index, self.levels.get(index)?.assoc, kind))
+    }
+
     /// The operator of this kind whose form is the longest prefix of `tokens` (compared ASCII
     /// case-insensitively), with its binding and how many tokens it used.
     pub fn longest_match(

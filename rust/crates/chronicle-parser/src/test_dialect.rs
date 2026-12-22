@@ -3,11 +3,11 @@
 //! assembled in `chronicle-authoring`, which the parser cannot depend on.
 
 use crate::extension::ParserExtension;
-use crate::hook::SyntaxHook;
+use crate::hook::{SlotOwner, SlotPlace, SyntaxHook};
 use crate::names::{LevelKey, Name};
 use crate::operator_form::{Symbol, Word};
 use crate::operators::{Level, LevelPlacement, Operator, SetPlacement};
-use crate::spec::{ClauseSpec, FormSpec, SourceSpec};
+use crate::spec::{ClauseSpec, FormSpec, Separator, SourceSpec};
 use crate::{Syntax, SyntaxBuilder, SyntaxError, ansi};
 use chronicle_language::{DialectLabel, TypeSpec, TypeSpellingsBuilder, WordsBuilder};
 use chronicle_lexer::LexicalConfig;
@@ -105,6 +105,55 @@ impl TestDialect {
 
     pub(crate) fn statement(mut self, hook: impl SyntaxHook) -> Self {
         self.syntax = self.syntax.statement(hook);
+        self
+    }
+
+    pub(crate) fn clause<Owner: SlotOwner>(
+        mut self,
+        hook: impl SyntaxHook,
+        place: impl Into<SlotPlace>,
+    ) -> Self {
+        self.syntax = self.syntax.clause::<Owner>(hook, place);
+        self
+    }
+
+    pub(crate) fn expression(mut self, hook: impl SyntaxHook) -> Self {
+        self.syntax = self.syntax.expression(hook);
+        self
+    }
+
+    pub(crate) fn prefix(mut self, level: impl Into<LevelKey>, hook: impl SyntaxHook) -> Self {
+        self.syntax = self.syntax.prefix(level, hook);
+        self
+    }
+
+    pub(crate) fn infix(mut self, level: impl Into<LevelKey>, hook: impl SyntaxHook) -> Self {
+        self.syntax = self.syntax.infix(level, hook);
+        self
+    }
+
+    pub(crate) fn postfix(mut self, level: impl Into<LevelKey>, hook: impl SyntaxHook) -> Self {
+        self.syntax = self.syntax.postfix(level, hook);
+        self
+    }
+
+    pub(crate) fn table_factor(mut self, hook: impl SyntaxHook) -> Self {
+        self.syntax = self.syntax.table_factor(hook);
+        self
+    }
+
+    pub(crate) fn join(mut self, hook: impl SyntaxHook) -> Self {
+        self.syntax = self.syntax.join(hook);
+        self
+    }
+
+    pub(crate) fn query_term(mut self, hook: impl SyntaxHook) -> Self {
+        self.syntax = self.syntax.query_term(hook);
+        self
+    }
+
+    pub(crate) fn separator(mut self, separator: Separator) -> Self {
+        self.syntax = self.syntax.separator(separator);
         self
     }
 

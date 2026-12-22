@@ -1,0 +1,21 @@
+# A test-only crate standing for a user's own dialect (D74). It is not a Chronicle crate: it
+# uses only what a user has, the `chronicle` facade and `chronicle_cli::run`.
+[package]
+name = "acme-dialect"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "acme"
+path = "src/main.rs"
+
+[dependencies]
+chronicle = { path = "../chronicle" }
+chronicle-cli = { path = "../chronicle-cli" }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

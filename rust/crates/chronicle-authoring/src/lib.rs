@@ -83,6 +83,9 @@ pub use chronicle_lexer::{
     SourceTooLarge, StringParts, StringPrefix, StringQuoting, StringShape, TextRange, TextSize,
     Token, TokenKind,
 };
+/// SCAFFOLD(M20-12): remove when ANSI's `SELECT` is a hook in `chronicle-dialects`. The owner of
+/// `SELECT`'s slot set, which dialects reach as `chronicle_dialects::ansi::Select`.
+pub use chronicle_parser::ansi::Select as AnsiSelect;
 /// SCAFFOLD(M20-12): remove when M20-12 moves ANSI's parts into `chronicle-dialects`. ANSI's
 /// lexing, which the parser holds until then. Only `chronicle_dialects::ansi` reads it.
 pub use chronicle_parser::ansi::lexical as ansi_lexical;

@@ -47,7 +47,24 @@ rust_test(
 # Cargo integration test: tests/invariants.rs (generated-input invariants).
 rust_test(
     name = "invariants_test",
+    # The 200,000-term chains take over four minutes in an unoptimised build; the default limit is
+    # five.
+    timeout = "long",
     srcs = ["tests/invariants.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle",
+        "//rust/crates/chronicle-dialects",
+    ],
+)
+
+# Cargo integration test: tests/lowering.rs (nothing in a query is dropped; reads the dialects'
+# fixtures via include_str!).
+rust_test(
+    name = "lowering_test",
+    srcs = ["tests/lowering.rs"],
+    compile_data = ["//rust/crates/chronicle-dialects:fixtures"],
     edition = "2024",
     lint_config = ":lints",
     deps = [

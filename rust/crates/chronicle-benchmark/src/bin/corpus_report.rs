@@ -1,6 +1,7 @@
 use chronicle::{Dialect, parse};
 use chronicle_benchmark::{
-    Case, ansi_cases, pending_dialect_cases, postgres_cases, snowflake_cases,
+    Case, Coverage, ansi_cases, pending_dialect_cases, postgres_cases, snowflake_cases,
+    upstream_coverage,
 };
 
 fn report(name: &str, cases: Vec<Case>, dialect: &Dialect) {
@@ -46,5 +47,21 @@ fn main() {
     println!(
         "Other dialect examples not run (no Chronicle configuration yet): {}",
         pending_dialect_cases().len()
+    );
+    report_upstream(&upstream_coverage());
+}
+
+fn report_upstream(coverage: &[Coverage]) {
+    println!("sqlparser-rs corpus (a dialect with no Chronicle configuration is parsed as ansi):");
+    for file in coverage {
+        println!(
+            "  {}: {}/{} accepted",
+            file.dialect, file.accepted, file.total
+        );
+    }
+    println!(
+        "  total: {}/{} accepted",
+        coverage.iter().map(|file| file.accepted).sum::<usize>(),
+        coverage.iter().map(|file| file.total).sum::<usize>()
     );
 }

@@ -67,6 +67,26 @@ Any spelling a dialect accepts that is not ANSI SQL; parsed by that dialect's ho
 **Dialect hook**:
 Typed Rust code a dialect supplies for one construct: how it parses (`SyntaxHook`) and how it lowers (`LowerHook`), on one type registered once.
 
+**Place**:
+A point in the grammar where the parser engine lets a dialect register a syntax hook: statement, clause, expression atom, prefix, infix, postfix, table factor, join, query term (`HookPlace`), and, once built, after a star.
+_Avoid_: position (that is where a name stands, `NamePosition`), extension point
+
+**Slot set**:
+The ordered clauses one construct accepts, each at most once, keyed by the hook type that owns it. `SELECT`'s is owned by `ansi::Select`.
+
+**Query term**:
+What can stand as the body of a query, on its own or on either side of a set operator: a `SELECT`, a query in brackets, or a form a dialect adds.
+
+**Shape contract**:
+What the conformance harness requires of a core node kind, whichever dialect built the node: which children it has and how many of each.
+
+**Statement separator**:
+What a dialect lets stand between two statements (`Separator`): a terminator such as `;`, or a batch line.
+_Avoid_: delimiter
+
+**Batch line**:
+A separator that is a word alone on its line, comments aside, such as T-SQL's `GO`; anywhere else the word is an ordinary word.
+
 **Engine**:
 A running SQL system in an environment, with one dialect and a version, such as the `warehouse` Postgres 16.
 _Avoid_: database (when the running system is meant)

@@ -6,6 +6,7 @@
 //! tagged with a [`NodeRef`]: a [`Role`] (a kind the core owns and understands, so tools treat it
 //! the same in every dialect) or a private name (an opaque kind the dialect owns).
 
+use crate::hook::HookClause;
 use crate::names::{ClauseKey, Name, NodeName};
 use crate::operator_form::{Symbol, Word};
 use chronicle_language::Keyword;
@@ -98,6 +99,15 @@ pub enum Role {
     ArrayLiteral => "array_literal",
     /// `STRUCT(1 AS a, 2)`. Valid as an expression form.
     StructLiteral => "struct_literal",
+    /// `*` with what a dialect writes after it, `* EXCEPT (a)` (D42). Valid as an expression form.
+    /// It holds the `*`, then a [`Role::WildcardExcept`], a [`Role::WildcardReplace`] or both.
+    Wildcard => "wildcard",
+    /// The columns a wildcard leaves out: names, with the dialect's words and punctuation. Valid
+    /// inside a rule.
+    WildcardExcept => "wildcard_except",
+    /// The columns a wildcard replaces: for each, an expression and then the column's name, with
+    /// the dialect's words and punctuation. Valid inside a rule.
+    WildcardReplace => "wildcard_replace",
     /// A function call with a window: `f(x) OVER (...)`. Valid as an operator node.
     WindowCall => "window_call",
     /// The parenthesised definition of a window. Valid inside a rule.
@@ -171,9 +181,12 @@ impl Role {
             | Self::Interval
             | Self::TypedLiteral
             | Self::ArrayLiteral
-            | Self::StructLiteral => place == Place::Expression,
+            | Self::StructLiteral
+            | Self::Wildcard => place == Place::Expression,
             Self::WindowCall => place == Place::Operator,
-            Self::WindowSpec
+            Self::WildcardExcept
+            | Self::WildcardReplace
+            | Self::WindowSpec
             | Self::WindowFrame
             | Self::NamedWindow
             | Self::Values
@@ -1064,17 +1077,26 @@ impl TokenForm {
     }
 }
 
-/// One slot in a select's ordered clause list: a core clause, or one a dialect added.
+/// One slot in an ordered set of clauses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ClauseSlot {
-    /// Which clause this slot is: a core one, or one a dialect declared.
-    pub key: ClauseKey,
-    /// `None` for a clause the parser's own code handles (`FROM`) or does not parse yet (`WINDOW`).
-    pub spec: Option<ClauseSpec>,
+    /// What parses the clause, which also says which clause it is ([`ClauseSlot::key`]).
+    pub clause: SlotClause,
     /// The ways the clause can begin (see [`Rule::dispatch_keys`]), computed once when the dialect
     /// is built. A core clause begins with its ANSI words.
     pub dispatch: Vec<Vec<Terminal>>,
+}
+
+/// What parses the clause of a slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlotClause {
+    /// `FROM`, which the parser's own code handles.
+    From,
+    /// A rule the engine interprets: a core clause's, or one a dialect declared.
+    Rule(ClauseSpec),
+    /// A hook of the dialect.
+    Hook(HookClause),
 }
 
 catalog! {
@@ -1292,9 +1314,60 @@ pub(crate) fn dispatch_keys_of(rule: &Rule) -> BTreeSet<Vec<Terminal>> {
 }
 
 impl ClauseSlot {
+    /// Which clause this slot is, for anchors and messages.
+    pub fn key(&self) -> ClauseKey {
+        match &self.clause {
+            SlotClause::From => CoreClause::From.into(),
+            SlotClause::Rule(spec) => spec.name.clone().into(),
+            SlotClause::Hook(clause) => ClauseKey::Hook(clause.clone()),
+        }
+    }
+
+    /// The rule that parses the clause, if one does.
+    pub fn spec(&self) -> Option<&ClauseSpec> {
+        match &self.clause {
+            SlotClause::Rule(spec) => Some(spec),
+            SlotClause::From | SlotClause::Hook(_) => None,
+        }
+    }
+
     /// The core clause this slot is, or `None` for a clause a dialect declared.
     pub fn core(&self) -> Option<CoreClause> {
-        self.key.core()
+        match &self.clause {
+            SlotClause::From => Some(CoreClause::From),
+            SlotClause::Rule(spec) => CoreClause::from_name(spec.name.as_str()),
+            SlotClause::Hook(_) => None,
+        }
+    }
+}
+
+/// What a dialect lets stand between statements, beside the end of the input.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Separator {
+    /// A symbol that ends a statement wherever it stands: `;`.
+    Terminator(Symbol),
+    /// A word that ends a batch of statements when it is alone on its line, comments aside: `GO`
+    /// in T-SQL. Anywhere else the word is an ordinary one. No construct runs past it, as if the
+    /// input ended there.
+    BatchLine(Word),
+}
+
+impl Separator {
+    /// The separator as written in SQL.
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Terminator(symbol) => symbol.text(),
+            Self::BatchLine(word) => word.text(),
+        }
+    }
+}
+
+impl std::fmt::Display for Separator {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Terminator(symbol) => write!(f, "`{}`", symbol.text()),
+            Self::BatchLine(word) => write!(f, "`{}` on its own line", word.text()),
+        }
     }
 }
 

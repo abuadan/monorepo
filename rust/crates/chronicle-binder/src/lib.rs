@@ -20,7 +20,7 @@ mod suggest;
 pub use bind::bind;
 pub use error::{BindError, BindErrorKind, SameName};
 pub use model::{ForeignId, KeyLookup, Model, RelationDef, RelationId, RelationRef, Resolution};
-pub use not_checked::not_checked_diagnostic;
+pub use not_checked::{ReportedPart, not_checked_diagnostic};
 
 #[cfg(test)]
 mod tests;

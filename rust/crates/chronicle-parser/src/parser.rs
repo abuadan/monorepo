@@ -13,6 +13,9 @@ use chronicle_syntax::SyntaxKind;
 pub(crate) struct Parser<'a> {
     input: &'a Input<'a>,
     pos: usize,
+    /// The batch separator that ends the batch being parsed, if one follows: no construct sees it
+    /// or anything after it (`Separator::BatchLine`).
+    batch_line: Option<usize>,
     events: Vec<Event>,
     errors: Vec<ParseError>,
     /// Nodes started and not yet finished.
@@ -22,6 +25,41 @@ pub(crate) struct Parser<'a> {
     /// How many parenthesised constructs ([`delimited`](Self::delimited)) enclose the cursor, so
     /// recovery knows whether a `)` closes something or is just junk.
     parens: usize,
+}
+
+/// The brackets open at a point of the source, outermost first: what recovery needs to tell a comma
+/// inside a failed item from the comma after it.
+#[derive(Debug, Default)]
+struct OpenBrackets(Vec<Bracket>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Bracket {
+    Round,
+    Square,
+}
+
+impl OpenBrackets {
+    /// Take in the next token. A `)` also closes every `[` opened since its `(`, so a `[` that is
+    /// never closed ends with the brackets around it; a `]` closes only a `[` directly inside.
+    fn see(&mut self, token: TokenKind) {
+        match token {
+            TokenKind::LParen => self.0.push(Bracket::Round),
+            TokenKind::LBracket => self.0.push(Bracket::Square),
+            TokenKind::RParen => while self.0.pop() == Some(Bracket::Square) {},
+            TokenKind::RBracket if self.0.last() == Some(&Bracket::Square) => {
+                self.0.pop();
+            }
+            _ => {}
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn has_paren(&self) -> bool {
+        self.0.iter().rev().any(|open| *open == Bracket::Round)
+    }
 }
 
 /// Where a failed construct resumes, which decides how recovery skips.
@@ -47,6 +85,7 @@ impl<'a> Parser<'a> {
         Self {
             input,
             pos: 0,
+            batch_line: input.next_batch_line(0),
             events: Vec::new(),
             errors: Vec::new(),
             open: 0,
@@ -115,6 +154,17 @@ impl<'a> Parser<'a> {
     /// How many significant tokens have been consumed, to tell whether a construct made progress.
     pub(crate) fn position(&self) -> usize {
         self.pos
+    }
+
+    /// Consume the batch separator the parser stands at, as a keyword, and go on to the batch after
+    /// it. Says whether there was one.
+    pub(crate) fn bump_batch_line(&mut self) -> bool {
+        if self.batch_line != Some(self.pos) {
+            return false;
+        }
+        self.batch_line = self.input.next_batch_line(self.pos + 1);
+        self.bump_keyword();
+        true
     }
 
     /// How many nodes are started and not yet finished.
@@ -236,8 +286,13 @@ impl<'a> Parser<'a> {
     }
 
     /// The significant token `n` places after the next one (0 is the next), without consuming it.
+    /// A batch separator ends what can be seen, as the end of input does.
     pub(crate) fn nth(&self, n: usize) -> Option<Token<'a>> {
-        self.input.nth(self.pos + n)
+        let index = self.pos + n;
+        if self.batch_line.is_some_and(|line| index >= line) {
+            return None;
+        }
+        self.input.nth(index)
     }
 
     /// The syntax being parsed with. It outlives the parser's own borrow, so it can be held while the
@@ -248,7 +303,7 @@ impl<'a> Parser<'a> {
 
     /// The next significant token, without consuming it.
     pub(crate) fn peek(&self) -> Option<Token<'a>> {
-        self.input.nth(self.pos)
+        self.nth(0)
     }
 
     /// Consume the next token, which is not a word, with the kind it has wherever it is consumed
@@ -352,6 +407,21 @@ impl<'a> Parser<'a> {
         self.open += 1;
     }
 
+    /// Start a node of `kind` at an earlier `checkpoint` and leave it open: an infix hook's node,
+    /// which holds the operand before the hook. Like [`start_at`](Self::start_at), it shifts only
+    /// the events since the checkpoint.
+    pub(crate) fn open_at(&mut self, checkpoint: usize, kind: SyntaxKind) {
+        self.events.insert(checkpoint, Event::Start(kind));
+        self.open += 1;
+    }
+
+    /// Close the nodes a failed production left open, down to `open` of them.
+    pub(crate) fn finish_down_to(&mut self, open: usize) {
+        while self.open > open {
+            self.finish();
+        }
+    }
+
     /// A position in the event stream, to start a node at later with [`start_at`](Self::start_at).
     pub(crate) fn checkpoint(&self) -> usize {
         self.events.len()
@@ -418,31 +488,66 @@ impl<'a> Parser<'a> {
         stop: impl Fn(&Self) -> bool,
         inner: impl FnOnce(&mut Self) -> Result<(), ParseError>,
     ) {
+        self.guard_item(mode, |_| false, stop, inner);
+    }
+
+    /// Like [`guard`](Self::guard), for an item of a list. A skip also ends at a token `next_item`
+    /// accepts (a comma, a join), but not inside a bracket the failed item opened: a comma there
+    /// separates parts of that item. `stop` ends it even there, so a bracket that is never closed
+    /// does not hide the clauses after it.
+    pub(crate) fn guard_item(
+        &mut self,
+        mode: Recover,
+        next_item: impl Fn(&Self) -> bool,
+        stop: impl Fn(&Self) -> bool,
+        inner: impl FnOnce(&mut Self) -> Result<(), ParseError>,
+    ) {
         let depth = self.open;
         let before = self.pos;
         if let Err(error) = inner(self) {
             self.report(error);
-            while self.open > depth {
-                self.finish();
-            }
-            self.recover_to(mode, stop, self.pos == before);
+            self.finish_down_to(depth);
+            let unclosed = self.unclosed_since(before);
+            self.recover_to(mode, next_item, stop, unclosed, self.pos == before);
         }
     }
 
-    /// Skip tokens into one `Error` node up to a token `stop` accepts. A nested `(` ... `)` is
-    /// skipped whole when `mode` tracks parentheses, and an unmatched `)` always ends the skip,
-    /// since it closes something the caller is inside. `no_progress` forces the first token to be
-    /// skipped even if it is a stop token, for modes that must advance.
-    fn recover_to(&mut self, mode: Recover, stop: impl Fn(&Self) -> bool, no_progress: bool) {
+    /// The brackets consumed since the position `before` that are not closed yet.
+    fn unclosed_since(&self, before: usize) -> OpenBrackets {
+        let mut open = OpenBrackets::default();
+        for token in (before..self.pos).filter_map(|index| self.input.nth(index)) {
+            open.see(token.kind());
+        }
+        open
+    }
+
+    /// Skip tokens into one `Error` node up to a token `stop` accepts, or `next_item` outside the
+    /// `unclosed` brackets the failed production left open. A nested `(` ... `)` is skipped whole
+    /// when `mode` tracks parentheses. A `)` that closes one of the `unclosed` is skipped too; any
+    /// other unmatched `)` ends the skip, since it closes something the caller is inside, even if a
+    /// `[` is still open.
+    /// `no_progress` forces the first token to be skipped even if it is a stop token, for modes
+    /// that must advance.
+    fn recover_to(
+        &mut self,
+        mode: Recover,
+        next_item: impl Fn(&Self) -> bool,
+        stop: impl Fn(&Self) -> bool,
+        mut unclosed: OpenBrackets,
+        no_progress: bool,
+    ) {
         let track_parens = mode != Recover::Statement;
         let force_first = no_progress && mode != Recover::Item;
         let mut parens = 0_usize;
         let mut skipped = false;
         while let Some(token) = self.peek() {
             let forced = force_first && !skipped;
-            let closes_enclosing =
-                track_parens && self.parens > 0 && token.kind() == TokenKind::RParen;
-            if !forced && parens == 0 && (stop(self) || closes_enclosing) {
+            let closes_enclosing = track_parens
+                && self.parens > 0
+                && token.kind() == TokenKind::RParen
+                && !unclosed.has_paren();
+            let item_ends = closes_enclosing || (unclosed.is_empty() && next_item(self));
+            if !forced && parens == 0 && (item_ends || stop(self)) {
                 break;
             }
             if !skipped {
@@ -461,6 +566,7 @@ impl<'a> Parser<'a> {
                     TokenKind::RParen => parens = parens.saturating_sub(1),
                     _ => {}
                 }
+                unclosed.see(token.kind());
             }
             self.bump_skipped();
         }

@@ -25,15 +25,23 @@
 //!   consumed nothing is reported (`HookMadeNoProgress`, [`NoProgress::ConsumedNothing`]) and
 //!   skipped.
 //! - **Balanced events.** Nodes are opened only by [`ParserApi::wrap`], which closes what it opens
-//!   on success and on failure.
-//! - **Bounded nesting through `wrap`.** Each [`ParserApi::wrap`] counts one level against the
-//!   parser's nesting limit, as the core grammar's nesting does, so a hook that recurses through
-//!   `wrap` fails with `NestingTooDeep` instead of overflowing the stack. A hook that recurses
-//!   without opening a node is not counted; recursion through `p.expr()`, which M20-11 adds, is
-//!   M20-11's to bound.
-//! - **No silent kinds.** [`ParserApi::node_self`] is the hook's own kind;
-//!   [`ParserApi::node`] for a type the dialect does not register fails with
-//!   `HookNodeNotRegistered`.
+//!   on success and on failure. A building block that fails closes what it opened, so a hook may
+//!   drop its error and go on.
+//! - **One node holds it all.** Everything a hook consumes lies in one outermost node that the hook
+//!   opens itself with [`ParserApi::wrap`]; a node a building block opens is the grammar's and does
+//!   not count. A hook that returns `Ok` with a token outside that node is reported
+//!   (`HookMadeNoNode`): lowering reads and reports nodes, so the token would be lost without a
+//!   word.
+//! - **Bounded nesting.** Each [`ParserApi::wrap`] and each building block that can contain a hook
+//!   ([`ParserApi::expr`], [`ParserApi::operand`], [`ParserApi::query`], [`ParserApi::data_type`],
+//!   [`ParserApi::table_reference`], [`ParserApi::clauses`]) counts against the parser's nesting
+//!   limit, as the core grammar's nesting does, so a hook that recurses through any of them fails
+//!   with `NestingTooDeep` instead of overflowing the stack. A hook whose own code recurses
+//!   through none of them is not counted.
+//! - **No silent kinds.** [`ParserApi::node_self`] is the hook's own kind, and a core kind is
+//!   named directly (`SyntaxKind::WhereClause`). [`ParserApi::node`] for a type the dialect does
+//!   not register fails with `HookNodeNotRegistered`, and so does [`ParserApi::wrap`] with a
+//!   number the dialect did not allocate.
 //! - **The grammar chooses a word's kind** (D91). A word is consumed as a keyword
 //!   ([`ParserApi::bump_keyword`], or [`ParserApi::eat`] and [`ParserApi::expect`] with a word) or
 //!   as a name ([`ParserApi::bump_name`]); [`ParserApi::bump`] on a word fails with
@@ -41,8 +49,18 @@
 //! - **Exact spans.** A failure is a typed error at the next token, with the span rules of every
 //!   parse error: the token found, or zero-width after the last significant token when input
 //!   ended.
-//! - **Recovery.** After an error, parsing resumes at a statement start, every hook's first words
-//!   included.
+//! - **Recovery.** After an error, parsing resumes where the grammar knows a start: a statement, a
+//!   clause, a join, or the next item of a select list or of `FROM`. Hooks are chosen there by
+//!   their first words, and the words of statement, query term, clause and join hooks are
+//!   themselves stops. An error inside an expression or a table factor is recovered at the item
+//!   that holds it.
+//!
+//! # Places
+//!
+//! The dialect builder registers a hook at one place ([`HookPlace`]): `.statement(H)`,
+//! `.clause::<Owner>(H, After(..))`, `.expression(H)`, `.prefix(level, H)`, `.infix(level, H)`,
+//! `.postfix(level, H)`, `.table_factor(H)`, `.join(H)`, `.query_term(H)`. An infix or postfix
+//! hook runs after its left operand is parsed; the first node it opens holds that operand.
 //!
 //! ```
 //! use chronicle_parser::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
@@ -70,6 +88,10 @@
 //! }
 //! ```
 
+mod place;
+
+pub use place::{After, Before, First, HookClause, HookPlace, HookType, SlotOwner, SlotPlace};
+
 use crate::expectation::Expectation;
 use crate::operator_form::Word;
 use crate::parser::Parser;
@@ -77,7 +99,6 @@ use crate::spec::{NamePosition, Terminal};
 use crate::{NoProgress, ParseError};
 use chronicle_lexer::{Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
-use std::any::TypeId;
 use std::fmt;
 use std::sync::Arc;
 
@@ -92,7 +113,8 @@ pub trait SyntaxHook: Send + Sync + fmt::Debug + 'static {
     /// what it needed next.
     fn first_words(&self) -> FirstWords;
 
-    /// Parse the construct from its first word. On failure, return the [`Reported`] the
+    /// Parse the construct from its first word, all of it inside one [`ParserApi::wrap`]: a token
+    /// left outside that node is an error (`HookMadeNoNode`). On failure, return the [`Reported`] the
     /// [`ParserApi`] gave for the error; the engine reports it and recovers.
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported>;
 }
@@ -151,12 +173,46 @@ impl Reported {
 /// the parser more than [`NO_PROGRESS_BUDGET`] times without consuming a token.
 pub struct ParserApi<'p> {
     parser: Parser<'p>,
-    /// The type name of the hook the parser is lent to, for errors about how it uses it.
-    hook: &'static str,
+    /// The type of the hook the parser is lent to: it owns a slot set, and errors about how it
+    /// uses the parser name it.
+    hook: HookType,
     /// The node kind allocated for that hook's type.
     kind: SyntaxKind,
     /// Calls made since the parser last consumed a token.
     calls: Budget,
+    /// Where the operand on the hook's left began, until the hook opens the node that holds it.
+    left: Option<usize>,
+    /// How tightly [`operand`](Self::operand) binds: 0, the loosest, for a hook with no level.
+    operand_power: u8,
+    /// The first outermost node the hook opened itself.
+    own_node: OwnNode,
+}
+
+/// The first outermost node a hook opened with [`ParserApi::wrap`], in parser positions. A node a
+/// building block opens is the grammar's, and does not count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OwnNode {
+    Unopened,
+    Open { from: usize },
+    Closed { from: usize, to: usize },
+}
+
+/// How the engine starts a hook, which its place decides.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Entry {
+    /// At its first word, with nothing before it.
+    Start,
+    /// At its first word; the operand on its right binds with this power.
+    Prefix { operand_power: u8 },
+    /// After an operand that began at the checkpoint `left`.
+    AfterOperand { left: usize, operand_power: u8 },
+}
+
+/// What a hook gives back when it returns: the parser, and the node that should hold everything
+/// the hook consumed.
+pub(crate) struct Returned<'p> {
+    pub(crate) parser: Parser<'p>,
+    pub(crate) own_node: OwnNode,
 }
 
 /// How many calls a hook may make to its [`ParserApi`] at one position before every call fails
@@ -173,19 +229,33 @@ struct Budget {
 }
 
 impl<'p> ParserApi<'p> {
-    /// Lend `parser` to the hook registered as `slot`. [`ParserApi::into_parser`] gives it back.
-    pub(crate) fn new(parser: Parser<'p>, slot: &HookSlot) -> Self {
+    /// Lend `parser` to the hook registered as `slot`. [`ParserApi::give_back`] returns it.
+    pub(crate) fn new(parser: Parser<'p>, slot: &HookSlot, entry: Entry) -> Self {
         let position = parser.position();
+        let (left, operand_power) = match entry {
+            Entry::Start => (None, 0),
+            Entry::Prefix { operand_power } => (None, operand_power),
+            Entry::AfterOperand {
+                left,
+                operand_power,
+            } => (Some(left), operand_power),
+        };
         Self {
             parser,
-            hook: slot.name(),
+            hook: slot.hook_type(),
             kind: slot.kind(),
             calls: Budget { position, calls: 0 },
+            left,
+            operand_power,
+            own_node: OwnNode::Unopened,
         }
     }
 
-    pub(crate) fn into_parser(self) -> Parser<'p> {
-        self.parser
+    pub(crate) fn give_back(self) -> Returned<'p> {
+        Returned {
+            parser: self.parser,
+            own_node: self.own_node,
+        }
     }
 }
 
@@ -200,7 +270,7 @@ impl ParserApi<'_> {
         self.calls.calls = self.calls.calls.saturating_add(1);
         if self.calls.calls > NO_PROGRESS_BUDGET {
             return Err(Reported::new(ParseError::hook_made_no_progress(
-                self.hook,
+                self.hook.name(),
                 NoProgress::LoopedInPlace,
                 self.parser.next_span(),
             )));
@@ -295,7 +365,7 @@ impl ParserApi<'_> {
         match self.parser.peek() {
             None => Err(self.expected(Expectation::AnyToken)),
             Some(token) if is_clean_word(token) => Err(Reported::new(
-                ParseError::word_without_kind(self.hook, token.span),
+                ParseError::word_without_kind(self.hook.name(), token.span),
             )),
             Some(_) => {
                 self.parser.bump();
@@ -335,8 +405,60 @@ impl ParserApi<'_> {
 
     /// Parse a name, or names joined by dots (`main.user_version`), used in `position`.
     pub fn name_path(&mut self, position: NamePosition) -> Result<(), Reported> {
+        self.build(|parser| crate::grammar::hook_name_path(parser, position))
+    }
+
+    /// Parse an expression: the dialect's operators and expression hooks, from the loosest level.
+    pub fn expr(&mut self) -> Result<(), Reported> {
+        self.build(|parser| crate::grammar::hook_operand(parser, 0))
+    }
+
+    /// Parse the operand on the right of a prefix or infix hook: an expression whose operators
+    /// bind tighter than the hook's level, so `PRIOR a + b` is `(PRIOR a) + b`. A hook at any other
+    /// place has no level, and this is [`expr`](Self::expr).
+    pub fn operand(&mut self) -> Result<(), Reported> {
+        let power = self.operand_power;
+        self.build(|parser| crate::grammar::hook_operand(parser, power))
+    }
+
+    /// Parse a query: `WITH`, the dialect's query terms and its set operators, without
+    /// parentheses around it.
+    pub fn query(&mut self) -> Result<(), Reported> {
+        self.build(crate::grammar::hook_query)
+    }
+
+    /// Parse a data type: one the dialect spells, or a type name.
+    pub fn data_type(&mut self) -> Result<(), Reported> {
+        self.build(crate::grammar::hook_data_type)
+    }
+
+    /// Parse one table of a `FROM` with its alias: a name, a subquery, or a table factor of the
+    /// dialect. A join hook needs one on its right.
+    pub fn table_reference(&mut self) -> Result<(), Reported> {
+        self.build(crate::grammar::hook_table_reference)
+    }
+
+    /// Parse the clauses of the slot set this hook's type owns (`.clause::<Self>(..)`), as many as
+    /// follow: each at most once and in the set's order. A clause that is repeated, out of order or
+    /// malformed is reported and skipped up to the next clause, and the rest still parses. A hook
+    /// that owns no slot set has no clauses.
+    pub fn clauses(&mut self) -> Result<(), Reported> {
+        let owner = self.hook;
+        self.build(|parser| crate::grammar::hook_clauses(parser, owner))
+    }
+
+    /// Run a production of the grammar. One that fails closes the nodes it left open, so the
+    /// hook's own nodes stay balanced even if the hook drops the error and goes on.
+    fn build(
+        &mut self,
+        production: impl FnOnce(&mut Parser<'_>) -> Result<(), ParseError>,
+    ) -> Result<(), Reported> {
         self.spend()?;
-        crate::grammar::hook_name_path(&mut self.parser, position).map_err(Reported::new)
+        let open = self.parser.open_nodes();
+        production(&mut self.parser).map_err(|error| {
+            self.parser.finish_down_to(open);
+            Reported::new(error)
+        })
     }
 
     /// The node kind allocated for this hook's own type when the dialect was built.
@@ -348,13 +470,18 @@ impl ParserApi<'_> {
     /// dialect does not register has none: that is a `HookNodeNotRegistered` error at the next
     /// token, never a silent `Error` kind.
     pub fn node<H: SyntaxHook>(&self) -> Result<SyntaxKind, Reported> {
-        self.parser.syntax().hook_kind::<H>().ok_or_else(|| {
-            Reported::new(ParseError::hook_node_not_registered(
-                self.hook,
-                short_type_name(std::any::type_name::<H>()),
-                self.parser.next_span(),
-            ))
-        })
+        self.parser
+            .syntax()
+            .hook_kind::<H>()
+            .ok_or_else(|| self.not_registered(HookType::of::<H>().name()))
+    }
+
+    fn not_registered(&self, node: &str) -> Reported {
+        Reported::new(ParseError::hook_node_not_registered(
+            self.hook.name(),
+            node,
+            self.parser.next_span(),
+        ))
     }
 
     /// Run `inner` inside a node of `kind`, one level deeper. The node is closed whether `inner`
@@ -362,15 +489,40 @@ impl ParserApi<'_> {
     /// parser's nesting limit, like the core grammar's own nesting, so a hook that recurses
     /// through `wrap` on deeply nested input fails with `NestingTooDeep` instead of overflowing
     /// the stack.
+    ///
+    /// `kind` is the hook's own ([`node_self`](Self::node_self)), another hook's
+    /// ([`node`](Self::node)) or a core kind the construct spells (`SyntaxKind::WhereClause`),
+    /// whose shape the conformance harness checks. A number the dialect did not allocate fails with
+    /// `HookNodeNotRegistered`. In an infix or postfix hook, the first node opened begins before
+    /// the operand on the left and holds it.
+    ///
+    /// The first outermost node is the hook's one node even when `inner` fails, so a hook cannot
+    /// try one shape and then wrap another. It looks ahead with [`at`](Self::at) and chooses before
+    /// it opens a node.
     pub fn wrap<T>(
         &mut self,
         kind: SyntaxKind,
         inner: impl FnOnce(&mut Self) -> Result<T, Reported>,
     ) -> Result<T, Reported> {
         self.spend()?;
+        if !self.parser.syntax().allocates(kind) {
+            return Err(self.not_registered(&format!("{kind:?}")));
+        }
         self.parser.enter_nesting().map_err(Reported::new)?;
-        self.parser.start(kind);
+        match self.left.take() {
+            Some(left) => self.parser.open_at(left, kind),
+            None => self.parser.start(kind),
+        }
+        let outermost = self.own_node == OwnNode::Unopened;
+        let from = self.parser.position();
+        if outermost {
+            self.own_node = OwnNode::Open { from };
+        }
         let result = inner(self);
+        if outermost {
+            let to = self.parser.position();
+            self.own_node = OwnNode::Closed { from, to };
+        }
         self.parser.finish();
         self.parser.leave_nesting();
         result
@@ -387,11 +539,11 @@ fn is_clean_word(token: Token<'_>) -> bool {
     token.error().is_none() && token.kind() == TokenKind::Word
 }
 
-/// A registered hook: its type, the name shown for it, and the node kind allocated for it.
+/// A registered hook: its type, its place, and the node kind allocated for it.
 #[derive(Clone)]
 pub struct HookSlot {
-    type_id: TypeId,
-    name: &'static str,
+    hook_type: HookType,
+    place: HookPlace,
     hook: Arc<dyn SyntaxHook>,
     first_words: FirstWords,
     dispatch: Vec<Vec<Terminal>>,
@@ -399,11 +551,11 @@ pub struct HookSlot {
 }
 
 impl HookSlot {
-    pub(crate) fn new<H: SyntaxHook>(hook: H) -> Self {
+    pub(crate) fn new<H: SyntaxHook>(hook: H, place: HookPlace) -> Self {
         let first_words = hook.first_words();
         Self {
-            type_id: TypeId::of::<H>(),
-            name: short_type_name(std::any::type_name::<H>()),
+            hook_type: HookType::of::<H>(),
+            place,
             dispatch: vec![first_words.terminals()],
             first_words,
             hook: Arc::new(hook),
@@ -414,7 +566,16 @@ impl HookSlot {
     /// The hook's type name without its path, such as `PragmaStatement`: the name of its node
     /// kind.
     pub fn name(&self) -> &'static str {
-        self.name
+        self.hook_type.name()
+    }
+
+    pub fn hook_type(&self) -> HookType {
+        self.hook_type
+    }
+
+    /// Where the engine chooses the hook.
+    pub fn place(&self) -> &HookPlace {
+        &self.place
     }
 
     pub fn hook(&self) -> &dyn SyntaxHook {
@@ -435,8 +596,9 @@ impl HookSlot {
         self.kind
     }
 
-    pub(crate) fn type_id(&self) -> TypeId {
-        self.type_id
+    /// The hook as the key of a clause slot.
+    pub(crate) fn clause_key(&self) -> HookClause {
+        HookClause::new(self.hook_type, &self.first_words)
     }
 
     pub(crate) fn set_kind(&mut self, kind: SyntaxKind) {
@@ -447,7 +609,8 @@ impl HookSlot {
 impl fmt::Debug for HookSlot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("HookSlot")
-            .field("name", &self.name)
+            .field("name", &self.name())
+            .field("place", &self.place)
             .field("hook", &self.hook)
             .field("kind", &self.kind)
             .finish()
@@ -457,14 +620,8 @@ impl fmt::Debug for HookSlot {
 /// Two slots are equal when they are the same registration: the same type and the same value.
 impl PartialEq for HookSlot {
     fn eq(&self, other: &Self) -> bool {
-        self.type_id == other.type_id && Arc::ptr_eq(&self.hook, &other.hook)
+        self.hook_type == other.hook_type && Arc::ptr_eq(&self.hook, &other.hook)
     }
 }
 
 impl Eq for HookSlot {}
-
-/// `a::b::PragmaStatement` → `PragmaStatement`; generic arguments are dropped.
-fn short_type_name(full: &'static str) -> &'static str {
-    let path = full.split('<').next().unwrap_or(full);
-    path.rsplit("::").next().unwrap_or(path)
-}

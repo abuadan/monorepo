@@ -86,9 +86,20 @@ pub fn upstream_cases() -> Vec<(&'static str, Vec<Case>)> {
 /// configure yet fall back to the ANSI dialect; switch each one over as it lands.
 pub fn upstream_dialect(name: &str) -> chronicle::Dialect {
     match name {
+        "postgres" => chronicle_dialects::postgres::dialect(),
         "snowflake" => chronicle_dialects::snowflake::dialect(),
         _ => chronicle_dialects::ansi::dialect(),
     }
+}
+
+/// The IDs of one upstream file's cases that its dialect accepts, in file order.
+fn accepted_by_upstream_dialect(dialect: &str, cases: Vec<Case>) -> Vec<String> {
+    let config = upstream_dialect(dialect);
+    cases
+        .into_iter()
+        .filter(|case| chronicle::parse(&case.sql, &config).errors().is_empty())
+        .map(|case| case.id)
+        .collect()
 }
 
 /// IDs of the upstream cases Chronicle accepts, sorted. The ratchet test compares against
@@ -96,16 +107,34 @@ pub fn upstream_dialect(name: &str) -> chronicle::Dialect {
 pub fn upstream_accepted_ids() -> Vec<String> {
     let mut ids: Vec<String> = upstream_cases()
         .into_iter()
-        .flat_map(|(dialect, cases)| {
-            let config = upstream_dialect(dialect);
-            cases
-                .into_iter()
-                .filter(move |case| chronicle::parse(&case.sql, &config).errors().is_empty())
-                .map(|case| case.id)
-        })
+        .flat_map(|(dialect, cases)| accepted_by_upstream_dialect(dialect, cases))
         .collect();
     ids.sort();
     ids
+}
+
+/// How many of one upstream file's cases parse without a diagnostic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Coverage {
+    pub dialect: &'static str,
+    pub accepted: usize,
+    pub total: usize,
+}
+
+/// The measured parse coverage of each upstream file, in [`upstream_cases`] order.
+/// `corpus_report` prints it; the documents quote it.
+pub fn upstream_coverage() -> Vec<Coverage> {
+    upstream_cases()
+        .into_iter()
+        .map(|(dialect, cases)| {
+            let total = cases.len();
+            Coverage {
+                dialect,
+                accepted: accepted_by_upstream_dialect(dialect, cases).len(),
+                total,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -198,6 +227,33 @@ mod tests {
         );
     }
 
+    /// M20-14: the upstream Postgres cases are parsed with the Postgres dialect.
+    #[test]
+    fn upstream_postgres_is_parsed_with_the_postgres_dialect() {
+        assert_eq!(
+            super::upstream_dialect("postgres"),
+            chronicle_dialects::postgres::dialect()
+        );
+    }
+
+    /// M20-14: the numbers the documents quote per dialect are the accepted-list's, per file.
+    #[test]
+    fn upstream_coverage_counts_what_each_file_holds_and_what_is_accepted() {
+        let accepted = upstream_accepted_ids();
+        let expected: Vec<_> = upstream_cases()
+            .into_iter()
+            .map(|(dialect, cases)| {
+                let prefix = format!("{dialect}_");
+                super::Coverage {
+                    dialect,
+                    accepted: accepted.iter().filter(|id| id.starts_with(&prefix)).count(),
+                    total: cases.len(),
+                }
+            })
+            .collect();
+        assert_eq!(super::upstream_coverage(), expected);
+    }
+
     /// The Postgres corpus is not empty and the accepted list is not either, so the ratchet guards something.
     #[test]
     fn postgres_corpus_is_parsed_and_guarded() {
@@ -260,6 +316,48 @@ mod tests {
             let _ = parse(&case.sql, &chronicle_dialects::ansi::dialect())
                 .into_result()
                 .unwrap_or_else(|error| panic!("smoke case {id} failed: {error:?}"));
+        }
+    }
+
+    /// Every case lowers without a panic, the ones the dialect rejects included, and a visitor walks the result. In
+    /// a case the dialect accepts, lowering knows the shape of every part of a query: only what a
+    /// dialect added may be kept as not checked.
+    #[test]
+    fn every_corpus_case_lowers() {
+        use chronicle::FileId;
+        use chronicle::ast::{NotChecked, NotCheckedReason, Statement, Visit, lower};
+        struct UnknownShapes(Vec<NotChecked>);
+        impl Visit for UnknownShapes {
+            fn visit_not_checked(&mut self, part: &NotChecked) {
+                if part.reason == NotCheckedReason::Other {
+                    self.0.push(part.clone());
+                }
+            }
+        }
+        let upstream = upstream_cases()
+            .into_iter()
+            .map(|(name, cases)| match name {
+                "postgres" => (chronicle_dialects::postgres::dialect(), cases),
+                name => (super::upstream_dialect(name), cases),
+            });
+        let own = [
+            (chronicle_dialects::ansi::dialect(), ansi_cases()),
+            (chronicle_dialects::postgres::dialect(), postgres_cases()),
+        ];
+        for (dialect, cases) in own.into_iter().chain(upstream) {
+            let mut queries = 0_usize;
+            for case in cases {
+                let parsed = parse(&case.sql, &dialect);
+                let mut unknown = UnknownShapes(Vec::new());
+                for statement in lower(&parsed, dialect.name_rules(), FileId(0)) {
+                    unknown.visit_statement(&statement);
+                    queries += usize::from(matches!(statement, Statement::Query(_)));
+                }
+                if parsed.errors().is_empty() {
+                    assert!(unknown.0.is_empty(), "{}: {:?}", case.id, unknown.0);
+                }
+            }
+            assert!(queries > 0, "{}: no query lowered", dialect.label());
         }
     }
 

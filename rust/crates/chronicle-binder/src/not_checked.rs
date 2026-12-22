@@ -1,49 +1,77 @@
 //! Turning parts that are not analysed yet into note-level diagnostics.
 
-use chronicle_ast::{DialectForm, NotChecked, NotCheckedReason, StatementKind};
+use chronicle_ast::{Clause, DialectForm, NotChecked, NotCheckedReason, StatementKind};
 use chronicle_diagnostics::{Code, Diagnostic, Label, Severity};
+use chronicle_source::Span;
 
 const NOT_CHECKED: Code = Code::new("chronicle::bind::not_checked");
 
-/// A note about `part`: what is not checked and when it is planned. Never an error.
-pub fn not_checked_diagnostic(part: &NotChecked) -> Diagnostic {
+/// A part of the SQL that binding does not analyse yet, as [`Model::not_checked`] reports it: a
+/// part lowering kept as not checked, or a clause that has a place in the AST and is not bound.
+///
+/// [`Model::not_checked`]: crate::Model::not_checked
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReportedPart {
+    /// Why the part is not analysed.
+    pub reason: NotCheckedReason,
+    /// Where the part is.
+    pub span: Span,
+}
+
+impl From<&NotChecked> for ReportedPart {
+    fn from(part: &NotChecked) -> Self {
+        Self {
+            reason: part.reason.clone(),
+            span: part.loc.0,
+        }
+    }
+}
+
+/// A note about `part`: what is not checked. Never an error.
+pub fn not_checked_diagnostic(part: &ReportedPart) -> Diagnostic {
     Diagnostic::new(NOT_CHECKED, Severity::Note, message(&part.reason))
-        .with_label(Label::primary(part.loc.0.range, "not checked"))
+        .with_label(Label::primary(part.span.range, "not checked"))
 }
 
 fn message(reason: &NotCheckedReason) -> String {
     match reason {
-        NotCheckedReason::WithClause => {
-            "`WITH` queries are not checked yet (planned in M7-04)".to_owned()
-        }
+        NotCheckedReason::Clause(clause) => clause_message(*clause).to_owned(),
+        NotCheckedReason::WithClause => "`WITH` queries are not checked yet".to_owned(),
         NotCheckedReason::SetOperation => {
-            "set operations (`UNION`, `INTERSECT`, `EXCEPT`) are not checked yet (planned in M7-04)"
-                .to_owned()
+            "set operations (`UNION`, `INTERSECT`, `EXCEPT`) are not checked yet".to_owned()
         }
-        NotCheckedReason::SubqueryInFrom => {
-            "subqueries in `FROM` are not checked yet (planned in M7-04)".to_owned()
-        }
+        NotCheckedReason::SubqueryInFrom => "subqueries in `FROM` are not checked yet".to_owned(),
         NotCheckedReason::SubqueryInExpression => {
-            "subqueries outside `FROM` are not checked yet (planned in M7-04)".to_owned()
+            "subqueries outside `FROM` are not checked yet".to_owned()
         }
         NotCheckedReason::StatementKind(kind) => {
-            format!(
-                "{} statements are not checked yet (planned in M7-08)",
-                statement_word(*kind)
-            )
+            format!("{} statements are not checked yet", statement_word(*kind))
         }
-        NotCheckedReason::View => "views are not checked yet (planned in M7-05)".to_owned(),
+        NotCheckedReason::View => "views are not checked yet".to_owned(),
         NotCheckedReason::ColumnExpression => {
-            "expressions in a column list are not checked yet (planned in M8)".to_owned()
+            "expressions in a column list are not checked yet".to_owned()
         }
         NotCheckedReason::DialectSyntax {
             dialect,
             construct,
             form,
         } => dialect_message(dialect, construct, *form),
-        NotCheckedReason::Other => {
-            "this part of the SQL is not checked yet (planned in M7-08)".to_owned()
-        }
+        NotCheckedReason::Other => "this part of the SQL is not checked yet".to_owned(),
+    }
+}
+
+fn clause_message(clause: Clause) -> &'static str {
+    match clause {
+        Clause::Quantifier => "`DISTINCT` and `ALL` are not checked yet",
+        Clause::SelectList => "the select list is not checked yet",
+        Clause::TableAlias => "table aliases are not checked yet",
+        Clause::Join => "join kinds and conditions are not checked yet",
+        Clause::Where => "the `WHERE` clause is not checked yet",
+        Clause::GroupBy => "the `GROUP BY` clause is not checked yet",
+        Clause::Having => "the `HAVING` clause is not checked yet",
+        Clause::Window => "the `WINDOW` clause is not checked yet",
+        Clause::OrderBy => "the `ORDER BY` clause is not checked yet",
+        Clause::Limit => "the `LIMIT` clause is not checked yet",
     }
 }
 
@@ -56,6 +84,7 @@ fn dialect_message(dialect: &str, construct: &str, form: DialectForm) -> String 
         DialectForm::Statement => (construct.to_owned(), "statement"),
         DialectForm::Join => (construct.to_owned(), "join"),
         DialectForm::Expression => (construct.to_owned(), "expression"),
+        DialectForm::QueryTerm => (construct.to_owned(), "query term"),
     };
     format!("{dialect} `{name}` {noun} is not checked: the dialect declares no lowering for it")
 }
@@ -80,7 +109,7 @@ mod tests {
     use chronicle_source::FileId;
 
     #[test]
-    fn a_not_checked_part_is_a_note_that_names_when_it_is_planned() {
+    fn a_not_checked_part_is_a_note_that_names_the_part() {
         let dialect = chronicle_dialects::postgres::dialect();
         let sql = "WITH c AS (SELECT 1) SELECT * FROM c";
         let statements = chronicle_ast::lower(
@@ -99,10 +128,6 @@ mod tests {
         let diagnostic = not_checked_diagnostic(&model.not_checked()[0]);
         assert_eq!(diagnostic.severity, Severity::Note);
         assert_eq!(diagnostic.code.as_str(), "chronicle::bind::not_checked");
-        assert!(
-            diagnostic.message.contains("M7-04"),
-            "{}",
-            diagnostic.message
-        );
+        assert_eq!(diagnostic.message, "`WITH` queries are not checked yet");
     }
 }

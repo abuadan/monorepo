@@ -23,6 +23,19 @@ impl Registry {
         }
     }
 
+    /// The registry with `dialect` added after those already in it, for a binary that offers
+    /// dialects of its own. A name that is already registered, ignoring ASCII case, is refused.
+    /// Add a second with `and_then`: `.with(a).and_then(|registry| registry.with(b))`.
+    pub fn with(mut self, dialect: Dialect) -> Result<Self, DuplicateDialect> {
+        if self.get(dialect.name()).is_ok() {
+            return Err(DuplicateDialect {
+                name: dialect.name().to_owned(),
+            });
+        }
+        self.dialects.push(dialect);
+        Ok(self)
+    }
+
     /// The dialect called `name`, ignoring ASCII case.
     pub fn get(&self, name: &str) -> Result<Dialect, UnknownDialect> {
         self.dialects
@@ -73,3 +86,33 @@ impl fmt::Display for UnknownDialect {
 }
 
 impl Error for UnknownDialect {}
+
+/// So that `chronicle_cli::run` takes `Registry::builtin()` and the outcome of [`Registry::with`]
+/// alike, and a binary with its own dialect needs no error handling of its own.
+impl From<Registry> for Result<Registry, DuplicateDialect> {
+    fn from(registry: Registry) -> Self {
+        Ok(registry)
+    }
+}
+
+/// A dialect was registered under a name the registry already holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use]
+pub struct DuplicateDialect {
+    name: String,
+}
+
+impl DuplicateDialect {
+    /// The name of the dialect that was refused.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+impl fmt::Display for DuplicateDialect {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a dialect named `{}` is already registered", self.name)
+    }
+}
+
+impl Error for DuplicateDialect {}

@@ -94,6 +94,7 @@ members = ["crates/*", "bindings/*"]
 # In particular, it does not contain the fs/brfs package, which will not compile without a fuse installation.
 # On Ubuntu, that means installing libfuse-dev. On OSX, that means installing OSXFUSE.
 default-members = [
+  "crates/acme-dialect",
   "crates/chronicle",
   "crates/chronicle-ast",
   "crates/chronicle-authoring",

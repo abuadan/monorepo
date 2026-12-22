@@ -4,20 +4,23 @@ When each part of Chronicle gets built, and where things stand. What Chronicle i
 
 ## Where we are
 
-**Built and verified** (M0 to M5, M6-01, M6-02, M7-01, M20-01, M20-02, M20-08 to M20-10, M20-15, M20-16, M20-22 to M20-26; tickets in `.scratch/chronicle-archive/`):
+**Built and verified** (M0 to M5, M6-01, M6-02, M7-01, M20-01, M20-02, M20-04, M20-06, M20-08 to M20-11, M20-13 to M20-16, M20-22 to M20-26; tickets in `.scratch/chronicle-archive/`):
 
-- the parser half: a lossless Rowan CST with UTF-8 byte spans; a two-stage lexer configured by `LexicalConfig`; a recursive-descent grammar with a Pratt expression parser reading the dialect's operator levels; queries, set operations, CTEs, joins, windows, DML and DDL; multi-statement files with recovery, including after stray punctuation;
-- dialects assembled in `chronicle-authoring` with `Dialect::builder` from language data (`chronicle-language`) and a `Syntax` the parser validates, with no default base and typed statement hooks (SQLite `PRAGMA`); `chronicle-dialects` with ANSI (`ansi`, which the others extend), a minimal Postgres, Snowflake and SQLite; the conformance harness in `chronicle-dialect-testing`;
-- typed CST views, one diagnostic model with suggestions, `chronicle --check`;
-- the first owned AST, catalog and binder: table references in one file or piece of SQL resolve against the tables it creates, with `ObjectKey`s, names compared by folded parts, and "did you mean" help.
+- the parser: a lossless Rowan CST with UTF-8 byte spans; a two-stage lexer configured by `LexicalConfig`; a recursive-descent grammar with a Pratt expression parser reading the dialect's operator levels; queries, set operations, CTEs, joins, windows, DML and DDL; multi-statement files with recovery, including after stray punctuation;
+- dialects assembled in `chronicle-authoring` with `Dialect::builder` from language data (`chronicle-language`) and a `Syntax` the parser validates, with no default base and typed syntax hooks at nine places (the built-in dialects use one, SQLite's `PRAGMA`); `chronicle-dialects` with ANSI (`ansi`, which the others extend), a minimal Postgres, Snowflake and SQLite; the conformance harness in `chronicle-dialect-testing`;
+- typed CST views, one diagnostic model with suggestions, `chronicle --check`, and `chronicle_cli::run` for a binary with dialects of its own;
+- the owned AST of a whole query, every clause included, with visitors and written equality (`CREATE TABLE` in part, other statements not yet); every part no analysis reads is counted as not checked;
+- the first catalog and binder: table references in one file or piece of SQL resolve against the tables it creates, with `ObjectKey`s, names compared by folded parts, and "did you mean" help.
+
+**Parse coverage** is partial. Measured on 22 December 2026 over the sqlparser-rs corpus (D86), a statement being accepted when it parses without a diagnostic: Postgres 20 of 207 (`postgres`), Snowflake 29 of 278 (`snowflake`), and, parsed with `ansi` until they have dialects, BigQuery 2 of 40, Databricks 5 of 45 and Hive 6 of 45; 62 of 615 in all. `ON CONFLICT`, `DISTINCT ON`, `ILIKE` and `RETURNING *` do not parse in Postgres yet. [conventions.md](conventions.md) ("Verify") has the command that measures these again.
 
 **Verification** (the rule is in [conventions.md](conventions.md)) was met in the real repository workspace with Rust 1.100.1 (checked 22 December 2026):
 
 - `cargo build --locked --all-targets`: no warnings; `rust/Cargo.lock` is current.
-- `cargo test --locked`: 629 tests in 43 test binaries (unit, integration and doc tests) pass.
+- `cargo test --locked`: 721 tests in 48 test binaries (unit, integration and doc tests) pass.
 - `cargo clippy --locked --all-targets -- -D warnings`: clean, with the workspace lints inherited.
 - `cargo doc --locked --no-deps`: no warnings.
-- `bazel test //rust/crates/...`: 31 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
+- `bazel test //rust/crates/...`: 34 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
 
 Known gap: Bazel's clippy check does not cover `cargo_build_script` targets (`chronicle-language/build.rs`); `cargo clippy` does.
 
@@ -35,7 +38,6 @@ Re-run before quoting these counts.
 | the binder reads the catalog | binding reads only semantic models; the catalog builds on them (D29, D30) | M22 |
 | `SchemaChange` has only `Create`; a file's `DROP` then `CREATE` gives two definitions | statements apply top to bottom within a file (D79, D89) | M22, M24 |
 | queries with `WITH` are reported as not checked | CTE scopes bound | M22 |
-| the owned `Select` keeps only `FROM`: the select list, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY` and `LIMIT` are dropped without a count, so the CLI reports them as checked | every clause has a place; a part not analysed is counted as `NotChecked` (D2, R15) | M20 (13 counts them, 06 gives them places) |
 | `chronicle-types` is a closed `DataType` | an open type mechanism (D4 to D6) | M23 |
 
 ## Milestones
@@ -44,7 +46,7 @@ Numbered from M20 so they never collide with the archived M0 to M15 (D70). Each 
 
 | Milestone | A user can then | Decisions | Tickets | State |
 |---|---|---|---|---|
-| **M20 Base foundations** | parse real-world Postgres (95% of a frozen corpus) into a complete owned AST through typed dialect hooks, with `--dialect ansi` | D2, D21, D38, D42, D43, D57 (mapped spans), D72, D73, D74, D90, D91 | `.scratch/chronicle-m20-base/` | in progress: `ansi` renamed (01), statement hooks with SQLite `PRAGMA` (02), the dialect layer groomed (09, D90), the lexer knows only the common lexical set (22, D91) and lexes declared token shapes (23), a token carries the shape it matched (24), Unicode escapes are a declared content kind (25), and a string prefix that pairs them with backslash escapes fails the dialect's build (26); the dialect layer is split (10): language data in `chronicle-language`, `Syntax` and the hook API in the parser, `Dialect` in authoring with no default base, which unblocks 04 and 16; the hook API is hardened (16): a hook ends at the end of input or when it loops without consuming, nests within the nesting limit, and gets no silent kinds, and only the grammar gives a word its kind; a chain of same-level operators is one flat node, so no long input overflows the stack (15); and the Postgres corpus runs with the Postgres dialect behind an accepted-list, with one Snowflake file (08) |
+| **M20 Base foundations** | parse real-world Postgres (95% of a frozen corpus) into a complete owned AST through typed dialect hooks, with `--dialect ansi` | D2, D21, D38, D42, D43, D57 (mapped spans), D72, D73, D74, D90, D91 | `.scratch/chronicle-m20-base/` | in progress: `ansi` renamed (01), statement hooks with SQLite `PRAGMA` (02), the dialect layer groomed (09, D90), the lexer knows only the common lexical set (22, D91) and lexes declared token shapes (23), a token carries the shape it matched (24), Unicode escapes are a declared content kind (25), and a string prefix that pairs them with backslash escapes fails the dialect's build (26); the dialect layer is split (10): language data in `chronicle-language`, `Syntax` and the hook API in the parser, `Dialect` in authoring with no default base; the hook API is hardened (16): a hook ends at the end of input or when it loops without consuming, nests within the nesting limit, and gets no silent kinds, and only the grammar gives a word its kind; a chain of same-level operators is one flat node, so no long input overflows the stack (15); and the Postgres corpus runs with the Postgres dialect behind an accepted-list, with one Snowflake file (08); a hook can add syntax at nine places, and each core node kind has a shape contract (11); the owned AST has a place for every part of a query (06), and every clause no analysis reads is counted (13); a binary can bring its own dialects (04); and the documents state measured coverage (14) |
 | **M21 Project description** | run `chronicle --env dev` against a `chronicle.toml` with environments, engines and folder rules | D46 to D50, D52 | `.scratch/chronicle-m21-project/` | planned |
 | **M22 Binding a project** | see every unknown table, column, CTE and `*` input across a project and the projects it reads, with certainty and fixes, as `text` | D8, D9, D10, D28, D29, D34, D42, D51, D53, D63, D77, D79, D89 | `.scratch/chronicle-m22-binding/` | planned |
 | **M23 Types and constraints** | see type mismatches, invalid literals and invalid `GROUP BY`s | D4 to D7, D24 | `.scratch/chronicle-m23-types/` | planned |
@@ -150,7 +152,6 @@ Current behaviour that is wrong and not settled by a decision.
 | The ANSI grammar accepts `IF [NOT] EXISTS` guards in every dialect; they are not ANSI SQL (Postgres calls them an extension; checked 14 December 2026). | M26 (each dialect declares its guard forms) |
 | A dialect cannot remove an ANSI expression form (`STRUCT(..)`, `DATE '..'`). | M20 |
 | The SQLite example lacks `INSERT OR REPLACE`, `ON CONFLICT`, `WITHOUT ROWID` and `@name`/`$name` parameters. | later |
-| Corpus acceptance counts are stale. | re-run before quoting (conventions.md) |
 
 ## Later
 

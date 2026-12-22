@@ -14,11 +14,11 @@ mod registry;
 pub mod snowflake;
 pub mod sqlite;
 
-pub use registry::{Registry, UnknownDialect};
+pub use registry::{DuplicateDialect, Registry, UnknownDialect};
 
 #[cfg(test)]
 mod tests {
-    use super::{Registry, UnknownDialect};
+    use super::{DuplicateDialect, Registry, UnknownDialect};
 
     #[test]
     fn the_builtin_registry_names_every_built_in_dialect_in_order() {
@@ -50,6 +50,38 @@ mod tests {
         );
     }
 
+    /// A dialect that is `ansi` under another name.
+    fn named(name: &str) -> chronicle_authoring::Dialect {
+        let ansi = crate::ansi::dialect();
+        chronicle_authoring::Dialect::builder(name, ansi.lexical().clone())
+            .extends(&ansi)
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_registered_dialect_is_found_by_name_and_listed_last() {
+        let registry = Registry::builtin().with(named("acme")).unwrap();
+        assert_eq!(registry.get("ACME").unwrap().name(), "acme");
+        assert_eq!(
+            registry.names().collect::<Vec<_>>(),
+            ["ansi", "postgres", "snowflake", "sqlite", "acme"]
+        );
+    }
+
+    /// M20-04: `--dialect NAME` means one dialect, so a second one under a name is refused.
+    #[test]
+    fn registering_a_second_dialect_named_ansi_is_an_error_naming_the_clash() {
+        for name in ["ansi", "ANSI"] {
+            let error = Registry::builtin().with(named(name)).unwrap_err();
+            assert_eq!(error.name(), name);
+            assert_eq!(
+                error.to_string(),
+                format!("a dialect named `{name}` is already registered")
+            );
+        }
+    }
+
     #[test]
     fn the_snowflake_poc_name_is_gone() {
         assert!(Registry::builtin().get("snowflake-poc").is_err());
@@ -59,5 +91,6 @@ mod tests {
     fn errors_are_plain_data_that_cross_threads() {
         fn assert_error<T: std::error::Error + Clone + PartialEq + Eq + Send + Sync + 'static>() {}
         assert_error::<UnknownDialect>();
+        assert_error::<DuplicateDialect>();
     }
 }

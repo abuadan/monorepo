@@ -3,7 +3,7 @@
 //! on the parser.
 
 use crate::operator_form::{Symbol, Word};
-use crate::spec::{NamePosition, Terminal};
+use crate::spec::{NamePosition, Separator, Terminal};
 use chronicle_language::Keyword;
 use std::fmt;
 
@@ -34,8 +34,8 @@ pub enum Expectation {
     LiteralOrWord,
     /// Something a dialect describes in its own words, such as "a `@` name".
     Named(Box<str>),
-    /// A `;` or the end of input, after a complete statement.
-    StatementEnd,
+    /// One of the dialect's statement separators or the end of input, after a complete statement.
+    StatementEnd(Box<[Separator]>),
     /// Any token: what a hook that consumes the next token, whatever it is, needed when input
     /// ended.
     AnyToken,
@@ -77,7 +77,19 @@ impl fmt::Display for Expectation {
                 Ok(())
             }
             Self::Named(description) => f.write_str(description),
-            Self::StatementEnd => f.write_str("`;` or end of input"),
+            Self::StatementEnd(separators) => {
+                for (index, separator) in separators.iter().enumerate() {
+                    if index > 0 {
+                        f.write_str(", ")?;
+                    }
+                    separator.fmt(f)?;
+                }
+                f.write_str(if separators.is_empty() {
+                    "end of input"
+                } else {
+                    " or end of input"
+                })
+            }
             Self::AnyToken => f.write_str("more input"),
             Self::AnyWord => f.write_str("a word"),
             Self::AnyName => f.write_str("a word or a quoted name"),

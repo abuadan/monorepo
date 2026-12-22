@@ -28,7 +28,7 @@ A library user lowers a Postgres file that parses to the owned AST, walks it wit
 ## Notes
 
 - Order: 01 first (it renames files everything else touches). The hook rewrite is 02 → 09 → 10 → 16 → 11 → 12 → 03 (09 groomed the dialect layer into D90; 16 hardens the hook API before 11 adds places). 13, 14 and 15 (from the 14 December review) can start at once, 13 and 14 first because they make the claims true. 04 follows 10. The AST is 15 → 06 → 17. The corpus is 08 → 18.
-- Postgres, split on 14 December 2026: 19 (statements with new first words) needs only 10, 16 and 18, so it starts early; 20 (clauses, expressions, `ALTER TABLE` forms) follows 03; 07 builds lowering with Snowflake `QUALIFY` after 03 and 17; 21 lowers Postgres and records the floor. 05 runs alongside. 22 (the common lexical set, D91) can start at once and takes the lexical items of 03. 23 (token shapes) follows 22, and 24 (shape data on a token) follows 23; 25 (Unicode escapes as a content kind) follows 24, and 26 (no Unicode escapes with backslash-escaped quotes) follows 25. Each ticket's `Blocked by` line is the source of truth.
+- Postgres, split on 14 December 2026: 19 (statements with new first words) needs only 10, 11, 16 and 18, so it starts early; 20 (clauses, expressions, `ALTER TABLE` forms) follows 03; 07 builds lowering with Snowflake `QUALIFY` after 03 and 17; 21 lowers Postgres and records the floor. 05 runs alongside. 22 (the common lexical set, D91) can start at once and takes the lexical items of 03. 23 (token shapes) follows 22, and 24 (shape data on a token) follows 23; 25 (Unicode escapes as a content kind) follows 24, and 26 (no Unicode escapes with backslash-escaped quotes) follows 25. Each ticket's `Blocked by` line is the source of truth.
 - Dialect default schemas (`.default_schema("public")`) are removed in M21-03, not here.
 - The floor is a milestone gate on real-world SQL, not a parity target (D86): the frozen corpus (18) is chosen before 19 starts, so the exit cannot be met by choosing what to include. 95% leaves room for genuinely rare syntax; what fails is listed in 21's Answer with a ticket or a reason.
 - Carried from the archived and deleted M6 and M7 tickets: the hook tracer (M6-03), porting and deletion (M6-04), `run(registry)` (M6-05), the rename (M6-06), the AST shape (M7-08) and lowering hooks (M7-15).
@@ -38,17 +38,17 @@ A library user lowers a Postgres file that parses to the owned AST, walks it wit
 - [M20-01 Rename `standard` to `ansi`](../chronicle-archive/chronicle-m20-base/issues/01-rename-standard-to-ansi.md)
 - [M20-02 `SyntaxHook` tracer with SQLite `PRAGMA`](../chronicle-archive/chronicle-m20-base/issues/02-syntax-hook-tracer.md)
 - [M20-03 Port every rule to hooks and delete the interpreter](issues/03-port-rules-delete-interpreter.md)
-- [M20-04 `chronicle_cli::run(registry)` for user dialects](issues/04-cli-run-registry.md)
+- [M20-04 `chronicle_cli::run(registry)` for user dialects](../chronicle-archive/chronicle-m20-base/issues/04-cli-run-registry.md)
 - [M20-05 Source set and mapped spans](issues/05-source-set-and-mapped-spans.md)
-- [M20-06 Owned AST shape for core queries and expressions, and visitors](issues/06-owned-ast-shape.md)
+- [M20-06 Owned AST shape for core queries and expressions, and visitors](../chronicle-archive/chronicle-m20-base/issues/06-owned-ast-shape.md)
 - [M20-07 Lowering hooks: the mechanism, with Snowflake `QUALIFY`](issues/07-lowering-hooks-postgres.md)
 - [M20-08 Postgres corpus as the baseline, one file per dialect](../chronicle-archive/chronicle-m20-base/issues/08-postgres-corpus-baseline.md)
 - [M20-09 Groom the dialect layer: parser engine, language facts, authoring](../chronicle-archive/chronicle-m20-base/issues/09-groom-dialect-layer-split.md)
 - [M20-10 Split the dialect layer: `chronicle-language`, the hook API in the parser, `Dialect` in authoring](../chronicle-archive/chronicle-m20-base/issues/10-dialect-layer-split.md)
-- [M20-11 Engine places and building blocks](issues/11-engine-places-and-building-blocks.md)
+- [M20-11 Engine places and building blocks](../chronicle-archive/chronicle-m20-base/issues/11-engine-places-and-building-blocks.md)
 - [M20-12 ANSI as a dialect](issues/12-ansi-as-a-dialect.md)
-- [M20-13 Count every clause lowering drops as not checked](issues/13-honest-not-checked-count.md)
-- [M20-14 State measured parse coverage, not "complete"](issues/14-measured-coverage-in-readme.md)
+- [M20-13 Count every clause lowering drops as not checked](../chronicle-archive/chronicle-m20-base/issues/13-honest-not-checked-count.md)
+- [M20-14 State measured parse coverage, not "complete"](../chronicle-archive/chronicle-m20-base/issues/14-measured-coverage-in-readme.md)
 - [M20-15 No stack overflow on long input](../chronicle-archive/chronicle-m20-base/issues/15-no-stack-overflow.md)
 - [M20-16 Harden the hook API: end of input, no hangs, no silent kinds, nesting depth](../chronicle-archive/chronicle-m20-base/issues/16-harden-hooks.md)
 - [M20-17 Owned AST shape for statements, constraints and effects](issues/17-owned-ast-statements-and-effects.md)

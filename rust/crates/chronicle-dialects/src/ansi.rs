@@ -9,6 +9,10 @@
 use chronicle_authoring::Dialect;
 use std::sync::LazyLock;
 
+/// SCAFFOLD(M20-12): remove when ANSI's `SELECT` is a hook here. The owner of `SELECT`'s slot set:
+/// `.clause::<ansi::Select>(Qualify, After(CoreClause::Having))`.
+pub use chronicle_authoring::AnsiSelect as Select;
+
 /// The ANSI dialect.
 pub fn dialect() -> Dialect {
     static ANSI: LazyLock<Dialect> = LazyLock::new(|| {

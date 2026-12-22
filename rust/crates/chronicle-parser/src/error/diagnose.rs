@@ -129,7 +129,10 @@ impl ParseError {
     /// `SELECT x FORM t`: the misspelt clause word was read as an alias, so the error is at the
     /// token after it. If the word before the error is close to a clause word, say so.
     fn misread_clause_word(&self, expected: &Expectation, source: &str) -> Option<Suggestion> {
-        if !matches!(expected, Expectation::StatementEnd | Expectation::OneOf(_)) {
+        if !matches!(
+            expected,
+            Expectation::StatementEnd(_) | Expectation::OneOf(_)
+        ) {
             return None;
         }
         let span = self.0.previous_word?;

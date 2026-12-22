@@ -197,7 +197,7 @@ mod tests {
             .syntax()
             .select_clauses()
             .iter()
-            .map(|slot| slot.key.as_str())
+            .map(|slot| slot.key().to_string())
             .collect();
         assert_eq!(
             names,
@@ -205,10 +205,7 @@ mod tests {
                 "from", "where", "group_by", "having", "qualify", "window", "order_by", "limit"
             ]
         );
-        let qualify = snowflake.syntax().select_clauses()[4]
-            .spec
-            .as_ref()
-            .unwrap();
+        let qualify = snowflake.syntax().select_clauses()[4].spec().unwrap();
         assert_eq!(qualify.node, NodeRef::Role(Role::WindowFilter));
         assert_eq!(snowflake.syntax().table_sources().len(), 1);
         // A role needs no private kind. The `@` token form's name node gets one, then the stage
@@ -241,7 +238,7 @@ mod tests {
                 .syntax()
                 .select_clauses()
                 .iter()
-                .any(|slot| slot.key.as_str() == "qualify")
+                .any(|slot| slot.key().as_str() == "qualify")
         );
     }
 }

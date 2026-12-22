@@ -10,7 +10,7 @@ Postgres syntax inside the core statements parses through hooks at the places 11
 
 ## Slice
 
-`x::type`, `DISTINCT ON`, `ILIKE`, `RETURNING`, `ON CONFLICT`, array subscripts, and `ALTER TABLE ONLY ... ADD CONSTRAINT` and `... OWNER TO` parse with `--dialect postgres`.
+`x::type`, `DISTINCT ON`, `ILIKE`, `RETURNING *` (`RETURNING` with expressions already parses), `ON CONFLICT`, array subscripts, and `ALTER TABLE ONLY ... ADD CONSTRAINT` and `... OWNER TO` parse with `--dialect postgres`.
 
 ## Touches
 

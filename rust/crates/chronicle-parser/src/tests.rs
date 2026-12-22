@@ -2,6 +2,11 @@ use super::{Event, Expectation, FoundToken, Help, Input, SourceText, Syntax, gra
 use crate::test_dialect::TestDialect;
 use crate::{SyntaxError, ansi};
 
+/// What ANSI expects after a complete statement: `;` or the end of input.
+fn statement_end() -> Expectation {
+    Expectation::StatementEnd(ansi::syntax().separators().into())
+}
+
 fn src(source: &str) -> SourceText<'_> {
     SourceText::try_from(source).unwrap()
 }
@@ -54,6 +59,73 @@ fn qualify_and_stage() -> Syntax {
         ))
         .build()
         .unwrap()
+}
+
+/// A dialect that spells wildcards the BigQuery way: `* EXCEPT (a) REPLACE (b + 1 AS b)`.
+fn wildcard_dialect() -> Syntax {
+    let except = || {
+        spec::node(
+            NodeRef::Role(Role::WildcardExcept),
+            spec::seq([
+                spec::word(Keyword::Except),
+                spec::symbol(Symbol::LParen),
+                spec::list(spec::name(), Symbol::Comma),
+                spec::symbol(Symbol::RParen),
+            ]),
+        )
+    };
+    let replace = || {
+        spec::node(
+            NodeRef::Role(Role::WildcardReplace),
+            spec::seq([
+                spec::word(Word::other("REPLACE")),
+                spec::symbol(Symbol::LParen),
+                spec::list(
+                    spec::seq([spec::expr(), spec::word(Keyword::As), spec::name()]),
+                    Symbol::Comma,
+                ),
+                spec::symbol(Symbol::RParen),
+            ]),
+        )
+    };
+    TestDialect::builder("wildcards", ansi::syntax().lexical().clone())
+        .extends(ansi::syntax())
+        .non_reserved([Word::other("REPLACE")])
+        .expression_form(FormSpec::new(
+            name!("wildcard"),
+            NodeRef::Role(Role::Wildcard),
+            spec::seq([
+                spec::symbol(Symbol::Star),
+                spec::one_of([spec::seq([except(), spec::opt(replace())]), replace()]),
+            ]),
+        ))
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn a_dialect_form_that_begins_with_a_star_wins_over_the_bare_star() {
+    let dialect = wildcard_dialect();
+    let wildcards = |source: &str| -> Vec<String> {
+        let parsed = parse(source, &dialect).into_result().unwrap();
+        parsed
+            .syntax()
+            .descendants()
+            .filter(|node| node.kind() == SyntaxKind::Wildcard)
+            .map(|node| node.text().to_string())
+            .collect()
+    };
+    assert_eq!(
+        wildcards("SELECT * EXCEPT (a, b) REPLACE (c + 1 AS c), d FROM t"),
+        ["* EXCEPT (a, b) REPLACE (c + 1 AS c)"]
+    );
+    // A bare `*` stays a token of its select item, and only a form that matches in full wins.
+    assert!(wildcards("SELECT * FROM t").is_empty());
+    assert!(
+        parse("SELECT * EXCEPT (a) FROM t", &ansi::syntax())
+            .into_result()
+            .is_err()
+    );
 }
 
 fn syntax_snapshot(root: &SyntaxNode) -> Vec<String> {
@@ -317,7 +389,7 @@ fn rejects_dialect_grammar_under_ansi_mode() {
         .clone();
     let offset = source.find("QUALIFY").unwrap();
     assert_eq!(error.span(), text_range(offset, offset + 7));
-    assert_eq!(error.expected(), Some(&Expectation::StatementEnd));
+    assert_eq!(error.expected(), Some(&statement_end()));
 }
 
 #[test]
@@ -757,7 +829,7 @@ fn a_missing_keyword_names_the_keyword() {
         .unwrap_err()
         .first()
         .clone();
-    assert_eq!(error.expected(), Some(&Expectation::StatementEnd));
+    assert_eq!(error.expected(), Some(&statement_end()));
     let error = parse("WITH c SELECT x", &ansi::syntax())
         .into_result()
         .unwrap_err()
@@ -1146,6 +1218,8 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
         ),
         ("SELECT ARRAY[1, 2]", &subscript_dialect()),
         ("SELECT U&'x' UESCAPE '!'", &ansi::syntax()),
+        ("SELECT a IN (SELECT 1)", &ansi::syntax()),
+        ("SELECT * EXCEPT (a) REPLACE (1 AS b)", &wildcard_dialect()),
         ("SELECT x FROM )", &ansi::syntax()),
     ];
     let mut emitted = BTreeSet::new();
@@ -1470,7 +1544,7 @@ fn a_clause_word_missing_from_a_sequence_is_expected_by_name() {
 #[test]
 fn a_dialect_without_clauses_still_rejects_trailing_words() {
     let error = first_error("SELECT x FROM t QUALIFY x", &ansi::syntax());
-    assert_eq!(error.expected(), Some(&Expectation::StatementEnd));
+    assert_eq!(error.expected(), Some(&statement_end()));
 }
 
 // Table sources and token forms.
@@ -1818,14 +1892,51 @@ fn ansi_precedence_and_associativity_come_from_the_operator_table() {
 }
 
 #[test]
-fn a_parenthesised_query_in_an_expression_is_a_query_node() {
-    let parsed = parse("SELECT (SELECT 1) + 2", &ansi::syntax())
-        .into_result()
-        .unwrap();
-    let kinds = kinds_in(&parsed);
-    assert!(kinds.contains(&SyntaxKind::ParenthesizedQuery));
-    assert!(kinds.contains(&SyntaxKind::BinaryExpression));
-    assert!(!kinds.contains(&SyntaxKind::ParenthesizedExpression));
+fn a_subquery_in_an_expression_has_a_kind_of_its_own() {
+    // Wherever an expression can stand: an operand, a select item, after `IN`, in a call.
+    for (source, text) in [
+        ("SELECT (SELECT 1) + 2", "(SELECT 1)"),
+        ("SELECT (SELECT 1) AS a", "(SELECT 1)"),
+        ("SELECT a FROM t WHERE a IN (SELECT b)", "(SELECT b)"),
+        ("SELECT f(1, (SELECT 1))", "(SELECT 1)"),
+        ("SELECT ((SELECT 1))", "(SELECT 1)"),
+    ] {
+        let parsed = parse(source, &ansi::syntax()).into_result().unwrap();
+        let subqueries: Vec<_> = parsed
+            .syntax()
+            .descendants()
+            .filter(|node| node.kind() == SyntaxKind::SubqueryExpr)
+            .collect();
+        let [subquery] = subqueries.as_slice() else {
+            panic!("{source}: {subqueries:?}");
+        };
+        assert_eq!(subquery.text().to_string(), text, "{source}");
+        // Its shape: `(`, one `Query`, `)`.
+        let children: Vec<_> = subquery
+            .children_with_tokens()
+            .map(|child| child.kind())
+            .collect();
+        assert_eq!(
+            children,
+            [SyntaxKind::LParen, SyntaxKind::Query, SyntaxKind::RParen],
+            "{source}"
+        );
+        assert!(!kinds_in(&parsed).contains(&SyntaxKind::ParenthesizedQuery));
+    }
+}
+
+#[test]
+fn a_bracketed_query_that_is_no_expression_stays_a_parenthesized_query() {
+    for source in [
+        "(SELECT 1) UNION (SELECT 2)",
+        "SELECT a FROM (SELECT 1) t",
+        "WITH c AS (SELECT 1) SELECT a FROM c",
+    ] {
+        let parsed = parse(source, &ansi::syntax()).into_result().unwrap();
+        let kinds = kinds_in(&parsed);
+        assert!(kinds.contains(&SyntaxKind::ParenthesizedQuery), "{source}");
+        assert!(!kinds.contains(&SyntaxKind::SubqueryExpr), "{source}");
+    }
 }
 
 #[test]
@@ -3160,6 +3271,58 @@ fn an_error_inside_a_subquery_stays_inside_it() {
     );
 }
 
+/// A comma or a join inside the brackets of a table or a select item that failed belongs to it.
+#[test]
+fn a_mistake_in_brackets_does_not_resume_at_the_commas_and_joins_inside_them() {
+    for (source, errors) in [
+        ("SELECT * FROM (VALUES (1, 'a'), (2, 'b')) AS v (n, s)", 2),
+        ("SELECT * FROM (VALUES (1), (2)) v, t", 2),
+        ("SELECT * FROM (a, b)", 2),
+        ("SELECT * FROM (a JOIN b ON a.x = b.x) JOIN c ON 1", 2),
+        ("SELECT f((1 +), 2, 3) FROM t", 1),
+        // The bracket the skip closes was the item's, so the comma after it ends the skip.
+        ("SELECT f(a b), c +, d FROM t", 2),
+        (
+            "SELECT * FROM t JOIN u ON ARRAY[a COLLATE b, c] = d WHERE x = 1",
+            1,
+        ),
+        (
+            "SELECT * FROM t JOIN u ON a = ARRAY[1 +, 2, 3] WHERE x = 1 +",
+            2,
+        ),
+        // A `[` that is never closed does not hide the end of the subquery it is in.
+        ("SELECT * FROM (SELECT ARRAY[1 + FROM u) x WHERE b +", 2),
+        ("SELECT * FROM (SELECT ARRAY[a b) x, y z w", 2),
+    ] {
+        let parsed = recovered(source);
+        assert_eq!(
+            parsed.errors().len(),
+            errors,
+            "{source}: {:?}",
+            parsed.errors()
+        );
+    }
+}
+
+/// The `)` that closes a subquery ends a skip inside it.
+#[test]
+fn a_mistake_in_a_subquery_is_skipped_up_to_its_end() {
+    let parsed = recovered("SELECT * FROM (SELECT a FROM u LIMIT ALL) x WHERE b +");
+    assert_eq!(parsed.errors().len(), 2, "{:?}", parsed.errors());
+    assert_eq!(nodes(&parsed, SyntaxKind::WhereClause).len(), 1);
+}
+
+/// A bracket that is never closed hides no clause after it.
+#[test]
+fn a_clause_after_an_unclosed_bracket_still_parses() {
+    let parsed = recovered("SELECT (a FROM t WHERE x = 1 +");
+    assert_eq!(parsed.errors().len(), 2, "{:?}", parsed.errors());
+    assert_eq!(nodes(&parsed, SyntaxKind::FromClause), ["FROM t"]);
+    assert_eq!(parsed.errors()[1].span().start(), TextSize::from(30));
+    let parsed = recovered("SELECT a FROM (t, u WHERE x = 1");
+    assert_eq!(nodes(&parsed, SyntaxKind::WhereClause), ["WHERE x = 1"]);
+}
+
 #[test]
 fn stray_punctuation_before_a_statement_is_skipped_up_to_the_next_statement() {
     let parsed = recovered("SELECT 1; ) ) SELECT 2");
@@ -3187,10 +3350,7 @@ fn junk_after_a_statement_and_unknown_statements_are_skipped_to_the_next_semicol
     let parsed = recovered("SELECT 1 junk junk2; SELECT 2");
     // `junk` is an alias; `junk2` is not part of the statement.
     assert_eq!(parsed.errors().len(), 1, "{:?}", parsed.errors());
-    assert_eq!(
-        parsed.errors()[0].expected(),
-        Some(&Expectation::StatementEnd)
-    );
+    assert_eq!(parsed.errors()[0].expected(), Some(&statement_end()));
     assert_eq!(
         parsed
             .syntax()
@@ -3386,7 +3546,7 @@ fn a_type_no_catalog_names_is_still_a_name_and_a_dialect_can_add_spellings() {
     );
 }
 
-// M2.6: window functions, quantified comparisons, special calls, set-operation tails.
+// Window functions, quantified comparisons, special calls, set-operation tails.
 
 fn std_kinds(source: &str) -> Vec<SyntaxKind> {
     kinds_in(&parse(source, &ansi::syntax()).into_result().unwrap())
@@ -3495,7 +3655,7 @@ fn order_by_and_limit_after_a_parenthesised_query_belong_to_the_query() {
     );
 }
 
-// M2.6: DML and DDL.
+// DML and DDL.
 
 fn statement_kinds(source: &str) -> Vec<SyntaxKind> {
     let tree = parse(source, &ansi::syntax())

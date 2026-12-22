@@ -14,7 +14,7 @@ Every statement of the frozen corpus (18) that parses lowers with no `DialectSyn
 
 ## Touches
 
-- a `LowerHook` for each Postgres hook from 19 and 20: to a core building block, a function or operator call resolved later against the catalog, or a declared `Extension` (D23)
+- a `LowerHook` for each Postgres hook from 19 and 20: to a core building block or statement node (17's, such as `GRANT` or `VALUES`), a function or operator call resolved later against the catalog, or a declared `Extension` (D23)
 - statement-effect declarations for the Postgres statements (07's mechanism)
 - whatever the remaining failing statements need, until the floor is met
 

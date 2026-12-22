@@ -143,6 +143,10 @@ core_kinds! {
     ArrayExpr,
     StructExpr,
     UescapeClause,
+    SubqueryExpr,
+    Wildcard,
+    WildcardExcept,
+    WildcardReplace,
 }
 
 impl SyntaxKind {

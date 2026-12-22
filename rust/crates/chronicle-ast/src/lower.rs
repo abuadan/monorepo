@@ -5,13 +5,43 @@ use chronicle_lexer::{
 use chronicle_parser::unicode::{DEFAULT_ESCAPE, UnicodeLiteral, unicode_escape_character};
 use chronicle_parser::{AddedConstruct, Parse};
 use chronicle_source::{FileId, Span};
-use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
+use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 use chronicle_views::{self as views, AstNode};
 
 use crate::{
-    ColumnDef, CreateTable, FromItem, Ident, Loc, NotChecked, NotCheckedReason, ObjectName, Query,
-    Quote, Select, Statement, StatementKind, TableBody, TableConstraint,
+    ColumnDef, CreateTable, Ident, Loc, NotChecked, NotCheckedReason, ObjectName, Quote, Statement,
+    StatementKind, TableBody, TableConstraint,
 };
+
+mod cursor;
+mod expr;
+mod query;
+#[cfg(test)]
+mod query_tests;
+
+/// What lowering queries and expressions needs: how to read the dialect's nodes and names, and the
+/// file locations point into.
+struct Lowerer<'a> {
+    dialect: &'a DialectNodes<'a>,
+    file: FileId,
+}
+
+impl Lowerer<'_> {
+    fn loc(&self, node: &SyntaxNode) -> Loc {
+        loc_of(node, self.file)
+    }
+
+    fn loc_at(&self, range: TextRange) -> Loc {
+        Loc(Span {
+            file: self.file,
+            range,
+        })
+    }
+
+    fn not_checked(&self, reason: NotCheckedReason, node: &SyntaxNode) -> NotChecked {
+        not_checked(reason, node, self.file)
+    }
+}
 
 /// Lower every statement of `parse`, reading quoted names with the dialect's `name_rules`. Never
 /// fails: a broken statement becomes
@@ -62,7 +92,7 @@ pub fn lower(parse: &Parse, name_rules: &NameRules, file: FileId) -> Vec<Stateme
                     token.kind(),
                     SyntaxKind::Whitespace | SyntaxKind::LineComment | SyntaxKind::BlockComment
                 ) => {}
-            SyntaxElement::Token(token) if token.kind() == SyntaxKind::Semicolon => {
+            SyntaxElement::Token(token) if parse.is_separator(&token) => {
                 flush(&mut stray, &mut out);
             }
             other => {
@@ -137,10 +167,9 @@ impl<'p> DialectNodes<'p> {
         })
     }
 
-    /// The outermost dialect-added node at or under `node`, with the reason.
-    fn outermost(&self, node: &SyntaxNode) -> Option<(SyntaxNode, NotCheckedReason)> {
-        node.descendants()
-            .find_map(|n| self.reason(n.kind()).map(|reason| (n, reason)))
+    /// Why the outermost dialect-added node at or under `node` is not checked, if there is one.
+    fn outermost_reason(&self, node: &SyntaxNode) -> Option<NotCheckedReason> {
+        node.descendants().find_map(|n| self.reason(n.kind()))
     }
 }
 
@@ -162,10 +191,11 @@ fn lower_statement(
     file: FileId,
 ) -> Option<Statement> {
     let not_checked = |reason: NotCheckedReason| {
-        Some(Statement::NotChecked(NotChecked {
+        Some(Statement::NotChecked(not_checked(
             reason,
-            loc: loc_of(statement.syntax(), file),
-        }))
+            statement.syntax(),
+            file,
+        )))
     };
     match statement {
         views::Statement::Create(create) => match create.kind()? {
@@ -174,10 +204,7 @@ fn lower_statement(
                 let name = lower_path(&create.path()?, dialect, file)?;
                 let body = match create.query() {
                     None => TableBody::Columns,
-                    Some(query) => match lower_query(&query, dialect, file)? {
-                        Lowered::Query(query) => TableBody::Query(query),
-                        Lowered::NotChecked(part) => TableBody::NotChecked(part),
-                    },
+                    Some(query) => TableBody::Query(Box::new(lower_query(&query, dialect, file))),
                 };
                 let columns = create
                     .columns()
@@ -196,10 +223,9 @@ fn lower_statement(
                 }))
             }
         },
-        views::Statement::Query(query) => Some(match lower_query(query, dialect, file)? {
-            Lowered::Query(lowered) => Statement::Query(lowered),
-            Lowered::NotChecked(part) => Statement::NotChecked(part),
-        }),
+        views::Statement::Query(query) => Some(Statement::Query(Box::new(lower_query(
+            query, dialect, file,
+        )))),
         views::Statement::Insert(_) => not_checked(kind(StatementKind::Insert)),
         views::Statement::Update(_) => not_checked(kind(StatementKind::Update)),
         views::Statement::Delete(_) => not_checked(kind(StatementKind::Delete)),
@@ -272,10 +298,30 @@ fn lower_table_constraint(
     }
 }
 
-fn other_part(node: &SyntaxNode, file: FileId) -> NotChecked {
+fn not_checked(reason: NotCheckedReason, node: &SyntaxNode, file: FileId) -> NotChecked {
     NotChecked {
-        reason: NotCheckedReason::Other,
+        reason,
+        tokens: significant_tokens(node).map(|t| written(&t)).collect(),
         loc: loc_of(node, file),
+    }
+}
+
+fn other_part(node: &SyntaxNode, file: FileId) -> NotChecked {
+    not_checked(NotCheckedReason::Other, node, file)
+}
+
+/// The tokens of `node` in source order, whitespace and comments left out.
+fn significant_tokens(node: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
+    node.descendants_with_tokens()
+        .filter_map(SyntaxElement::into_token)
+        .filter(|token| !cursor::is_trivia(token.kind()))
+}
+
+/// The text of `token`, with a keyword in upper case: its case says nothing.
+fn written(token: &SyntaxToken) -> String {
+    match token.kind() {
+        SyntaxKind::Keyword => token.text().to_ascii_uppercase(),
+        _ => token.text().to_owned(),
     }
 }
 
@@ -288,7 +334,7 @@ struct ConstraintParts {
 /// Lower one constraint of a column list. The tables it names go to `references` (a `REFERENCES`
 /// target is the constraint's own path); a `DEFAULT` or `CHECK` expression is kept as
 /// [`NotCheckedReason::ColumnExpression`] at the expression's exact span; names, types and the
-/// plain constraints (`PRIMARY KEY`, `UNIQUE`, `NOT NULL`, `NULL`) have nothing to check until M8.
+/// plain constraints (`PRIMARY KEY`, `UNIQUE`, `NOT NULL`, `NULL`) have nothing to check until M23.
 /// A constraint of any other shape is kept whole as [`NotCheckedReason::Other`]. `None` when a
 /// reference target cannot be read.
 fn lower_constraint(
@@ -328,21 +374,29 @@ fn lower_constraint(
             not_checked: vec![other_part(node, file)],
         });
     };
-    let range_of = |elements: &[SyntaxElement]| -> Option<TextRange> {
-        let start = elements.first()?.text_range().start();
-        let end = elements.last()?.text_range().end();
-        Some(TextRange::new(start, end))
-    };
-    let expression = |range: Option<TextRange>| match range {
-        Some(range) => NotChecked {
+    // The expression that `elements` make up; none is a shape this does not expect.
+    let expression = |elements: &[SyntaxElement]| match (elements.first(), elements.last()) {
+        (Some(first), Some(last)) => NotChecked {
             reason: NotCheckedReason::ColumnExpression,
-            loc: Loc(Span { file, range }),
+            tokens: elements
+                .iter()
+                .flat_map(|element| match element {
+                    SyntaxElement::Node(node) => {
+                        significant_tokens(node).map(|t| written(&t)).collect()
+                    }
+                    SyntaxElement::Token(token) => vec![written(token)],
+                })
+                .collect(),
+            loc: Loc(Span {
+                file,
+                range: first.text_range().cover(last.text_range()),
+            }),
         },
-        None => other_part(node, file),
+        _ => other_part(node, file),
     };
     let rest = significant.get(body_at + 1..).unwrap_or_default();
     let not_checked = match word(first).as_deref() {
-        Some("DEFAULT") => vec![expression(range_of(rest))],
+        Some("DEFAULT") => vec![expression(rest)],
         Some("CHECK") => {
             let inner = match (rest.first(), rest.last()) {
                 (Some(open), Some(close))
@@ -354,7 +408,7 @@ fn lower_constraint(
                 }
                 _ => None,
             };
-            vec![expression(inner.and_then(range_of))]
+            vec![expression(inner.unwrap_or_default())]
         }
         Some("PRIMARY" | "UNIQUE" | "NOT" | "NULL" | "REFERENCES" | "FOREIGN") => Vec::new(),
         _ => vec![other_part(node, file)],
@@ -369,131 +423,9 @@ fn kind(kind: StatementKind) -> NotCheckedReason {
     NotCheckedReason::StatementKind(kind)
 }
 
-/// What a query lowers to.
-enum Lowered {
-    Query(Query),
-    /// A kind of query not lowered yet: a set operation, or one with CTEs.
-    NotChecked(NotChecked),
-}
-
-/// `None` when a part the query needs is missing. A bracketed select lowers like the bare one.
-fn lower_query(query: &views::Query, dialect: &DialectNodes<'_>, file: FileId) -> Option<Lowered> {
-    let body = query.body()?;
-    let loc = loc_of(query.syntax(), file);
-    // CTE names would read as unknown tables; until M7-04 a query with a WITH is not checked.
-    if query.with_clause().is_some() {
-        return Some(Lowered::NotChecked(NotChecked {
-            reason: NotCheckedReason::WithClause,
-            loc,
-        }));
-    }
-    let not_checked = |reason| {
-        Some(Lowered::NotChecked(NotChecked {
-            reason,
-            loc: loc.clone(),
-        }))
-    };
-    match body {
-        views::QueryBody::Select(select) => Some(Lowered::Query(Query {
-            select: lower_select(&select, dialect, file)?,
-            loc,
-        })),
-        views::QueryBody::Parenthesized(inner) => {
-            match lower_query(&inner.query()?, dialect, file)? {
-                Lowered::Query(inner) => Some(Lowered::Query(Query {
-                    select: inner.select,
-                    loc,
-                })),
-                Lowered::NotChecked(part) => Some(Lowered::NotChecked(NotChecked { loc, ..part })),
-            }
-        }
-        views::QueryBody::Set(_) => not_checked(NotCheckedReason::SetOperation),
-        views::QueryBody::Other(_) => not_checked(NotCheckedReason::Other),
-    }
-}
-
-fn lower_select(
-    select: &views::Select,
-    dialect: &DialectNodes<'_>,
-    file: FileId,
-) -> Option<Select> {
-    let mut items: Vec<(TextSize, FromItem)> = Vec::new();
-    if let Some(from) = select.from_clause() {
-        for reference in from.tables() {
-            let at = reference.syntax().text_range().start();
-            items.push((at, lower_from_item(&reference, dialect, file)?));
-        }
-        for join in from.joins() {
-            let at = join.syntax().text_range().start();
-            let item = match join.table() {
-                Some(reference) => lower_from_item(&reference, dialect, file)?,
-                None => from_not_checked(NotCheckedReason::Other, join.syntax(), dialect, file),
-            };
-            items.push((at, item));
-        }
-    }
-    // Tables and joins come from separate accessors; restore source order.
-    items.sort_by_key(|(at, _)| *at);
-    let from: Vec<FromItem> = items.into_iter().map(|(_, item)| item).collect();
-    let not_checked = unconsumed_subqueries(select.syntax(), &from, dialect, file);
-    Some(Select {
-        from,
-        not_checked,
-        loc: loc_of(select.syntax(), file),
-    })
-}
-
-/// The outermost nodes under `select` that lowering did not consume: a subquery or dialect-added
-/// node (such as `QUALIFY`) outside the `FROM` items already recorded as [`FromItem::NotChecked`]. The walk is over the
-/// syntax tree rather than clause by clause, so no clause can be forgotten.
-fn unconsumed_subqueries(
-    select: &SyntaxNode,
-    from: &[FromItem],
-    dialect: &DialectNodes<'_>,
-    file: FileId,
-) -> Vec<NotChecked> {
-    let recorded: Vec<TextRange> = from
-        .iter()
-        .filter_map(|item| match item {
-            FromItem::NotChecked(part) => Some(part.loc.0.range),
-            FromItem::Table(_) => None,
-        })
-        .collect();
-    let mut found = Vec::new();
-    let mut pending: Vec<SyntaxNode> = select.children().collect();
-    pending.reverse();
-    while let Some(node) = pending.pop() {
-        if recorded
-            .iter()
-            .any(|range| range.contains_range(node.text_range()))
-        {
-            continue;
-        }
-        if let Some(reason) = dialect.reason(node.kind()) {
-            found.push(NotChecked {
-                reason,
-                loc: loc_of(&node, file),
-            });
-            continue;
-        }
-        if matches!(
-            node.kind(),
-            SyntaxKind::ParenthesizedQuery | SyntaxKind::Query
-        ) {
-            found.push(NotChecked {
-                reason: NotCheckedReason::SubqueryInExpression,
-                loc: Loc(Span {
-                    file,
-                    range: with_parentheses(&node),
-                }),
-            });
-            continue;
-        }
-        let mut children: Vec<SyntaxNode> = node.children().collect();
-        children.reverse();
-        pending.extend(children);
-    }
-    found
+fn lower_query(query: &views::Query, dialect: &DialectNodes<'_>, file: FileId) -> crate::Query {
+    let node = query.syntax();
+    Lowerer { dialect, file }.query(node, loc_of(node, file))
 }
 
 /// The range of a subquery including its parentheses. A bare query node sits between `(` and `)`
@@ -527,49 +459,6 @@ fn with_parentheses(node: &SyntaxNode) -> TextRange {
     }
 }
 
-/// A table with a path is a table; anything else is kept as not checked, at its own location.
-fn lower_from_item(
-    reference: &views::TableReference,
-    dialect: &DialectNodes<'_>,
-    file: FileId,
-) -> Option<FromItem> {
-    if let Some(path) = reference.path() {
-        return Some(FromItem::Table(lower_path(&path, dialect, file)?));
-    }
-    Some(match reference.subquery() {
-        Some(subquery) => from_not_checked(
-            NotCheckedReason::SubqueryInFrom,
-            subquery.syntax(),
-            dialect,
-            file,
-        ),
-        None => from_not_checked(NotCheckedReason::Other, reference.syntax(), dialect, file),
-    })
-}
-
-/// A `FROM` item kept as not checked. An item of no known shape (`Other`) that holds
-/// dialect-added syntax is reported as that, at the dialect node's own location; otherwise
-/// `reason` at `node`.
-fn from_not_checked(
-    reason: NotCheckedReason,
-    node: &SyntaxNode,
-    dialect: &DialectNodes<'_>,
-    file: FileId,
-) -> FromItem {
-    let found = match reason {
-        NotCheckedReason::Other => dialect.outermost(node),
-        _ => None,
-    };
-    let (reason, node) = match found {
-        Some((inner, dialect_reason)) => (dialect_reason, inner),
-        None => (reason, node.clone()),
-    };
-    FromItem::NotChecked(NotChecked {
-        reason,
-        loc: loc_of(&node, file),
-    })
-}
-
 fn lower_path(path: &views::Path, dialect: &DialectNodes<'_>, file: FileId) -> Option<ObjectName> {
     let segments: Vec<views::NameRef> = path.segments().collect();
     let names: Vec<(String, SyntaxNode)> = if segments.is_empty() {
@@ -598,14 +487,7 @@ fn lower_path(path: &views::Path, dialect: &DialectNodes<'_>, file: FileId) -> O
 
 /// The tokens of `node` in source order, whitespace and comments left out.
 fn written_text(node: &SyntaxNode) -> String {
-    node.descendants_with_tokens()
-        .filter_map(SyntaxElement::into_token)
-        .filter(|token| {
-            !matches!(
-                token.kind(),
-                SyntaxKind::Whitespace | SyntaxKind::LineComment | SyntaxKind::BlockComment
-            )
-        })
+    significant_tokens(node)
         .map(|token| token.text().to_owned())
         .collect()
 }
@@ -709,6 +591,7 @@ fn unquoted(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Query, QueryBody, Select, TableRef, TableSource};
     use chronicle_lexer::IdentifierQuote;
     use chronicle_parser::{Syntax, SyntaxBuilder, ansi};
 
@@ -826,16 +709,38 @@ mod tests {
 
     fn only_query(sql: &str) -> Query {
         match lowered(sql).as_slice() {
-            [Statement::Query(q)] => q.clone(),
+            [Statement::Query(q)] => (**q).clone(),
             other => panic!("expected one query, got {other:?}"),
         }
     }
 
-    fn first_table(query: &Query) -> &ObjectName {
-        match &query.select.from[0] {
-            FromItem::Table(name) => name,
-            other @ FromItem::NotChecked(_) => panic!("not a table: {other:?}"),
+    fn only_select(query: &Query) -> &Select {
+        match &query.body {
+            QueryBody::Select(select) => select,
+            other => panic!("not a select: {other:?}"),
         }
+    }
+
+    /// Every table a query's `FROM` reads, joined ones included, in order.
+    fn tables(query: &Query) -> Vec<&TableRef> {
+        only_select(query)
+            .from
+            .iter()
+            .flat_map(|item| {
+                std::iter::once(&item.table).chain(item.joins.iter().map(|join| &join.table))
+            })
+            .collect()
+    }
+
+    fn table_name(table: &TableRef) -> &ObjectName {
+        match &table.source {
+            TableSource::Name(name) => name,
+            other => panic!("not a table: {other:?}"),
+        }
+    }
+
+    fn first_table(query: &Query) -> &ObjectName {
+        table_name(tables(query)[0])
     }
 
     #[test]
@@ -846,9 +751,7 @@ mod tests {
             r#"SELECT a FROM u&"d!0061t!+000061" UESCAPE '!'"#,
         ] {
             let query = only_query(sql);
-            let [FromItem::Table(name)] = query.select.from.as_slice() else {
-                panic!("{sql}: {:?}", query.select.from);
-            };
+            let name = first_table(&query);
             assert_eq!(name.parts.len(), 1, "{sql}");
             assert_eq!(name.parts[0].value, "data", "{sql}");
             assert_eq!(
@@ -912,20 +815,9 @@ mod tests {
     }
 
     fn from_values(sql: &str) -> Vec<String> {
-        only_query(sql)
-            .select
-            .from
-            .iter()
-            .map(|item| {
-                let FromItem::Table(n) = item else {
-                    panic!("not a table: {item:?}");
-                };
-                n.parts
-                    .iter()
-                    .map(|p| p.value.clone())
-                    .collect::<Vec<_>>()
-                    .join(".")
-            })
+        tables(&only_query(sql))
+            .into_iter()
+            .map(|table| dotted(table_name(table)))
             .collect()
     }
 
@@ -1141,14 +1033,9 @@ mod tests {
         let TableBody::Query(query) = create.body else {
             panic!("{:?}", create.body);
         };
-        let from: Vec<&str> = query
-            .select
-            .from
-            .iter()
-            .map(|item| match item {
-                FromItem::Table(n) => n.parts[0].value.as_str(),
-                FromItem::NotChecked(_) => "?",
-            })
+        let from: Vec<String> = tables(&query)
+            .into_iter()
+            .map(|table| dotted(table_name(table)))
             .collect();
         assert_eq!(from, ["a", "b"]);
     }
@@ -1160,39 +1047,18 @@ mod tests {
     }
 
     #[test]
-    fn ctas_with_a_set_operation_is_not_checked() {
-        let create = only_create("CREATE TABLE t AS SELECT * FROM a UNION SELECT * FROM b");
-        assert!(
-            matches!(
-                &create.body,
-                TableBody::NotChecked(NotChecked {
-                    reason: NotCheckedReason::SetOperation,
-                    ..
-                })
-            ),
-            "{:?}",
-            create.body
-        );
-    }
-
-    #[test]
-    fn a_query_with_ctes_is_not_checked_until_m7_04() {
-        assert_eq!(
-            not_checked_reasons("WITH c AS (SELECT 1) SELECT * FROM c"),
-            [NotCheckedReason::WithClause]
-        );
-        let create = only_create("CREATE TABLE t AS WITH c AS (SELECT 1) SELECT * FROM c");
-        assert!(
-            matches!(
-                &create.body,
-                TableBody::NotChecked(NotChecked {
-                    reason: NotCheckedReason::WithClause,
-                    ..
-                })
-            ),
-            "{:?}",
-            create.body
-        );
+    fn ctas_keeps_a_set_operation_and_a_with_clause() {
+        for sql in [
+            "SELECT * FROM a UNION SELECT * FROM b",
+            "WITH c AS (SELECT 1) SELECT * FROM c",
+        ] {
+            let create = only_create(&format!("CREATE TABLE t AS {sql}"));
+            assert_eq!(
+                create.body,
+                TableBody::Query(Box::new(only_query(sql))),
+                "{sql}"
+            );
+        }
     }
 
     #[test]
@@ -1222,9 +1088,9 @@ mod tests {
         assert_eq!(only_query("(SELECT * FROM t)"), bare);
         assert_eq!(only_query("((SELECT * FROM t))"), bare);
         let create = only_create("CREATE TABLE r AS (SELECT * FROM t)");
-        assert_eq!(create.body, TableBody::Query(bare.clone()));
+        assert_eq!(create.body, TableBody::Query(Box::new(bare.clone())));
         let create = only_create("CREATE TABLE r AS ((SELECT * FROM t))");
-        assert_eq!(create.body, TableBody::Query(bare));
+        assert_eq!(create.body, TableBody::Query(Box::new(bare)));
     }
 
     #[test]
@@ -1244,22 +1110,18 @@ mod tests {
     }
 
     #[test]
-    fn nothing_in_a_statement_is_dropped() {
+    fn every_table_of_from_is_kept_a_subquery_with_its_brackets() {
         let sql = "SELECT * FROM a, (SELECT 1) s, b JOIN (SELECT 2) j ON true";
         let query = only_query(sql);
-        let kinds: Vec<String> = query
-            .select
-            .from
-            .iter()
-            .map(|item| match item {
-                FromItem::Table(name) => name.parts[0].value.clone(),
-                FromItem::NotChecked(n) => {
-                    assert_eq!(n.reason, NotCheckedReason::SubqueryInFrom);
-                    format!("?{}", text(sql, &n.loc))
-                }
+        let sources: Vec<&str> = tables(&query)
+            .into_iter()
+            .map(|table| match &table.source {
+                TableSource::Name(name) => text(sql, &name.loc),
+                TableSource::Subquery(query) => text(sql, &query.loc),
+                TableSource::NotChecked(part) => panic!("{part:?}"),
             })
             .collect();
-        assert_eq!(kinds, ["a", "?(SELECT 1)", "b", "?(SELECT 2)"]);
+        assert_eq!(sources, ["a", "(SELECT 1)", "b", "(SELECT 2)"]);
     }
 
     #[test]
@@ -1293,6 +1155,24 @@ mod tests {
     }
 
     #[test]
+    fn a_batch_separator_is_no_statement() {
+        let mut builder = TestDialect::builder("batches", TestDialect::ansi().lexical().clone());
+        builder.syntax = builder
+            .syntax
+            .separator(chronicle_parser::spec::Separator::BatchLine(
+                chronicle_language::Word::other("GO"),
+            ));
+        let dialect = builder.build().unwrap();
+        let parsed = parse("SELECT 1\nGO\nSELECT 2\nGO", &dialect);
+        assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
+        let out = lower(&parsed, dialect.name_rules(), FileId(0));
+        assert!(
+            matches!(out.as_slice(), [Statement::Query(_), Statement::Query(_)]),
+            "{out:?}"
+        );
+    }
+
+    #[test]
     fn stray_text_in_a_row_is_one_error_statement() {
         let sql = "SELECT 1; ) ) SELECT 2";
         let out = lowered(sql);
@@ -1307,101 +1187,20 @@ mod tests {
         assert_eq!(text(sql, stray).trim_end(), ") )");
     }
 
-    fn not_checked_text(sql: &str) -> (NotCheckedReason, String) {
-        let part = match lowered(sql).as_slice() {
-            [Statement::NotChecked(n)] => n.clone(),
-            [Statement::CreateTable(create)] => match &create.body {
-                TableBody::NotChecked(n) => n.clone(),
-                other => panic!("{other:?}"),
-            },
-            other => panic!("{other:?}"),
-        };
-        (part.reason, text(sql, &part.loc).to_owned())
-    }
-
     #[test]
-    fn a_bracketed_set_operation_reports_its_brackets() {
-        for (sql, whole) in [
-            (
-                "(SELECT a FROM t UNION SELECT a FROM u)",
-                "(SELECT a FROM t UNION SELECT a FROM u)",
-            ),
-            ("((SELECT 1 UNION SELECT 2))", "((SELECT 1 UNION SELECT 2))"),
-            (
-                "CREATE TABLE r AS (SELECT a FROM t UNION SELECT a FROM u)",
-                "(SELECT a FROM t UNION SELECT a FROM u)",
-            ),
-            (
-                "CREATE TABLE r AS ((SELECT 1 UNION SELECT 2))",
-                "((SELECT 1 UNION SELECT 2))",
-            ),
+    fn a_bracketed_query_is_reported_with_its_brackets() {
+        for sql in [
+            "(SELECT a FROM t UNION SELECT a FROM u)",
+            "((SELECT 1 UNION SELECT 2))",
+            "(WITH c AS (SELECT 1) SELECT * FROM c)",
         ] {
-            assert_eq!(
-                not_checked_text(sql),
-                (NotCheckedReason::SetOperation, whole.to_owned()),
-                "{sql}"
-            );
+            assert_eq!(text(sql, &only_query(sql).loc), sql);
+            let create_sql = format!("CREATE TABLE r AS {sql}");
+            let TableBody::Query(query) = only_create(&create_sql).body else {
+                panic!("{create_sql}");
+            };
+            assert_eq!(text(&create_sql, &query.loc), sql);
         }
-    }
-
-    #[test]
-    fn a_bracketed_with_clause_reports_its_brackets() {
-        let sql = "(WITH c AS (SELECT 1) SELECT * FROM c)";
-        assert_eq!(
-            not_checked_text(sql),
-            (NotCheckedReason::WithClause, sql.to_owned())
-        );
-    }
-
-    fn select_not_checked(sql: &str) -> Vec<(NotCheckedReason, String)> {
-        only_query(sql)
-            .select
-            .not_checked
-            .iter()
-            .map(|n| (n.reason.clone(), text(sql, &n.loc).to_owned()))
-            .collect()
-    }
-
-    #[test]
-    fn a_subquery_in_where_is_kept_as_not_checked() {
-        let sql = "SELECT * FROM t WHERE x IN (SELECT y FROM nope)";
-        assert_eq!(
-            select_not_checked(sql),
-            [(
-                NotCheckedReason::SubqueryInExpression,
-                "(SELECT y FROM nope)".to_owned()
-            )]
-        );
-    }
-
-    #[test]
-    fn subqueries_in_the_select_list_and_on_are_kept() {
-        let sql = "SELECT (SELECT 1), a FROM t JOIN u ON u.x IN (SELECT 2) \
-                   WHERE EXISTS (SELECT 3 WHERE x IN (SELECT 4)) HAVING a > (SELECT 5)";
-        let found: Vec<String> = select_not_checked(sql)
-            .into_iter()
-            .map(|(_, t)| t)
-            .collect();
-        assert_eq!(
-            found,
-            [
-                "(SELECT 1)",
-                "(SELECT 2)",
-                "(SELECT 3 WHERE x IN (SELECT 4))",
-                "(SELECT 5)"
-            ]
-        );
-    }
-
-    #[test]
-    fn a_statement_without_subqueries_has_nothing_not_checked() {
-        let query = only_query("SELECT a, b + 1 FROM t JOIN u ON t.x = u.x WHERE a > 1");
-        assert!(query.select.not_checked.is_empty());
-        let query = only_query("SELECT * FROM a, (SELECT 1) s");
-        assert!(
-            query.select.not_checked.is_empty(),
-            "FROM subqueries are not double-reported"
-        );
     }
 
     /// A snowflake-shaped dialect: `QUALIFY` after `HAVING` and `@stage` as a table source.
@@ -1445,11 +1244,13 @@ mod tests {
             let Statement::Query(query) = statement else {
                 continue;
             };
-            let parts = query.select.from.iter().filter_map(|item| match item {
-                FromItem::NotChecked(n) => Some(n),
-                FromItem::Table(_) => None,
-            });
-            for n in parts.chain(query.select.not_checked.iter()) {
+            let parts = tables(&query)
+                .into_iter()
+                .filter_map(|table| match &table.source {
+                    TableSource::NotChecked(part) => Some(part),
+                    TableSource::Name(_) | TableSource::Subquery(_) => None,
+                });
+            for n in parts.chain(&only_select(&query).not_checked) {
                 if let NotCheckedReason::DialectSyntax {
                     dialect, construct, ..
                 } = &n.reason
@@ -1476,6 +1277,59 @@ mod tests {
                 "QUALIFY row_number() OVER (ORDER BY x) = 1".to_owned()
             )]
         );
+    }
+
+    /// A part that is not analysed is still written one way (D24): what it says counts, its layout
+    /// and the case of its keywords do not.
+    #[test]
+    fn parts_not_checked_are_equal_only_when_they_are_written_the_same_way() {
+        let dialect = snowflake_like();
+        for (one, other) in [
+            ("SELECT * FROM @alpha", "SELECT * FROM @beta"),
+            (
+                "SELECT * FROM t QUALIFY x = 1",
+                "SELECT * FROM t QUALIFY y = 2",
+            ),
+            ("DELETE FROM a", "DELETE FROM b"),
+            ("DELETE FROM a b", "DELETE FROM ab"),
+            ("CREATE VIEW v AS SELECT 1", "CREATE VIEW w AS SELECT 1"),
+            (
+                "CREATE TABLE t (a int DEFAULT 1)",
+                "CREATE TABLE t (a int DEFAULT 2)",
+            ),
+            (
+                "CREATE TABLE t (a int, CHECK (a > 1))",
+                "CREATE TABLE t (a int, CHECK (a > 2))",
+            ),
+        ] {
+            assert_ne!(
+                lowered_in(one, &dialect),
+                lowered_in(other, &dialect),
+                "{one} / {other}"
+            );
+        }
+        for (one, other) in [
+            (
+                "SELECT * FROM t QUALIFY x = 1",
+                "SELECT * FROM t  qualify /* c */ x=1",
+            ),
+            ("DELETE FROM a", "delete\nfrom a"),
+        ] {
+            assert_eq!(
+                lowered_in(one, &dialect),
+                lowered_in(other, &dialect),
+                "{one} / {other}"
+            );
+        }
+        let both: std::collections::HashSet<Vec<Statement>> = [
+            "SELECT * FROM @alpha",
+            "SELECT * FROM @beta",
+            "SELECT *  FROM @alpha",
+        ]
+        .into_iter()
+        .map(|sql| lowered_in(sql, &dialect))
+        .collect();
+        assert_eq!(both.len(), 2);
     }
 
     #[test]

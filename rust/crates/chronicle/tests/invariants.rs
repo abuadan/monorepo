@@ -242,10 +242,18 @@ fn tree_depth(root: &chronicle::SyntaxNode) -> usize {
         .unwrap_or(0)
 }
 
-/// The parts directly inside a binary expression `node`: its child nodes and its literal tokens.
-fn binary_parts(node: &chronicle::SyntaxNode) -> usize {
+/// The parts directly inside a binary expression.
+struct BinaryParts {
+    /// Its child nodes and its literal tokens.
+    all: usize,
+    /// Those that are a data type (`x::int`), the one part that is no operand.
+    data_types: usize,
+}
+
+fn binary_parts(node: &chronicle::SyntaxNode) -> BinaryParts {
     use chronicle::{SyntaxElement, SyntaxKind};
-    node.children_with_tokens()
+    let parts: Vec<SyntaxKind> = node
+        .children_with_tokens()
         .filter(|child| match child {
             SyntaxElement::Node(_) => true,
             SyntaxElement::Token(token) => matches!(
@@ -253,7 +261,15 @@ fn binary_parts(node: &chronicle::SyntaxNode) -> usize {
                 SyntaxKind::Number | SyntaxKind::String | SyntaxKind::Parameter
             ),
         })
-        .count()
+        .map(|child| child.kind())
+        .collect();
+    BinaryParts {
+        all: parts.len(),
+        data_types: parts
+            .iter()
+            .filter(|kind| **kind == SyntaxKind::DataType)
+            .count(),
+    }
 }
 
 /// Every library layer over `source`: lex, parse, the typed views, diagnostics, lowering, the
@@ -271,19 +287,24 @@ fn every_layer(source: &str, dialect: &Dialect) {
         "tree depth {}",
         tree_depth(&root)
     );
-    // Typed views: every operator of a binary expression stands between two of its parts. A part
-    // is an operand, or a part that is not an expression, such as the data type of `x::int` or the
-    // subquery of `x IN (SELECT 1)`, so the operands can be fewer than the parts.
+    // Typed views: every operator of a binary expression stands between two of its parts, and
+    // every part is an operand, a subquery included (`x IN (SELECT 1)`), except the data type of
+    // `x::int`.
     for node in root.descendants() {
         let parts = binary_parts(&node);
         if let Some(binary) = views::BinaryExpr::cast(node) {
             let operators = binary.operators().count();
             if parsed.errors().is_empty() {
-                assert_eq!(operators + 1, parts, "{binary:?}");
+                assert_eq!(operators + 1, parts.all, "{binary:?}");
+                assert_eq!(
+                    binary.operands().count() + parts.data_types,
+                    parts.all,
+                    "{binary:?}"
+                );
             } else {
-                assert!(operators <= parts, "{binary:?}");
+                assert!(operators <= parts.all, "{binary:?}");
+                assert!(binary.operands().count() <= parts.all, "{binary:?}");
             }
-            assert!(binary.operands().count() <= parts, "{binary:?}");
         }
     }
     let rendered = match parsed.clone().into_result() {
@@ -382,12 +403,12 @@ fn generated_long_chains_of_every_binary_operator_level_in_every_dialect_build_s
     }
 }
 
-/// Binary expressions with a part that is not an operand: a data type after an infix operator that
-/// takes one (`x::int`), and a subquery on either side of every infix operator that takes an
-/// expression (`x IN (SELECT 1)`, `(SELECT 1) + 1`), generated from every dialect's operator table.
-/// Each keeps its operator in the typed views.
+/// Binary expressions with a data type after an infix operator that takes one (`x::int`), and with a
+/// subquery on either side of every infix operator that takes an expression (`x IN (SELECT 1)`,
+/// `(SELECT 1) + 1`), generated from every dialect's operator table. Each keeps its operator in the
+/// typed views, and a subquery is an operand.
 #[test]
-fn an_operator_beside_a_part_that_is_not_an_operand_is_kept_in_every_dialect() {
+fn an_operator_beside_a_subquery_or_a_data_type_is_kept_in_every_dialect() {
     use chronicle::operators::{Operand, Position};
     use chronicle::spec::Primitive;
     use chronicle::views::{self, AstNode};

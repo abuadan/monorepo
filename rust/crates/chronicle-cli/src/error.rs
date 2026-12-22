@@ -31,6 +31,8 @@ pub enum CliError {
     },
     /// `--dialect` names no registered dialect. `known` lists the registered names, in order.
     UnknownDialect { name: String, known: Vec<String> },
+    /// The binary registered a dialect under a name its registry already held.
+    DuplicateDialect { name: String },
 }
 
 /// Where to start when the dialect you need is not built in.
@@ -41,6 +43,14 @@ impl From<chronicle_dialects::UnknownDialect> for CliError {
         Self::UnknownDialect {
             name: error.name().to_owned(),
             known: error.known().to_vec(),
+        }
+    }
+}
+
+impl From<chronicle_dialects::DuplicateDialect> for CliError {
+    fn from(error: chronicle_dialects::DuplicateDialect) -> Self {
+        Self::DuplicateDialect {
+            name: error.name().to_owned(),
         }
     }
 }
@@ -72,7 +82,8 @@ impl CliError {
             | Self::PathNotFound { .. }
             | Self::NoSqlFiles { .. }
             | Self::ProjectDirectory { .. }
-            | Self::UnknownDialect { .. } => None,
+            | Self::UnknownDialect { .. }
+            | Self::DuplicateDialect { .. } => None,
         }
     }
 
@@ -89,7 +100,8 @@ impl CliError {
             | Self::NoSqlFiles { .. }
             | Self::ProjectDirectory { .. }
             | Self::ReadDirectory { .. }
-            | Self::ReadFile { .. } => None,
+            | Self::ReadFile { .. }
+            | Self::DuplicateDialect { .. } => None,
         }
     }
 }
@@ -120,6 +132,9 @@ impl fmt::Display for CliError {
                 "unknown dialect `{name}`; expected one of: {}",
                 known.join(", ")
             ),
+            Self::DuplicateDialect { name } => {
+                write!(f, "a dialect named `{name}` is already registered")
+            }
         }
     }
 }

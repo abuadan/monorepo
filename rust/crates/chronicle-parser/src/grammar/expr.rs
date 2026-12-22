@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! expr     = prefix_operator expr | atom { infix_operator expr | postfix_operator }
-//! atom     = name | number | string | "(" expr ")" | "(" query ")"
+//! atom     = name | number | string | "(" expr ")" | "(" query ")" | a form or hook of the dialect
 //! ```
 //!
 //! No operator, word or precedence number appears here. The dialect's `OperatorTable` lists its
@@ -12,16 +12,18 @@
 //!
 //! The tree: an operator wraps its operands in `BinaryExpression`, `PrefixExpression` or
 //! `PostfixExpression` (or a private kind the operator names), and a parenthesised expression is a
-//! `ParenthesizedExpression`. A chain of same-level, left-associative infix operators is one flat
+//! `ParenthesizedExpression`. A subquery is a `SubqueryExpr` holding `(`, one `Query` and `)`. A chain of same-level, left-associative infix operators is one flat
 //! `BinaryExpression` holding every operand and operator in order (`a + b - c` is one node with
 //! three operands), so a tree's depth does not grow with a chain's length (M20-15); every other
 //! operator nests, counted against the nesting limit. Names and literals stay single tokens. An
 //! operator symbol beyond the common lexical set must be one the dialect declares in
 //! `LexicalConfig::symbols`, or the dialect does not build.
 
-use super::{engine, name, query};
+use super::hooks::OperatorHook;
+use super::{engine, hooks, name, query};
 use crate::Syntax;
 use crate::error::Delimiter;
+use crate::hook::Entry;
 use crate::keywords::Keyword;
 use crate::operator_form::{Form, Part};
 use crate::operators::{Binding, LeftOperand, MAX_FORM_LEN, OpKind, Operand, Operator, Position};
@@ -36,13 +38,20 @@ pub(super) fn parse_expr(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     expr_bp(parser, syntax, 0)
 }
 
+/// An expression whose operators bind at least as tightly as `power`: the operand of a hook that
+/// has a level.
+pub(super) fn parse_operand(parser: &mut Parser<'_>, power: u8) -> Result<(), ParseError> {
+    let syntax = parser.syntax();
+    expr_bp(parser, syntax, power)
+}
+
 /// Whether the next token can begin an expression: a name, a literal, `(`, or a prefix operator.
 pub(super) fn at_expr_start(parser: &Parser<'_>) -> bool {
     parser.peek().is_some_and(|token| {
         parser.is_name_or_literal(token)
             || (token.error().is_none() && token.kind() == TokenKind::LParen)
     }) || operator_at(parser, parser.syntax(), OpKind::Prefix).is_some()
-        || engine::at_expression_form(parser)
+        || engine::expression_form_at(parser).is_some()
 }
 
 /// An operator found at the next tokens.
@@ -165,6 +174,24 @@ fn operators_after(
     let mut chain: Option<u8> = None;
     loop {
         let look = Lookahead::scan(parser, syntax);
+        if let Some(hook) = operator_hook_at(parser, syntax, &look) {
+            if hook.binding.left < min_bp {
+                break;
+            }
+            check_associative(&hook.binding, hook.span, previous, || {
+                Form::words(hook.slot.first_words().words().iter().cloned())
+            })?;
+            parser.enter_nesting()?;
+            *wraps += 1;
+            let entry = Entry::AfterOperand {
+                left: start,
+                operand_power: hook.binding.right,
+            };
+            hooks::run_hook(parser, hook.slot, entry)?;
+            chain = None;
+            previous = Some((hook.binding, hook.span));
+            continue;
+        }
         if let Some(found) = operator_in(parser, syntax, &look, OpKind::Postfix)
             && found.binding.left >= min_bp
         {
@@ -181,16 +208,9 @@ fn operators_after(
         if found.binding.left < min_bp {
             break;
         }
-        if found.binding.non_associative
-            && let Some((before, before_span)) = previous
-            && before.left == found.binding.left
-        {
-            return Err(ParseError::non_associative(
-                &found.operator.form,
-                found.span,
-                before_span,
-            ));
-        }
+        check_associative(&found.binding, found.span, previous, || {
+            found.operator.form.clone()
+        })?;
         if found.operator.left == LeftOperand::Call
             && parser.node_kind_at(start) != Some(SyntaxKind::CallExpr)
         {
@@ -244,6 +264,36 @@ fn operators_after(
     Ok(())
 }
 
+/// The infix or postfix hook at the next tokens, unless an operator of the table takes as many of
+/// them or more.
+fn operator_hook_at<'d>(
+    parser: &Parser<'d>,
+    syntax: &Syntax,
+    look: &Lookahead<'_>,
+) -> Option<OperatorHook<'d>> {
+    let hook = hooks::operator_hook_at(parser)?;
+    let longer = |kind| {
+        operator_in(parser, syntax, look, kind).is_none_or(|operator| hook.len > operator.len)
+    };
+    (longer(OpKind::Postfix) && longer(OpKind::Infix)).then_some(hook)
+}
+
+/// Fail if an operator that binds as `binding` cannot follow `previous`, one of the same
+/// non-associative level. `form` is what the operator is written as.
+fn check_associative(
+    binding: &Binding,
+    span: TextRange,
+    previous: Option<(Binding, TextRange)>,
+    form: impl FnOnce() -> Form,
+) -> Result<(), ParseError> {
+    match previous {
+        Some((before, before_span)) if binding.non_associative && before.left == binding.left => {
+            Err(ParseError::non_associative(&form(), span, before_span))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Whether `found` joins a flat chain of its level: a left-associative infix operator with an
 /// expression on its right that builds the core `BinaryExpression` (`+`, `AND`, `||`). A
 /// non-associative or right-associative operator, a private node, a three-operand form and an
@@ -295,16 +345,22 @@ fn prefix_or_atom(
     syntax: &Syntax,
     start: usize,
 ) -> Result<(), ParseError> {
-    if let Some(found) = operator_at(parser, syntax, OpKind::Prefix) {
+    // A form the dialect declares (`CAST(...)`, `CASE ... END`) or a hook wins over a name, but
+    // only if it matches in full; a hook wins over a prefix operator with fewer words.
+    let form = engine::expression_form_at(parser);
+    let operator = operator_at(parser, syntax, OpKind::Prefix).filter(|operator| {
+        !form
+            .as_ref()
+            .is_some_and(|form| form.is_hook() && form.len > operator.len)
+    });
+    if let Some(found) = operator {
         bump_tokens(parser, found.len);
         expr_bp(parser, syntax, found.binding.right)?;
         parser.start_at(start, node_kind(syntax, found.operator));
         return Ok(());
     }
-    // A form the dialect declares (`CAST(...)`, `CASE ... END`) wins over a name, but only if it
-    // matches in full.
-    if engine::parse_expression_form(parser)? {
-        return Ok(());
+    if let Some(form) = form {
+        return form.parse(parser);
     }
     match parser.peek() {
         Some(token) if parser.is_name(token) => {
@@ -323,9 +379,8 @@ fn prefix_or_atom(
             Ok(())
         }
         Some(token) if token.error().is_none() && token.kind() == TokenKind::LParen => {
-            if parser.nth_is_keyword(1, Keyword::Select) || parser.nth_is_keyword(1, Keyword::With)
-            {
-                query::parse_parenthesized_query(parser)
+            if query::at_query_words(parser, 1) {
+                query::parse_subquery_expr(parser)
             } else {
                 // More than one expression is a row, as in `(a, b) IN ((1, 2))`.
                 parser.start(SyntaxKind::ParenthesizedExpression);
@@ -356,7 +411,7 @@ fn parse_arg_list(parser: &mut Parser<'_>, syntax: &Syntax) -> Result<(), ParseE
             parser.bump();
             return Ok(());
         }
-        if parser.at_keyword(Keyword::Select) || parser.at_keyword(Keyword::With) {
+        if query::at_query_words(parser, 0) {
             return query::parse_query(parser);
         }
         if parser.at_keyword(Keyword::Distinct) || parser.at_keyword(Keyword::All) {

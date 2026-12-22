@@ -21,7 +21,7 @@ use chronicle::{
 use chronicle_ast::lower;
 use chronicle_binder::bind;
 use chronicle_catalog::{Completeness, InMemoryCatalog, schema_changes};
-use chronicle_dialects::Registry;
+use chronicle_dialects::{DuplicateDialect, Registry};
 use clap::Parser;
 use std::{
     fs,
@@ -63,12 +63,25 @@ struct Args {
 }
 
 /// Parses the process arguments, runs the chosen command and returns the exit code.
-pub fn run() -> ExitCode {
-    execute(&Args::parse())
+///
+/// `registry` holds the dialects `--dialect` can name: `Registry::builtin()` for `chronicle`
+/// itself, or what [`Registry::with`] returns for a binary that adds its own (decisions.md D74):
+///
+/// ```text
+/// fn main() -> std::process::ExitCode {
+///     chronicle_cli::run(Registry::builtin().with(acme::dialect()))
+/// }
+/// ```
+///
+/// Add a second dialect with `and_then`:
+/// `Registry::builtin().with(a).and_then(|registry| registry.with(b))`. A refused registration is
+/// reported like any other [`CliError`], and nothing else runs.
+pub fn run(registry: impl Into<Result<Registry, DuplicateDialect>>) -> ExitCode {
+    execute(&Args::parse(), registry.into())
 }
 
-fn execute(args: &Args) -> ExitCode {
-    match dispatch(args, &Registry::builtin()) {
+fn execute(args: &Args, registry: Result<Registry, DuplicateDialect>) -> ExitCode {
+    match command(args, registry) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(error) => {
@@ -87,6 +100,11 @@ fn report(error: &CliError) {
     if let Some(help) = error.help() {
         eprintln!("help: {help}");
     }
+}
+
+/// Runs the command over the registry, or fails with the reason there is none.
+fn command(args: &Args, registry: Result<Registry, DuplicateDialect>) -> Result<bool, CliError> {
+    dispatch(args, &registry?)
 }
 
 /// Runs the command; `Ok(true)` means no problems were found.
@@ -307,7 +325,7 @@ fn list_sql_files(root: &Path) -> Result<Vec<PathBuf>, CliError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, CliError, collect_sql_files, dispatch};
+    use super::{Args, CliError, collect_sql_files, command, dispatch};
     use chronicle_dialects::Registry;
     use clap::Parser;
     use std::{fs, path::Path};
@@ -403,6 +421,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// M20-04: a binary whose dialect clashes with a registered name fails, naming the clash,
+    /// whatever it was asked to do.
+    #[test]
+    fn a_refused_registration_is_the_commands_error() {
+        let args = Args::try_parse_from(["chronicle", "--query", "SELECT 1"]).unwrap();
+        let refused = Registry::builtin().with(chronicle_dialects::ansi::dialect());
+        let error = command(&args, refused).unwrap_err();
+        assert_eq!(
+            error,
+            CliError::DuplicateDialect {
+                name: "ansi".to_owned()
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            "a dialect named `ansi` is already registered"
+        );
     }
 
     #[test]

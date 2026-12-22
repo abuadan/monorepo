@@ -50,7 +50,7 @@ The built-in dialects (`ansi`, the ANSI SQL baseline; a minimal `postgres`; `sno
 
 The parser never gives up. After an error it resynchronises at statement, clause and list boundaries, so later independent errors are still reported. Bad input is kept in `Error` nodes, and a token with a lexical error stays in the tree inside an `Error` node, its error reported once, so no source byte is lost.
 
-Between statements (decisions.md D78): stray punctuation before a statement gives one error and the parser skips to the next `;` or a word that starts a statement the dialect knows, so the statement after it is still parsed. A statement starting with an unknown word is skipped whole to the `;`. A parse error belongs to a statement only if it starts inside it, or right after it with only whitespace and comments between; text between statements that is no statement is kept as `Statement::Error` by lowering.
+Between statements (decisions.md D78): stray punctuation before a statement gives one error and the parser skips to the next separator the dialect enables (`Separator`: `;`, or a batch line such as T-SQL's `GO`) or a word that starts a statement the dialect knows, so the statement after it is still parsed. A statement starting with an unknown word is skipped whole to the next separator. A parse error belongs to a statement only if it starts inside it, or right after it with only whitespace and comments between; text between statements that is no statement is kept as `Statement::Error` by lowering.
 
 ## Limits
 
@@ -58,7 +58,7 @@ Nesting deeper than `MAX_DEPTH` (256) is the error `NestingTooDeep`; lookahead i
 
 ## Layout
 
-Grammar is organised by production family in `src/grammar/` (`statement.rs`, `query.rs`, `select.rs`, `from.rs`, `expr.rs`, `name.rs`, and `engine.rs` for dialect-declared syntax). Errors are in `src/error/`.
+Grammar is organised by production family in `src/grammar/` (`statement.rs`, `query.rs`, `select.rs`, `from.rs`, `expr.rs`, `name.rs`, `engine.rs` for dialect-declared syntax, and `hooks.rs` for running hooks). Errors are in `src/error.rs`, and their diagnostics in `src/error/diagnose.rs`.
 
 ## Changes coming
 

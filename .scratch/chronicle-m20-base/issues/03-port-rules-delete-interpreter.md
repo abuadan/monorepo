@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m20-base/11, chronicle-m20-base/12
+Blocked by: chronicle-m20-base/12 (11 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/11-engine-places-and-building-blocks.md`)
 
 ## Goal
 
@@ -17,6 +17,8 @@ A dialect author adds a statement, a clause at a slot and an infix form, each wi
 - every rule in `chronicle-dialects` (Postgres, Snowflake, SQLite) becomes a hook at the place 11 provides, or a table entry
 - **gating today's leaks** (roadmap.md known gaps): Postgres's `x::type` cast moves out of the ANSI operator table into the dialects that have it. (`$` as a word character is done: a declared choice since 22.)
 - **removing an inherited form**: a dialect can drop an expression form it extends from (`STRUCT(..)`, `DATE '..'`)
+- the place **after a star** (D90), one for `*` and `t.*`, with Snowflake's `EXCLUDE` and `REPLACE` as its first hooks; the corpus case `name.* EXCLUDE department_id` parses. Settle Snowflake's `RENAME` in the same change: D42's `Wildcard` has no field for it
+- the standard statements and query forms 19 built as Postgres hooks (its Answer lists them) move to `ansi` with their standard spelling, and Postgres keeps only what it spells differently (D43). If 19 has not landed yet, it builds them in `ansi` itself
 - deleting the `Rule` interpreter, `spec::seq`, `ParserExtension` and string-named extensions (R14)
 
 ## Notes
@@ -29,7 +31,7 @@ A dialect author adds a statement, a clause at a slot and an infix form, each wi
 
 Tests first (conventions.md).
 
-- conformance harness and corpus results unchanged for every built-in dialect, except the gated forms, each with a test showing it rejected in `ansi` and accepted in its dialect
+- conformance harness and corpus results unchanged for every built-in dialect, except the gated forms, each with a test showing it rejected in `ansi` and accepted in its dialect, and the standard forms moved from Postgres, each with a test showing `ansi` accepts it
 - a test dialect adds one statement, one clause and one infix form with one hook or table entry each, and removes one inherited expression form
 - the `Rule` interpreter, `spec::seq`, `ParserExtension` and string-named extensions are deleted (R14)
 
@@ -48,3 +50,4 @@ Tests first (conventions.md).
 
 - 18 December 2026: D91 and 22 take over this ticket's lexical items: `$` as a word character becomes a declared choice, and `backslash_escapes` and `nested_block_comments` become enums. This ticket keeps the grammar side, moving the `::` cast out of ANSI's operator table.
 - 22 December 2026: the M20-16/15/08 review panel (`.scratch/chronicle-reviews/2026-12-22-docs/m20-16-15-08-panel/judge.md`, J16): `ExtensionContext` has no no-progress budget, unlike `ParserApi` (16), so an extension that loops without consuming is not stopped. Nothing is added to it: it goes when this ticket deletes the interpreter and `ParserExtension`. design.md "The parser engine" says so.
+- 22 December 2026, rulings after the M20 round 1 review (`.scratch/chronicle-reviews/2026-12-22-docs/m20-round1-panel/judge.md`, R2 and R3): no built-in dialect parses `* EXCEPT (a)` and `t.* EXCEPT (a)` could not be declared at all. This ticket builds the place after a star, with Snowflake's forms. Touches list it.
