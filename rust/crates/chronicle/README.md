@@ -44,15 +44,17 @@ The `chronicle-cli` package builds the `chronicle` binary. To use a dialect of y
 From `rust/`:
 
 ```sh
-cargo run -p chronicle-cli -- --query "SELECT t.a + b FROM t"            # print the CST of some SQL
-cargo run -p chronicle-cli -- --compile path/to/sql                      # the CST of a file, or of every .sql file under a folder
-cargo run -p chronicle-cli -- --check path/to/sql                        # every syntax diagnostic; non-zero exit on error
-cargo run -p chronicle-cli -- --check path/to/sql --short                # one line per diagnostic
-cargo run -p chronicle-cli -- --check path/to/sql --dialect postgres     # built-in: ansi (ANSI SQL, the default), postgres, snowflake, sqlite
-cargo run -p chronicle-cli -- --dialect postgres --project crates/chronicle-cli/tests/fixtures/postgres/unknown_table.sql
+cargo run -p chronicle-cli -- parse --sql "SELECT t.a + b FROM t"        # print the CST of some SQL
+cargo run -p chronicle-cli -- parse path/to/sql                          # the CST of a file, or of every .sql file under a folder
+cargo run -p chronicle-cli -- check path/to/sql more.sql                 # every syntax diagnostic, in files and folders
+cargo run -p chronicle-cli -- check path/to/sql --short                  # one line per diagnostic
+cargo run -p chronicle-cli -- check path/to/sql --dialect postgres       # built-in: ansi (ANSI SQL, the default), postgres, snowflake, sqlite
+cargo run -p chronicle-cli -- project --dialect postgres crates/chronicle-cli/tests/fixtures/postgres/unknown_table.sql
 ```
 
-The last command checks one file for unknown tables (`--project` takes a file or quoted SQL; folders come with M21):
+Every command takes `--sql TEXT` in place of a path. It exits 0 when it finds no problem, 1 when the SQL has problems, and 2 when it could not do its whole job: a usage error, an unknown dialect, or a path it could not read, whatever else it found.
+
+The last command checks one file for unknown tables (`project` takes one file or `--sql`; folders come with M21):
 
 ```text
 error[chronicle::bind::unknown_table]: no table named `order_lines`

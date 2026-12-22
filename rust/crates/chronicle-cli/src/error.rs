@@ -6,14 +6,12 @@ use std::{fmt, io, path::PathBuf};
 /// Why a command could not do its job.
 ///
 /// These are problems with the paths and options the user gave, not diagnostics about the SQL
-/// (those are printed as they are found, and make the exit code non-zero).
+/// (those are printed as they are found).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliError {
-    /// Neither `--compile` nor `--query` (nor `--check`) was given.
-    NoInput,
     /// The path is neither a file nor a directory.
     PathNotFound { path: PathBuf },
-    /// `--project` was given a directory; projects span files only from M21-01.
+    /// `chronicle project` was given a directory; projects span files only from M21-01.
     // SCAFFOLD(M21-01): remove when M21-01 makes a project span files
     ProjectDirectory { path: PathBuf },
     /// The path holds no `.sql` file.
@@ -80,8 +78,7 @@ impl CliError {
             Self::ReadDirectory { reason, .. }
             | Self::ReadFile { reason, .. }
             | Self::WriteOutput { reason, .. } => Some(reason),
-            Self::NoInput
-            | Self::PathNotFound { .. }
+            Self::PathNotFound { .. }
             | Self::NoSqlFiles { .. }
             | Self::ProjectDirectory { .. }
             | Self::UnknownDialect { .. }
@@ -97,8 +94,7 @@ impl CliError {
             Self::UnknownDialect { .. } => Some(format!(
                 "to define your own dialect, start from the example in {EXAMPLE_DIALECT}"
             )),
-            Self::NoInput
-            | Self::PathNotFound { .. }
+            Self::PathNotFound { .. }
             | Self::NoSqlFiles { .. }
             | Self::ProjectDirectory { .. }
             | Self::ReadDirectory { .. }
@@ -112,15 +108,12 @@ impl CliError {
 impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoInput => {
-                f.write_str("choose either --compile <PATH> or --query <SQL>; see --help")
-            }
             Self::PathNotFound { path } => {
                 write!(f, "{}: path is not a file or directory", path.display())
             }
             Self::ProjectDirectory { path } => write!(
                 f,
-                "{}: --project takes one file or SQL text, not a directory yet",
+                "{}: `chronicle project` takes one file, not a directory yet",
                 path.display()
             ),
             Self::NoSqlFiles { path } => write!(f, "no .sql files found under {}", path.display()),

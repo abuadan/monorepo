@@ -9,8 +9,8 @@ The base is ready for binding a project (M22): the ANSI dialect has its real nam
 ## What a user can do when it is done
 
 ```sh
-chronicle --check models/ --dialect postgres   # real-world Postgres parses through typed hooks (95% of the frozen corpus)
-chronicle --check models/ --dialect ansi       # `ansi` is the default; `standard` is gone
+chronicle check models/ --dialect postgres   # real-world Postgres parses through typed hooks (95% of the frozen corpus)
+chronicle check models/ --dialect ansi       # `ansi` is the default; `standard` is gone
 ```
 
 A library user lowers a Postgres file that parses to the owned AST, walks it with `Visit` and rewrites it with `VisitMut`; what is not analysed yet is counted as not checked. A user builds their own `chronicle` binary with their own dialect registered.

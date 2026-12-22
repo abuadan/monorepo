@@ -1,4 +1,4 @@
-//! Runs the real `chronicle --project` on SQL files and text.
+//! Runs the real `chronicle project` on SQL files and text.
 
 use std::{
     fs,
@@ -38,9 +38,9 @@ fn project_reports_an_unknown_table_and_exits_1() {
     )
     .unwrap();
     let output = run(&[
+        "project",
         "--dialect",
         "postgres",
-        "--project",
         fixture.to_str().unwrap(),
     ]);
 
@@ -57,7 +57,8 @@ fn project_reports_an_unknown_table_and_exits_1() {
 #[test]
 fn project_resolves_a_table_regardless_of_case() {
     let output = run(&[
-        "--project",
+        "project",
+        "--sql",
         "CREATE TABLE orders (id int); SELECT * FROM ORDERS",
     ]);
 
@@ -71,7 +72,7 @@ fn project_resolves_a_table_regardless_of_case() {
 
 #[test]
 fn project_reports_parse_and_bind_errors_together() {
-    let output = run(&["--project", "SELECT FROM; SELECT * FROM nope"]);
+    let output = run(&["project", "--sql", "SELECT FROM; SELECT * FROM nope"]);
 
     assert_eq!(output.status.code(), Some(1));
     let stderr = stderr(&output);
@@ -81,9 +82,9 @@ fn project_reports_parse_and_bind_errors_together() {
 
 #[test]
 fn project_of_a_missing_path_is_not_parsed_as_sql() {
-    let output = run(&["--project", "ordrs.sql"]);
+    let output = run(&["project", "ordrs.sql"]);
 
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(2));
     assert!(
         stderr(&output).contains("ordrs.sql: path is not a file or directory"),
         "{}",
@@ -94,9 +95,10 @@ fn project_of_a_missing_path_is_not_parsed_as_sql() {
 #[test]
 fn project_reports_an_unknown_table_inside_create_table_as() {
     let output = run(&[
+        "project",
         "--dialect",
         "postgres",
-        "--project",
+        "--sql",
         "CREATE TABLE revenue AS SELECT * FROM order_lines",
     ]);
 
@@ -111,9 +113,10 @@ fn project_reports_an_unknown_table_inside_create_table_as() {
 #[test]
 fn project_does_not_report_cte_names_as_unknown_tables() {
     let output = run(&[
+        "project",
         "--dialect",
         "postgres",
-        "--project",
+        "--sql",
         "WITH c AS (SELECT 1) SELECT * FROM c",
     ]);
 
@@ -123,9 +126,10 @@ fn project_does_not_report_cte_names_as_unknown_tables() {
 #[test]
 fn project_reports_an_unknown_table_inside_a_bracketed_ctas_body() {
     let output = run(&[
+        "project",
         "--dialect",
         "postgres",
-        "--project",
+        "--sql",
         "CREATE TABLE revenue AS (SELECT * FROM order_lines)",
     ]);
 
@@ -140,9 +144,10 @@ fn project_reports_an_unknown_table_inside_a_bracketed_ctas_body() {
 #[test]
 fn project_reports_a_name_error_and_the_parse_error_after_a_stray_statement() {
     let output = run(&[
+        "project",
         "--dialect",
         "postgres",
-        "--project",
+        "--sql",
         "CREATE TABLE a (i int); SELECT * FROM zz; FROM t",
     ]);
 
@@ -159,7 +164,8 @@ fn project_reports_a_name_error_and_the_parse_error_after_a_stray_statement() {
 #[test]
 fn project_counts_every_clause_it_does_not_check() {
     let output = run(&[
-        "--project",
+        "project",
+        "--sql",
         "CREATE TABLE t (a int); SELECT nonexistent FROM t WHERE zzz = 1",
     ]);
 
@@ -183,9 +189,10 @@ fn project_counts_every_clause_it_does_not_check() {
 #[test]
 fn project_reports_not_checked_parts_without_failing() {
     let output = run(&[
+        "project",
         "--dialect",
         "postgres",
-        "--project",
+        "--sql",
         "WITH c AS (SELECT 1) SELECT * FROM c",
     ]);
 
@@ -206,9 +213,10 @@ fn project_reports_not_checked_parts_without_failing() {
 #[test]
 fn project_counts_errors_and_not_checked_parts_separately() {
     let output = run(&[
+        "project",
         "--dialect",
         "postgres",
-        "--project",
+        "--sql",
         "SELECT * FROM (SELECT 1) s, nope",
     ]);
 
@@ -224,9 +232,10 @@ fn project_counts_errors_and_not_checked_parts_separately() {
 #[test]
 fn project_reports_a_where_subquery_as_not_checked() {
     let output = run(&[
+        "project",
         "--dialect",
         "postgres",
-        "--project",
+        "--sql",
         "CREATE TABLE t (x int); SELECT * FROM t WHERE x IN (SELECT y FROM nope)",
     ]);
 
@@ -251,9 +260,10 @@ fn project_reports_a_where_subquery_as_not_checked() {
 #[test]
 fn project_names_dialect_syntax_it_does_not_check() {
     let output = run(&[
+        "project",
         "--dialect",
         "snowflake",
-        "--project",
+        "--sql",
         "CREATE TABLE t (x int); SELECT * FROM t QUALIFY row_number() OVER (ORDER BY x) = 1",
     ]);
 
@@ -273,9 +283,10 @@ fn project_names_dialect_syntax_it_does_not_check() {
 #[test]
 fn project_reports_a_foreign_key_to_a_missing_table() {
     let output = run(&[
+        "project",
         "--dialect",
         "postgres",
-        "--project",
+        "--sql",
         "CREATE TABLE orders (id int, customer_id int REFERENCES customers(id))",
     ]);
 
@@ -287,9 +298,10 @@ fn project_reports_a_foreign_key_to_a_missing_table() {
 #[test]
 fn project_shows_a_name_as_written_and_quoted_the_dialects_way() {
     let output = run(&[
+        "project",
         "--dialect",
         "sqlite",
-        "--project",
+        "--sql",
         "CREATE TABLE [my tab] (x int); SELECT * FROM [my tabl]; SELECT * FROM \"a\"\"b\"",
     ]);
 
@@ -306,9 +318,10 @@ fn project_shows_a_name_as_written_and_quoted_the_dialects_way() {
 #[test]
 fn project_names_other_tables_with_the_same_name() {
     let output = run(&[
+        "project",
         "--dialect",
         "postgres",
-        "--project",
+        "--sql",
         "CREATE TABLE marts.orders (id int); CREATE TABLE raw.orders (id int); \
          SELECT * FROM staging.orders",
     ]);
@@ -328,9 +341,10 @@ fn project_names_other_tables_with_the_same_name() {
 #[test]
 fn project_names_the_one_other_table_with_the_same_name() {
     let output = run(&[
+        "project",
         "--dialect",
         "postgres",
-        "--project",
+        "--sql",
         "CREATE TABLE marts.orders (id int); SELECT * FROM staging.orders",
     ]);
 

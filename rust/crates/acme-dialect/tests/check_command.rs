@@ -17,13 +17,13 @@ fn binary() -> PathBuf {
     }
 }
 
-/// `acme --check <a file holding sql> --dialect <dialect>`.
+/// `acme check <a file holding sql> --dialect <dialect>`.
 fn check(sql: &str, dialect: &str) -> Output {
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("q.sql");
     fs::write(&file, sql).unwrap();
     Command::new(binary())
-        .args(["--check", file.to_str().unwrap(), "--dialect", dialect])
+        .args(["check", file.to_str().unwrap(), "--dialect", dialect])
         .output()
         .expect("the binary starts")
 }
@@ -54,7 +54,7 @@ fn the_built_in_dialects_are_still_there_and_lack_the_new_statement() {
 fn an_unknown_dialect_lists_the_registered_one_last() {
     let output = check(SQL, "oracle");
 
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
         stderr.contains("expected one of: ansi, postgres, snowflake, sqlite, acme"),

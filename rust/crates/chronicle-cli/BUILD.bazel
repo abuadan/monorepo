@@ -13,6 +13,7 @@ extract_cargo_lints(
 rust_library(
     name = "chronicle_cli",
     srcs = [
+        "src/args.rs",
         "src/console.rs",
         "src/error.rs",
         "src/lib.rs",
@@ -31,7 +32,7 @@ rust_library(
     ],
 )
 
-# The Cargo binary is named `chronicle`, so users type `chronicle --check`. The crate name
+# The Cargo binary is named `chronicle`, so users type `chronicle check`. The crate name
 # differs so it does not clash with the `chronicle` library.
 rust_binary(
     name = "chronicle",
@@ -65,11 +66,22 @@ rust_test(
     deps = ["@crates//:tempfile"],
 )
 
-# Cargo integration test: tests/project_command.rs, the `--project` command.
+# Cargo integration test: tests/project_command.rs, the `project` command.
 rust_test(
     name = "project_command_test",
     srcs = ["tests/project_command.rs"],
     compile_data = glob(["tests/fixtures/**/*.sql"]),
+    data = [":chronicle"],
+    edition = "2024",
+    env = {"CHRONICLE_BIN": "$(rootpath :chronicle)"},
+    lint_config = ":lints",
+    deps = ["@crates//:tempfile"],
+)
+
+# Cargo integration test: tests/exit_codes.rs, the exit codes of every command.
+rust_test(
+    name = "exit_codes_test",
+    srcs = ["tests/exit_codes.rs"],
     data = [":chronicle"],
     edition = "2024",
     env = {"CHRONICLE_BIN": "$(rootpath :chronicle)"},

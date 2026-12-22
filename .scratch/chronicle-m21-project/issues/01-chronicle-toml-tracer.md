@@ -27,7 +27,7 @@ database = "shop_dev"
 search_path = ["analytics"]
 ```
 
-`chronicle --env dev`, run in that folder or below it, parses every file under `models/` with the Postgres dialect and reports each file's syntax errors and unknown tables as `--project` does today for one file, then a summary over all files.
+`chronicle --env dev`, run in that folder or below it, parses every file under `models/` with the Postgres dialect and reports each file's syntax errors and unknown tables as `chronicle project` does today for one file, then a summary over all files.
 
 ## Touches
 
@@ -41,7 +41,7 @@ search_path = ["analytics"]
 
 Tests first (conventions.md).
 
-- the slice above reports the same findings as running `--project` on each file, and the same findings for any file order
+- the slice above reports the same findings as running `chronicle project` on each file, and the same findings for any file order
 - a misspelt key (`serch_path`) is an error at its line in `chronicle.toml`, with "did you mean `search_path`"
 - an environment that names an unknown dialect is an error listing the built-in dialects
 - with no `chronicle.toml` found, `chronicle --env dev` stops with an error saying where it looked

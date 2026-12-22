@@ -8,7 +8,7 @@ When each part of Chronicle gets built, and where things stand. What Chronicle i
 
 - the parser: a lossless Rowan CST with UTF-8 byte spans; a two-stage lexer configured by `LexicalConfig`; a recursive-descent grammar with a Pratt expression parser reading the dialect's operator levels; queries, set operations, CTEs, joins, windows, DML and DDL; multi-statement files with recovery, including after stray punctuation;
 - dialects assembled in `chronicle-authoring` with `Dialect::builder` from language data (`chronicle-language`) and a `Syntax` the parser validates, with no default base and typed syntax hooks at ten places; `chronicle-dialects` with ANSI built from hooks (`ansi`, which the others extend), a minimal Postgres, Snowflake and SQLite; the conformance harness in `chronicle-dialect-testing`;
-- typed CST views, one diagnostic model with suggestions, `chronicle --check`, and `chronicle_cli::run` for a binary with dialects of its own;
+- typed CST views, one diagnostic model with suggestions, `chronicle check`, and `chronicle_cli::run` for a binary with dialects of its own;
 - the owned AST of queries and of the statements `ansi` parses, with a node and an effect for the other core statements, visitors and written equality; every part of a query no analysis reads is counted as not checked, and so is every other statement but `CREATE TABLE`, which is bound in part;
 - the first catalog and binder: table references in one file or piece of SQL resolve against the tables it creates, with `ObjectKey`s, names compared by folded parts, and "did you mean" help.
 
@@ -35,7 +35,7 @@ Re-run before quoting these counts.
 | SQLite extends `ansi`, so it accepts ANSI constructs it lacks | SQLite registers the ones it has, one by one, over its own words (D74, D82) | M20 (28) |
 | `NULL`, `TRUE` and `CURRENT_DATE` lower as columns | literal words are the dialect's data with kinds of their own (D73) | M20 (29) |
 | missing name levels filled from dialect defaults (`public`, `main`) or `Qualifier::SessionDefault` | a stated, layered resolution context; nothing assumed (D46, D48, D50) | M21 |
-| `--project` takes one file or quoted SQL; no folders, no project description | `chronicle.toml` and one environment per run (D49, D52) | M21 |
+| `chronicle project` takes one file or `--sql` text; no folders, no project description | `chronicle.toml` and one environment per run (D49, D52) | M21 |
 | the binder reads the catalog | binding reads only semantic models; the catalog builds on them (D29, D30) | M22 |
 | `SchemaChange` has only `Create`; a file's `DROP` then `CREATE` gives two definitions | statements apply top to bottom within a file (D79, D89) | M22, M24 |
 | queries with `WITH` are reported as not checked | CTE scopes bound | M22 |

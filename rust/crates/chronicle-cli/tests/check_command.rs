@@ -30,7 +30,7 @@ fn check_reports_a_syntax_error_and_exits_non_zero() {
     let file = temp.path().join("bad.sql");
     fs::write(&file, "SELECT (1 +;\n").unwrap();
 
-    let output = run(&["--check", file.to_str().unwrap(), "--dialect", "ansi"]);
+    let output = run(&["check", file.to_str().unwrap(), "--dialect", "ansi"]);
 
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).unwrap();
@@ -48,7 +48,7 @@ fn check_accepts_valid_sql() {
     let temp = tempfile::tempdir().unwrap();
     fs::write(temp.path().join("ok.sql"), "SELECT a FROM t;\n").unwrap();
 
-    let output = run(&["--check", temp.path().to_str().unwrap()]);
+    let output = run(&["check", temp.path().to_str().unwrap()]);
 
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
@@ -59,9 +59,9 @@ fn check_accepts_valid_sql() {
 
 #[test]
 fn check_of_a_missing_path_names_the_path_and_exits_non_zero() {
-    let output = run(&["--check", "/nonexistent/chronicle/path"]);
+    let output = run(&["check", "/nonexistent/chronicle/path"]);
 
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
         "/nonexistent/chronicle/path: path is not a file or directory\n"
@@ -74,7 +74,7 @@ fn check_with_the_sqlite_dialect_accepts_pragma() {
     let file = temp.path().join("pragma.sql");
     fs::write(&file, "PRAGMA journal_mode = WAL;\n").unwrap();
 
-    let output = run(&["--check", file.to_str().unwrap(), "--dialect", "sqlite"]);
+    let output = run(&["check", file.to_str().unwrap(), "--dialect", "sqlite"]);
 
     assert_eq!(
         output.status.code(),
@@ -110,7 +110,7 @@ fn check_with_the_postgres_dialect_accepts_the_models() {
         fs::write(models.join(name), sql).unwrap();
     }
 
-    let output = run(&["--check", models.to_str().unwrap(), "--dialect", "postgres"]);
+    let output = run(&["check", models.to_str().unwrap(), "--dialect", "postgres"]);
 
     assert_eq!(
         output.status.code(),
@@ -126,9 +126,9 @@ fn check_with_the_postgres_dialect_accepts_the_models() {
 
 #[test]
 fn an_unknown_dialect_lists_the_built_ins_and_points_at_the_example() {
-    let output = run(&["--query", "SELECT 1", "--dialect", "oracle"]);
+    let output = run(&["parse", "--sql", "SELECT 1", "--dialect", "oracle"]);
 
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
         "unknown dialect `oracle`; expected one of: ansi, postgres, snowflake, sqlite\n\
@@ -139,22 +139,11 @@ fn an_unknown_dialect_lists_the_built_ins_and_points_at_the_example() {
 }
 
 #[test]
-fn without_compile_or_query_the_binary_says_what_to_choose() {
-    let output = run(&["--dialect", "ansi"]);
-
-    assert_eq!(output.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8(output.stderr).unwrap(),
-        "choose either --compile <PATH> or --query <SQL>; see --help\n"
-    );
-}
-
-#[test]
 fn the_ansi_dialect_is_accepted_and_is_the_default() {
-    let output = run(&["--query", "SELECT a FROM t", "--dialect", "ansi"]);
+    let output = run(&["parse", "--sql", "SELECT a FROM t", "--dialect", "ansi"]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 
-    let help = String::from_utf8(run(&["--help"]).stdout).unwrap();
+    let help = String::from_utf8(run(&["parse", "--help"]).stdout).unwrap();
     assert!(help.contains("[default: ansi]"), "{help}");
 }
 
@@ -171,7 +160,7 @@ fn a_closed_standard_output_ends_the_run_without_a_panic() {
     let file = temp.path().join("ok.sql");
     fs::write(&file, "SELECT a FROM t;\n").unwrap();
 
-    for mode in ["--compile", "--check", "--project"] {
+    for mode in ["parse", "check", "project"] {
         let output = Command::new(binary())
             .args([mode, file.to_str().unwrap()])
             .stdout(closed_pipe())
@@ -180,8 +169,8 @@ fn a_closed_standard_output_ends_the_run_without_a_panic() {
 
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(!stderr.contains("panicked"), "{mode}: {stderr}");
-        // `--project` may fail on the unknown table, but not with a panic's 101.
-        let expected = if mode == "--project" { 1 } else { 0 };
+        // `project` may fail on the unknown table, but not with a panic's 101.
+        let expected = if mode == "project" { 1 } else { 0 };
         assert_eq!(output.status.code(), Some(expected), "{mode}: {stderr}");
     }
 }
@@ -192,7 +181,7 @@ fn a_closed_standard_error_ends_the_run_and_still_says_there_are_problems() {
     let file = temp.path().join("bad.sql");
     fs::write(&file, "SELECT (1 +;\n").unwrap();
 
-    for mode in ["--compile", "--check", "--project"] {
+    for mode in ["parse", "check", "project"] {
         let status = Command::new(binary())
             .args([mode, file.to_str().unwrap()])
             .stdout(Stdio::null())
@@ -209,7 +198,7 @@ fn a_directory_scan_finds_sql_files_whatever_the_case_of_their_extension() {
     fs::write(temp.path().join("lower.sql"), "SELECT a FROM t;\n").unwrap();
     fs::write(temp.path().join("UPPER.SQL"), "SELECT (1 +;\n").unwrap();
 
-    let output = run(&["--check", temp.path().to_str().unwrap()]);
+    let output = run(&["check", temp.path().to_str().unwrap()]);
 
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("UPPER.SQL:1:12"), "{stderr}");
@@ -249,7 +238,7 @@ fn an_unreadable_directory_is_reported_and_the_other_files_are_checked() {
     directory_too_deep_to_list(temp.path());
     fs::write(temp.path().join("bad.sql"), "SELECT (1 +;\n").unwrap();
 
-    let output = run(&["--check", temp.path().to_str().unwrap()]);
+    let output = run(&["check", temp.path().to_str().unwrap()]);
 
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains(": could not read directory: "), "{stderr}");
@@ -258,12 +247,12 @@ fn an_unreadable_directory_is_reported_and_the_other_files_are_checked() {
         stderr.contains("checked 1 file(s): 2 error(s), 1 unreadable"),
         "{stderr}"
     );
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(2));
 
-    let output = run(&["--compile", temp.path().to_str().unwrap()]);
+    let output = run(&["parse", temp.path().to_str().unwrap()]);
     let stdout = String::from_utf8(output.stdout).unwrap();
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains(": could not read directory: "), "{stderr}");
     assert!(stdout.contains("bad.sql"), "{stdout}");
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(2));
 }
