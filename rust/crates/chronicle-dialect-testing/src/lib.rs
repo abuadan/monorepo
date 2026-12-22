@@ -25,8 +25,8 @@
 
 mod contracts;
 
-use chronicle_authoring::Dialect;
-use chronicle_diagnostics::Applicability;
+use chronicle_authoring::{Dialect, ParseError};
+use chronicle_diagnostics::{Applicability, Suggestion};
 use std::fmt;
 
 pub use chronicle_authoring::Dialect as DialectUnderTest;
@@ -142,7 +142,7 @@ pub fn parse_fixture(fixture: &str) -> Result<Vec<Case>, FixtureError> {
 /// - every suggestion's edits apply to the source,
 /// - in a parse with no errors, every core node has the shape its kind promises (the shape
 ///   contracts of D90), whoever emitted it,
-/// - a machine-applicable suggestion leaves the parse with no more errors than before.
+/// - a machine-applicable suggestion removes the error it is for and adds none.
 pub fn check_invariants(dialect: &Dialect, sql: &str) -> Result<(), String> {
     let parsed = dialect.parse(sql);
     let rebuilt = parsed.syntax().to_string();
@@ -154,7 +154,6 @@ pub fn check_invariants(dialect: &Dialect, sql: &str) -> Result<(), String> {
     if parsed.errors().is_empty() {
         contracts::check(&parsed.syntax()).map_err(|violation| violation.to_string())?;
     }
-    let before = parsed.errors().len();
     for error in parsed.errors() {
         let span = error.span();
         let (start, end) = (usize::from(span.start()), usize::from(span.end()));
@@ -163,24 +162,41 @@ pub fn check_invariants(dialect: &Dialect, sql: &str) -> Result<(), String> {
         }
         let diagnostic = error.to_diagnostic(sql);
         for suggestion in &diagnostic.suggestions {
-            let Some(fixed) = suggestion.apply(sql) else {
-                return Err(format!(
-                    "suggestion {:?} does not apply",
-                    suggestion.message
-                ));
-            };
-            if suggestion.applicability == Applicability::MachineApplicable {
-                let after = dialect.parse(&fixed).errors().len();
-                if after > before {
-                    return Err(format!(
-                        "machine-applicable suggestion {:?} turns {before} error(s) into {after}",
-                        suggestion.message
-                    ));
-                }
-            }
+            check_suggestion(dialect, sql, parsed.errors(), error, suggestion)?;
         }
     }
     Ok(())
+}
+
+/// The two guarantees on `suggestion`, a fix for `error`, which is one of the `errors` in `sql`.
+fn check_suggestion(
+    dialect: &Dialect,
+    sql: &str,
+    errors: &[ParseError],
+    error: &ParseError,
+    suggestion: &Suggestion,
+) -> Result<(), String> {
+    let Some(fixed) = suggestion.apply(sql) else {
+        return Err(format!(
+            "suggestion {:?} does not apply",
+            suggestion.message
+        ));
+    };
+    if suggestion.applicability == Applicability::MaybeIncorrect {
+        return Ok(());
+    }
+    let same_kind = |errors: &[ParseError]| {
+        let same = errors.iter().filter(|other| other.kind() == error.kind());
+        same.count()
+    };
+    let after = dialect.parse(&fixed);
+    if after.errors().len() < errors.len() && same_kind(after.errors()) < same_kind(errors) {
+        return Ok(());
+    }
+    Err(format!(
+        "machine-applicable suggestion {:?} does not fix \"{error}\": {fixed:?}",
+        suggestion.message
+    ))
 }
 
 /// Run every case of `fixture` and return those that failed.
@@ -237,6 +253,7 @@ pub fn assert_fixture(dialect: &Dialect, fixture: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chronicle_diagnostics::Edit;
 
     const FIXTURE: &str = "\
 --! ok
@@ -302,5 +319,23 @@ SELECT FROM t
         ] {
             check_invariants(&dialect, sql).unwrap_or_else(|problem| panic!("{sql:?}: {problem}"));
         }
+    }
+
+    #[test]
+    fn a_machine_applicable_fix_must_remove_its_error() {
+        let dialect = chronicle_dialects::ansi::dialect();
+        let check = |sql: &str, at: u32, applicability| {
+            let parsed = dialect.parse(sql);
+            let fix = Suggestion::new("close it", applicability, [Edit::insert(at.into(), ")")]);
+            check_suggestion(&dialect, sql, parsed.errors(), &parsed.errors()[0], &fix)
+        };
+        let sure = Applicability::MachineApplicable;
+        assert_eq!(check("SELECT (1 + 2", 13, sure), Ok(()));
+        // `f(*), 1)` has another error in place of the first.
+        assert!(check("SELECT f(*, 1)", 10, sure).is_err());
+        assert_eq!(
+            check("SELECT f(*, 1)", 10, Applicability::MaybeIncorrect),
+            Ok(())
+        );
     }
 }

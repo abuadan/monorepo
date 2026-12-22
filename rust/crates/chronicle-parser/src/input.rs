@@ -7,8 +7,9 @@
 use crate::Syntax;
 use crate::spec::Separator;
 use chronicle_language::KeywordClass;
-use chronicle_lexer::{Lexer, SourceText, Token, TokenKind};
+use chronicle_lexer::{LexErrorKind, Lexer, SourceText, TextRange, TextSize, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
+use std::sync::OnceLock;
 
 /// All tokens of one source text, after dialect interpretation.
 ///
@@ -23,6 +24,9 @@ pub struct Input<'src> {
     significant: Vec<usize>,
     /// Which significant tokens are batch separators, in order (`Separator::BatchLine`).
     batch_lines: Vec<usize>,
+    /// Where each `(` that nothing closes starts, in order. Computed at the first
+    /// [`is_never_closed`](Self::is_never_closed), since only a failed parse asks.
+    never_closed: OnceLock<Vec<TextSize>>,
     syntax: Syntax,
 }
 
@@ -40,6 +44,7 @@ impl<'src> Input<'src> {
             all,
             significant,
             batch_lines,
+            never_closed: OnceLock::new(),
             syntax: syntax.clone(),
         }
     }
@@ -57,6 +62,43 @@ impl<'src> Input<'src> {
     pub(crate) fn next_batch_line(&self, n: usize) -> Option<usize> {
         let index = self.batch_lines.partition_point(|&line| line < n);
         self.batch_lines.get(index).copied()
+    }
+
+    /// Whether the text shows that nothing closes the `(` at `open`: no `)` pairs with it before
+    /// the statement ends. An unterminated quote or comment takes in the rest of the text, so the
+    /// brackets open there are not known to lack a closer.
+    pub(crate) fn is_never_closed(&self, open: TextRange) -> bool {
+        self.never_closed
+            .get_or_init(|| self.find_never_closed())
+            .binary_search(&open.start())
+            .is_ok()
+    }
+
+    fn find_never_closed(&self) -> Vec<TextSize> {
+        let mut never_closed = Vec::new();
+        let mut open = Vec::new();
+        for (n, &index) in self.significant.iter().enumerate() {
+            let token = self.all[index];
+            match token.kind() {
+                TokenKind::LParen => open.push(token.start()),
+                TokenKind::RParen => {
+                    open.pop();
+                }
+                _ if is_unterminated(token) => open.clear(),
+                _ if self.ends_statement(n, token) => never_closed.append(&mut open),
+                _ => {}
+            }
+        }
+        never_closed.append(&mut open);
+        never_closed
+    }
+
+    /// Whether `token`, the `n`th significant one, is one of the dialect's statement separators.
+    fn ends_statement(&self, n: usize, token: Token<'src>) -> bool {
+        self.batch_lines.binary_search(&n).is_ok()
+            || self.syntax.separators().iter().any(|separator| {
+                matches!(separator, Separator::Terminator(symbol) if token.text == symbol.text())
+            })
     }
 
     /// Every token, trivia included, in source order.
@@ -181,6 +223,24 @@ fn batch_lines(all: &[Token<'_>], significant: &[usize], syntax: &Syntax) -> Vec
         })
         .map(|(n, _)| n)
         .collect()
+}
+
+/// Whether `token` has no end of its own, so it runs to the end of the text.
+fn is_unterminated(token: Token<'_>) -> bool {
+    match token.error() {
+        Some(
+            LexErrorKind::UnterminatedString
+            | LexErrorKind::UnterminatedQuotedIdentifier
+            | LexErrorKind::UnterminatedDollarString
+            | LexErrorKind::UnterminatedBlockComment,
+        ) => true,
+        Some(
+            LexErrorKind::UnexpectedCharacter
+            | LexErrorKind::InvalidName
+            | LexErrorKind::MalformedNumber,
+        )
+        | None => false,
+    }
 }
 
 /// Trivia the grammar never sees. A comment with a lexical error (unterminated `/*`) is not trivia:

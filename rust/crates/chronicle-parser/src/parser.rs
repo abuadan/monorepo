@@ -263,25 +263,47 @@ impl<'a> Parser<'a> {
         self.parens -= 1;
         if let Err(inner_error) = contents {
             // The contents failed. If recovery will not stop at the closer, also report the closer
-            // that is missing, so one mistake does not hide the other.
-            if self.at_kind(kind) {
+            // that is missing, so one mistake does not hide the other. At the token that failed, it
+            // is missing only if it does not come later either: the `TRUE` of `VARCHAR(TRUE)` is
+            // one mistake.
+            let same_token = inner_error.span() == self.next_span();
+            if self.at_kind(kind) || (same_token && !self.input.is_never_closed(at)) {
                 return Err(inner_error);
             }
             self.report(inner_error);
-            return Err(self.closer_error(delimiter, at));
+            return Err(if same_token {
+                self.closer_error(delimiter, at)
+            } else {
+                self.not_at_closer(delimiter, at)
+            });
         }
         if self.eat_kind(kind) {
             return Ok(());
         }
-        Err(self.closer_error(delimiter, at))
+        Err(self.not_at_closer(delimiter, at))
     }
 
+    /// The error where the closer of `open` was needed. A lexical error of the next token is the
+    /// mistake; it points at the opener only if that is never closed.
+    fn not_at_closer(&self, delimiter: Delimiter, open: TextRange) -> ParseError {
+        match self.peek().and_then(lexical_error) {
+            Some(error) if self.input.is_never_closed(open) => {
+                error.with_open_delimiter(open, delimiter)
+            }
+            Some(error) => error,
+            None => self.closer_error(delimiter, open),
+        }
+    }
+
+    /// The error for a closer that is missing here, whatever the next token is.
     fn closer_error(&self, delimiter: Delimiter, open: TextRange) -> ParseError {
         match self.peek() {
             None => ParseError::unclosed_delimiter(delimiter, open, self.last_consumed()),
-            Some(_) => self
-                .error(Expectation::Symbol(delimiter.close()))
-                .with_open_delimiter(open, delimiter),
+            Some(token) => {
+                let expected = Expectation::Symbol(delimiter.close());
+                ParseError::unexpected_token(token, expected, self.input)
+                    .with_open_delimiter(open, delimiter)
+            }
         }
     }
 
@@ -640,7 +662,8 @@ fn is_value_shape(shape: Shape) -> bool {
         Shape::Number(NumberShape::Length(_))
         | Shape::Plain
         | Shape::QuotedIdentifier(_)
-        | Shape::PrefixedWord(_) => false,
+        | Shape::PrefixedWord(_)
+        | Shape::Unterminated(_) => false,
     }
 }
 
@@ -655,7 +678,8 @@ pub(crate) fn is_length(token: Token<'_>) -> bool {
             | Shape::String(_)
             | Shape::QuotedIdentifier(_)
             | Shape::Parameter(_)
-            | Shape::PrefixedWord(_) => false,
+            | Shape::PrefixedWord(_)
+            | Shape::Unterminated(_) => false,
         }
 }
 
@@ -668,7 +692,8 @@ pub(crate) fn is_string(token: Token<'_>) -> bool {
             | Shape::Plain
             | Shape::QuotedIdentifier(_)
             | Shape::Parameter(_)
-            | Shape::PrefixedWord(_) => false,
+            | Shape::PrefixedWord(_)
+            | Shape::Unterminated(_) => false,
         }
 }
 
@@ -683,7 +708,8 @@ pub(crate) fn is_number(token: Token<'_>) -> bool {
             | Shape::String(_)
             | Shape::QuotedIdentifier(_)
             | Shape::Parameter(_)
-            | Shape::PrefixedWord(_) => false,
+            | Shape::PrefixedWord(_)
+            | Shape::Unterminated(_) => false,
         }
 }
 
@@ -694,16 +720,26 @@ pub(crate) fn is_quoted_or_literal(token: Token<'_>) -> bool {
         Shape::Number(_) | Shape::String(_) | Shape::Parameter(_) | Shape::QuotedIdentifier(_) => {
             true
         }
-        Shape::Plain | Shape::PrefixedWord(_) => false,
+        Shape::Plain | Shape::PrefixedWord(_) | Shape::Unterminated(_) => false,
     }
 }
 
 /// The lexical error carried by `token`, if any, as a parse error spanning the whole token.
 pub(crate) fn lexical_error(token: Token<'_>) -> Option<ParseError> {
-    token.error().map(|kind| {
-        ParseError::from(LexError {
-            kind,
-            span: token.span,
-        })
+    let error = ParseError::from(LexError {
+        kind: token.error()?,
+        span: token.span,
+    });
+    Some(match token.shape() {
+        Shape::Unterminated(missing) => match missing.text(token.text) {
+            Some(closer) => error.with_missing_closer(closer),
+            None => error,
+        },
+        Shape::Plain
+        | Shape::Number(_)
+        | Shape::String(_)
+        | Shape::QuotedIdentifier(_)
+        | Shape::Parameter(_)
+        | Shape::PrefixedWord(_) => error,
     })
 }

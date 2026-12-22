@@ -78,10 +78,10 @@ pub use chronicle_language::{
 /// The lexical choices a dialect declares, all of them, with no defaults (D91).
 pub use chronicle_lexer::config as lexical;
 pub use chronicle_lexer::{
-    LexError, LexErrorKind, Lexer, LexicalConfig, Multiplier, NumberShape, ParameterStyle,
-    PrefixedWordShape, QuotedIdentifier, QuotedIdentifierShape, Radix, Shape, SourceText,
-    SourceTooLarge, StringParts, StringPrefix, StringQuoting, StringShape, TextRange, TextSize,
-    Token, TokenKind,
+    LexError, LexErrorKind, Lexer, LexicalConfig, MissingCloser, Multiplier, NumberShape,
+    ParameterStyle, PrefixedWordShape, QuotedIdentifier, QuotedIdentifierShape, Radix, Shape,
+    SourceText, SourceTooLarge, StringParts, StringPrefix, StringQuoting, StringShape, TextRange,
+    TextSize, Token, TokenKind,
 };
 pub use chronicle_parser::{
     AddedConstruct, CheckedContent, Code, Construct, Delimiter, Diagnostic, DialectForm,

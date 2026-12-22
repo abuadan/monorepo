@@ -242,7 +242,8 @@ fn unicode_rest(text: &str, shape: Shape) -> Option<&str> {
         | Shape::Plain
         | Shape::Number(_)
         | Shape::Parameter(_)
-        | Shape::PrefixedWord(_) => return None,
+        | Shape::PrefixedWord(_)
+        | Shape::Unterminated(_) => return None,
     };
     Some(&text[prefix.len()..])
 }

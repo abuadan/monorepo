@@ -277,10 +277,10 @@ fn an_error_inside_a_subquery_stays_inside_it() {
 #[test]
 fn a_mistake_in_brackets_does_not_resume_at_the_commas_and_joins_inside_them() {
     for (source, errors) in [
-        ("SELECT * FROM (VALUES (1, 'a'), (2, 'b')) AS v (n, s)", 2),
-        ("SELECT * FROM (VALUES (1), (2)) v, t", 2),
-        ("SELECT * FROM (a, b)", 2),
-        ("SELECT * FROM (a JOIN b ON a.x = b.x) JOIN c ON 1", 2),
+        ("SELECT * FROM (VALUES (1, 'a'), (2, 'b')) AS v (n, s)", 1),
+        ("SELECT * FROM (VALUES (1), (2)) v, t", 1),
+        ("SELECT * FROM (a, b)", 1),
+        ("SELECT * FROM (a JOIN b ON a.x = b.x) JOIN c ON 1", 1),
         ("SELECT f((1 +), 2, 3) FROM t", 1),
         // The bracket the skip closes was the item's, so the comma after it ends the skip.
         ("SELECT f(a b), c +, d FROM t", 2),

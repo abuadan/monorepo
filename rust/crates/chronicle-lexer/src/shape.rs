@@ -17,14 +17,17 @@ use crate::config::{Escapes, IdentifierContent, IdentifierQuote, StringContent};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Shape {
     /// A token with no form beyond its kind: a word, punctuation, an operator, trivia, a malformed
-    /// number and an unterminated quote. A prefixed word keeps its [`Shape::PrefixedWord`] shape
-    /// beside its `InvalidName` error, because its prefix is still known.
+    /// number, and an unterminated string that no closer alone would end (it ends in a backslash
+    /// that escapes). A prefixed word keeps its [`Shape::PrefixedWord`] shape beside its
+    /// `InvalidName` error, because its prefix is still known.
     Plain,
     Number(NumberShape),
     String(StringShape),
     QuotedIdentifier(QuotedIdentifierShape),
     Parameter(ParameterStyle),
     PrefixedWord(PrefixedWordShape),
+    /// A quoted spelling that is not closed, with what would close it.
+    Unterminated(MissingCloser),
 }
 
 /// Which form a clean number token has.
@@ -192,6 +195,34 @@ impl PrefixedWordShape {
     /// `text` is not the token's text.
     pub fn prefix(self, text: &str) -> Option<&str> {
         text.get(..to_usize(self.prefix_len))
+    }
+}
+
+/// What, written directly after an unterminated quoted token, would close it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MissingCloser {
+    /// The `'` of a string, whatever its prefix.
+    StringQuote,
+    IdentifierQuote(IdentifierQuote),
+    /// The delimiter of a dollar-quoted string: the first `len` bytes of the token's own text, of
+    /// which the first `written` already end the token (`$tag$text$ta`).
+    DollarDelimiter {
+        written: u32,
+        len: u32,
+    },
+}
+
+impl MissingCloser {
+    /// The closing text, given `text`, the token's own text. `None` when `text` is not the token's
+    /// text.
+    pub fn text(self, text: &str) -> Option<&str> {
+        match self {
+            Self::StringQuote => Some("'"),
+            Self::IdentifierQuote(IdentifierQuote::DoubleQuote) => Some("\""),
+            Self::IdentifierQuote(IdentifierQuote::Backtick) => Some("`"),
+            Self::IdentifierQuote(IdentifierQuote::Bracket) => Some("]"),
+            Self::DollarDelimiter { written, len } => text.get(to_usize(written)..to_usize(len)),
+        }
     }
 }
 

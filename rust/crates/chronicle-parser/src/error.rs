@@ -275,6 +275,8 @@ pub enum Help {
     AddMissing,
     /// Close the delimiter that was opened earlier.
     CloseDelimiter(Delimiter),
+    /// Close the string or quoted name with this text, written at its end.
+    CloseQuote(Box<str>),
     Static(&'static str),
 }
 
@@ -289,6 +291,7 @@ impl fmt::Display for Help {
             }
             Self::AddMissing => f.write_str("add the missing syntax here"),
             Self::CloseDelimiter(delimiter) => write!(f, "close it with `{}`", delimiter.close()),
+            Self::CloseQuote(closer) => write!(f, "close it with `{closer}`"),
             Self::Static(text) => f.write_str(text),
         }
     }
@@ -432,8 +435,18 @@ impl ParseError {
         .into()
     }
 
+    /// Add `help`, which is about the construct being parsed. A lexical error does not take it:
+    /// what is wrong is the token, whatever construct it stands in.
     pub(crate) fn with_help(mut self, help: &'static str) -> Self {
-        self.0.help = Some(Help::Static(help));
+        if !matches!(self.0.kind, ParseErrorKind::Lexical(_)) {
+            self.0.help = Some(Help::Static(help));
+        }
+        self
+    }
+
+    /// Say that `closer`, written at the end of the unterminated token, would close it.
+    pub(crate) fn with_missing_closer(mut self, closer: &str) -> Self {
+        self.0.help = Some(Help::CloseQuote(closer.into()));
         self
     }
 

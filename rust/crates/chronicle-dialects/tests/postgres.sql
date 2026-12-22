@@ -39,3 +39,21 @@ SELECT U&'d!0061ta' UESCAPE '!', a FROM U&"t\0031"
 
 --! error
 SELECT U&'\00ZZ'
+
+--! error chronicle::parse::unexpected_token
+CREATE TABLE t (a VARCHAR(TRUE))
+
+--! error chronicle::parse::unexpected_token
+SELECT f(*, 1) FROM t
+
+--! error chronicle::parse::unexpected_token
+SELECT f(1, 2 FROM t
+
+--! error chronicle::parse::unclosed_delimiter
+SELECT (1 + 2
+
+--! error chronicle::lex::unterminated_string
+SELECT 'abc
+
+--! error chronicle::lex::unterminated_string
+SELECT E'abc

@@ -40,6 +40,9 @@ fn describe(shape: Shape, text: &str) -> String {
         ),
         Shape::Parameter(style) => format!("parameter {style:?}"),
         Shape::PrefixedWord(word) => format!("prefixed {}", word.prefix(text).unwrap_or("?")),
+        Shape::Unterminated(missing) => {
+            format!("unterminated, needs {}", missing.text(text).unwrap_or("?"))
+        }
     }
 }
 
@@ -200,7 +203,12 @@ fn ansi_lexes_every_declared_form_with_its_shape() {
             ),
             row("t", "plain"),
             refused("1abc", "plain", MALFORMED_NUMBER, "a malformed number"),
-            refused("'open", "plain", UNTERMINATED, "an unterminated string"),
+            refused(
+                "'open",
+                "unterminated, needs '",
+                UNTERMINATED,
+                "an unterminated string",
+            ),
             refused("?", "plain", UNEXPECTED, "a symbol, not a value"),
         ],
     );

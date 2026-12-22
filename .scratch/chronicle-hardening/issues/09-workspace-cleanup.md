@@ -1,0 +1,39 @@
+# Hardening-09 The workspace holds only what Chronicle uses
+
+Type: task
+Status: open
+Blocked by: none
+
+## Goal
+
+`rust/` is a virtual Cargo workspace whose settings are stated once.
+
+## Touches
+
+- `rust/Cargo.toml`: the root package is copied from another project (an empty `src/lib.rs`, a pyo3 `build.rs`, 32 dependencies, a git fork of `deepsize`, comments about its paths). Delete the package, `build.rs` and every workspace dependency no crate uses
+- `rust/bindings/Cargo.toml`: `bindings/*` matches nothing and its dependencies are not declared. Delete, with the member pattern
+- the empty `rust/Cargo.bazel.lock` and root `WORKSPACE`. Delete once Bazel builds without them
+- `MODULE.bazel` declares a second crate repository, `crate_index`, over `rust/sqlinguist/Cargo.toml`, which does not exist. Delete it with the commented-out Rust blocks beside it
+- `rust/BUILD.bazel` is mostly commented-out code. Keep `exports_files`
+- `default-members` leaves out `chronicle-types`. Delete the list
+- edition 2021 at the root and 2024 in the crates; no `rust-version`, licence or `[workspace.package]`; two crates set `publish = false`. State them once. The licence is the user's to name
+- `rowan`, `criterion`, `unicode-properties` and the path crates move to `[workspace.dependencies]`
+- 18 crates repeat the `unwrap_used` and `expect_used` line. Workspace lints, with the test exemptions in `clippy.toml`
+
+## Parts
+
+1. Delete the root package, `bindings` and the unused dependencies
+2. Bazel leftovers
+3. `[workspace.package]`, shared dependencies and lints
+
+## Done when
+
+- both builds and every check pass after each part, and `Cargo.lock` holds nothing only the deleted package used
+
+## Out of scope
+
+- `too_many_arguments` (22)
+
+## Docs
+
+- CLAUDE.md ("Repo layout" names `WORKSPACE` and `bindings/*`); R4 names the per-crate lint line

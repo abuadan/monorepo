@@ -15,3 +15,21 @@ SELECT a FROM t ORDER BY a QUALIFY a > 0
 
 --! ok
 SELECT a FROM t WHERE a != 1
+
+--! error chronicle::parse::unexpected_token
+CREATE TABLE t (a VARCHAR(TRUE))
+
+--! error chronicle::parse::unexpected_token
+SELECT f(*, 1) FROM t
+
+--! error chronicle::parse::unexpected_token
+SELECT f(1, 2 FROM t
+
+--! error chronicle::parse::unclosed_delimiter
+SELECT (1 + 2
+
+--! error chronicle::lex::unterminated_string
+SELECT 'abc
+
+--! error chronicle::lex::unterminated_quoted_identifier
+SELECT "abc

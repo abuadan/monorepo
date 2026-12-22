@@ -6,7 +6,7 @@
 //! - a missing closer is inserted where input ended or where the wrong token stood,
 //! - a reserved word used as a name is quoted,
 //! - a comma before a clause that needs an expression is removed,
-//! - an unterminated string is closed.
+//! - an unterminated string or quoted name is closed.
 //!
 //! A fix that keeps the meaning for certain is [`Applicability::MachineApplicable`]; a guess is
 //! [`Applicability::MaybeIncorrect`].
@@ -39,8 +39,9 @@ impl ParseError {
             diagnostic = diagnostic.with_suggestion(suggestion);
         }
         match &self.0.help {
-            // These two are the fix itself, already offered as an edit.
-            Some(Help::QuoteReservedWord(_) | Help::CloseDelimiter(_)) if fixed => {}
+            // These are the fix itself, already offered as an edit.
+            Some(Help::QuoteReservedWord(_) | Help::CloseDelimiter(_) | Help::CloseQuote(_))
+                if fixed => {}
             Some(help) => diagnostic = diagnostic.with_note(help.to_string()),
             None => {}
         }
@@ -88,12 +89,18 @@ impl ParseError {
                     ));
                 }
             }
-            ParseErrorKind::Lexical(LexErrorKind::UnterminatedString) => {
-                if let Some(quote) = source.get(self.span_range()).and_then(|t| t.chars().next()) {
+            ParseErrorKind::Lexical(kind) => {
+                if let Some(Help::CloseQuote(closer)) = &self.0.help {
+                    let what = if *kind == LexErrorKind::UnterminatedQuotedIdentifier {
+                        "quoted identifier"
+                    } else {
+                        "string"
+                    };
+                    // Where the quote was meant to end is not known.
                     out.push(Suggestion::new(
-                        format!("close the string with `{quote}`"),
+                        format!("close the {what} with `{closer}`"),
                         Applicability::MaybeIncorrect,
-                        [Edit::insert(self.0.span.end(), quote.to_string())],
+                        [Edit::insert(self.0.span.end(), closer.as_ref())],
                     ));
                 }
             }
@@ -163,10 +170,12 @@ impl ParseError {
     }
 }
 
+/// Insert the missing `closer`. Always a guess: that it is missing is known, but the brackets may
+/// have been meant to end earlier, or what stands before the closer may be the mistake (`f(*, 1)`).
 fn insert_closer(closer: Symbol, at: TextSize) -> Suggestion {
     Suggestion::new(
         format!("insert the missing `{}`", closer.text()),
-        Applicability::MachineApplicable,
+        Applicability::MaybeIncorrect,
         [Edit::insert(at, closer.text())],
     )
 }

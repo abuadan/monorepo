@@ -150,7 +150,11 @@ fn unicode_escapes(parser: &mut Parser<'_>, literal: Token<'_>) {
         Shape::String(_) => {
             UnicodeLiteral::string(literal.text, literal.shape(), parser.syntax().lexical())
         }
-        Shape::Plain | Shape::Number(_) | Shape::Parameter(_) | Shape::PrefixedWord(_) => None,
+        Shape::Plain
+        | Shape::Number(_)
+        | Shape::Parameter(_)
+        | Shape::PrefixedWord(_)
+        | Shape::Unterminated(_) => None,
     };
     let Some(unicode) = unicode else {
         return;

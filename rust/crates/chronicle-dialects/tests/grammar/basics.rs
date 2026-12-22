@@ -796,7 +796,7 @@ fn an_unclosed_parenthesis_points_at_both_places() {
     let diagnostic = error.to_diagnostic(source);
     assert_eq!(diagnostic.labels.len(), 2, "primary and the opening paren");
     assert_eq!(diagnostic.labels[1].span, text_range(open, open + 1));
-    let fix = diagnostic.machine_applicable().next().expect("a fix");
+    let fix = diagnostic.suggestions.first().expect("a fix");
     assert_eq!(fix.apply(source).unwrap(), format!("{source})"));
     assert_eq!(
         error.code().as_str(),

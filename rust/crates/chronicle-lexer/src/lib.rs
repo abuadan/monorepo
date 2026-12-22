@@ -23,8 +23,8 @@ pub use config::{
     StringContinuation, StringPrefix, StringPrefixConflict, Whitespace, WordPrefixConflict,
 };
 pub use shape::{
-    Multiplier, NumberShape, ParameterStyle, PrefixedWordShape, QuotedIdentifierShape, Radix,
-    Shape, StringParts, StringQuoting, StringShape,
+    MissingCloser, Multiplier, NumberShape, ParameterStyle, PrefixedWordShape,
+    QuotedIdentifierShape, Radix, Shape, StringParts, StringQuoting, StringShape,
 };
 pub use symbol::{InvalidSymbol, Symbol};
 
@@ -253,7 +253,8 @@ impl<'src> Token<'src> {
             | Shape::Number(_)
             | Shape::String(_)
             | Shape::QuotedIdentifier(_)
-            | Shape::Parameter(_) => None,
+            | Shape::Parameter(_)
+            | Shape::Unterminated(_) => None,
         }
     }
 
@@ -373,7 +374,8 @@ impl<'src> Iterator for Lexer<'src> {
 impl std::iter::FusedIterator for Lexer<'_> {}
 
 /// What the lexer decided about one scanner candidate: its category, its error if it is
-/// malformed, and its shape. A token with an error has no shape beyond its category.
+/// malformed, and its shape. A malformed number has no shape beyond its category; an unterminated
+/// quote's shape is what would close it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Classified {
     kind: TokenKind,
@@ -391,8 +393,8 @@ impl Classified {
         }
     }
 
-    /// A token of `kind` that carries `error`: a malformed number or an unterminated quote, with no
-    /// form beyond its kind.
+    /// A token of `kind` that carries `error`: a malformed number, or a word that is no name, with
+    /// no form beyond its kind.
     fn malformed(kind: TokenKind, error: LexErrorKind) -> Self {
         Self {
             error: Some(error),
@@ -414,7 +416,13 @@ fn classify_candidate(text: &str, config: &LexicalConfig) -> Classified {
                 shape,
                 error: None,
             },
-            None => Classified::malformed(TokenKind::Word, quoted.quoting.unterminated()),
+            None => Classified {
+                kind: TokenKind::Word,
+                shape: quoted
+                    .missing_closer(config)
+                    .map_or(Shape::Plain, Shape::Unterminated),
+                error: Some(quoted.quoting.unterminated()),
+            },
         };
     }
     if text.starts_with(|ch: char| ch.is_ascii_digit() || ch == '.') {
@@ -550,6 +558,34 @@ impl<'src> Quoted<'src> {
                     };
                     Shape::String(StringShape::new(0, StringContent::Text, quoting))
                 }),
+        }
+    }
+}
+
+impl Quoted<'_> {
+    /// What would close this spelling, which is not closed. `None` for a string that ends in a
+    /// backslash that escapes, which would escape the closer too.
+    fn missing_closer(self, config: &LexicalConfig) -> Option<MissingCloser> {
+        match self.quoting {
+            Quoting::String(head) => {
+                let closed = format!("{}'", self.text);
+                let scan = scanner::string_extent(&closed, head.escapes, config);
+                (scan.closed && scan.len == closed.len()).then_some(MissingCloser::StringQuote)
+            }
+            Quoting::Identifier(quote, _) => Some(MissingCloser::IdentifierQuote(quote)),
+            Quoting::Dollar { delimiter } => {
+                let body = self.text.strip_prefix(delimiter)?;
+                // The longest start of the delimiter that ends the text is already written.
+                let written = (1..delimiter.len()).rev().find(|&len| {
+                    delimiter
+                        .get(..len)
+                        .is_some_and(|start| body.ends_with(start))
+                });
+                Some(MissingCloser::DollarDelimiter {
+                    written: shape::len_u32(written.unwrap_or(0)),
+                    len: shape::len_u32(delimiter.len()),
+                })
+            }
         }
     }
 }
@@ -2195,8 +2231,7 @@ mod shape_tests {
         }
         assert_eq!(word.word_prefix(), Some("@"));
         assert_eq!(only("word", &config).shape(), Shape::Plain);
-        // An errored prefixed word keeps its prefix beside the error; a malformed number and an
-        // unterminated quote are plain.
+        // An errored prefixed word keeps its prefix beside the error; a malformed number is plain.
         let ascii = LexicalConfig {
             names: Names {
                 repertoire: Repertoire::Ascii,
@@ -2207,6 +2242,39 @@ mod shape_tests {
         let errored = only("@é", &ascii);
         assert_eq!(errored.error(), Some(LexErrorKind::InvalidName));
         assert!(matches!(errored.shape(), Shape::PrefixedWord(_)));
-        assert_eq!(only("'open", &config).shape(), Shape::Plain);
+        assert_eq!(only("1abc", &config).shape(), Shape::Plain);
+    }
+
+    #[test]
+    fn an_unterminated_quote_carries_what_would_close_it() {
+        let config = shaped_config();
+        for (text, closer) in [
+            ("'open", "'"),
+            ("e'open", "'"),
+            ("e'open\\\\", "'"),
+            ("U&\"open", "\""),
+            ("`open", "`"),
+            ("[open", "]"),
+            ("$$open", "$$"),
+            ("$t$open", "$t$"),
+            ("$t$open$t", "$"),
+            ("$$open$", "$"),
+            ("$$$", "$"),
+        ] {
+            let token = only(text, &config);
+            assert!(token.error().is_some(), "{text}");
+            match token.shape() {
+                Shape::Unterminated(missing) => {
+                    assert_eq!(missing.text(text), Some(closer), "{text}");
+                }
+                other => panic!("{text}: {other:?}"),
+            }
+            let closed = format!("{text}{closer}");
+            assert_eq!(only(&closed, &config).error(), None, "{closed}");
+        }
+        // The backslash escapes any quote written after it.
+        let token = only("e'open\\", &config);
+        assert_eq!(token.error(), Some(LexErrorKind::UnterminatedString));
+        assert_eq!(token.shape(), Shape::Plain);
     }
 }
