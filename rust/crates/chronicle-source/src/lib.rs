@@ -101,6 +101,17 @@ pub struct LineIndex {
     len: TextSize,
 }
 
+impl Default for LineIndex {
+    /// The index of an empty text, which has one empty line.
+    fn default() -> Self {
+        Self {
+            line_starts: vec![TextSize::from(0)],
+            wide: BTreeMap::new(),
+            len: TextSize::from(0),
+        }
+    }
+}
+
 impl LineIndex {
     pub fn new(text: SourceText<'_>) -> Self {
         let text = text.as_str();
@@ -368,6 +379,7 @@ mod tests {
     fn empty_text_and_offsets_past_the_end_are_clamped_not_panics() {
         let empty = index("");
         assert_eq!(empty.line_count(), 1);
+        assert_eq!(empty, LineIndex::default());
         assert_eq!(empty.line_col(at(0)), lc(0, 0));
         assert_eq!(empty.line_col(at(99)), lc(0, 0));
         assert_eq!(index("ab\ncd").line_col(at(1_000)), lc(1, 2));

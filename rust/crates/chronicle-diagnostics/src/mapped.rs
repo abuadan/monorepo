@@ -2,11 +2,17 @@
 
 use crate::{
     Diagnostic, Edit, Label, Suggestion,
-    render::{clamp, excerpt, line_of, line_starts, position, render_suggestion},
+    render::{View, excerpt, gutter_for, header, render, render_short, render_suggestion},
 };
 use chronicle_lexer::TextRange;
-use chronicle_source::{Extent, FileId, MappedSpan, SourceMap, Span};
-use std::{collections::BTreeMap, fmt::Write as _, ops::Range, rc::Rc};
+use chronicle_source::{Extent, FileId, MappedSpan, SourceFile, SourceMap, Span};
+use std::{
+    fmt::{self, Write as _},
+    ops::Range,
+};
+
+/// The name printed for a file the map does not hold.
+const UNKNOWN_SOURCE: &str = "<unknown source>";
 
 /// [`render`](crate::render) for diagnostics about `file`, a source in `map`.
 ///
@@ -15,100 +21,72 @@ use std::{collections::BTreeMap, fmt::Write as _, ops::Range, rc::Rc};
 /// several places shows the part in the first, with a note. A `file` the map does not hold is
 /// printed as `<unknown source>`, so that no finding is lost.
 pub fn render_mapped(diagnostics: &[Diagnostic], map: &SourceMap, file: FileId) -> String {
-    let mut origins = Origins::new(map, file);
-    let mut out = String::new();
-    for diagnostic in diagnostics {
-        render_one(&mut out, diagnostic, &mut origins);
-        out.push('\n');
-    }
-    out
+    let Some(origins) = Origins::new(map, file) else {
+        return render(diagnostics, UNKNOWN_SOURCE, "");
+    };
+    fmt::from_fn(|f| {
+        for diagnostic in diagnostics {
+            render_one(f, diagnostic, &origins)?;
+            f.write_char('\n')?;
+        }
+        Ok(())
+    })
+    .to_string()
 }
 
 /// [`render_short`](crate::render_short) for diagnostics about `file`, a source in `map`, each at
 /// its place in the original file.
 pub fn render_mapped_short(diagnostics: &[Diagnostic], map: &SourceMap, file: FileId) -> String {
-    let mut origins = Origins::new(map, file);
-    let mut out = String::new();
-    for diagnostic in diagnostics {
-        let at = origins
-            .resolve(diagnostic.primary_span().unwrap_or_default())
-            .span;
-        let _ = writeln!(
-            out,
-            "{}: {}[{}]: {}",
-            origins.view(at.file).location(at.range),
-            diagnostic.severity,
-            diagnostic.code,
-            diagnostic.message
-        );
-    }
-    out
-}
-
-/// One file as the renderer reads it.
-struct View<'m> {
-    name: &'m str,
-    source: &'m str,
-    starts: Vec<usize>,
-}
-
-impl View<'_> {
-    /// `file:line:column` of the start of `range`.
-    fn location(&self, range: TextRange) -> String {
-        let (line, column) = position(&self.starts, clamp(range, self.source));
-        format!("{}:{line}:{column}", self.name)
-    }
+    let Some(origins) = Origins::new(map, file) else {
+        return render_short(diagnostics, UNKNOWN_SOURCE, "");
+    };
+    fmt::from_fn(|f| {
+        for diagnostic in diagnostics {
+            let span = diagnostic.primary_span().unwrap_or_default();
+            let at = origins.resolve(span).span;
+            let location = origins.view(at.file).location(at.range);
+            writeln!(f, "{location}: {}", header(diagnostic))?;
+        }
+        Ok(())
+    })
+    .to_string()
 }
 
 /// The way from spans of one source to the files its text came from.
 struct Origins<'m> {
     map: &'m SourceMap,
     file: FileId,
-    /// The files seen so far, so that each is split into lines once.
-    views: BTreeMap<FileId, Rc<View<'m>>>,
+    /// What `file` names.
+    source: &'m SourceFile,
 }
 
 impl<'m> Origins<'m> {
-    fn new(map: &'m SourceMap, file: FileId) -> Self {
-        Self {
-            map,
-            file,
-            views: BTreeMap::new(),
-        }
+    /// `None` if `map` does not hold `file`.
+    fn new(map: &'m SourceMap, file: FileId) -> Option<Self> {
+        let source = map.file(file)?;
+        Some(Self { map, file, source })
     }
 
     fn resolve(&self, range: TextRange) -> MappedSpan {
-        let file = self.file;
-        self.map
-            .resolve(Span { file, range })
-            .unwrap_or(MappedSpan {
-                span: Span {
-                    file,
-                    range: TextRange::default(),
-                },
-                extent: Extent::Whole,
-            })
+        let span = Span {
+            file: self.file,
+            range,
+        };
+        self.map.resolve(span).unwrap_or(MappedSpan {
+            span,
+            extent: Extent::Whole,
+        })
     }
 
-    fn view(&mut self, file: FileId) -> Rc<View<'m>> {
-        let map = self.map;
-        let view = self.views.entry(file).or_insert_with(|| {
-            let (name, source) = map
-                .file(file)
-                .map_or(("<unknown source>", ""), |file| (file.name(), file.text()));
-            Rc::new(View {
-                name,
-                source,
-                starts: line_starts(source),
-            })
-        });
-        Rc::clone(view)
+    /// `file` as the renderer reads it. Every file [`resolve`](Self::resolve) gives is in the map.
+    fn view(&self, file: FileId) -> View<'m> {
+        self.map.file(file).unwrap_or(self.source).into()
     }
 
     /// The suggestion as edits of one original file, or `None` if no single copy of a file takes
     /// all of it, or an edit does not fit the source it is about.
     fn fix(&self, suggestion: &Suggestion) -> Option<(FileId, Suggestion)> {
-        let text = self.map.file(self.file)?.text();
+        let text = self.source.text();
         let first = suggestion.edits.first()?.span;
         let target = self.resolve(first).span;
         // Generated text has no original to edit.
@@ -141,18 +119,18 @@ impl<'m> Origins<'m> {
 /// The labels of one diagnostic whose text came from one file.
 struct Place<'m> {
     file: FileId,
-    view: Rc<View<'m>>,
+    view: View<'m>,
     /// Where the location line points: the primary label, or else the first one in the file.
     at: TextRange,
     labels: Vec<Label>,
 }
 
-fn render_one(out: &mut String, diagnostic: &Diagnostic, origins: &mut Origins<'_>) {
-    let _ = writeln!(
-        out,
-        "{}[{}]: {}",
-        diagnostic.severity, diagnostic.code, diagnostic.message
-    );
+fn render_one(
+    f: &mut fmt::Formatter<'_>,
+    diagnostic: &Diagnostic,
+    origins: &Origins<'_>,
+) -> fmt::Result {
+    writeln!(f, "{}", header(diagnostic))?;
 
     let mut places: Vec<Place<'_>> = Vec::new();
     let mut cut = false;
@@ -185,41 +163,34 @@ fn render_one(out: &mut String, diagnostic: &Diagnostic, origins: &mut Origins<'
 
     let last_line = places
         .iter()
-        .flat_map(|place| place.labels.iter().map(|label| (&place.view, label)))
-        .map(|(view, label)| line_of(&view.starts, clamp(label.span, view.source)))
-        .max()
-        .unwrap_or(0);
-    let gutter = (last_line + 1).to_string().len();
+        .flat_map(|place| place.labels.iter().map(|label| place.view.line(label)))
+        .max();
+    let gutter = gutter_for(last_line);
     let pad = " ".repeat(gutter);
 
     for (index, place) in places.iter().enumerate() {
         let arrow = if index == 0 { "-->" } else { ":::" };
-        let view = &place.view;
-        let _ = writeln!(out, "{pad}{arrow} {}", view.location(place.at));
-        excerpt(out, &place.labels, view.source, &view.starts, gutter);
+        writeln!(f, "{pad}{arrow} {}", place.view.location(place.at))?;
+        excerpt(f, &place.labels, place.view, gutter)?;
     }
     for note in &diagnostic.notes {
-        let _ = writeln!(out, "{pad} = note: {note}");
+        writeln!(f, "{pad} = note: {note}")?;
     }
     if cut {
-        let _ = writeln!(
-            out,
+        writeln!(
+            f,
             "{pad} = note: the marked text goes on into the next part of `{}`, which was put \
              together from several sources",
-            origins.view(origins.file).name
-        );
+            origins.source.name()
+        )?;
     }
     for suggestion in &diagnostic.suggestions {
         match origins.fix(suggestion) {
-            Some((file, fix)) => {
-                let view = origins.view(file);
-                render_suggestion(out, &fix, view.source, &view.starts, &pad);
-            }
-            None => {
-                let _ = writeln!(out, "{pad} = help: {}", suggestion.message);
-            }
+            Some((file, fix)) => render_suggestion(f, &fix, origins.view(file), &pad)?,
+            None => writeln!(f, "{pad} = help: {}", suggestion.message)?,
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -454,6 +425,13 @@ mod tests {
                     let found = [error("m").with_label(Label::primary(range(start, end), "x"))];
                     assert!(render_mapped(&found, &map, file).contains("--> a.sql:"));
                     assert!(render_mapped_short(&found, &map, file).starts_with("a.sql:"));
+                    let source = map.file(a).unwrap().text();
+                    if file == a {
+                        assert_eq!(
+                            render_mapped(&found, &map, file),
+                            render(&found, "a.sql", source)
+                        );
+                    }
                 }
             }
         }

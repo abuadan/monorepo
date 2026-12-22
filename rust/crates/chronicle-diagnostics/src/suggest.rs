@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 ///
 /// Distance is the optimal string alignment distance (insert, delete, substitute, and swap two
 /// neighbours), compared without regard to case. A word that already equals a candidate is not a
-/// misspelling, so it gets no match. The allowed distance grows with the length of the word: a
-/// four-letter word may be one edit away, a longer one two.
+/// misspelling, so it gets no match. A word of up to five characters may be one edit away, a longer
+/// one two, and a word of one character none.
 ///
 /// It reads every candidate. To look up many words among the same candidates, use [`Spellings`].
 pub fn closest_match<'a>(
@@ -132,7 +132,8 @@ fn lowered(word: &str) -> impl Iterator<Item = char> {
 /// The most edits a misspelling of any length may have.
 const MOST_EDITS: usize = 2;
 
-/// How many edits away a misspelling of `word` may be. Never the whole word.
+/// How many edits away a misspelling of `word` may be: one for every three characters, from one
+/// to [`MOST_EDITS`], but never the whole word.
 fn allowed_distance(word: &[char]) -> usize {
     (word.len() / 3)
         .clamp(1, MOST_EDITS)
@@ -264,6 +265,26 @@ mod tests {
         assert_eq!(closest_match("banana", words), None);
         assert_eq!(closest_match("by", ["AS"]), None);
         assert_eq!(closest_match("x", ["y"]), None);
+    }
+
+    #[test]
+    fn two_edits_are_allowed_from_six_characters_on() {
+        for (word, candidate, expected) in [
+            ("a", "b", None),
+            ("ab", "ac", Some("ac")),
+            ("abcde", "abcdX", Some("abcdX")),
+            ("abcde", "abcXY", None),
+            ("abcdef", "abcdXY", Some("abcdXY")),
+            ("abcdef", "abcXYZ", None),
+            ("abcdefghi", "abcdefXYZ", None),
+            // Characters are counted, not bytes.
+            ("éàüö", "éàXY", None),
+        ] {
+            assert_eq!(closest_match(word, [candidate]), expected, "{word}");
+            let spellings: Spellings = [candidate].into_iter().collect();
+            let found = spellings.closest(word, |_| true).map(|_| candidate);
+            assert_eq!(found, expected, "{word}");
+        }
     }
 
     #[test]

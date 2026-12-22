@@ -15,27 +15,152 @@
 //!   its own is marked at the character it is drawn on, and a line ending just after the line.
 
 use crate::{Diagnostic, Label, LabelRole, Suggestion};
-use chronicle_lexer::{TextRange, TextSize};
-use chronicle_source::on_characters;
-use std::fmt::Write as _;
+use chronicle_lexer::{SourceText, TextRange, TextSize};
+use chronicle_source::{LineCol, LineIndex, SourceFile, on_characters};
+use std::fmt::{self, Write as _};
 use unicode_width::UnicodeWidthStr as _;
 
-/// The start of each line of `source`, as byte offsets.
-pub(crate) fn line_starts(source: &str) -> Vec<usize> {
-    std::iter::once(0)
-        .chain(source.match_indices('\n').map(|(index, _)| index + 1))
-        .collect()
+/// One line per diagnostic, `file:line:column: severity[code]: message`, for scripts and
+/// terminals that want no excerpt. A diagnostic with no label is placed at the start of the file.
+pub fn render_short(diagnostics: &[Diagnostic], name: &str, source: &str) -> String {
+    let (source, lines) = indexed(source);
+    let view = View::new(name, source, &lines);
+    fmt::from_fn(|f| {
+        for diagnostic in diagnostics {
+            let location = view.location(diagnostic.primary_span().unwrap_or_default());
+            writeln!(f, "{location}: {}", header(diagnostic))?;
+        }
+        Ok(())
+    })
+    .to_string()
 }
 
-/// Zero-based line of a byte offset.
-pub(crate) fn line_of(starts: &[usize], offset: usize) -> usize {
-    starts.partition_point(|&start| start <= offset) - 1
+/// A full report for each diagnostic: header, location, the source lines the labels are on with
+/// each label underlined (`^` for the primary one, `-` for context), notes, and fixes.
+pub fn render(diagnostics: &[Diagnostic], name: &str, source: &str) -> String {
+    let (source, lines) = indexed(source);
+    let view = View::new(name, source, &lines);
+    fmt::from_fn(|f| {
+        for diagnostic in diagnostics {
+            render_one(f, diagnostic, view)?;
+            f.write_char('\n')?;
+        }
+        Ok(())
+    })
+    .to_string()
 }
 
-fn line_text<'s>(source: &'s str, starts: &[usize], line: usize) -> &'s str {
-    let start = starts[line];
-    let end = starts.get(line + 1).map_or(source.len(), |next| *next);
-    source[start..end].trim_end_matches(['\n', '\r'])
+/// `source` and its lines. Of a source too large to index, the part that spans can point into.
+fn indexed(source: &str) -> (&str, LineIndex) {
+    let end = source.floor_char_boundary(SourceText::MAX_LEN);
+    let source = source.get(..end).unwrap_or(source);
+    let lines = SourceText::try_from(source).map(LineIndex::new);
+    (source, lines.unwrap_or_default())
+}
+
+fn render_one(f: &mut fmt::Formatter<'_>, diagnostic: &Diagnostic, view: View<'_>) -> fmt::Result {
+    writeln!(f, "{}", header(diagnostic))?;
+    let last_line = diagnostic.labels.iter().map(|label| view.line(label)).max();
+    let gutter = gutter_for(last_line);
+    let pad = " ".repeat(gutter);
+
+    if let Some(span) = diagnostic.primary_span() {
+        writeln!(f, "{pad}--> {}", view.location(span))?;
+    }
+    if !diagnostic.labels.is_empty() {
+        excerpt(f, &diagnostic.labels, view, gutter)?;
+    }
+    for note in &diagnostic.notes {
+        writeln!(f, "{pad} = note: {note}")?;
+    }
+    for suggestion in &diagnostic.suggestions {
+        render_suggestion(f, suggestion, view, &pad)?;
+    }
+    Ok(())
+}
+
+/// `severity[code]: message`.
+pub(crate) fn header(diagnostic: &Diagnostic) -> impl fmt::Display + '_ {
+    fmt::from_fn(|f| {
+        let Diagnostic {
+            severity,
+            code,
+            message,
+            ..
+        } = diagnostic;
+        write!(f, "{severity}[{code}]: {message}")
+    })
+}
+
+/// How wide the line numbers are when the last line shown is `last_line`, zero-based.
+pub(crate) fn gutter_for(last_line: Option<u32>) -> usize {
+    (last_line.unwrap_or(0).saturating_add(1)).to_string().len()
+}
+
+/// One source as the renderer reads it.
+#[derive(Clone, Copy)]
+pub(crate) struct View<'s> {
+    name: &'s str,
+    source: &'s str,
+    lines: &'s LineIndex,
+}
+
+impl<'s> From<&'s SourceFile> for View<'s> {
+    fn from(file: &'s SourceFile) -> Self {
+        Self::new(file.name(), file.text(), file.line_index())
+    }
+}
+
+impl<'s> View<'s> {
+    fn new(name: &'s str, source: &'s str, lines: &'s LineIndex) -> Self {
+        Self {
+            name,
+            source,
+            lines,
+        }
+    }
+
+    fn mark<'a>(self, label: &'a Label) -> Mark<'a> {
+        let range = on_characters(self.source, label.span);
+        Mark {
+            label,
+            range,
+            at: self.lines.line_col(range.start()),
+        }
+    }
+
+    /// The zero-based line `label` is shown on.
+    pub(crate) fn line(self, label: &Label) -> u32 {
+        self.mark(label).at.line
+    }
+
+    /// `file:line:column` of the start of `span`.
+    pub(crate) fn location(self, span: TextRange) -> impl fmt::Display + 's {
+        let start = on_characters(self.source, span).start();
+        let (line, column) = self.lines.line_col(start).one_based();
+        fmt::from_fn(move |f| write!(f, "{}:{line}:{column}", self.name))
+    }
+}
+
+/// A label and where it is in the source shown.
+struct Mark<'a> {
+    label: &'a Label,
+    range: TextRange,
+    /// Where `range` starts.
+    at: LineCol,
+}
+
+impl Mark<'_> {
+    /// The offset the line starts at.
+    fn line_start(&self) -> TextSize {
+        self.range.start() - TextSize::from(self.at.col)
+    }
+}
+
+/// The first line of `text`, without its ending.
+fn first_line(text: &str) -> &str {
+    let line = text.split_once('\n').map_or(text, |(line, _)| line);
+    line.trim_end_matches('\r')
 }
 
 /// A line, or the start of one, as it is drawn: every control character is one space.
@@ -43,128 +168,41 @@ fn drawn(text: &str) -> String {
     text.replace(char::is_control, " ")
 }
 
-/// `line:column`, one-based, the column counting bytes as spans do.
-pub(crate) fn position(starts: &[usize], offset: usize) -> (usize, usize) {
-    let line = line_of(starts, offset);
-    (line + 1, offset - starts[line] + 1)
-}
-
-pub(crate) fn clamp(span: TextRange, source: &str) -> usize {
-    usize::from(on_characters(source, span).start())
-}
-
-/// One line per diagnostic, `file:line:column: severity[code]: message`, for scripts and
-/// terminals that want no excerpt. A diagnostic with no label is placed at the start of the file.
-pub fn render_short(diagnostics: &[Diagnostic], name: &str, source: &str) -> String {
-    let starts = line_starts(source);
-    let mut out = String::new();
-    for diagnostic in diagnostics {
-        let offset = diagnostic
-            .primary_span()
-            .map_or(0, |span| clamp(span, source));
-        let (line, column) = position(&starts, offset);
-        let _ = writeln!(
-            out,
-            "{name}:{line}:{column}: {}[{}]: {}",
-            diagnostic.severity, diagnostic.code, diagnostic.message
-        );
-    }
-    out
-}
-
-/// A full report for each diagnostic: header, location, the source lines the labels are on with
-/// each label underlined (`^` for the primary one, `-` for context), notes, and fixes.
-pub fn render(diagnostics: &[Diagnostic], name: &str, source: &str) -> String {
-    let starts = line_starts(source);
-    let mut out = String::new();
-    for diagnostic in diagnostics {
-        render_one(&mut out, diagnostic, name, source, &starts);
-        out.push('\n');
-    }
-    out
-}
-
-fn render_one(
-    out: &mut String,
-    diagnostic: &Diagnostic,
-    name: &str,
-    source: &str,
-    starts: &[usize],
-) {
-    let _ = writeln!(
-        out,
-        "{}[{}]: {}",
-        diagnostic.severity, diagnostic.code, diagnostic.message
-    );
-    let last_line = diagnostic
-        .labels
-        .iter()
-        .map(|label| line_of(starts, clamp(label.span, source)))
-        .max()
-        .unwrap_or(0);
-    let gutter = (last_line + 1).to_string().len();
-    let pad = " ".repeat(gutter);
-
-    if let Some(span) = diagnostic.primary_span() {
-        let (line, column) = position(starts, clamp(span, source));
-        let _ = writeln!(out, "{pad}--> {name}:{line}:{column}");
-    }
-    if !diagnostic.labels.is_empty() {
-        excerpt(out, &diagnostic.labels, source, starts, gutter);
-    }
-    for note in &diagnostic.notes {
-        let _ = writeln!(out, "{pad} = note: {note}");
-    }
-    for suggestion in &diagnostic.suggestions {
-        render_suggestion(out, suggestion, source, starts, &pad);
-    }
-}
-
-/// The lines of `source` that `labels` are on, each label underlined below its line.
+/// The lines of the source that `labels` are on, each label underlined below its line.
 pub(crate) fn excerpt(
-    out: &mut String,
+    f: &mut fmt::Formatter<'_>,
     labels: &[Label],
-    source: &str,
-    starts: &[usize],
+    view: View<'_>,
     gutter: usize,
-) {
+) -> fmt::Result {
     let pad = " ".repeat(gutter);
-    let mut by_line: Vec<(usize, &Label)> = labels
-        .iter()
-        .map(|label| (line_of(starts, clamp(label.span, source)), label))
-        .collect();
-    by_line.sort_by_key(|(line, label)| (*line, label.span.start()));
-    let _ = writeln!(out, "{pad} |");
-    let mut previous: Option<usize> = None;
-    let mut index = 0;
-    while index < by_line.len() {
-        let line = by_line[index].0;
-        if previous.is_some_and(|before| line > before + 1) {
-            let _ = writeln!(out, "{pad}...");
+    let mut marks: Vec<Mark<'_>> = labels.iter().map(|label| view.mark(label)).collect();
+    marks.sort_by_key(|mark| mark.range.start());
+    writeln!(f, "{pad} |")?;
+    let mut previous: Option<u32> = None;
+    for on_line in marks.chunk_by(|a, b| a.at.line == b.at.line) {
+        let Some(first) = on_line.first() else {
+            continue;
+        };
+        let (number, _) = first.at.one_based();
+        if previous.is_some_and(|before| number > before.saturating_add(1)) {
+            writeln!(f, "{pad}...")?;
         }
-        let text = drawn(line_text(source, starts, line));
-        let _ = writeln!(out, "{:>gutter$} | {text}", line + 1);
-        while index < by_line.len() && by_line[index].0 == line {
-            underline(out, by_line[index].1, starts, source, line, &pad);
-            index += 1;
+        let rest = view.source.get(usize::from(first.line_start())..);
+        let text = first_line(rest.unwrap_or_default());
+        writeln!(f, "{number:>gutter$} | {}", drawn(text))?;
+        for mark in on_line {
+            underline(f, mark, text, &pad)?;
         }
-        previous = Some(line);
+        previous = Some(number);
     }
+    Ok(())
 }
 
-fn underline(
-    out: &mut String,
-    label: &Label,
-    starts: &[usize],
-    source: &str,
-    line: usize,
-    pad: &str,
-) {
-    let line_start = starts[line];
-    let text = line_text(source, starts, line);
-    let span = on_characters(source, label.span);
-    let in_line = |offset: TextSize| (usize::from(offset) - line_start).min(text.len());
-    let (start, end) = (in_line(span.start()), in_line(span.end()));
+/// The marker of `mark` under `text`, the line it is on.
+fn underline(f: &mut fmt::Formatter<'_>, mark: &Mark<'_>, text: &str, pad: &str) -> fmt::Result {
+    let in_line = |offset: TextSize| usize::from(offset - mark.line_start()).min(text.len());
+    let (start, end) = (in_line(mark.range.start()), in_line(mark.range.end()));
     // The cells the line takes up to a byte of it.
     let cells = |end: usize| drawn(text.get(..end).unwrap_or(text)).width();
     let (mut column, end_column) = (cells(start), cells(end));
@@ -173,52 +211,45 @@ fn underline(
         column = column.min(end_column.saturating_sub(1));
     }
     let width = end_column.saturating_sub(column).max(1);
-    let marker = match label.role {
-        LabelRole::Primary => '^',
-        LabelRole::Secondary => '-',
+    let marker = match mark.label.role {
+        LabelRole::Primary => "^",
+        LabelRole::Secondary => "-",
     };
-    let mut row = format!(
-        "{pad} | {}{}",
-        " ".repeat(column),
-        marker.to_string().repeat(width)
-    );
-    if let Some(message) = &label.message {
-        row.push(' ');
-        row.push_str(message);
+    write!(f, "{pad} | {}{}", " ".repeat(column), marker.repeat(width))?;
+    if let Some(message) = &mark.label.message {
+        write!(f, " {message}")?;
     }
-    out.push_str(&row);
-    out.push('\n');
+    f.write_char('\n')
 }
 
 pub(crate) fn render_suggestion(
-    out: &mut String,
+    f: &mut fmt::Formatter<'_>,
     suggestion: &Suggestion,
-    source: &str,
-    starts: &[usize],
+    view: View<'_>,
     pad: &str,
-) {
-    let _ = writeln!(out, "{pad} = help: {}", suggestion.message);
-    // Show the line the fix produces, when it touches one line only.
+) -> fmt::Result {
+    writeln!(f, "{pad} = help: {}", suggestion.message)?;
+    match first_line_fixed(suggestion, view) {
+        Some(line) => writeln!(f, "{pad}   {line}"),
+        None => Ok(()),
+    }
+}
+
+/// The first line the edits of `suggestion` touch as it is once they are made, or `None` if they
+/// do not fit the source.
+fn first_line_fixed(suggestion: &Suggestion, view: View<'_>) -> Option<String> {
     let spans = || suggestion.edits.iter().map(|edit| edit.span);
-    let (Some(first), Some(last)) = (
-        spans().map(|span| usize::from(span.start())).min(),
-        spans().map(|span| usize::from(span.end())).max(),
-    ) else {
-        return;
-    };
+    let first = spans().map(TextRange::start).min()?;
+    let last = usize::from(spans().map(TextRange::end).max()?);
     // Only the lines the edits touch are fixed: the text before them stays as it is, so the line
     // the first edit starts on starts where it did.
-    let start = starts[line_of(starts, first.min(source.len()))];
-    let end = starts
-        .get(line_of(starts, last.min(source.len())) + 1)
-        .map_or(source.len(), |next| *next);
-    let Some(fixed) = suggestion.apply_within(source, start..end) else {
-        return;
-    };
+    let rest = view.source.get(last..)?;
+    let start = first - TextSize::from(view.lines.line_col(first).col);
+    let end = last + rest.find('\n').map_or(rest.len(), |index| index + 1);
+    let fixed = suggestion.apply_within(view.source, usize::from(start)..end)?;
     #[cfg(test)]
     BYTES_FIXED.set(BYTES_FIXED.get() + fixed.len());
-    let text = drawn(line_text(&fixed, &line_starts(&fixed), 0));
-    let _ = writeln!(out, "{pad}   {text}");
+    Some(drawn(first_line(&fixed)))
 }
 
 #[cfg(test)]
@@ -431,8 +462,8 @@ mod tests {
                                 .filter(|&&byte| byte == b'\n')
                                 .count();
                             let shown = diagnostic.suggestions[0].apply(source).map(|fixed| {
-                                let starts = line_starts(&fixed);
-                                format!("    {}\n", drawn(line_text(&fixed, &starts, line)))
+                                let shown = fixed.split('\n').nth(line).unwrap();
+                                format!("    {}\n", drawn(shown.trim_end_matches('\r')))
                             });
                             let text = render(&[diagnostic], "q.sql", source);
                             let (_, after) = text.split_once("help: fix it\n").unwrap();

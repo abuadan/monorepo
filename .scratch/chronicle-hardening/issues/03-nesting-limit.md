@@ -38,4 +38,26 @@ Tests first (conventions.md).
 
 ## Comments
 
-- 22 December 2026, part 1 (measuring) is done: [research-nesting-stack.md](../research-nesting-stack.md). 1,000 levels of every construct do not fit a 2 MB stack, nor 8 MB. Lowering overflows first for most constructs, not parsing: `a = ANY (SELECT ..)` reaches 177 levels in dev, 184 in release and 96 unoptimised. Cheap changes gain about a third where five times is needed. All 42 constructs survive 1,000 levels in every phase on a 24 MB stack. The design for parts 2 to 4 waits for the user's ruling.
+- 22 December 2026, part 1 (measuring) is done: [research-nesting-stack.md](../research-nesting-stack.md). 1,000 levels of every construct do not fit a 2 MB stack, nor 8 MB. Lowering overflows first for most constructs, not parsing: `a = ANY (SELECT ..)` reaches 177 levels in dev, 184 in release and 96 unoptimised. Cheap changes gain about a third where five times is needed. All 42 constructs survive 1,000 levels in every phase on a 24 MB stack. The user approved the `stacker` crate for parts 2 to 4 on the same day: the stack grows where a deep query needs it, with one limit of 1,000 levels.
+
+## Design (proposed, 22 December 2026, on M20-17)
+
+**One counter, as today.** Nesting keeps being counted where it is counted now (`Parser::enter_nesting`), so D90's guarantee, the places and `UNCOUNTED_NODES` do not change. Only `MAX_DEPTH` changes, from 256 to 5,120 parser steps. The worst measured construct takes five steps a level, so every measured construct reaches at least 1,000 levels; parentheses reach about 2,500. This replaces part 2 (a count per SQL level): that needs a second counter and a rule for which hook steps are "SQL", and gains only a rounder number in the message.
+
+**The stack grows** (`stacker::maybe_grow`) in one helper in `chronicle-syntax`, the crate below both users, called at:
+
+- the parser: `Parser::nested`, and where `ParserApi::enter` and `ParserApi::wrap` count a level
+- lowering: `Lowerer::expr` and `Lowerer::query_operand` (nested brackets never pass `Lowerer::query`)
+- the visitors: `walk::expr`, `walk::query_body`, and the same two for `VisitMut`
+- `Clone`, `Debug`, `PartialEq` and `Hash` of `Expr`, `Query` and `Chain`, written by hand on these three structs only, destructured without `..`, so that a new field does not compile until it is handled. `ExprKind` and `QueryBody` keep their derives. Every cycle of the AST passes one of the three
+
+**What cannot grow** sets the ceiling: dropping the tree is rowan's own recursion, about 96 bytes for each nested node in dev. By calculation, 5,120 steps need at most about 1.3 MB of a 2 MB stack in dev and release. An unoptimised build needs more, so `Parse` frees its tree in a loop. A `SyntaxNode` that outlives its `Parse` is still freed by recursion: safe in dev and release, not in an unoptimised build, and documented.
+
+**The message** says that this is Chronicle's limit and not the database's, and names no number of SQL levels.
+
+**Commits**
+
+1. The growing stack, the loop that frees `Parse`, the new limit and the message. Files: `chronicle-syntax` (helper, and its row in design.md's crate map), `chronicle-parser/src/{parser,hook,error,lib}.rs`, `chronicle-ast/src/{expr,query,lib,visit}.rs`, `chronicle-ast/src/lower/{expr,query}.rs`, `Cargo.toml`, `BUILD.bazel` and the lock files, the nesting tests, design.md, `chronicle-parser/README.md`
+2. A loop for the CLI's `print_tree` (after 05). Files: `chronicle-cli`
+
+**To verify, not assumed**: the drop cost for each step and not each SQL level, with a construct that takes one step a level (5,120 deep) and a hook that opens its `UNCOUNTED_NODES` at every level, and a lower limit if either does not fit; that only inputs that were too deep parse differently (the M20 parser comparison); the ceiling and the 1,000 levels for all 42 constructs plus `MERGE`, `INSERT`, `UPDATE` and column defaults on a 2 MB thread; that ordinary queries parse no slower (Criterion, on a quiet machine; over 10% needs the user's ruling); that `stacker` builds under Bazel.
