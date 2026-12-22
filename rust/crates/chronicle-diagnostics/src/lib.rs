@@ -19,10 +19,11 @@ mod suggest;
 
 pub use mapped::{render_mapped, render_mapped_short};
 pub use render::{render, render_short};
-pub use suggest::closest_match;
+pub use suggest::{Spellings, closest_match};
 
 use chronicle_lexer::{TextRange, TextSize};
 use std::fmt;
+use std::ops::Range;
 
 /// How serious a diagnostic is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -160,14 +161,20 @@ impl Suggestion {
     /// `source` with this suggestion's edits made, or `None` if they overlap, fall outside the
     /// source or split a character.
     pub fn apply(&self, source: &str) -> Option<String> {
+        self.apply_within(source, 0..source.len())
+    }
+
+    /// The text of `window` in `source` with this suggestion's edits made, or `None` as for
+    /// [`Suggestion::apply`] or if an edit falls outside the window.
+    fn apply_within(&self, source: &str, window: Range<usize>) -> Option<String> {
         let mut edits: Vec<&Edit> = self.edits.iter().collect();
         edits.sort_by_key(|edit| (edit.span.start(), edit.span.end()));
-        let mut result = String::with_capacity(source.len());
-        let mut cursor = 0_usize;
+        let mut result = String::with_capacity(window.len());
+        let mut cursor = window.start;
         for edit in edits {
             let start = usize::from(edit.span.start());
             let end = usize::from(edit.span.end());
-            if start < cursor || end > source.len() {
+            if start < cursor || end > window.end {
                 return None;
             }
             result.push_str(source.get(cursor..start)?);
@@ -175,7 +182,7 @@ impl Suggestion {
             cursor = end;
             source.get(start..end)?;
         }
-        result.push_str(source.get(cursor..)?);
+        result.push_str(source.get(cursor..window.end)?);
         Some(result)
     }
 }

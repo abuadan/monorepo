@@ -1,5 +1,7 @@
 //! Binding table references against a catalog.
 
+use std::cell::OnceCell;
+
 use chronicle_ast::{
     Clause, CreateTable, FromItem, Join, JoinCondition, Loc, Located, NotChecked, NotCheckedReason,
     ObjectName, Query, QueryBody, Quote, Select, Statement, TableBody, TableRef, TableSource,
@@ -10,7 +12,7 @@ use chronicle_language::{DialectLabel, NameRules, Words};
 use chronicle_source::Span;
 
 use crate::error::{Alternatives, DefaultSchema, SameName};
-use crate::suggest::{Similar, Writing, same_named, suggest, written_part};
+use crate::suggest::{Similar, Tables, Writing, same_named, suggest, written_part};
 use crate::{BindError, Model, ReportedPart, Resolution};
 
 /// Binds the table references of `statements` against `catalog`. Queries, and the queries of
@@ -32,6 +34,10 @@ pub fn bind(
         label,
     };
     let language = &language;
+    let catalog = &Known {
+        catalog,
+        listed: OnceCell::new(),
+    };
     let mut model = Model::new();
     for statement in statements {
         match statement {
@@ -50,14 +56,27 @@ struct Parts<'a> {
     label: &'a DialectLabel,
 }
 
+/// The catalog, with the tables it lists indexed for looking up similar names.
+struct Known<'c> {
+    catalog: &'c dyn Catalog,
+    /// Read at the first unknown table. `None` if the catalog does not list its tables.
+    listed: OnceCell<Option<Tables<'c>>>,
+}
+
+impl<'c> Known<'c> {
+    fn listed(&self) -> Option<&Tables<'c>> {
+        self.listed
+            .get_or_init(|| match self.catalog.relations() {
+                Listing::All(relations) => Some(Tables::new(relations)),
+                Listing::NotListed => None,
+            })
+            .as_ref()
+    }
+}
+
 /// A `CREATE TABLE`: the tables its column list refers to bind like any table reference, and the
 /// parts of the column list not analysed yet are kept, all in source order.
-fn bind_create(
-    model: &mut Model,
-    create: &CreateTable,
-    catalog: &dyn Catalog,
-    language: &Parts<'_>,
-) {
+fn bind_create(model: &mut Model, create: &CreateTable, catalog: &Known<'_>, language: &Parts<'_>) {
     let mut references: Vec<&ObjectName> = Vec::new();
     let mut parts: Vec<ReportedPart> = Vec::new();
     for column in &create.columns {
@@ -82,7 +101,7 @@ fn bind_create(
     }
 }
 
-fn bind_query(model: &mut Model, query: &Query, catalog: &dyn Catalog, language: &Parts<'_>) {
+fn bind_query(model: &mut Model, query: &Query, catalog: &Known<'_>, language: &Parts<'_>) {
     let mut found = Found::default();
     found.query(query);
     found.tables.sort_by_key(|name| name.loc.0.range.start());
@@ -262,12 +281,7 @@ impl Visit for Inside<'_> {
     }
 }
 
-fn bind_reference(
-    model: &mut Model,
-    name: &ObjectName,
-    catalog: &dyn Catalog,
-    language: &Parts<'_>,
-) {
+fn bind_reference(model: &mut Model, name: &ObjectName, catalog: &Known<'_>, language: &Parts<'_>) {
     let span = name_span(name);
     let written = name.written.clone();
     let key = match ObjectKey::relation(name, language.writing.names) {
@@ -278,7 +292,7 @@ fn bind_reference(
             return;
         }
     };
-    let resolution = match catalog.relation(&key) {
+    let resolution = match catalog.catalog.relation(&key) {
         Lookup::Found(info) => Resolution::Definition(model.intern(info)),
         Lookup::Ambiguous(infos) => {
             Resolution::Ambiguous(infos.iter().map(|info| model.intern(info)).collect())
@@ -312,13 +326,20 @@ fn unknown_error(
     written: String,
     name: &ObjectName,
     key: &ObjectKey,
-    catalog: &dyn Catalog,
+    catalog: &Known<'_>,
     language: &Parts<'_>,
 ) -> BindError {
-    let candidates = catalog.candidates(key);
     let parts = name.parts.len();
     let mut cannot_be_written = Vec::new();
-    let suggestion = match suggest(key, &candidates, parts, language.writing) {
+    let listed = catalog.listed();
+    let similar = match listed {
+        Some(tables) => suggest(key, tables, parts, language.writing),
+        None => {
+            let near = Tables::new(catalog.catalog.candidates(key));
+            suggest(key, &near, parts, language.writing)
+        }
+    };
+    let suggestion = match similar {
         Similar::Written(form) => Some(form),
         Similar::CannotBeWritten(shown) => {
             cannot_be_written.push(shown);
@@ -326,9 +347,9 @@ fn unknown_error(
         }
         Similar::Nothing => None,
     };
-    let same_name = match catalog.relations() {
-        Listing::All(relations) => {
-            let found = same_named(key, &relations, language.writing);
+    let same_name = match listed {
+        Some(tables) => {
+            let found = same_named(key, tables, language.writing);
             for shown in found.cannot_be_written {
                 if !cannot_be_written.contains(&shown) {
                     cannot_be_written.push(shown);
@@ -336,7 +357,7 @@ fn unknown_error(
             }
             SameName::Listed(found.written)
         }
-        Listing::NotListed => SameName::NotListed,
+        None => SameName::NotListed,
     };
     let last_part = name
         .parts

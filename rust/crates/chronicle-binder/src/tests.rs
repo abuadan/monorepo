@@ -302,6 +302,65 @@ impl Catalog for UnlistedCatalog {
     }
 }
 
+/// Counts the relations it hands over.
+struct CountingCatalog {
+    inner: InMemoryCatalog,
+    handed_over: std::cell::Cell<usize>,
+}
+
+impl CountingCatalog {
+    fn count(&self, relations: usize) {
+        self.handed_over.set(self.handed_over.get() + relations);
+    }
+}
+
+impl Catalog for CountingCatalog {
+    fn relation(&self, key: &ObjectKey) -> Lookup<'_> {
+        self.inner.relation(key)
+    }
+
+    fn candidates(&self, near: &ObjectKey) -> Vec<&RelationInfo> {
+        let candidates = self.inner.candidates(near);
+        self.count(candidates.len());
+        candidates
+    }
+
+    fn relations(&self) -> Listing<'_> {
+        let listing = self.inner.relations();
+        if let Listing::All(relations) = &listing {
+            self.count(relations.len());
+        }
+        listing
+    }
+}
+
+#[test]
+fn twice_the_misspelled_names_read_twice_the_catalog() {
+    let work = |count: usize| {
+        let ddl: String = (0..count)
+            .map(|i| format!("CREATE TABLE tab{i} (a int);"))
+            .collect();
+        let sql: String = (0..count)
+            .map(|i| format!("SELECT 1 FROM tbb{i};"))
+            .collect();
+        let catalog = CountingCatalog {
+            inner: catalog_of(&ddl, &postgres(), Completeness::Complete),
+            handed_over: std::cell::Cell::new(0),
+        };
+        let model = bind_with(&catalog, &sql, &postgres());
+        assert_eq!(model.errors().len(), count);
+        for (i, error) in model.errors().iter().enumerate() {
+            assert_eq!(error.suggestion(), Some(format!("tab{i}").as_str()));
+        }
+        catalog.handed_over.get()
+    };
+    let (once, twice) = (work(50), work(100));
+    assert!(
+        twice <= 2 * once,
+        "{once} relations read for 50 names, {twice} for 100"
+    );
+}
+
 #[test]
 fn a_catalog_that_does_not_list_still_binds() {
     let sql = "SELECT * FROM order_lines";

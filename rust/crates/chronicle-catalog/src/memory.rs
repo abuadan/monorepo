@@ -79,9 +79,10 @@ pub trait Catalog {
     ///
     /// The catalog decides how far it looks, and the order it returns is the order ties are
     /// broken in, so it must be the same on every run. [`InMemoryCatalog`] returns every stored
-    /// relation in key order. A catalog that lists everything in [`Catalog::relations`] can
-    /// return the same here; one that does not list (a live connector) can narrow it to, say,
-    /// the relations in the same schema or dataset as `near`.
+    /// relation in key order. A catalog that lists everything in [`Catalog::relations`] returns
+    /// the same here, and the binder reads its list once instead of asking for every name; one
+    /// that does not list (a live connector) can narrow it to, say, the relations in the same
+    /// schema or dataset as `near`.
     fn candidates(&self, near: &ObjectKey) -> Vec<&RelationInfo>;
 
     /// Every relation the catalog holds. A catalog should list everything it can; one

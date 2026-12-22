@@ -1,8 +1,11 @@
 //! Choosing the "did you mean" table and writing it the way the dialect would.
 
+use std::cell::OnceCell;
+use std::collections::BTreeSet;
+
 use chronicle_ast::{Ident, Loc, ObjectName, Quote};
 use chronicle_catalog::{Name, ObjectKey, Qualifier, RelationInfo};
-use chronicle_diagnostics::closest_match;
+use chronicle_diagnostics::Spellings;
 use chronicle_language::{NameRules, QuotedName, Words};
 use chronicle_lexer::IdentifierQuote;
 use chronicle_source::{FileId, Span};
@@ -105,43 +108,71 @@ fn named(level: &Qualifier) -> Option<&str> {
     }
 }
 
-/// The index of the candidate closest to `wanted`. [`Tier`]s are tried in order. In a tier, a
-/// candidate whose table name is the wanted one up to ASCII case (it differs only in schema,
-/// catalog or quoting) comes first, in candidate order; otherwise the closest spelling wins, and
-/// ties go to the earlier candidate. A nearer tier beats a farther one either way.
-/// `written` is how many name parts the reference wrote.
-fn closest_index(wanted: &ObjectKey, candidates: &[&ObjectKey], written: usize) -> Option<usize> {
-    let wanted_name = levels(wanted).name.as_str();
-    Tier::ORDER.into_iter().find_map(|tier| {
-        let pool: Vec<usize> = (0..candidates.len())
-            .filter(|&index| {
-                candidates
-                    .get(index)
-                    .is_some_and(|c| tier.admits(wanted, c))
-            })
-            .collect();
-        let same_name = pool.iter().copied().find(|&index| {
-            candidates.get(index).is_some_and(|candidate| {
-                *candidate != wanted
-                    && levels(candidate)
+/// The tables a name can be looked up among, one per key, in the order ties are broken in. Built
+/// once and asked for every unknown table, so that each costs less than reading every table.
+pub(crate) struct Tables<'c> {
+    infos: Vec<&'c RelationInfo>,
+    /// The names alone, then with their schema, then with their catalog (see [`text`]). Each is
+    /// built when a tier first compares that many levels.
+    by_depth: [OnceCell<Spellings>; 3],
+}
+
+impl<'c> Tables<'c> {
+    /// `infos` without the later definitions of a key already seen.
+    pub(crate) fn new(infos: impl IntoIterator<Item = &'c RelationInfo>) -> Self {
+        let mut seen: BTreeSet<&ObjectKey> = BTreeSet::new();
+        Tables {
+            infos: infos
+                .into_iter()
+                .filter(|info| seen.insert(info.key()))
+                .collect(),
+            by_depth: Default::default(),
+        }
+    }
+
+    fn spelled(&self, depth: usize) -> &Spellings {
+        let index = depth.clamp(1, self.by_depth.len()) - 1;
+        self.by_depth[index]
+            .get_or_init(|| self.infos.iter().map(|i| text(i.key(), depth)).collect())
+    }
+
+    /// The table closest to `wanted` among those `usable` takes. [`Tier`]s are tried in order. In
+    /// a tier, a table whose name is the wanted one up to ASCII case (it differs only in schema,
+    /// catalog or quoting) comes first, in table order; otherwise the closest spelling wins, and
+    /// ties go to the earlier table. A nearer tier beats a farther one either way.
+    /// `written` is how many name parts the reference wrote.
+    fn closest(
+        &self,
+        wanted: &ObjectKey,
+        written: usize,
+        usable: impl Fn(&RelationInfo) -> bool,
+    ) -> Option<&'c RelationInfo> {
+        let wanted_name = levels(wanted).name.as_str();
+        Tier::ORDER.into_iter().find_map(|tier| {
+            let admitted = |info: &RelationInfo| tier.admits(wanted, info.key()) && usable(info);
+            let same_name = self.named(wanted_name).find(|info| {
+                info.key() != wanted
+                    && levels(info.key())
                         .name
                         .as_str()
                         .eq_ignore_ascii_case(wanted_name)
+                    && admitted(info)
+            });
+            same_name.or_else(|| {
+                let depth = tier.depth(written);
+                let accept =
+                    |index: usize| self.infos.get(index).is_some_and(|info| admitted(info));
+                let index = self.spelled(depth).closest(&text(wanted, depth), accept)?;
+                self.infos.get(index).copied()
             })
-        });
-        if same_name.is_some() {
-            return same_name;
-        }
-        let depth = tier.depth(written);
-        let texts: Vec<String> = pool
-            .iter()
-            .filter_map(|&index| candidates.get(index))
-            .map(|key| text(key, depth))
-            .collect();
-        let best = closest_match(&text(wanted, depth), texts.iter().map(String::as_str))?;
-        let position = texts.iter().position(|candidate| candidate == best)?;
-        pool.get(position).copied()
-    })
+        })
+    }
+
+    /// The tables named `name` up to case, in table order.
+    fn named(&self, name: &str) -> impl Iterator<Item = &'c RelationInfo> {
+        let positions = self.spelled(1).same(name).iter();
+        positions.filter_map(|&index| self.infos.get(index).copied())
+    }
 }
 
 /// What is said about the table `wanted` was probably meant to be.
@@ -156,32 +187,25 @@ pub(crate) enum Similar {
     CannotBeWritten(String),
 }
 
-/// The table closest to `wanted` among `candidates`. A candidate with a written form that keys back
-/// to it is suggested in that form; one that no spelling in the dialect can name is reported as
-/// such (and not suggested); one that is unreachable for another reason is passed over.
+/// The table closest to `wanted` among `tables`. A table with a written form that keys back to it
+/// is suggested in that form; one that no spelling in the dialect can name is reported as such (and
+/// not suggested); one that is unreachable for another reason is passed over.
 pub(crate) fn suggest(
     wanted: &ObjectKey,
-    candidates: &[&RelationInfo],
+    tables: &Tables<'_>,
     written: usize,
     writing: Writing<'_>,
 ) -> Similar {
-    let usable: Vec<(&ObjectKey, Similar)> = candidates
-        .iter()
-        .filter_map(|info| {
-            let key = info.key();
-            match written_form(info, written, writing) {
-                Some(form) => Some((key, Similar::Written(form))),
-                None if !can_be_written(key, writing) => {
-                    Some((key, Similar::CannotBeWritten(text(key, 3))))
-                }
-                None => None,
-            }
-        })
-        .collect();
-    let keys: Vec<&ObjectKey> = usable.iter().map(|(key, _)| *key).collect();
-    closest_index(wanted, &keys, written)
-        .and_then(|index| usable.into_iter().nth(index))
-        .map_or(Similar::Nothing, |(_, similar)| similar)
+    let similar = |info: &RelationInfo| match written_form(info, written, writing) {
+        Some(form) => Similar::Written(form),
+        None if !can_be_written(info.key(), writing) => {
+            Similar::CannotBeWritten(text(info.key(), 3))
+        }
+        None => Similar::Nothing,
+    };
+    tables
+        .closest(wanted, written, |info| similar(info) != Similar::Nothing)
+        .map_or(Similar::Nothing, similar)
 }
 
 /// The same-named tables found by [`same_named`].
@@ -192,25 +216,23 @@ pub(crate) struct SameNamed {
     pub(crate) cannot_be_written: Vec<String>,
 }
 
-/// The tables in `candidates` named like `wanted` (the name level is equal, whatever the schema
-/// or catalog), one per key, in candidate order.
+/// The tables in `tables` named like `wanted` (the name level is equal, whatever the schema or
+/// catalog), in table order.
 pub(crate) fn same_named(
     wanted: &ObjectKey,
-    candidates: &[&RelationInfo],
+    tables: &Tables<'_>,
     writing: Writing<'_>,
 ) -> SameNamed {
     let wanted_name = levels(wanted).name;
-    let mut seen: Vec<&ObjectKey> = Vec::new();
     let mut found = SameNamed {
         written: Vec::new(),
         cannot_be_written: Vec::new(),
     };
-    for info in candidates {
+    for info in tables.named(wanted_name.as_str()) {
         let key = info.key();
-        if levels(key).name != wanted_name || key == wanted || seen.contains(&key) {
+        if levels(key).name != wanted_name || key == wanted {
             continue;
         }
-        seen.push(key);
         // The shortest form that keys back: a reference with more levels than the key still
         // lists it.
         match written_form(info, 1, writing) {
@@ -412,13 +434,20 @@ mod tests {
         )
     }
 
+    /// A relation with `key`, for tests that do not look at how it is written.
+    fn info_of(key: &ObjectKey) -> RelationInfo {
+        let named = info("", "", levels(key).name.as_str());
+        RelationInfo::new(key.clone(), named.written().clone(), named.defined_at())
+    }
+
     fn best<'a>(
         wanted: &ObjectKey,
         candidates: &'a [ObjectKey],
         written: usize,
     ) -> Option<&'a ObjectKey> {
-        let refs: Vec<&ObjectKey> = candidates.iter().collect();
-        closest_index(wanted, &refs, written).and_then(|index| candidates.get(index))
+        let infos: Vec<RelationInfo> = candidates.iter().map(info_of).collect();
+        let found = Tables::new(&infos).closest(wanted, written, |_| true)?;
+        candidates.iter().find(|key| *key == found.key())
     }
 
     #[test]
@@ -531,8 +560,8 @@ mod tests {
         assert_eq!(form(&session, 1, w(&ansi)).as_deref(), Some("ORDERS"));
         assert_eq!(form(&session, 2, w(&ansi)), None);
         let wanted = key("", "s", "ordrs");
-        let candidates = [&session];
-        assert_eq!(suggest(&wanted, &candidates, 2, w(&ansi)), Similar::Nothing);
+        let tables = Tables::new([&session]);
+        assert_eq!(suggest(&wanted, &tables, 2, w(&ansi)), Similar::Nothing);
     }
 
     #[test]

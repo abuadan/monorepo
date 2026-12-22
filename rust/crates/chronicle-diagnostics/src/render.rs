@@ -176,23 +176,32 @@ pub(crate) fn render_suggestion(
 ) {
     let _ = writeln!(out, "{pad} = help: {}", suggestion.message);
     // Show the line the fix produces, when it touches one line only.
-    let Some(fixed) = suggestion.apply(source) else {
+    let spans = || suggestion.edits.iter().map(|edit| edit.span);
+    let (Some(first), Some(last)) = (
+        spans().map(|span| usize::from(span.start())).min(),
+        spans().map(|span| usize::from(span.end())).max(),
+    ) else {
         return;
     };
-    let first = suggestion
-        .edits
-        .iter()
-        .map(|edit| edit.span.start())
-        .min()
-        .map(usize::from);
-    let Some(offset) = first else { return };
-    let line = line_of(starts, offset.min(source.len()));
-    let fixed_starts = line_starts(&fixed);
-    // The edit may add or remove lines; the line it starts on is the same number either way.
-    if line < fixed_starts.len() {
-        let text = line_text(&fixed, &fixed_starts, line).replace('\t', " ");
-        let _ = writeln!(out, "{pad}   {text}");
-    }
+    // Only the lines the edits touch are fixed: the text before them stays as it is, so the line
+    // the first edit starts on starts where it did.
+    let start = starts[line_of(starts, first.min(source.len()))];
+    let end = starts
+        .get(line_of(starts, last.min(source.len())) + 1)
+        .map_or(source.len(), |next| *next);
+    let Some(fixed) = suggestion.apply_within(source, start..end) else {
+        return;
+    };
+    #[cfg(test)]
+    BYTES_FIXED.set(BYTES_FIXED.get() + fixed.len());
+    let text = line_text(&fixed, &line_starts(&fixed), 0).replace('\t', " ");
+    let _ = writeln!(out, "{pad}   {text}");
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How much text was built to show fixes.
+    static BYTES_FIXED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -256,5 +265,72 @@ mod tests {
             text,
             "q.sql:1:8: error[t::a]: one\nq.sql:1:1: warning[t::b]: two\n"
         );
+    }
+
+    fn fix(edits: impl IntoIterator<Item = Edit>) -> Diagnostic {
+        Diagnostic::error(Code::new("t::x"), "wrong").with_suggestion(Suggestion::new(
+            "fix it",
+            Applicability::MaybeIncorrect,
+            edits,
+        ))
+    }
+
+    #[test]
+    fn twice_the_fixes_in_twice_the_lines_is_twice_the_work() {
+        let work = |count: u32| {
+            let source = "FROM ordrs\n".repeat(count as usize);
+            let fixes: Vec<Diagnostic> = (0..count)
+                .map(|line| {
+                    fix([Edit::replace(
+                        range(11 * line + 5, 11 * line + 10),
+                        "orders",
+                    )])
+                })
+                .collect();
+            let before = BYTES_FIXED.get();
+            let text = render(&fixes, "q.sql", &source);
+            assert_eq!(text.matches("FROM orders\n").count(), count as usize);
+            BYTES_FIXED.get() - before
+        };
+        let (once, twice) = (work(100), work(200));
+        assert!(
+            twice <= 2 * once,
+            "{once} bytes built for 100 fixes, {twice} for 200"
+        );
+    }
+
+    #[test]
+    fn the_line_shown_is_the_line_of_the_whole_source_fixed() {
+        for source in ["ab\ncd\r\n\nef", "ab\ncd\n", "é\nab", ""] {
+            let length = u32::try_from(source.len()).unwrap();
+            for start in 0..=length + 1 {
+                for end in start..=length + 2 {
+                    for replacement in ["", "X", "X\nY", "\n"] {
+                        for second in [None, Some(end), Some(end + 2)] {
+                            let edits = second
+                                .map(|at| Edit::replace(range(at, at + 1), "Z"))
+                                .into_iter()
+                                .chain([Edit::replace(range(start, end), replacement)]);
+                            let diagnostic = fix(edits);
+                            let line = source.as_bytes()[..source.len().min(start as usize)]
+                                .iter()
+                                .filter(|&&byte| byte == b'\n')
+                                .count();
+                            let shown = diagnostic.suggestions[0].apply(source).map(|fixed| {
+                                let starts = line_starts(&fixed);
+                                format!("    {}\n", line_text(&fixed, &starts, line))
+                            });
+                            let text = render(&[diagnostic], "q.sql", source);
+                            let (_, after) = text.split_once("help: fix it\n").unwrap();
+                            assert_eq!(
+                                after.strip_suffix('\n').unwrap(),
+                                shown.unwrap_or_default(),
+                                "{source:?} {start}..{end} {replacement:?} {second:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }

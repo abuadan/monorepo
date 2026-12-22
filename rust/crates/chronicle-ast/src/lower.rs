@@ -1,7 +1,5 @@
 use chronicle_language::{NameRules, QuotedName};
-use chronicle_lexer::{
-    IdentifierContent, IdentifierQuote, Shape, TextRange, TextSize, unquote_identifier,
-};
+use chronicle_lexer::{IdentifierContent, IdentifierQuote, Shape, TextRange, unquote_identifier};
 use chronicle_parser::unicode::{DEFAULT_ESCAPE, UnicodeLiteral, unicode_escape_character};
 use chronicle_parser::{AddedConstruct, Parse};
 use chronicle_source::{FileId, Span};
@@ -15,6 +13,7 @@ use crate::{
 
 mod cursor;
 mod expr;
+mod ownership;
 mod query;
 
 /// What lowering queries and expressions needs: how to read the dialect's nodes and names, and the
@@ -56,14 +55,10 @@ pub fn lower(parse: &Parse, name_rules: &NameRules, file: FileId) -> Vec<Stateme
         return Vec::new();
     };
     let nodes: Vec<views::Statement> = root.statements().collect();
-    let mut broken = vec![false; nodes.len()];
-    for error in parse.errors() {
-        if let Some(owner) = error_owner(&root, &nodes, error.span().start())
-            && let Some(slot) = broken.get_mut(owner)
-        {
-            *slot = true;
-        }
-    }
+    let statements: Vec<TextRange> = nodes.iter().map(|n| n.syntax().text_range()).collect();
+    let errors = parse.errors().iter().map(|error| error.span().start());
+    let tokens = significant_tokens(root.syntax()).map(|token| token.text_range());
+    let broken = ownership::broken_statements(&statements, tokens, errors);
     let mut lowered = nodes.iter().zip(broken).map(|(statement, broken)| {
         let loc = loc_of(statement.syntax(), file);
         if broken || has_error_node(statement.syntax()) {
@@ -101,37 +96,6 @@ pub fn lower(parse: &Parse, name_rules: &NameRules, file: FileId) -> Vec<Stateme
     }
     flush(&mut stray, &mut out);
     out
-}
-
-/// The statement a parse error at `at` belongs to: the last one that starts at or before `at`,
-/// provided `at` is inside it or only whitespace and comments lie between its end and `at`.
-/// Anything else (a `;` or another token in between) means the error belongs to no statement.
-fn error_owner(root: &views::Root, nodes: &[views::Statement], at: TextSize) -> Option<usize> {
-    let index = nodes
-        .iter()
-        .rposition(|statement| statement.syntax().text_range().start() <= at)?;
-    let end = nodes.get(index)?.syntax().text_range().end();
-    if at < end {
-        return Some(index);
-    }
-    let gap = TextRange::new(end, at);
-    let only_trivia = root
-        .syntax()
-        .descendants_with_tokens()
-        .filter_map(SyntaxElement::into_token)
-        .filter(|token| {
-            token
-                .text_range()
-                .intersect(gap)
-                .is_some_and(|r| !r.is_empty())
-        })
-        .all(|token| {
-            matches!(
-                token.kind(),
-                SyntaxKind::Whitespace | SyntaxKind::LineComment | SyntaxKind::BlockComment
-            )
-        });
-    only_trivia.then_some(index)
 }
 
 /// The node kinds a dialect adds to the grammar, with the names it declared for them (see
