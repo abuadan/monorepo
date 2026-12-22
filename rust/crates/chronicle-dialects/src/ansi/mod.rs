@@ -20,6 +20,7 @@ mod clauses;
 mod data_statements;
 mod expressions;
 mod lexical;
+mod non_reserved;
 mod operators;
 mod parts;
 mod query;
@@ -101,11 +102,17 @@ fn build() -> Dialect {
         .unwrap_or_else(|error| unreachable!("the ansi dialect is valid: {error}"))
 }
 
-/// A word that is no SQL:2023 reserved word, checked while the program compiles.
+/// A word that `ansi` declares and that is no SQL:2023 reserved word, both checked while the
+/// program compiles.
 macro_rules! word {
     ($text:literal) => {{
-        const WORD: chronicle_authoring::operator_form::Word =
-            chronicle_authoring::operator_form::Word::from_static($text);
+        const WORD: chronicle_authoring::operator_form::Word = {
+            assert!(
+                $crate::ansi::words::is_declared($text),
+                "`ansi` does not declare this word: see `ansi::words`"
+            );
+            chronicle_authoring::operator_form::Word::from_static($text)
+        };
         WORD
     }};
 }

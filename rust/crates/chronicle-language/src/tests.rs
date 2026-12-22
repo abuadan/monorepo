@@ -1,7 +1,7 @@
 //! Each kind of language data is built on its own, without the others, and rejects invalid input
 //! with its own typed error (conventions.md R5).
 
-use crate::keywords::{Keyword, KeywordClass, NON_RESERVED};
+use crate::keywords::{Keyword, KeywordClass};
 use crate::{
     AsName, DialectLabel, Fold, NameRules, NameRulesError, QuotedName, TypeForm, TypeSpec,
     TypeSpellings, TypeSpellingsError, Word, Words, WordsError,
@@ -49,17 +49,6 @@ fn keyword_implements_the_std_traits() {
 }
 
 #[test]
-fn the_non_reserved_list_is_sorted_and_disjoint_from_the_reserved_one() {
-    assert!(NON_RESERVED.windows(2).all(|pair| pair[0] < pair[1]));
-    assert!(
-        NON_RESERVED
-            .iter()
-            .all(|word| Keyword::from_word(word).is_none())
-    );
-    assert_eq!(NON_RESERVED.len(), 330);
-}
-
-#[test]
 fn an_ansi_word_is_the_same_whichever_way_it_is_made() {
     assert_eq!(Word::other("is"), Word::Keyword(Keyword::Is));
     assert_eq!(Word::other("glob"), Word::Other("GLOB".into()));
@@ -88,7 +77,7 @@ fn words_hold_only_the_words_they_are_given() {
 
 #[test]
 fn a_word_states_its_class_and_whether_it_may_be_a_name_independently() {
-    // ANSI's `LIMIT`: a non-reserved keyword that still cannot be a bare name, and `DATE`: a
+    // Snowflake's `LIMIT`: a non-reserved keyword that still cannot be a bare name, and `DATE`: a
     // reserved keyword that may be one.
     let words = Words::builder()
         .word(

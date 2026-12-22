@@ -3,6 +3,7 @@
 //! What it adds to ANSI:
 //!
 //! - unquoted names fold to lower case ([`Fold::Lower`]), so `Orders` and `orders` are one table,
+//! - `LIMIT` and `RETURNING` are reserved (its documentation, Appendix C),
 //! - `$1`, `$2` parameters,
 //! - `$tag$...$tag$` and `$$...$$` strings,
 //! - the `!=` comparison.
@@ -28,7 +29,7 @@ use chronicle_authoring::lexical::{
     NumberForms, PointNumbers, RadixIntegers, Repertoire, StringContent, StringContinuation,
     Whitespace,
 };
-use chronicle_authoring::operator_form::Symbol;
+use chronicle_authoring::operator_form::{Symbol, Word};
 use chronicle_authoring::operators::Operator;
 use chronicle_authoring::{
     Dialect, DollarQuotes, Fold, IdentifierQuote, LexicalConfig, ParameterStyles, StringPrefix,
@@ -118,6 +119,7 @@ pub fn lexical() -> LexicalConfig {
 fn build() -> Dialect {
     Dialect::builder("postgres", lexical())
         .extends(&crate::ansi::dialect())
+        .reserve(["LIMIT", "RETURNING"].map(Word::other))
         .fold(Fold::Lower)
         .default_schema("public")
         .operator(OperatorLevel::Comparison, Operator::infix(Symbol::BangEq))

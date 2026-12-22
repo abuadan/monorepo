@@ -42,8 +42,10 @@ and emits macros used by [`token.rs`](https://github.com/lakehq/sail/blob/main/c
 Chronicle keeps its baseline list ANSI-only; dialect additions such as
 Snowflake's `QUALIFY` belong to the dialect definition, one module per dialect in `chronicle-dialects`.
 
-**What the list is for** (decisions.md D82). `ansi` reserves only a small structural set of
-words (`NAME_RESERVED` in `chronicle_dialects::ansi`'s `words` module); every dialect that does not extend `ansi` declares its own, with no built-in fallback. Using a word from this full SQL:2023
+**What the list is for** (decisions.md D82). It is vocabulary: the words Rust code can name as a
+`Keyword`. It is no dialect's word list. `ansi` declares every one of them as a reserved keyword,
+but blocks only a small structural set as bare names (`NAME_RESERVED` in `chronicle_dialects::ansi`'s
+`words` module); every dialect that does not extend `ansi` declares its own, with no built-in fallback. Using a word from this full SQL:2023
 reserved list as an unquoted name is a habits lint, not a parse error.
 
 LakeSail's 2025 parser article describes its `TreeParser` procedural macro and
@@ -53,28 +55,20 @@ pattern described above is verified from Sail's current `build.rs`,
 
 ## Non-reserved words
 
-`data/non_reserved.txt` lists SQL **non-reserved** words (330): words a dialect may use as names
-without quoting, most of which are contextual keywords. `build.rs` generates `keywords::NON_RESERVED`
-from it and rejects a file that is unsorted, malformed, or overlaps `keywords.txt`. The lists are
-data, not a default (D82): a spelling's class comes from the dialect's `Words`, through
-`Words::keyword_class`, and ANSI's words are built from these lists.
+The **non-reserved** words of SQL:2023 are keywords only where the grammar expects them, and names
+elsewhere. They are `ansi`'s own data, not vocabulary, so they are not in this crate: the 257 words
+are `NON_RESERVED` in `chronicle-dialects/src/ansi/non_reserved.rs`, and `ansi`'s `words` module
+declares them. A few words the standard does not have, which `ansi`'s forms need (`LIMIT`, `IF`,
+`RENAME`, ...), are in `OUTSIDE_THE_STANDARD` beside them, each with its form. A hook of `ansi`
+that names a word in neither list does not compile.
 
-**Provenance, and why it is a union.** ISO's text is not available here, so the list is seeded from
-two public sources and has not been verified against ISO/IEC 9075-2:2023 clause 5.2:
+**Provenance.** The list is the `<non-reserved word>` production of ISO's published grammar of
+ISO/IEC 9075-2:2023, `ISO_IEC_9075-2(E)_Foundation.bnf.txt`, on
+[ISO's standards maintenance portal](https://standards.iso.org/iso-iec/9075/-2/ed-6/en/), read on
+22 December 2026. The `<reserved word>` production there is the same 376 words as
+`data/keywords.txt`. An earlier list also held 73 words SQL:2023 does not have; they are recorded in
+`.scratch/chronicle-m20-base/research-q2-sql-clause-5.md` (5.4).
 
-- PostgreSQL documentation, [Appendix C, SQL Key Words](https://www.postgresql.org/docs/current/sql-keywords-appendix.html),
-  column SQL:2023 = non-reserved (298 words; downloaded and parsed on 4 December 2026). PostgreSQL
-  omits words for features it does not implement, such as the polymorphic table function words
-  `DESCRIBE_*`, `START_*`, `FULFILL_*`.
-- The `<non-reserved word>` production of the SQL:2016 foundation grammar in
-  [JakeWheat/sql-overview](https://github.com/JakeWheat/sql-overview) (280 words). It lacks words
-  added after 2016 and words from other parts of ISO 9075.
-
-The file is their union (331 words) minus any word either source lists as reserved in SQL:2023.
-Exactly one word was removed: `JSON`, non-reserved in 2016 and reserved in 2023, which is already in
-`keywords.txt`. The same PostgreSQL table lists 409 words as reserved in SQL:2023, against our 376.
-The 33 extra are `DATALINK`, `DL*`, `IMPORT` and `XML*`; they are probably reserved by other parts
-of ISO 9075 (SQL/MED, SQL/XML) rather than part 2, but this has not been checked.
-
-To refresh, repeat the extraction and review the diff; there is no updater script yet. Dialects do
-not edit this file: they add, reserve or un-reserve words through the dialect ([design.md, dialect model](../chronicle/design.md#dialect-model)).
+To refresh, extract the production again and review the diff; there is no updater script. Other
+dialects do not edit the list: they add, reserve or un-reserve words through the dialect
+([design.md, dialect model](../chronicle/design.md#dialect-model)).

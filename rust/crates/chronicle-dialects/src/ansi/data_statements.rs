@@ -111,7 +111,10 @@ impl SyntaxHook for Delete {
             expect(p, Keyword::Delete)?;
             expect(p, Keyword::From)?;
             p.name_path(NamePosition::Table)?;
-            target_alias(p)?;
+            // `RETURNING` can be a name, but here it begins the next clause.
+            if !p.at(&RETURNING)? {
+                target_alias(p)?;
+            }
             if eat(p, Keyword::Using)? {
                 list(p, ParserApi::table_reference)?;
             }
@@ -264,15 +267,16 @@ fn values(p: &mut ParserApi<'_>) -> Parsed {
     })
 }
 
+const RETURNING: Terminal = Terminal::Word(word!("RETURNING"));
+
 /// `RETURNING` and its values, if it comes next. It is no SQL:2023 clause, like
 /// [`Limit`](super::Limit), and stays here for the same reason.
 fn returning(p: &mut ParserApi<'_>) -> Parsed {
-    let word = Terminal::Word(word!("RETURNING"));
-    if !p.at(&word)? {
+    if !p.at(&RETURNING)? {
         return Ok(());
     }
     p.wrap(SyntaxKind::ReturningClause, |p| {
-        p.expect(&word)?;
+        p.expect(&RETURNING)?;
         list(p, ParserApi::expr)
     })
 }

@@ -1,9 +1,10 @@
-//! `ansi`'s words: the SQL:2023 reserved and non-reserved lists, and which of them cannot be bare
-//! names (D82).
+//! `ansi`'s words: the reserved words of SQL:2023 (every [`Keyword`]), its non-reserved words, the
+//! few words outside the standard that `ansi`'s forms need, and which of them cannot be bare names
+//! (D82).
 
+use super::non_reserved::NON_RESERVED;
 use super::word;
 use chronicle_authoring::AsName;
-use chronicle_authoring::keywords::NON_RESERVED;
 use chronicle_authoring::operator_form::Word;
 use chronicle_authoring::{DialectBuilder, Keyword, KeywordClass};
 
@@ -12,69 +13,113 @@ use chronicle_authoring::{DialectBuilder, Keyword, KeywordClass};
 /// This is deliberately smaller than the 376-word SQL reserved list: `date`, `user` and `value` are
 /// reserved there but are accepted as names here. A dialect that wants more calls `reserve`, and
 /// checking the full list is a lint rule (M26). See chronicle/decisions.md.
-const NAME_RESERVED: &[&str] = &[
-    "ALL",
-    "ALTER",
-    "AS",
-    "CASE",
-    "CREATE",
-    "DELETE",
-    "DISTINCT",
-    "DROP",
-    "ELSE",
-    "END",
-    "EXCEPT",
-    "FROM",
-    "GROUP",
-    "HAVING",
-    "INSERT",
-    "INTERSECT",
-    "INTO",
-    "JOIN",
-    "LIMIT",
-    "ON",
-    "ORDER",
-    "RECURSIVE",
-    "RETURNING",
-    "SELECT",
-    "SET",
-    "THEN",
-    "UNION",
-    "UPDATE",
-    "USING",
-    "VALUES",
-    "WHEN",
-    "WHERE",
-    "WITH",
+const NAME_RESERVED: [Keyword; 31] = [
+    Keyword::All,
+    Keyword::Alter,
+    Keyword::As,
+    Keyword::Case,
+    Keyword::Create,
+    Keyword::Delete,
+    Keyword::Distinct,
+    Keyword::Drop,
+    Keyword::Else,
+    Keyword::End,
+    Keyword::Except,
+    Keyword::From,
+    Keyword::Group,
+    Keyword::Having,
+    Keyword::Insert,
+    Keyword::Intersect,
+    Keyword::Into,
+    Keyword::Join,
+    Keyword::On,
+    Keyword::Order,
+    Keyword::Recursive,
+    Keyword::Select,
+    Keyword::Set,
+    Keyword::Then,
+    Keyword::Union,
+    Keyword::Update,
+    Keyword::Using,
+    Keyword::Values,
+    Keyword::When,
+    Keyword::Where,
+    Keyword::With,
 ];
 
-/// Words no edition of the standard has, which `ansi`'s forms begin with (`CREATE TEMP`, `DROP
-/// INDEX`, `DATETIME '...'`, `STRUCT(...)`): a dialect declares every word its grammar is chosen by.
-const OUTSIDE_THE_STANDARD: [Word; 4] = [
-    word!("DATETIME"),
-    word!("INDEX"),
-    word!("STRUCT"),
-    word!("TEMP"),
+/// Words SQL:2023 does not have that `ansi`'s forms need, each with the forms that do. `ansi`
+/// declares every word its hooks name, and `word!` accepts no other; type spellings are in
+/// `types.rs`.
+const OUTSIDE_THE_STANDARD: [&str; 12] = [
+    // `DATETIME '...'` (`TypedLiteral`).
+    "DATETIME",
+    // `IF [NOT] EXISTS` (`Create`, `Drop`, `AlterTable`).
+    "IF",
+    // `DROP INDEX` (`Drop`).
+    "INDEX",
+    // The `LIMIT` clause (`Limit`).
+    "LIMIT",
+    // `AS [NOT] MATERIALIZED (...)` in a `WITH` (`Query`).
+    "MATERIALIZED",
+    // `INTERVAL '1' QUARTER` (`Interval`).
+    "QUARTER",
+    // `ALTER TABLE ... RENAME` (`AlterTable`).
+    "RENAME",
+    // `CREATE OR REPLACE` (`Create`).
+    "REPLACE",
+    // `STRUCT(...)` (`StructLiteral`).
+    "STRUCT",
+    // `WHEN NOT MATCHED BY TARGET` (`Merge`).
+    "TARGET",
+    // `CREATE TEMP TABLE` (`Create`).
+    "TEMP",
+    // `INTERVAL '1' WEEK` (`Interval`).
+    "WEEK",
 ];
+
+/// Whether `text` is one of `ansi`'s words that is no [`Keyword`], in a constant: `word!` asks it.
+pub(super) const fn is_declared(text: &str) -> bool {
+    contains(&NON_RESERVED, text) || contains(&OUTSIDE_THE_STANDARD, text)
+}
+
+const fn contains(words: &[&str], text: &str) -> bool {
+    let mut index = 0;
+    while index < words.len() {
+        if same(words[index].as_bytes(), text.as_bytes()) {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+const fn same(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < left.len() {
+        if left[index] != right[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
 
 /// Declare every word with its class and whether it can be a name. They are `ansi`'s explicit
 /// word data, not a fallback (D82).
 pub(super) fn declare(builder: DialectBuilder) -> DialectBuilder {
-    let reserved = Keyword::iter().map(|keyword| (Word::from(keyword), KeywordClass::Reserved));
-    let non_reserved = NON_RESERVED
-        .iter()
-        .map(|word| (Word::other(word), KeywordClass::NonReserved));
-    let builder = builder.non_reserved(OUTSIDE_THE_STANDARD);
-    reserved
-        .chain(non_reserved)
-        .fold(builder, |builder, (word, class)| {
-            let as_name = if NAME_RESERVED.contains(&word.text()) {
-                AsName::Reserved
-            } else {
-                AsName::Allowed
-            };
-            builder.word(word, class, as_name)
-        })
+    let other = NON_RESERVED.iter().chain(&OUTSIDE_THE_STANDARD);
+    let builder = builder.non_reserved(other.map(|word| Word::other(word)));
+    Keyword::iter().fold(builder, |builder, keyword| {
+        let as_name = if NAME_RESERVED.contains(&keyword) {
+            AsName::Reserved
+        } else {
+            AsName::Allowed
+        };
+        builder.word(keyword, KeywordClass::Reserved, as_name)
+    })
 }
 
 /// Words that begin the clauses and joins of a query, for spotting a misspelling the grammar read
@@ -102,4 +147,65 @@ pub(super) fn clause_words() -> [Word; 19] {
         K::On.into(),
         K::Using.into(),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NON_RESERVED, is_declared};
+    use crate::ansi;
+    use chronicle_authoring::{Keyword, KeywordClass};
+
+    #[test]
+    fn the_non_reserved_words_are_those_of_sql_2023_sorted_and_none_is_reserved() {
+        assert_eq!(NON_RESERVED.len(), 257);
+        assert!(NON_RESERVED.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(
+            NON_RESERVED
+                .iter()
+                .all(|word| Keyword::from_word(word).is_none())
+        );
+    }
+
+    /// The words of the forms the standard lacks (`IF EXISTS`, `RENAME`, `INTERVAL '1' WEEK`):
+    /// `ansi` declares them all, those a form begins with and those it reads later.
+    #[test]
+    fn every_word_outside_the_standard_that_a_hook_reads_is_declared() {
+        let ansi = ansi::dialect();
+        for word in [
+            "DATETIME",
+            "IF",
+            "INDEX",
+            "LIMIT",
+            "MATERIALIZED",
+            "QUARTER",
+            "RENAME",
+            "REPLACE",
+            "STRUCT",
+            "TARGET",
+            "TEMP",
+            "WEEK",
+        ] {
+            assert_eq!(
+                ansi.words().keyword_class(word),
+                Some(KeywordClass::NonReserved),
+                "{word}"
+            );
+            assert!(!ansi.words().is_reserved_as_name(word), "{word}");
+        }
+    }
+
+    /// `word!` refuses such a word while the program compiles, so no hook can read one.
+    #[test]
+    fn a_hook_cannot_name_a_word_ansi_does_not_declare() {
+        assert!(is_declared("ASC") && is_declared("WEEK"));
+        assert!(!is_declared("XMLSCHEMA") && !is_declared("QUALIFY") && !is_declared("WEE"));
+    }
+
+    #[test]
+    fn a_word_sql_2023_does_not_have_is_not_declared() {
+        let ansi = ansi::dialect();
+        for word in ["XMLSCHEMA", "DESCRIBE_NAME", "FILE", "ID", "OFF", "YES"] {
+            assert!(!ansi.words().is_declared(word), "{word}");
+        }
+    }
 }

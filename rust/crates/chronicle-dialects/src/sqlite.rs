@@ -11,6 +11,8 @@
 //! - `PRAGMA [schema.]name [= value | (value)]`, parsed by the [`PragmaStatement`] syntax hook,
 //!   where a value is a literal, a signed number, or a word such as `ON` or `WAL`.
 //!
+//! It reserves `LIMIT` and `RETURNING`, which `ansi` lets be names.
+//!
 //! Its lexing starts from the common lexical set and shares nothing with `ansi`'s (D74, D91): it
 //! is stated in full in [`lexical`], each choice from the classification matrix in
 //! `research-q2-sql-clause-5.md` §3 (sources SQ-TOK, `tokenize.c`, and SQ-PARSE, `parse.y`).
@@ -113,7 +115,8 @@ fn build() -> Dialect {
     // SCAFFOLD(M20-28): remove when SQLite registers ANSI's constructs one by one (D74).
     let mut builder = Dialect::builder("sqlite", lexical())
         .extends(&crate::ansi::dialect())
-        .reserve([word("PRAGMA")])
+        // `LIMIT` and `RETURNING` are no names: `parse.y` has neither in its `%fallback ID` list.
+        .reserve([word("PRAGMA"), word("LIMIT"), word("RETURNING")])
         // `main` is the default database; there is no catalog level above schema.
         .default_schema("main")
         .name_parts(2)

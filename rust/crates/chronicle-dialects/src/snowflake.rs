@@ -1,7 +1,8 @@
 //! Snowflake. Still a small wiring example, not a claim of Snowflake support: it reserves
 //! `QUALIFY` (a clause after `HAVING`), declares `@` a word prefix so that `@stage` is one token,
 //! a stage reference usable as a table in `FROM`, and reads `$$...$$` as a string. Each addition
-//! is covered by the fixture (`tests/snowflake.sql`).
+//! is covered by the fixture (`tests/snowflake.sql`). It also blocks `LIMIT` as a bare name, which
+//! `ansi` does not.
 //!
 //! Its lexing is stated in full in [`lexical`], each choice from the classification matrix in
 //! `research-q2-sql-clause-5.md` §3 and the Snowflake corroboration. A choice that rests only on
@@ -18,8 +19,8 @@ use chronicle_authoring::operator_form::{Symbol, Word};
 use chronicle_authoring::operators::Operator;
 use chronicle_authoring::spec::{self, Anchor, ClauseSpec, NodeRef, Role, SourceSpec};
 use chronicle_authoring::{
-    Dialect, DollarQuotes, IdentifierQuote, LexicalConfig, ParameterStyles, StringPrefix, name,
-    node_name,
+    AsName, Dialect, DollarQuotes, IdentifierQuote, KeywordClass, LexicalConfig, ParameterStyles,
+    StringPrefix, name, node_name,
 };
 use std::sync::LazyLock;
 
@@ -111,6 +112,12 @@ fn build() -> Dialect {
     Dialect::builder("snowflake", lexical())
         .extends(&ansi::dialect())
         .reserve([Word::other("QUALIFY")])
+        // Not on Snowflake's list of reserved words, but no bare name: it begins a clause.
+        .word(
+            Word::other("LIMIT"),
+            KeywordClass::NonReserved,
+            AsName::Reserved,
+        )
         .operator(OperatorLevel::Comparison, Operator::infix(Symbol::BangEq))
         .default_schema("PUBLIC")
         // `@stage`, one token by the lexing above, is a stage: usable as a table in FROM.

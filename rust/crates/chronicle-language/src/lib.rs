@@ -6,7 +6,7 @@
 //! - [`NameRules`]: how names fold, how many parts a relation name has, how quoted text is read
 //!   (D75).
 //! - [`TypeSpellings`]: the data types a dialect spells.
-//! - The vocabulary: [`Word`], [`Keyword`] and the SQL:2023 keyword lists
+//! - The vocabulary: [`Word`], [`Keyword`] and the SQL:2023 reserved word list
 //!   (`KEYWORDS.md`), and [`Name`] with [`name!`]. `Symbol` stays in the lexer.
 //! - [`DialectLabel`]: a dialect's name, shown in messages but never compared (D21).
 //!

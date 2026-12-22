@@ -10,14 +10,11 @@ extract_cargo_lints(
     workspace = "//rust:Cargo.toml",
 )
 
-# Generates the keyword enum from the checked-in word lists (KEYWORDS.md).
+# Generates the keyword enum from the checked-in word list (KEYWORDS.md).
 cargo_build_script(
     name = "build_script",
     srcs = ["build.rs"],
-    data = [
-        "data/keywords.txt",
-        "data/non_reserved.txt",
-    ],
+    data = ["data/keywords.txt"],
     edition = "2024",
 )
 

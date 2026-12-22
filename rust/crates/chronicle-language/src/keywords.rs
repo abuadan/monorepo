@@ -1,7 +1,7 @@
-//! The SQL:2023 keyword lists: the reserved words as the [`Keyword`] enum, generated from the
-//! checked-in word list, and the non-reserved words as [`NON_RESERVED`]. They are vocabulary, not
-//! a dialect's words: a dialect's [`Words`](crate::Words) say which words it has (D82), and
-//! `ansi` builds its own from these lists.
+//! The reserved words of SQL:2023 as the [`Keyword`] enum, generated from the checked-in word
+//! list. They are vocabulary, not a dialect's words: a dialect's [`Words`](crate::Words) say which
+//! words it has and how each is treated (D82). No other word list is held here; `ansi`'s
+//! non-reserved words are its own data, in `chronicle-dialects`.
 //!
 //! `build.rs` reads `data/keywords.txt` and defines `for_all_keywords!` in the
 //! build output. This callback macro turns the source list into the enum and
@@ -94,8 +94,6 @@ impl Keyword {
         Self::ALL.iter().copied()
     }
 }
-
-include!(concat!(env!("OUT_DIR"), "/non_reserved.rs"));
 
 /// How a dialect treats a keyword spelling.
 ///

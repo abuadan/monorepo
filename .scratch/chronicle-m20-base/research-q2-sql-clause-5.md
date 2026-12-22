@@ -363,6 +363,10 @@ Read from `chronicle-lexer/src/scanner.rs`, `symbol.rs`, `lib.rs` (`LexicalConfi
 | `:name`, `?`, `$1` placeholders off by default | `:name` is two tokens; `?` is one | Agrees by default. |
 | `$tag$…$tag$` (configurable) | not standard | Note for dialects: [SF-TEXT] documents only `$$…$$` for Snowflake, but `dollar_delimiter` accepts tags. |
 
+**The 73 extra words** (recomputed 22 December 2026 for M20-27 from [ISO-BNF23]'s `<non-reserved word>` production; the list then moved to `chronicle-dialects/src/ansi/non_reserved.rs` with the 257 only). `ansi` no longer declares them, except `LIMIT`, which its `LIMIT` clause needs:
+
+`ACCORDING`, `BASE64`, `BLOCKED`, `BOM`, `CONTENT`, `CONTROL`, `DB`, `DESCRIBE_CATALOG`, `DESCRIBE_NAME`, `DESCRIBE_PROCEDURE_SPECIFIC_CATALOG`, `DESCRIBE_PROCEDURE_SPECIFIC_NAME`, `DESCRIBE_PROCEDURE_SPECIFIC_SCHEMA`, `DESCRIBE_SCHEMA`, `DOCUMENT`, `FILE`, `FINISH_CATALOG`, `FINISH_NAME`, `FINISH_PROCEDURE_SPECIFIC_CATALOG`, `FINISH_PROCEDURE_SPECIFIC_NAME`, `FINISH_PROCEDURE_SPECIFIC_SCHEMA`, `FINISH_SCHEMA`, `FS`, `FULFILL_CATALOG`, `FULFILL_NAME`, `FULFILL_PROCEDURE_SPECIFIC_CATALOG`, `FULFILL_PROCEDURE_SPECIFIC_NAME`, `FULFILL_PROCEDURE_SPECIFIC_SCHEMA`, `FULFILL_SCHEMA`, `HAS_PASS_THROUGH_COLUMNS`, `HAS_PASS_THRU_COLS`, `HEX`, `ID`, `INDENT`, `INTEGRITY`, `IS_PRUNABLE`, `LIBRARY`, `LIMIT`, `LINK`, `LOCATION`, `MAPPING`, `NAMESPACE`, `NIL`, `OFF`, `PASSTHROUGH`, `PERMISSION`, `PRIVATE_PARAMETERS`, `PRIVATE_PARAMS_S`, `RECOVERY`, `REQUIRING`, `RESTORE`, `RETURNS_ONLY_PASS_THROUGH`, `RET_ONLY_PASS_THRU`, `SELECTIVE`, `SERVER`, `STANDALONE`, `START_CATALOG`, `START_NAME`, `START_PROCEDURE_SPECIFIC_CATALOG`, `START_PROCEDURE_SPECIFIC_NAME`, `START_PROCEDURE_SPECIFIC_SCHEMA`, `START_SCHEMA`, `STRIP`, `TABLE_SEMANTICS`, `TOKEN`, `UNLINK`, `UNTYPED`, `URI`, `VALID`, `VERSION`, `WHITESPACE`, `XMLDECLARATION`, `XMLSCHEMA`, `YES`.
+
 ---
 
 ## 6. Open questions and uncertainties

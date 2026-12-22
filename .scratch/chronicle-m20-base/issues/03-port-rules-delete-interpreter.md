@@ -15,7 +15,7 @@ A dialect author adds a statement, a clause at a slot and an infix form, each wi
 ## Touches
 
 - Snowflake's `QUALIFY` clause and `@stage` table source, the only rules left in `chronicle-dialects`, become hooks at the places 11 provides
-- **gating today's leaks** (roadmap.md known gaps): Postgres's `x::type` cast moves out of the ANSI operator table into the dialects that have it. (`$` as a word character is done: a declared choice since 22.) `LIMIT` and `RETURNING` leave `ansi` with their clauses and words (D43; 27 only unreserves them), and Postgres, Snowflake and SQLite register them. The ANSI corpus case `select_order_limit` uses `LIMIT`, so its accepted-list entry needs a ruling before it changes
+- **gating today's leaks** (roadmap.md known gaps): Postgres's `x::type` cast moves out of the ANSI operator table into the dialects that have it. (`$` as a word character is done: a declared choice since 22.) The `LIMIT` and `RETURNING` clauses leave `ansi` (D43; 27 only unreserved the words). The word `LIMIT` leaves with its clause, and so leaves `OUTSIDE_THE_STANDARD`; the word `RETURNING` stays, because it is a non-reserved word of SQL:2023. Postgres and SQLite register both clauses; Snowflake registers `LIMIT` only (ruling of 22 December 2026, 27). The ANSI corpus case `select_order_limit` uses `LIMIT`, so its accepted-list entry needs a ruling before it changes
 - **removing an inherited form**: a dialect can drop an expression form it extends from (`STRUCT(..)`, `DATE '..'`)
 - the place **after a star** (D90), one for `*` and `t.*`, with Snowflake's `EXCLUDE` and `REPLACE` as its first hooks; the corpus case `name.* EXCLUDE department_id` parses. Settle Snowflake's `RENAME` in the same change: D42's `Wildcard` has no field for it
 - the standard statements and query forms 19 built as Postgres hooks (its Answer lists them) move to `ansi` with their standard spelling, and Postgres keeps only what it spells differently (D43). If 19 has not landed yet, it builds them in `ansi` itself
@@ -32,7 +32,7 @@ A dialect author adds a statement, a clause at a slot and an infix form, each wi
 Tests first (conventions.md).
 
 - conformance harness and corpus results unchanged for every built-in dialect, except the gated forms, each with a test showing it rejected in `ansi` and accepted in its dialect, and the standard forms moved from Postgres, each with a test showing `ansi` accepts it
-- `LIMIT` and `RETURNING` are errors in `ansi` and parse in each dialect that has them, tested one by one
+- the `LIMIT` and `RETURNING` clauses are errors in `ansi` and parse in each dialect that has them, tested one by one; `RETURNING` is an error in Snowflake
 - a test dialect adds one statement, one clause and one infix form with one hook or table entry each, and removes one inherited expression form
 - the `Rule` interpreter, `spec::seq`, `ParserExtension` and string-named extensions are deleted (R14)
 

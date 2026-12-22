@@ -112,8 +112,8 @@ impl WordsBuilder {
 
     /// Declare `word` with its class and whether it may be a name. [`reserve`](Self::reserve),
     /// [`non_reserved`](Self::non_reserved) and [`unreserve`](Self::unreserve) cover the usual
-    /// cases; this states a word whose two facts differ from them, such as ANSI's `LIMIT`, a
-    /// non-reserved keyword that still cannot be a bare name.
+    /// cases; this states a word whose two facts differ from them, such as Snowflake's `LIMIT`,
+    /// a non-reserved keyword that still cannot be a bare name.
     pub fn word(mut self, word: impl Into<Word>, class: KeywordClass, as_name: AsName) -> Self {
         self.changes
             .push((word.into(), Change::Declare(Entry { class, as_name })));

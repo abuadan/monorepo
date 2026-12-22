@@ -29,6 +29,7 @@ mod statements;
 mod types;
 mod unicode;
 mod windows_and_calls;
+mod words;
 
 /// How deep the parser nests before it reports `NestingTooDeep`.
 const MAX_DEPTH: usize = 256;
