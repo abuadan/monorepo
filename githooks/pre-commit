@@ -73,6 +73,9 @@ fi
 
 max_kb=1024
 for file in "${files[@]}"; do
+  # The frozen Postgres corpus is over the limit: one corpus file per dialect
+  # (Chronicle decisions.md D86).
+  [[ "$file" == rust/crates/chronicle-benchmark/corpus/postgres.jsonl ]] && continue
   size=$(git cat-file -s ":$file")
   if ((size > max_kb * 1024)); then
     fail "$file is $((size / 1024)) KB (limit ${max_kb} KB)"

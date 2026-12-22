@@ -1,5 +1,5 @@
 use chronicle::{Dialect, Lexer, SourceText, parse};
-use chronicle_benchmark::{ansi_cases, postgres_cases, snowflake_cases};
+use chronicle_benchmark::{ansi_cases, postgres_hand_written_cases, snowflake_cases};
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 
@@ -40,10 +40,11 @@ fn benchmark_corpus(c: &mut Criterion) {
         ansi_cases(),
         &chronicle_dialects::ansi::dialect(),
     );
+    // Not the frozen corpus: a benchmark per statement would take hours.
     benchmark_cases(
         c,
         "postgres",
-        postgres_cases(),
+        postgres_hand_written_cases(),
         &chronicle_dialects::postgres::dialect(),
     );
     benchmark_cases(

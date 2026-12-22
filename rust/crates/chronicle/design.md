@@ -663,7 +663,7 @@ Nothing Chronicle produces holds more than the repository; anything fetched is o
 | dialect grammar differences as Rust hooks, not an interpreted rule language | the AST as the union of every dialect, and `if dialect.supports_x()` through the parser |
 | small differences as validated switches | stopping at the AST: no binder or types |
 
-Its test corpus is a ratchet for Chronicle's parser (D86): `chronicle-benchmark`'s generated `corpus/upstream/accepted.txt` lists the cases Chronicle accepts. Chronicle's own Postgres corpus has the same ratchet beside it, `corpus/postgres_accepted.txt`, parsed with the Postgres dialect (M20-08).
+Its test corpus is a ratchet for Chronicle's parser (D86): `chronicle-benchmark`'s generated `corpus/upstream/accepted.txt` lists the cases Chronicle accepts. Chronicle's own Postgres corpus has the same ratchet beside it, `corpus/postgres_accepted.txt`, parsed with the Postgres dialect (M20-08). It holds 1,945 real-world statements from five public projects, frozen until M20 closes and split without Chronicle, on which M20's parse-rate floor is measured (M20-18); the benchmark's README records their sources and licences.
 
 **DataFusion**: the model for a third-party planner on Chronicle (it plans from an AST plus a catalog). Chronicle does not copy its planner.
 

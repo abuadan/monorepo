@@ -3,6 +3,11 @@
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+mod report_args;
+
+pub use report_args::{ReportArgsError, ReportDialect, ReportScope};
+
+use chronicle::Dialect;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -27,8 +32,78 @@ pub fn ansi_cases() -> Vec<Case> {
     load(include_str!("../corpus/ansi.jsonl"))
 }
 
+/// Every Postgres case: the hand-written ones and the frozen corpus.
 pub fn postgres_cases() -> Vec<Case> {
     load(include_str!("../corpus/postgres.jsonl"))
+}
+
+/// The Postgres cases written by hand, which the frozen corpus's parse rate leaves out.
+pub fn postgres_hand_written_cases() -> Vec<Case> {
+    postgres_cases_from(PostgresOrigin::HandWritten)
+}
+
+/// The frozen corpus's cases from one source.
+pub fn postgres_frozen_cases(source: PostgresSource) -> Vec<Case> {
+    postgres_cases_from(PostgresOrigin::Frozen(source))
+}
+
+fn postgres_cases_from(origin: PostgresOrigin) -> Vec<Case> {
+    postgres_cases()
+        .into_iter()
+        .filter(|case| PostgresOrigin::of(&case.id) == origin)
+        .collect()
+}
+
+/// A public source of the frozen Postgres corpus (M20-18). The benchmark README records each
+/// one's version, licence and how it was split into statements.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PostgresSource {
+    Hatchet,
+    Kratos,
+    SupabaseStorage,
+    Pgwatch,
+    GitLab,
+}
+
+impl PostgresSource {
+    pub const ALL: [Self; 5] = [
+        Self::Hatchet,
+        Self::Kratos,
+        Self::SupabaseStorage,
+        Self::Pgwatch,
+        Self::GitLab,
+    ];
+
+    /// The source's name. The IDs of its cases start with it and an underscore.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hatchet => "hatchet",
+            Self::Kratos => "kratos",
+            Self::SupabaseStorage => "supabase_storage",
+            Self::Pgwatch => "pgwatch",
+            Self::GitLab => "gitlab",
+        }
+    }
+}
+
+/// Where a case of `postgres.jsonl` comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PostgresOrigin {
+    HandWritten,
+    Frozen(PostgresSource),
+}
+
+impl PostgresOrigin {
+    /// Reads the origin from a case's ID: a source's name before the first part, or hand-written.
+    pub fn of(id: &str) -> Self {
+        PostgresSource::ALL
+            .into_iter()
+            .find(|source| {
+                id.strip_prefix(source.name())
+                    .is_some_and(|rest| rest.starts_with('_'))
+            })
+            .map_or(Self::HandWritten, Self::Frozen)
+    }
 }
 
 pub fn snowflake_cases() -> Vec<Case> {
@@ -48,14 +123,18 @@ pub fn pending_dialect_cases() -> Vec<Case> {
 /// IDs of the Postgres corpus cases the Postgres dialect accepts, sorted. The ratchet test
 /// compares against the checked-in list in `corpus/postgres_accepted.txt`.
 pub fn postgres_accepted_ids() -> Vec<String> {
-    let dialect = chronicle_dialects::postgres::dialect();
-    let mut ids: Vec<String> = postgres_cases()
-        .into_iter()
-        .filter(|case| chronicle::parse(&case.sql, &dialect).errors().is_empty())
-        .map(|case| case.id)
-        .collect();
+    let mut ids = accepted_ids(&chronicle_dialects::postgres::dialect(), postgres_cases());
     ids.sort();
     ids
+}
+
+/// The IDs of the cases a dialect accepts, in file order.
+fn accepted_ids(dialect: &Dialect, cases: Vec<Case>) -> Vec<String> {
+    cases
+        .into_iter()
+        .filter(|case| chronicle::parse(&case.sql, dialect).errors().is_empty())
+        .map(|case| case.id)
+        .collect()
 }
 
 /// Statements harvested from sqlparser-rs's per-dialect test suites, one file per dialect.
@@ -92,33 +171,72 @@ pub fn upstream_dialect(name: &str) -> chronicle::Dialect {
     }
 }
 
-/// The IDs of one upstream file's cases that its dialect accepts, in file order.
-fn accepted_by_upstream_dialect(dialect: &str, cases: Vec<Case>) -> Vec<String> {
-    let config = upstream_dialect(dialect);
-    cases
-        .into_iter()
-        .filter(|case| chronicle::parse(&case.sql, &config).errors().is_empty())
-        .map(|case| case.id)
-        .collect()
-}
-
 /// IDs of the upstream cases Chronicle accepts, sorted. The ratchet test compares against
 /// the checked-in list in `corpus/upstream/accepted.txt`.
 pub fn upstream_accepted_ids() -> Vec<String> {
     let mut ids: Vec<String> = upstream_cases()
         .into_iter()
-        .flat_map(|(dialect, cases)| accepted_by_upstream_dialect(dialect, cases))
+        .flat_map(|(dialect, cases)| accepted_ids(&upstream_dialect(dialect), cases))
         .collect();
     ids.sort();
     ids
 }
 
-/// How many of one upstream file's cases parse without a diagnostic.
+/// How many of a set of cases parse without a diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Coverage {
-    pub dialect: &'static str,
+    /// The upstream file, corpus source or group of cases that was measured.
+    pub name: &'static str,
     pub accepted: usize,
     pub total: usize,
+}
+
+impl Coverage {
+    fn measure(name: &'static str, dialect: &Dialect, cases: Vec<Case>) -> Self {
+        let total = cases.len();
+        Self {
+            name,
+            accepted: accepted_ids(dialect, cases).len(),
+            total,
+        }
+    }
+
+    /// One figure for several sets together.
+    pub fn sum(name: &'static str, parts: &[Self]) -> Self {
+        Self {
+            name,
+            accepted: parts.iter().map(|part| part.accepted).sum(),
+            total: parts.iter().map(|part| part.total).sum(),
+        }
+    }
+}
+
+/// The measured parse coverage of `postgres.jsonl`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostgresCoverage {
+    /// The frozen corpus, one entry per source, in [`PostgresSource::ALL`] order.
+    pub sources: Vec<Coverage>,
+    /// The hand-written cases, which do not count towards the frozen corpus's rate.
+    pub hand_written: Coverage,
+}
+
+impl PostgresCoverage {
+    /// The frozen corpus's overall figure, which M20's parse-rate floor is measured on.
+    pub fn frozen(&self) -> Coverage {
+        Coverage::sum("overall", &self.sources)
+    }
+}
+
+/// Measures `postgres.jsonl` with the Postgres dialect, per source.
+pub fn postgres_coverage() -> PostgresCoverage {
+    let dialect = chronicle_dialects::postgres::dialect();
+    PostgresCoverage {
+        sources: PostgresSource::ALL
+            .into_iter()
+            .map(|source| Coverage::measure(source.name(), &dialect, postgres_frozen_cases(source)))
+            .collect(),
+        hand_written: Coverage::measure("hand-written", &dialect, postgres_hand_written_cases()),
+    }
 }
 
 /// The measured parse coverage of each upstream file, in [`upstream_cases`] order.
@@ -126,22 +244,15 @@ pub struct Coverage {
 pub fn upstream_coverage() -> Vec<Coverage> {
     upstream_cases()
         .into_iter()
-        .map(|(dialect, cases)| {
-            let total = cases.len();
-            Coverage {
-                dialect,
-                accepted: accepted_by_upstream_dialect(dialect, cases).len(),
-                total,
-            }
-        })
+        .map(|(name, cases)| Coverage::measure(name, &upstream_dialect(name), cases))
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        ansi_cases, pending_dialect_cases, postgres_accepted_ids, postgres_cases, snowflake_cases,
-        upstream_accepted_ids, upstream_cases,
+        PostgresOrigin, PostgresSource, ansi_cases, pending_dialect_cases, postgres_accepted_ids,
+        postgres_cases, snowflake_cases, upstream_accepted_ids, upstream_cases,
     };
     use chronicle::parse;
     use std::collections::BTreeSet;
@@ -245,13 +356,117 @@ mod tests {
             .map(|(dialect, cases)| {
                 let prefix = format!("{dialect}_");
                 super::Coverage {
-                    dialect,
+                    name: dialect,
                     accepted: accepted.iter().filter(|id| id.starts_with(&prefix)).count(),
                     total: cases.len(),
                 }
             })
             .collect();
         assert_eq!(super::upstream_coverage(), expected);
+    }
+
+    const FROZEN: &str = "the frozen Postgres corpus changed. It stays as it was chosen until M20 \
+                          closes (D86): restore postgres.jsonl, do not update this test";
+
+    /// FNV-1a (64-bit) over each case's ID and SQL, in order. 0xFF ends each field: it never occurs
+    /// in UTF-8, so text cannot move from one field to the next unnoticed.
+    fn digest<'a>(cases: impl IntoIterator<Item = &'a super::Case>) -> u64 {
+        cases
+            .into_iter()
+            .flat_map(|case| [&case.id, &case.sql])
+            .flat_map(|field| field.bytes().chain([0xFF]))
+            .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+            })
+    }
+
+    /// M20-18: the frozen corpus as it was chosen, before the work it measures (D86). The counts say
+    /// which source changed; the digest catches any edit to a case's ID, SQL or place in the file.
+    #[test]
+    fn frozen_postgres_corpus_holds_what_each_source_gave() {
+        let found: Vec<_> = PostgresSource::ALL
+            .into_iter()
+            .map(|source| (source, super::postgres_frozen_cases(source).len()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (PostgresSource::Hatchet, 705),
+                (PostgresSource::Kratos, 518),
+                (PostgresSource::SupabaseStorage, 335),
+                (PostgresSource::Pgwatch, 76),
+                (PostgresSource::GitLab, 311),
+            ],
+            "{FROZEN}"
+        );
+        let cases = postgres_cases();
+        let frozen = cases
+            .iter()
+            .filter(|case| PostgresOrigin::of(&case.id) != PostgresOrigin::HandWritten);
+        assert_eq!(digest(frozen), 0x8f19_dc52_57a8_f5ed, "{FROZEN}");
+    }
+
+    /// M20-18: a case that names no source is one of the two hand-written ones, so a mistyped
+    /// source cannot leave the frozen corpus's rate unnoticed.
+    #[test]
+    fn postgres_cases_are_hand_written_or_name_their_source() {
+        let hand_written: Vec<String> = super::postgres_hand_written_cases()
+            .into_iter()
+            .map(|case| case.id)
+            .collect();
+        assert_eq!(
+            hand_written,
+            ["expression_concat_chain", "postgres_operator"]
+        );
+        let mut seen = BTreeSet::new();
+        for case in postgres_cases() {
+            assert!(!case.sql.trim().is_empty(), "{} is empty", case.id);
+            assert!(seen.insert(case.id.clone()), "duplicate id {}", case.id);
+        }
+    }
+
+    /// M20-18: the origin is a whole first part of the ID, not any text it starts with.
+    #[test]
+    fn postgres_origin_is_read_from_the_id() {
+        for source in PostgresSource::ALL {
+            let id = format!("{}_x_1", source.name());
+            assert_eq!(PostgresOrigin::of(&id), PostgresOrigin::Frozen(source));
+        }
+        for id in ["postgres_operator", "gitlabs_x_1", "hatchet", ""] {
+            assert_eq!(PostgresOrigin::of(id), PostgresOrigin::HandWritten, "{id}");
+        }
+    }
+
+    /// M20-18: the rate per source is the accepted-list's, and the overall rate leaves out the
+    /// hand-written cases.
+    #[test]
+    fn postgres_coverage_reports_the_hand_written_cases_apart() {
+        let accepted = postgres_accepted_ids();
+        let from = |origin| {
+            accepted
+                .iter()
+                .filter(|id| PostgresOrigin::of(id) == origin)
+                .count()
+        };
+        let coverage = super::postgres_coverage();
+        for (source, measured) in PostgresSource::ALL.into_iter().zip(&coverage.sources) {
+            assert_eq!(measured.name, source.name());
+            assert_eq!(measured.accepted, from(PostgresOrigin::Frozen(source)));
+        }
+        assert_eq!(
+            coverage.hand_written,
+            super::Coverage {
+                name: "hand-written",
+                accepted: from(PostgresOrigin::HandWritten),
+                total: 2,
+            }
+        );
+        let frozen = coverage.frozen();
+        assert_eq!(frozen.total, postgres_cases().len() - 2);
+        assert_eq!(
+            frozen.accepted,
+            accepted.len() - coverage.hand_written.accepted
+        );
     }
 
     /// The Postgres corpus is not empty and the accepted list is not either, so the ratchet guards something.

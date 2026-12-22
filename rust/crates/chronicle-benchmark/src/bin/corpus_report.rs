@@ -1,8 +1,10 @@
 use chronicle::{Dialect, parse};
 use chronicle_benchmark::{
-    Case, Coverage, ansi_cases, pending_dialect_cases, postgres_cases, snowflake_cases,
+    Case, Coverage, PostgresSource, ReportDialect, ReportScope, ansi_cases, pending_dialect_cases,
+    postgres_coverage, postgres_frozen_cases, postgres_hand_written_cases, snowflake_cases,
     upstream_coverage,
 };
+use std::process::ExitCode;
 
 fn report(name: &str, cases: Vec<Case>, dialect: &Dialect) {
     let mut accepted = Vec::new();
@@ -31,37 +33,103 @@ fn report(name: &str, cases: Vec<Case>, dialect: &Dialect) {
     }
 }
 
-fn main() {
+fn main() -> ExitCode {
+    let scope = match ReportScope::from_args(std::env::args().skip(1)) {
+        Ok(scope) => scope,
+        Err(error) => {
+            eprintln!("corpus_report: {error}");
+            return ExitCode::from(2);
+        }
+    };
     println!("Chronicle corpus report (informational; not a pass/fail parity check)");
-    report("ANSI", ansi_cases(), &chronicle_dialects::ansi::dialect());
-    report(
-        "Postgres",
-        postgres_cases(),
-        &chronicle_dialects::postgres::dialect(),
-    );
-    report(
-        "Snowflake",
-        snowflake_cases(),
-        &chronicle_dialects::snowflake::dialect(),
-    );
-    println!(
-        "Other dialect examples not run (no Chronicle configuration yet): {}",
-        pending_dialect_cases().len()
-    );
-    report_upstream(&upstream_coverage());
+    match scope {
+        ReportScope::Everything => {
+            for dialect in ReportDialect::ALL {
+                report_dialect(dialect);
+            }
+            println!(
+                "Other dialect examples not run (no Chronicle configuration yet): {}",
+                pending_dialect_cases().len()
+            );
+            let upstream = upstream_coverage();
+            report_upstream(&upstream);
+            print_coverage(&Coverage::sum("total", &upstream));
+        }
+        ReportScope::Only(dialect) => {
+            report_dialect(dialect);
+            let upstream: Vec<_> = upstream_coverage()
+                .into_iter()
+                .filter(|file| file.name == dialect.name())
+                .collect();
+            if !upstream.is_empty() {
+                report_upstream(&upstream);
+            }
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn report_dialect(dialect: ReportDialect) {
+    match dialect {
+        ReportDialect::Ansi => {
+            report("ANSI", ansi_cases(), &chronicle_dialects::ansi::dialect());
+        }
+        ReportDialect::Postgres => {
+            let postgres = chronicle_dialects::postgres::dialect();
+            report(
+                "Postgres, hand-written",
+                postgres_hand_written_cases(),
+                &postgres,
+            );
+            report_frozen_postgres(&postgres);
+        }
+        ReportDialect::Snowflake => report(
+            "Snowflake",
+            snowflake_cases(),
+            &chronicle_dialects::snowflake::dialect(),
+        ),
+    }
+}
+
+/// The frozen corpus's rejected cases, without their SQL (over a megabyte), then its parse rate
+/// overall and per source.
+fn report_frozen_postgres(dialect: &Dialect) {
+    println!("Postgres, frozen corpus, rejected:");
+    for case in PostgresSource::ALL
+        .into_iter()
+        .flat_map(postgres_frozen_cases)
+    {
+        if let Err(errors) = parse(&case.sql, dialect).into_result() {
+            let error = errors.first();
+            println!(
+                "    {}: bytes {}..{}: {error}",
+                case.id,
+                usize::from(error.span().start()),
+                usize::from(error.span().end()),
+            );
+        }
+    }
+    let coverage = postgres_coverage();
+    println!("Postgres, frozen corpus (M20-18), parse rate:");
+    for source in &coverage.sources {
+        print_coverage(source);
+    }
+    print_coverage(&coverage.frozen());
 }
 
 fn report_upstream(coverage: &[Coverage]) {
     println!("sqlparser-rs corpus (a dialect with no Chronicle configuration is parsed as ansi):");
     for file in coverage {
-        println!(
-            "  {}: {}/{} accepted",
-            file.dialect, file.accepted, file.total
-        );
+        print_coverage(file);
     }
-    println!(
-        "  total: {}/{} accepted",
-        coverage.iter().map(|file| file.accepted).sum::<usize>(),
-        coverage.iter().map(|file| file.total).sum::<usize>()
-    );
+}
+
+fn print_coverage(coverage: &Coverage) {
+    let Coverage {
+        name,
+        accepted,
+        total,
+    } = coverage;
+    let percent = 100.0 * *accepted as f64 / *total as f64;
+    println!("  {name}: {accepted}/{total} accepted ({percent:.1}%)");
 }

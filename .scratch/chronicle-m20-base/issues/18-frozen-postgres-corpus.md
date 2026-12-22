@@ -44,3 +44,32 @@ M20's exit is measured on real-world Postgres that was chosen before the work it
   - no source is capped, so source sizes set the weights in the overall rate; the per-source rates show any skew;
   - each entry records its source, for example as an `id` prefix, so the benchmark README's "We do not record origins" changes with this ticket;
   - splitting: Hatchet has one query per Go constant (skip the 3 built by concatenation); the others use libpg_query's scanner split. `pglast` is GPL-3: don't vendor it. Licence notices sit beside the corpus.
+
+## Answer
+
+`chronicle-benchmark/corpus/postgres.jsonl` now holds the frozen corpus: 1,945 statements from the five sources that Comments name, beside the two hand-written cases (`expression_concat_chain`, `postgres_operator`). Hatchet gave 705, Ory Kratos 518, Supabase Storage 335, pgwatch 76 and GitLab 311, the counts the ruling expected. A case's `id` starts with its source, and entries keep only `id` and `sql` (D86). The benchmark README ("The frozen Postgres corpus") records each source's commit and licence, what was left out, the splitting method and the freeze; the licence texts are in `corpus/licenses/`.
+
+**Splitting.** libpg_query 17-6.2.5, `pg_query_split_with_scanner`, built and run outside the repository. The only text it discarded was comments, whitespace and `;`. Every downloaded file's git blob hash matched the pinned commit. libpg_query's parser reads all 1,945 statements as Postgres 17, a check that selected and changed nothing. No case holds an unrendered template placeholder, and a pattern search found no credential or email address.
+
+**Report.** `corpus_report` takes `--dialect ansi`, `postgres` or `snowflake` (`ReportScope`); with no argument it prints everything. For Postgres it prints the frozen corpus's rate overall and per source (`postgres_coverage`), the hand-written cases apart, and the upstream Postgres rate. Rejected frozen cases are listed without their SQL, which is over a megabyte.
+
+**Benchmark.** By ruling, the Criterion bench keeps measuring only the hand-written Postgres cases, so baselines stay comparable.
+
+**M20's starting point**, measured on 22 December 2026 at commit 52b8ccd, a statement being accepted when it parses without a diagnostic. The floor is 95%, 1,848 statements.
+
+| Source | Accepted | Statements | Rate |
+|---|---|---|---|
+| Hatchet | 410 | 705 | 58.2% |
+| Ory Kratos | 283 | 518 | 54.6% |
+| Supabase Storage | 24 | 335 | 7.2% |
+| pgwatch | 38 | 76 | 50.0% |
+| GitLab | 25 | 311 | 8.0% |
+| **Overall** | **780** | **1,945** | **40.1%** |
+
+Apart from it: 1 of the 2 hand-written cases, and 20 of 207 upstream Postgres cases (9.7%). Every frozen case lowers without a panic, and no accepted one has a part of unknown shape (`every_corpus_case_lowers`).
+
+**Guards.** `frozen_postgres_corpus_holds_what_each_source_gave` checks the count per source and a digest of every frozen case's ID and SQL, so no case can be edited or replaced unnoticed. `postgres_accepted.txt` was refreshed once, approved after the failing run was shown: 780 IDs added, none removed; `upstream/accepted.txt` is unchanged.
+
+**Deviation from Touches.** `githooks/pre-commit` rejects files over 1024 KB, and `postgres.jsonl` is 1,182 KB. By ruling, that one path is exempt from the size check.
+
+`cargo test -p chronicle-benchmark`: 20 passed (12 before, 8 new); the Criterion target passes in test mode.

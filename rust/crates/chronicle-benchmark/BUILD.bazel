@@ -12,7 +12,10 @@ extract_cargo_lints(
 
 rust_library(
     name = "chronicle-benchmark",
-    srcs = ["src/lib.rs"],
+    srcs = [
+        "src/lib.rs",
+        "src/report_args.rs",
+    ],
     compile_data = glob([
         "corpus/*.jsonl",
         "corpus/upstream/*.jsonl",
