@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m20-base/03, chronicle-m20-base/18
+Blocked by: chronicle-m20-base/03 (18 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/18-frozen-postgres-corpus.md`)
 
 ## Goal
 

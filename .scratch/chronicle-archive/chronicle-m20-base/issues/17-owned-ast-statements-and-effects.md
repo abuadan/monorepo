@@ -1,7 +1,7 @@
 # M20-17 Owned AST shape for statements, constraints and effects
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: none (06 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/06-owned-ast-shape.md`)
 
 ## Goal

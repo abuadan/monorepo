@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m20-base/27
+Blocked by: none (27 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/27-ansi-word-data.md`)
 
 ## Goal
 

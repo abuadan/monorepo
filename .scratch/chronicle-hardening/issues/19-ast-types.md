@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m20-base/17, chronicle-m20-base/29
+Blocked by: chronicle-m20-base/29 (17 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/17-owned-ast-statements-and-effects.md`)
 
 ## Goal
 

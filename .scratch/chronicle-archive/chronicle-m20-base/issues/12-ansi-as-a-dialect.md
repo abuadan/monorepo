@@ -1,7 +1,7 @@
 # M20-12 ANSI as a dialect
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: none (08 and 11 are resolved and archived: `chronicle-archive/chronicle-m20-base/issues/08-postgres-corpus-baseline.md`, `chronicle-archive/chronicle-m20-base/issues/11-engine-places-and-building-blocks.md`)
 
 ## Goal

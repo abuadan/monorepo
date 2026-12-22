@@ -1,7 +1,7 @@
 # M20-05 Source set and mapped spans
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: chronicle-m20-base/01 (01 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/01-rename-standard-to-ansi.md`)
 
 ## Goal

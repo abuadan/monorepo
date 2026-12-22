@@ -1,7 +1,7 @@
 # M20-27 ANSI's word data
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: chronicle-m20-base/12
 
 ## Goal

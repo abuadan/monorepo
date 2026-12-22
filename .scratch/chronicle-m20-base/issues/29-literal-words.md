@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m20-base/12
+Blocked by: none (12 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/12-ansi-as-a-dialect.md`)
 
 ## Goal
 
