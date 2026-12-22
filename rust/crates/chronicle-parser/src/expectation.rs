@@ -4,20 +4,18 @@
 
 use crate::operator_form::{Symbol, Word};
 use crate::spec::{NamePosition, Separator, Terminal};
-use chronicle_language::Keyword;
 use std::fmt;
 
 /// What the grammar wanted at this point.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expectation {
-    /// A statement: a query, or a form the dialect declares.
-    Statement,
+    /// A statement, with the first words of a few the dialect has as examples.
+    Statement(Box<[Word]>),
     SelectItem,
     TableReference,
     Expression,
     Name(NamePosition),
-    Keyword(Keyword),
-    /// A word that only some dialect knows (for example `QUALIFY`), spelled as that dialect spells it.
+    /// A word of the dialect, such as `BY` after `GROUP`.
     Word(Word),
     /// A specific symbol: punctuation or an operator.
     Symbol(Symbol),
@@ -48,12 +46,23 @@ pub enum Expectation {
 impl fmt::Display for Expectation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Statement => f.write_str("a statement (such as SELECT, WITH or CREATE)"),
+            Self::Statement(examples) => {
+                f.write_str("a statement")?;
+                let Some((last, others)) = examples.split_last() else {
+                    return Ok(());
+                };
+                f.write_str(" (such as ")?;
+                for (index, word) in others.iter().enumerate() {
+                    let before = if index > 0 { ", " } else { "" };
+                    write!(f, "{before}{}", word.text())?;
+                }
+                let before = if others.is_empty() { "" } else { " or " };
+                write!(f, "{before}{})", last.text())
+            }
             Self::SelectItem => f.write_str("a select item"),
             Self::TableReference => f.write_str("a table reference"),
             Self::Expression => f.write_str("an expression"),
             Self::Name(position) => position.fmt(f),
-            Self::Keyword(keyword) => write!(f, "keyword `{keyword}`"),
             Self::Word(word) => write!(f, "keyword `{}`", word.text()),
             Self::Symbol(symbol) => write!(f, "`{}`", symbol.text()),
             Self::Literal => f.write_str("a literal"),

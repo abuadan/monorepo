@@ -3,13 +3,11 @@
 //! An [`OperatorTable`] is an ordered list of levels, loosest first, each with an associativity and
 //! the operators that live there. A dialect inserts a level relative to an existing one and adds
 //! operators to a level by name; it never writes a number. [`OperatorTable`] turns the order into
-//! binding powers for a Pratt parser, so the parser reads the same table whether the operator is
-//! ANSI or added by a dialect.
+//! binding powers for a Pratt parser.
 
-use crate::names::{AnsiLevel, LevelKey, NodeName};
-use crate::operator_form::{Form, Symbol, Word};
-use crate::spec::{NodeRef, Primitive, Role, Rule};
-use chronicle_language::Keyword;
+use crate::names::{Name, NodeName};
+use crate::operator_form::{Form, Word};
+use crate::spec::{NodeRef, Primitive};
 
 /// How operators on one level group when chained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,14 +28,6 @@ pub enum OpKind {
     Postfix,
 }
 
-/// What an operator needs on its left. `OVER` applies to a call, not to any expression.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LeftOperand {
-    Any,
-    /// A function call (`f(x)`, `count(*)`).
-    Call,
-}
-
 /// What follows an infix operator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Operand {
@@ -45,8 +35,6 @@ pub enum Operand {
     Expression,
     /// A core construct that is not an expression: `x::type` takes a data type.
     Primitive(Primitive),
-    /// What follows is described by a rule: `f(x) OVER (...)` takes a window.
-    Rule(Box<Rule>),
     /// Two operands after the first, the second introduced by `separator`
     /// (`a BETWEEN b AND c`). The node is a ternary expression, or only when the third operand is
     /// present if `optional` (`a LIKE b [ESCAPE c]`).
@@ -74,8 +62,6 @@ pub struct Operator {
     pub form: Form,
     /// A private node for the expression this builds; `None` uses the core binary/unary node.
     pub node: Option<NodeRef>,
-    /// What the left operand must be for this operator to apply.
-    pub left: LeftOperand,
 }
 
 impl Operator {
@@ -84,7 +70,6 @@ impl Operator {
             position,
             form: form.into(),
             node: None,
-            left: LeftOperand::Any,
         }
     }
 
@@ -127,23 +112,6 @@ impl Operator {
         Self::new(Position::Infix(Operand::Primitive(primitive)), form)
     }
 
-    /// An infix operator whose right operand is described by `rule` (`OVER` takes a window).
-    pub fn with_rule(form: impl Into<Form>, rule: Rule) -> Self {
-        Self::new(Position::Infix(Operand::Rule(Box::new(rule))), form)
-    }
-
-    /// Apply only when the left operand is a function call.
-    pub fn after_call(mut self) -> Self {
-        self.left = LeftOperand::Call;
-        self
-    }
-
-    /// Build a node of a core role instead of the core expression node.
-    pub fn role_node(mut self, role: Role) -> Self {
-        self.node = Some(NodeRef::Role(role));
-        self
-    }
-
     /// Build a private node kind named `name` instead of the core expression node.
     pub fn node(mut self, name: NodeName) -> Self {
         self.node = Some(NodeRef::Private(name));
@@ -163,14 +131,14 @@ impl Operator {
 /// One precedence level.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Level {
-    pub name: LevelKey,
+    pub name: Name,
     pub assoc: Assoc,
     pub operators: Vec<Operator>,
 }
 
 impl Level {
     pub fn new(
-        name: impl Into<LevelKey>,
+        name: impl Into<Name>,
         assoc: Assoc,
         operators: impl IntoIterator<Item = Operator>,
     ) -> Self {
@@ -182,13 +150,15 @@ impl Level {
     }
 }
 
-/// Where a new level goes relative to an existing one.
+/// Where a new level goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LevelPlacement {
+    /// Binds looser than every level there is: how an empty table gets its first level.
+    Loosest,
     /// Binds tighter than the named level, immediately after it.
-    TighterThan(LevelKey),
+    TighterThan(Name),
     /// Binds looser than the named level, immediately before it.
-    LooserThan(LevelKey),
+    LooserThan(Name),
 }
 
 /// How an operator found in a table binds, in the numbers a Pratt loop wants.
@@ -206,109 +176,6 @@ pub struct Binding {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OperatorTable {
     levels: Vec<Level>,
-}
-
-/// The levels of ANSI SQL, loosest first.
-///
-/// The order follows common SQL practice: `NOT` binds looser than comparison (`NOT a = b` is
-/// `NOT (a = b)`); `IS` predicates bind looser than comparison (`a = b IS NULL` is
-/// `(a = b) IS NULL`); `BETWEEN`, `IN` and `LIKE` bind tighter than comparison but looser than
-/// arithmetic (`a + 1 IN (2)` is `(a + 1) IN (2)`).
-pub(crate) fn ansi_levels() -> Vec<Level> {
-    use Keyword as K;
-    let is = |tail: &[K]| {
-        let mut words = vec![K::Is];
-        words.extend_from_slice(tail);
-        Form::words(words)
-    };
-    let symbols = |symbols: &[Symbol]| {
-        symbols
-            .iter()
-            .cloned()
-            .map(Operator::infix)
-            .collect::<Vec<_>>()
-    };
-    vec![
-        Level::new(AnsiLevel::Or, Assoc::Left, [Operator::infix(K::Or)]),
-        Level::new(AnsiLevel::And, Assoc::Left, [Operator::infix(K::And)]),
-        Level::new(AnsiLevel::Not, Assoc::Right, [Operator::prefix(K::Not)]),
-        Level::new(
-            AnsiLevel::Is,
-            Assoc::Left,
-            [
-                Operator::infix(is(&[K::Distinct, K::From])),
-                Operator::infix(is(&[K::Not, K::Distinct, K::From])),
-                Operator::postfix(is(&[K::Null])),
-                Operator::postfix(is(&[K::Not, K::Null])),
-            ]
-            .into_iter()
-            .chain(
-                [K::True, K::False, K::Unknown]
-                    .into_iter()
-                    .flat_map(|word| {
-                        [
-                            Operator::postfix(is(&[word])),
-                            Operator::postfix(is(&[K::Not, word])),
-                        ]
-                    }),
-            ),
-        ),
-        Level::new(
-            AnsiLevel::Comparison,
-            Assoc::NonAssoc,
-            symbols(&[
-                Symbol::Eq,
-                Symbol::NotEq,
-                Symbol::Lt,
-                Symbol::LtEq,
-                Symbol::Gt,
-                Symbol::GtEq,
-            ]),
-        ),
-        Level::new(
-            AnsiLevel::Predicate,
-            Assoc::NonAssoc,
-            [
-                Operator::infix(K::In),
-                Operator::infix(Form::words([K::Not, K::In])),
-                Operator::infix(Form::words([K::Similar, K::To])),
-                Operator::infix(Form::words([K::Not, K::Similar, K::To])),
-                Operator::ternary_optional(K::Like, K::Escape),
-                Operator::ternary_optional(Form::words([K::Not, K::Like]), K::Escape),
-                Operator::ternary(K::Between, K::And),
-                Operator::ternary(Form::words([K::Not, K::Between]), K::And),
-            ],
-        ),
-        Level::new(
-            AnsiLevel::Additive,
-            Assoc::Left,
-            symbols(&[Symbol::Plus, Symbol::Minus, Symbol::Concat]),
-        ),
-        Level::new(
-            AnsiLevel::Multiplicative,
-            Assoc::Left,
-            symbols(&[Symbol::Star, Symbol::Slash, Symbol::Percent]),
-        ),
-        Level::new(
-            AnsiLevel::Unary,
-            Assoc::Right,
-            [
-                Operator::prefix(Symbol::Plus),
-                Operator::prefix(Symbol::Minus),
-            ],
-        ),
-        // `x::type` takes a data type; `f(x) OVER w` takes a window. Neither is an expression.
-        Level::new(
-            AnsiLevel::Cast,
-            Assoc::Left,
-            [
-                Operator::typed(Symbol::DoubleColon, Primitive::DataType),
-                Operator::with_rule(K::Over, crate::spec::window_spec_rule())
-                    .after_call()
-                    .role_node(Role::WindowCall),
-            ],
-        ),
-    ]
 }
 
 impl OperatorTable {
@@ -335,13 +202,13 @@ impl OperatorTable {
         &mut self.levels
     }
 
-    pub(crate) fn position(&self, level: &LevelKey) -> Option<usize> {
+    pub(crate) fn position(&self, level: &Name) -> Option<usize> {
         self.levels.iter().position(|l| &l.name == level)
     }
 
     /// How an operator of `kind` on `level` binds, for a hook placed on the level. `None` if the
     /// table has no such level.
-    pub(crate) fn binding_at(&self, level: &LevelKey, kind: OpKind) -> Option<Binding> {
+    pub(crate) fn binding_at(&self, level: &Name, kind: OpKind) -> Option<Binding> {
         let index = self.position(level)?;
         Some(binding(index, self.levels.get(index)?.assoc, kind))
     }
@@ -409,10 +276,13 @@ pub const MAX_FORM_LEN: usize = 8;
 mod tests {
     use super::*;
     use crate::name;
+    use crate::operator_form::Symbol;
+    use crate::test_sql::{Level as TestLevel, levels};
+    use chronicle_language::Keyword;
 
     #[test]
     fn tighter_levels_get_larger_binding_powers() {
-        let table = OperatorTable::new(ansi_levels());
+        let table = OperatorTable::new(levels());
         let power = |op: &str| table.longest_match(OpKind::Infix, &[op]).unwrap().1;
         assert!(power("OR").left < power("AND").left);
         assert!(power("AND").left < power("=").left);
@@ -422,7 +292,7 @@ mod tests {
 
     #[test]
     fn associativity_shapes_the_two_sides() {
-        let table = OperatorTable::new(ansi_levels());
+        let table = OperatorTable::new(levels());
         let minus = table.longest_match(OpKind::Infix, &["-"]).unwrap().1;
         assert!(
             minus.left < minus.right,
@@ -431,33 +301,33 @@ mod tests {
         assert!(!minus.non_associative);
         let lt = table.longest_match(OpKind::Infix, &["<"]).unwrap().1;
         assert!(lt.non_associative);
-        let mut levels = ansi_levels();
-        levels.push(Level::new(
+        let mut all = levels();
+        all.push(Level::new(
             name!("power"),
             Assoc::Right,
             [Operator::infix(Symbol::Caret)],
         ));
-        let table = OperatorTable::new(levels);
+        let table = OperatorTable::new(all);
         let pow = table.longest_match(OpKind::Infix, &["^"]).unwrap().1;
         assert!(pow.left > pow.right, "right assoc: left side binds tighter");
     }
 
     #[test]
     fn prefix_and_postfix_bind_on_one_side_only() {
-        let table = OperatorTable::new(ansi_levels());
+        let table = OperatorTable::new(levels());
         let neg = table.longest_match(OpKind::Prefix, &["-"]).unwrap().1;
         assert_eq!((neg.left, neg.right > 0), (0, true));
-        let mut levels = ansi_levels();
-        levels.push(Level::new(
+        let mut all = levels();
+        all.push(Level::new(
             name!("factorial"),
             Assoc::Left,
             [Operator::postfix(Symbol::Bang)],
         ));
-        let table = OperatorTable::new(levels);
+        let table = OperatorTable::new(all);
         let bang = table.longest_match(OpKind::Postfix, &["!"]).unwrap().1;
         assert_eq!((bang.right, bang.left > 0), (0, true));
-        let table = OperatorTable::new(ansi_levels());
-        // `::` is the tightest ANSI infix operator.
+        let table = OperatorTable::new(levels());
+        // `::` is the tightest infix operator.
         let cast = table.longest_match(OpKind::Infix, &["::"]).unwrap().1;
         let times = table.longest_match(OpKind::Infix, &["*"]).unwrap().1;
         assert!(cast.left > times.right);
@@ -469,22 +339,18 @@ mod tests {
 
     #[test]
     fn the_longest_form_wins_and_matching_ignores_case() {
-        let mut levels = ansi_levels();
-        let comparison = levels
+        let mut all = levels();
+        let comparison = all
             .iter()
-            .position(|l| l.name == AnsiLevel::Comparison.into())
+            .position(|l| l.name == TestLevel::Comparison.into())
             .unwrap();
-        levels[comparison]
-            .operators
-            .push(Operator::infix(Form::words([
-                Keyword::Is,
-                Keyword::Distinct,
-                Keyword::From,
-            ])));
-        levels[comparison]
-            .operators
-            .push(Operator::infix(Keyword::Is));
-        let table = OperatorTable::new(levels);
+        all[comparison].operators.push(Operator::infix(Form::words([
+            Keyword::Is,
+            Keyword::Distinct,
+            Keyword::From,
+        ])));
+        all[comparison].operators.push(Operator::infix(Keyword::Is));
+        let table = OperatorTable::new(all);
         let (op, _, used) = table
             .longest_match(OpKind::Infix, &["is", "distinct", "from", "x"])
             .unwrap();
@@ -505,9 +371,11 @@ pub struct SetOperators {
     levels: Vec<Vec<Word>>,
 }
 
-/// Where a new set operator goes relative to one that exists.
+/// Where a new set operator goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SetPlacement {
+    /// On a new level looser than every one there is: how a dialect gets its first set operator.
+    Loosest,
     /// On the level of the named operator, binding equally (`MINUS` like `EXCEPT`).
     SameLevelAs(Word),
     /// On a new level just tighter than the named operator's.
@@ -517,10 +385,13 @@ pub enum SetPlacement {
 }
 
 impl SetPlacement {
-    /// The operator this placement is relative to.
-    pub fn anchor(&self) -> &Word {
+    /// The operator this placement is relative to, if it is.
+    pub fn anchor(&self) -> Option<&Word> {
         match self {
-            Self::SameLevelAs(word) | Self::TighterThan(word) | Self::LooserThan(word) => word,
+            Self::Loosest => None,
+            Self::SameLevelAs(word) | Self::TighterThan(word) | Self::LooserThan(word) => {
+                Some(word)
+            }
         }
     }
 }
@@ -529,16 +400,6 @@ impl SetOperators {
     /// Set operators in `levels`, loosest first.
     pub(crate) fn new(levels: Vec<Vec<Word>>) -> Self {
         Self { levels }
-    }
-
-    /// The ANSI set operators: `INTERSECT` binds tighter than `UNION` and `EXCEPT`.
-    pub fn ansi() -> Self {
-        Self {
-            levels: vec![
-                vec![Keyword::Union.into(), Keyword::Except.into()],
-                vec![Keyword::Intersect.into()],
-            ],
-        }
     }
 
     /// Every operator word, loosest level first.
@@ -560,11 +421,18 @@ impl SetOperators {
 
     /// Add an operator. `None` if the placement names an operator that does not exist.
     pub(crate) fn insert(&mut self, word: Word, placement: &SetPlacement) -> Option<()> {
-        let index = self.level_of(placement.anchor())?;
         match placement {
-            SetPlacement::SameLevelAs(_) => self.levels[index].push(word),
-            SetPlacement::TighterThan(_) => self.levels.insert(index + 1, vec![word]),
-            SetPlacement::LooserThan(_) => self.levels.insert(index, vec![word]),
+            SetPlacement::Loosest => self.levels.insert(0, vec![word]),
+            SetPlacement::SameLevelAs(other) => {
+                let index = self.level_of(other)?;
+                self.levels[index].push(word);
+            }
+            SetPlacement::TighterThan(other) => {
+                self.levels.insert(self.level_of(other)? + 1, vec![word]);
+            }
+            SetPlacement::LooserThan(other) => {
+                self.levels.insert(self.level_of(other)?, vec![word]);
+            }
         }
         Some(())
     }

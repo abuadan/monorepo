@@ -1,42 +1,51 @@
 //! Recursive-descent grammar. The root is a list of statements ([`statement`]); a statement is a
-//! form the dialect declares (the ANSI one is `CREATE ... AS query`) or a query.
+//! form or a hook of the dialect, or a query.
 //!
-//! Entry flow: root -> statements -> query -> optional WITH -> set expression -> SELECT or
-//! parenthesized query. Failures are recovered at statement, clause and select-item boundaries (see
-//! `Parser::guard`), so one error does not end the parse.
+//! Nothing here knows a word of SQL: every construct is the dialect's, and so are the few words the
+//! modules read around them (`Structure`). What is here is how constructs fit together, which every
+//! dialect shares: statements, the terms of a query and the set operators between them, operator
+//! precedence, names, types, the tables of a `FROM`, ordered clauses.
+//!
+//! Entry flow: root -> statements -> query -> set expression -> query terms. Failures are recovered
+//! at statement, clause and list-item boundaries (see `Parser::guard`), so one error does not end
+//! the parse.
 //!
 //! ## Who owns which node kind
 //!
-//! Every node kind the grammar emits is produced by exactly one module, and each module documents
-//! its productions in EBNF at the top of its file. `NODE_KIND_OWNERS` is that table in code, and a
-//! test keeps it equal to what the grammar actually emits.
+//! Every node kind the modules themselves emit is produced by exactly one of them, and each module
+//! documents its productions in EBNF at the top of its file. `NODE_KIND_OWNERS` is that table in
+//! code, and a test keeps it equal to what the grammar actually emits.
 //!
 //! | Module | Node kinds |
 //! |---|---|
 //! | `grammar.rs` | `Root` (and `Error`, from `Parser::guard`) |
-//! | `statement.rs` | the statement list; a statement is a `Query` or a dialect form such as `CreateStatement` |
-//! | `query.rs` | `Query`, `WithClause`, `CommonTableExpression`, `CteColumnList`, `SetOperation`, `ParenthesizedQuery` |
-//! | `select.rs` | `Select`, `SelectList`, `SelectItem`, `QualifiedStar` |
-//! | `expr.rs` | `BinaryExpression`, `PrefixExpression`, `PostfixExpression`, `ParenthesizedExpression`, `ColumnRef`, `TernaryExpression`, `CallExpr`, `ArgList`, `SubqueryExpr` |
-//! | `engine.rs` | the node of each clause the dialect spec declares, core ones included (`WhereClause`, `GroupByClause`, `HavingClause`, `OrderByClause`, `LimitClause`, `SortItem`, `CastExpr`, `CaseExpr`, `WhenBranch`, `ExtractExpr`, `Wildcard`, `WindowFilterClause`, `TableSource`, or a dialect's private kind) |
+//! | `statement.rs` | the statement list; a statement's node is its hook's or its form's |
+//! | `query.rs` | `SetOperation` |
+//! | `expr.rs` | `BinaryExpression`, `PrefixExpression`, `PostfixExpression`, `TernaryExpression`, `ColumnRef`, `CallExpr`, `ArgList` |
+//! | `from.rs` | `TableReference` |
+//! | `name.rs` | `Path`, `NameRef`, `Name`, `Alias`, `DataType`, `UescapeClause` |
+//! | `engine.rs` | none of its own: the node a dialect's rule names, by role or private name |
 //! | `hooks.rs` | none of its own: the nodes a dialect's hooks open, private or core |
-//! | `from.rs` | `FromClause`, `TableReference` |
-//! | `name.rs` | `Path`, `NameRef`, `Name`, `Alias`, `DataType` |
 //!
 //! Rule of thumb: add a module for a new production family, not for symmetry; split one when it
 //! passes roughly 300 lines or mixes two families.
 
 mod engine;
-pub(crate) use engine::{hook_at, hook_at_bare_word, hook_at_number, hook_bump_literal, node_kind};
+pub(crate) use engine::{
+    hook_at, hook_at_bare_word, hook_at_nth, hook_at_number, hook_bump_literal,
+    hook_bump_token_form, node_kind,
+};
 mod expr;
 mod from;
 mod hooks;
 pub(crate) use hooks::{
-    hook_clauses, hook_data_type, hook_name_path, hook_operand, hook_query, hook_table_reference,
+    hook_alias, hook_at_data_type, hook_at_expr, hook_at_path_then, hook_at_query,
+    hook_at_query_words, hook_clause, hook_clauses, hook_data_type, hook_name, hook_needs_call,
+    hook_operand, hook_query, hook_query_body, hook_skip_item, hook_table_reference,
+    hook_table_references,
 };
 mod name;
 mod query;
-mod select;
 mod statement;
 
 use crate::parser::Parser;
@@ -47,40 +56,20 @@ use chronicle_syntax::SyntaxKind;
 #[cfg(test)]
 pub(crate) const NODE_KIND_OWNERS: &[(&str, &[SyntaxKind])] = &[
     ("grammar.rs", &[SyntaxKind::Root, SyntaxKind::Error]),
-    (
-        "query.rs",
-        &[
-            SyntaxKind::Query,
-            SyntaxKind::WithClause,
-            SyntaxKind::CommonTableExpression,
-            SyntaxKind::CteColumnList,
-            SyntaxKind::SetOperation,
-            SyntaxKind::ParenthesizedQuery,
-        ],
-    ),
-    (
-        "select.rs",
-        &[
-            SyntaxKind::Select,
-            SyntaxKind::SelectList,
-            SyntaxKind::SelectItem,
-            SyntaxKind::QualifiedStar,
-        ],
-    ),
+    ("query.rs", &[SyntaxKind::SetOperation]),
     (
         "expr.rs",
         &[
             SyntaxKind::BinaryExpression,
             SyntaxKind::PrefixExpression,
             SyntaxKind::PostfixExpression,
-            SyntaxKind::ParenthesizedExpression,
-            SyntaxKind::ColumnRef,
             SyntaxKind::TernaryExpression,
+            SyntaxKind::ColumnRef,
             SyntaxKind::CallExpr,
             SyntaxKind::ArgList,
-            SyntaxKind::SubqueryExpr,
         ],
     ),
+    ("from.rs", &[SyntaxKind::TableReference]),
     (
         "name.rs",
         &[
@@ -91,61 +80,6 @@ pub(crate) const NODE_KIND_OWNERS: &[(&str, &[SyntaxKind])] = &[
             SyntaxKind::DataType,
             SyntaxKind::UescapeClause,
         ],
-    ),
-    // Emitted for the clauses a dialect declares: the kind comes from the dialect's spec.
-    (
-        "engine.rs",
-        &[
-            SyntaxKind::WindowFilterClause,
-            SyntaxKind::TableSource,
-            SyntaxKind::WhereClause,
-            SyntaxKind::GroupByClause,
-            SyntaxKind::HavingClause,
-            SyntaxKind::OrderByClause,
-            SyntaxKind::LimitClause,
-            SyntaxKind::SortItem,
-            SyntaxKind::CastExpr,
-            SyntaxKind::CaseExpr,
-            SyntaxKind::WhenBranch,
-            SyntaxKind::ExtractExpr,
-            SyntaxKind::JoinClause,
-            SyntaxKind::JoinOn,
-            SyntaxKind::JoinUsing,
-            SyntaxKind::CreateStatement,
-            SyntaxKind::SpecialCallExpr,
-            SyntaxKind::QuantifiedExpr,
-            SyntaxKind::IntervalExpr,
-            SyntaxKind::TypedLiteralExpr,
-            SyntaxKind::ArrayExpr,
-            SyntaxKind::StructExpr,
-            SyntaxKind::Wildcard,
-            SyntaxKind::WildcardExcept,
-            SyntaxKind::WildcardReplace,
-            SyntaxKind::WindowCallExpr,
-            SyntaxKind::WindowSpec,
-            SyntaxKind::WindowFrame,
-            SyntaxKind::WindowClause,
-            SyntaxKind::NamedWindow,
-            SyntaxKind::InsertStatement,
-            SyntaxKind::UpdateStatement,
-            SyntaxKind::DeleteStatement,
-            SyntaxKind::MergeStatement,
-            SyntaxKind::ValuesClause,
-            SyntaxKind::ValuesRow,
-            SyntaxKind::SetClause,
-            SyntaxKind::Assignment,
-            SyntaxKind::ReturningClause,
-            SyntaxKind::MergeWhen,
-            SyntaxKind::ColumnDef,
-            SyntaxKind::Constraint,
-            SyntaxKind::AlterStatement,
-            SyntaxKind::AlterAction,
-            SyntaxKind::DropStatement,
-        ],
-    ),
-    (
-        "from.rs",
-        &[SyntaxKind::FromClause, SyntaxKind::TableReference],
     ),
 ];
 

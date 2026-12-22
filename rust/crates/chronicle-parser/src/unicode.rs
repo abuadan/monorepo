@@ -104,22 +104,6 @@ impl<'a> UnicodeLiteral<'a> {
     /// The quoted-identifier token `text`, with its `shape` (from [`Parse::shape`](crate::Parse::shape)),
     /// read as a Unicode name: a prefix that declared `UnicodeEscapes` (`U&` in `ansi`), then one
     /// closed `".."`. `None` for any other token.
-    ///
-    /// ```
-    /// use chronicle_parser::unicode::{DEFAULT_ESCAPE, UnicodeForm, UnicodeLiteral};
-    /// use chronicle_parser::{ansi, parse};
-    ///
-    /// let parsed = parse(r#"SELECT 1 FROM U&"d\0061t\+000061""#, &ansi::syntax());
-    /// let token = parsed
-    ///     .syntax()
-    ///     .descendants_with_tokens()
-    ///     .filter_map(|element| element.into_token())
-    ///     .find(|token| token.text().starts_with("U&"))
-    ///     .unwrap();
-    /// let name = UnicodeLiteral::identifier(token.text(), parsed.shape(&token).unwrap()).unwrap();
-    /// assert_eq!(name.form(), UnicodeForm::Identifier);
-    /// assert_eq!(name.decode(DEFAULT_ESCAPE).unwrap(), "data");
-    /// ```
     pub fn identifier(text: &'a str, shape: Shape) -> Option<Self> {
         let rest = unicode_rest(text, shape)?.strip_prefix('"')?;
         let body = rest.strip_suffix('"')?;
@@ -299,19 +283,19 @@ fn text_range(start: usize, end: usize) -> TextRange {
 mod tests {
     use super::*;
 
-    /// `text` as a Unicode name or string, strings lexed as `ansi` lexes them.
+    /// `text` as a Unicode name or string, lexed as `test_sql` lexes them.
     fn parse(text: &str) -> Option<UnicodeLiteral<'_>> {
-        let ansi = crate::ansi::syntax();
+        let syntax = crate::test_sql::syntax();
         let shape = chronicle_lexer::Lexer::new(
             chronicle_lexer::SourceText::try_from(text).unwrap(),
-            ansi.lexical().clone(),
+            syntax.lexical().clone(),
         )
         .next()
         .unwrap()
         .shape();
         match shape {
             Shape::QuotedIdentifier(_) => UnicodeLiteral::identifier(text, shape),
-            _ => UnicodeLiteral::string(text, shape, ansi.lexical()),
+            _ => UnicodeLiteral::string(text, shape, syntax.lexical()),
         }
     }
 

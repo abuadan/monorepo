@@ -9,10 +9,9 @@
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-pub mod ansi;
-mod constructs;
 #[cfg(test)]
-mod diagnostics_tests;
+mod building_block_tests;
+mod constructs;
 mod error;
 mod event;
 mod expectation;
@@ -32,6 +31,8 @@ pub mod spec;
 mod syntax;
 #[cfg(test)]
 mod test_dialect;
+#[cfg(test)]
+mod test_sql;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -82,7 +83,7 @@ impl Parse {
         self.syntax.label()
     }
 
-    /// Every construct the dialect this was parsed with adds to ANSI's grammar (see
+    /// Every construct the dialect this was parsed with adds to the SQL Chronicle knows (see
     /// [`added_constructs`]).
     pub fn added_constructs(&self) -> Vec<AddedConstruct> {
         added_constructs(&self.syntax)

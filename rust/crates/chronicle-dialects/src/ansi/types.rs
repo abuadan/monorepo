@@ -1,17 +1,12 @@
-//! ANSI's type spellings, as language data (`chronicle_language::TypeSpellings`, which documents
-//! what a spelling is). The parser matches the longest spelling first; a type no spelling names is
-//! still read as a (possibly qualified) name, so a user-defined type parses.
+//! `ansi`'s type spellings, as language data (`TypeSpellings`, which documents what a spelling is).
+//! The parser matches the longest spelling first; a type no spelling names is still read as a
+//! (possibly qualified) name, so a user-defined type parses.
 
-use crate::operator_form::Word;
-use chronicle_language::{TypeForm, TypeSpec, TypeSpellings};
-use chronicle_types::{DataType, FloatWidth, IntWidth};
+use chronicle_authoring::operator_form::Word;
+use chronicle_authoring::{DataType, DialectBuilder, FloatWidth, IntWidth, TypeForm, TypeSpec};
 
-/// The types of ANSI SQL, plus the array and struct forms most dialects share.
-#[allow(
-    clippy::expect_used,
-    reason = "invariant: each spelling below is a distinct list of words"
-)]
-pub(crate) fn ansi_types() -> TypeSpellings {
+/// Add the types of ANSI SQL, plus the array and struct forms most dialects share.
+pub(super) fn declare(builder: DialectBuilder) -> DialectBuilder {
     use TypeForm::{Array, Decimal, Fixed, Struct, Text};
     let w = |words: &[&str]| -> Vec<Word> { words.iter().map(|word| Word::other(word)).collect() };
     let fixed = |words: Vec<Word>, data_type: DataType| TypeSpec::new(words, Fixed(data_type));
@@ -56,11 +51,5 @@ pub(crate) fn ansi_types() -> TypeSpellings {
         TypeSpec::new(w(&["ARRAY"]), Array),
         TypeSpec::new(w(&["STRUCT"]), Struct),
     ];
-    specs
-        .into_iter()
-        .fold(TypeSpellings::builder(), |builder, spec| {
-            builder.spelling(spec)
-        })
-        .build()
-        .expect("ANSI's type spellings are valid")
+    specs.into_iter().fold(builder, DialectBuilder::data_type)
 }

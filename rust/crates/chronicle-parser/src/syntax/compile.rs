@@ -4,16 +4,16 @@
 
 use super::{Construct, SyntaxError};
 use crate::extension::ExtensionSlot;
-use crate::hook::{HookPlace, HookSlot, HookType, SlotPlace};
-use crate::names::{LevelKey, Name, NodeName};
+use crate::hook::{HookKind, HookPlace, HookSlot, HookType, SlotPlace};
+use crate::names::{Name, NodeName};
 use crate::operator_form::{Form, Part, Symbol, Word};
 use crate::operators::{
     Level, LevelPlacement, MAX_LEVELS, OpKind, Operand, Operator, OperatorTable, Position,
     SetOperators, SetPlacement,
 };
 use crate::spec::{
-    Anchor, ClauseSlot, ClauseSpec, CoreClause, FormSlot, FormSpec, LOOKAHEAD, NodeRef, Place,
-    Rule, Separator, SlotClause, SourceSlot, SourceSpec, Terminal, TokenForm,
+    Anchor, ClauseSlot, ClauseSpec, FormSlot, FormSpec, NodeRef, Place, Rule, Separator,
+    SlotClause, SourceSlot, SourceSpec, Terminal, TokenForm,
 };
 use chronicle_syntax::SyntaxKind;
 use std::collections::BTreeSet;
@@ -33,9 +33,14 @@ pub(crate) struct Grammar {
     /// Private node names; the name at index `i` has kind `SyntaxKind::CORE_END + i`.
     pub(crate) private_kinds: Vec<NodeName>,
     pub(crate) extensions: Vec<ExtensionSlot>,
-    /// The hooks of every place; each has its own kind, numbered after the private kinds.
+    /// The hooks of every place. The kinds of those that have one of their own are numbered after
+    /// the private kinds.
     pub(crate) hooks: Vec<HookSlot>,
+    /// How many of the hooks have a kind of their own.
+    pub(crate) hook_kinds: usize,
     pub(crate) separators: Vec<Separator>,
+    pub(crate) places: Places,
+    pub(crate) structure: Structure,
 }
 
 /// The clauses a construct may have, in the order it must have them.
@@ -43,6 +48,57 @@ pub(crate) struct Grammar {
 pub(crate) struct SlotSet {
     pub(crate) owner: HookType,
     pub(crate) slots: Vec<ClauseSlot>,
+    /// Whether the owner is a query term or the query hook: its clauses then end an alias, a table
+    /// and a list inside the query.
+    pub(crate) of_a_query: bool,
+}
+
+/// The hooks the engine chooses among at each place, as indexes into [`Grammar::hooks`], in the
+/// order they were registered.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Places {
+    pub(crate) statements: Vec<usize>,
+    /// Expression and prefix hooks: both begin an operand.
+    pub(crate) operands: Vec<usize>,
+    /// Infix and postfix hooks: both follow an operand.
+    pub(crate) after_operand: Vec<usize>,
+    pub(crate) table_factors: Vec<usize>,
+    pub(crate) joins: Vec<usize>,
+    pub(crate) query_terms: Vec<usize>,
+    pub(crate) query: Option<usize>,
+}
+
+impl Places {
+    fn of(hooks: &[HookSlot]) -> Self {
+        let mut places = Self::default();
+        for (index, slot) in hooks.iter().enumerate() {
+            match slot.place() {
+                HookPlace::Statement => places.statements.push(index),
+                HookPlace::Expression | HookPlace::Prefix(_) => places.operands.push(index),
+                HookPlace::Infix(_) | HookPlace::Postfix(_) => places.after_operand.push(index),
+                HookPlace::TableFactor => places.table_factors.push(index),
+                HookPlace::Join => places.joins.push(index),
+                HookPlace::QueryTerm => places.query_terms.push(index),
+                HookPlace::Query => places.query = Some(index),
+                // A clause is chosen through its slot set.
+                HookPlace::Clause { .. } => {}
+            }
+        }
+        places
+    }
+}
+
+/// The words the engine reads around constructs, each the dialect's.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Structure {
+    /// What can introduce an alias: `AS`.
+    pub(crate) alias_word: Option<Word>,
+    /// What may follow a set operator, or begin a call's arguments: `ALL`, `DISTINCT`.
+    pub(crate) set_quantifiers: Vec<Word>,
+    /// What names the escape character of a Unicode string or name: `UESCAPE`.
+    pub(crate) unicode_escape_word: Option<Word>,
+    /// Words of a query to suggest when a name is close to one.
+    pub(crate) clause_words: Vec<Word>,
 }
 
 impl Grammar {
@@ -60,7 +116,10 @@ impl Grammar {
             private_kinds: Vec::new(),
             extensions: Vec::new(),
             hooks: Vec::new(),
+            hook_kinds: 0,
             separators: Vec::new(),
+            places: Places::default(),
+            structure: Structure::default(),
         }
     }
 
@@ -74,19 +133,21 @@ impl Grammar {
                 self.slot_sets.push(SlotSet {
                     owner,
                     slots: Vec::new(),
+                    of_a_query: false,
                 });
                 self.slot_sets.len() - 1
             });
         &mut self.slot_sets[index].slots
     }
 
-    /// Whether this grammar has any statement: a statement form or a statement hook.
+    /// Whether this grammar has any statement: a statement form, a statement hook or a query term,
+    /// which is a statement by itself.
     pub(crate) fn has_statements(&self) -> bool {
         !self.statements.is_empty()
             || self
                 .hooks
                 .iter()
-                .any(|hook| *hook.place() == HookPlace::Statement)
+                .any(|hook| matches!(hook.place(), HookPlace::Statement | HookPlace::QueryTerm))
     }
 }
 
@@ -95,9 +156,10 @@ impl Grammar {
 pub(crate) struct GrammarInput {
     pub(crate) token_forms: Vec<TokenForm>,
     pub(crate) level_inserts: Vec<(Level, LevelPlacement)>,
-    pub(crate) operator_adds: Vec<(LevelKey, Operator)>,
+    pub(crate) operator_adds: Vec<(Name, Operator)>,
     pub(crate) set_operator_adds: Vec<(Word, SetPlacement)>,
-    pub(crate) clauses: Vec<ClauseSpec>,
+    /// The clauses rules describe, each with the owner of its slot set.
+    pub(crate) clauses: Vec<(HookType, ClauseSpec)>,
     pub(crate) sources: Vec<SourceSpec>,
     pub(crate) forms: Vec<FormSpec>,
     pub(crate) joins: Vec<FormSpec>,
@@ -105,6 +167,10 @@ pub(crate) struct GrammarInput {
     pub(crate) extensions: Vec<ExtensionSlot>,
     pub(crate) hooks: Vec<HookSlot>,
     pub(crate) separators: Vec<Separator>,
+    pub(crate) alias_word: Option<Word>,
+    pub(crate) set_quantifiers: Option<Vec<Word>>,
+    pub(crate) unicode_escape_word: Option<Word>,
+    pub(crate) clause_words: Option<Vec<Word>>,
 }
 
 fn is_word_token(text: &str) -> bool {
@@ -168,6 +234,10 @@ pub(crate) fn compile(
             });
         }
         let (anchor, offset) = match &placement {
+            LevelPlacement::Loosest => {
+                config.operators.levels_mut().insert(0, level);
+                continue;
+            }
             LevelPlacement::TighterThan(name) => (name, 1),
             LevelPlacement::LooserThan(name) => (name, 0),
         };
@@ -197,9 +267,11 @@ pub(crate) fn compile(
                 name: word.text().to_owned(),
             });
         }
-        let other = placement.anchor().clone();
-        if config.set_operators.insert(word, &placement).is_none() {
-            return Err(SyntaxError::UnknownSetOperator { operator: other });
+        let placed = config.set_operators.insert(word, &placement);
+        if let (None, Some(operator)) = (placed, placement.anchor()) {
+            return Err(SyntaxError::UnknownSetOperator {
+                operator: operator.clone(),
+            });
         }
     }
     for (level, operator) in input.operator_adds {
@@ -249,11 +321,10 @@ pub(crate) fn compile(
         }
     }
 
-    // Select clauses, placed in order.
-    for clause in input.clauses {
-        let select = HookType::of::<crate::ansi::Select>();
+    // The clauses rules describe, placed in order.
+    for (owner, clause) in input.clauses {
         if config
-            .slots_of(select)
+            .slots_of(owner)
             .iter()
             .any(|slot| slot.key().as_str() == clause.name.as_str())
         {
@@ -280,7 +351,7 @@ pub(crate) fn compile(
             dispatch: clause.rule.dispatch_keys().into_iter().collect(),
             clause: SlotClause::Rule(clause),
         };
-        insert_slot(config.slots_of(select), slot, &place)?;
+        insert_slot(config.slots_of(owner), slot, &place)?;
     }
 
     // Table sources.
@@ -352,13 +423,78 @@ pub(crate) fn compile(
         }
         config.extensions.push(extension);
     }
-    add_hooks(input.hooks, &mut config, words)?;
+    add_hooks(input.hooks, &mut config, lexical, words)?;
     add_separators(input.separators, &mut config.separators, lexical, declared)?;
+    add_structure(
+        &mut config.structure,
+        input.alias_word,
+        input.set_quantifiers,
+        input.unicode_escape_word,
+        input.clause_words,
+        words,
+    )?;
+    config.places = Places::of(&config.hooks);
+    mark_query_clauses(&mut config);
     check_extensions(&config)?;
     check_dispatch(&config)?;
     config.private_kinds = private_nodes.order;
     allocate_hook_kinds(&mut config)?;
     Ok(config)
+}
+
+/// Take over the words the engine reads around constructs, each of which the dialect declares. What
+/// a dialect does not state stays its base's.
+fn add_structure(
+    structure: &mut Structure,
+    alias_word: Option<Word>,
+    set_quantifiers: Option<Vec<Word>>,
+    unicode_escape_word: Option<Word>,
+    clause_words: Option<Vec<Word>>,
+    words: &chronicle_language::Words,
+) -> Result<(), SyntaxError> {
+    let all = [
+        ("the alias word", alias_word.as_slice()),
+        (
+            "a set quantifier",
+            set_quantifiers.as_deref().unwrap_or(&[]),
+        ),
+        ("the Unicode escape word", unicode_escape_word.as_slice()),
+        ("a clause word", clause_words.as_deref().unwrap_or(&[])),
+    ];
+    for (used_by, list) in all {
+        if let Some(word) = list.iter().find(|word| !words.is_declared(word.text())) {
+            return Err(SyntaxError::UndeclaredWord {
+                word: word.clone(),
+                used_by: used_by.to_owned(),
+            });
+        }
+    }
+    structure.alias_word = alias_word.or(structure.alias_word.take());
+    structure.unicode_escape_word = unicode_escape_word.or(structure.unicode_escape_word.take());
+    if let Some(quantifiers) = set_quantifiers {
+        structure.set_quantifiers = quantifiers;
+    }
+    if let Some(clause_words) = clause_words {
+        structure.clause_words = clause_words;
+    }
+    Ok(())
+}
+
+/// Note which slot sets belong to a construct of a query.
+fn mark_query_clauses(config: &mut Grammar) {
+    let owners: Vec<HookType> = config
+        .hooks
+        .iter()
+        .filter(|hook| is_of_a_query(hook.place()))
+        .map(HookSlot::hook_type)
+        .collect();
+    for set in &mut config.slot_sets {
+        set.of_a_query = owners.contains(&set.owner);
+    }
+}
+
+fn is_of_a_query(place: &HookPlace) -> bool {
+    matches!(place, HookPlace::QueryTerm | HookPlace::Query)
 }
 
 /// Validate `specs` and add them to `slots`, with their dispatch keys computed.
@@ -425,9 +561,9 @@ fn insert_slot(
 fn add_hooks(
     hooks: Vec<HookSlot>,
     config: &mut Grammar,
+    lexical: &chronicle_lexer::LexicalConfig,
     words: &chronicle_language::Words,
 ) -> Result<(), SyntaxError> {
-    let declared = |word: &str| words.is_declared(word);
     for hook in hooks {
         if config
             .hooks
@@ -438,17 +574,18 @@ fn add_hooks(
                 hook: hook.name().to_owned(),
             });
         }
-        for word in hook.first_words().words() {
-            if !(is_word_token(word.text()) && declared(word.text())) {
-                return Err(SyntaxError::UndeclaredWord {
-                    word: word.clone(),
-                    used_by: hook.name().to_owned(),
-                });
-            }
+        if matches!(hook.hook_kind(), HookKind::Core(kind) if kind.raw() >= SyntaxKind::CORE_END) {
+            return Err(SyntaxError::NotACoreKind {
+                hook: hook.name().to_owned(),
+            });
         }
-        if let (HookPlace::QueryTerm, Some(word)) =
-            (hook.place(), hook.first_words().words().first())
-            && !words.is_reserved_as_name(word.text())
+        for terminal in hook.dispatch().iter().flatten() {
+            check_terminal(terminal, hook.name(), &config.token_forms, lexical, words)?;
+        }
+        if matches!(hook.place(), HookPlace::QueryTerm | HookPlace::Query)
+            && let Some(word) = hook
+                .words()
+                .find(|word| !words.is_reserved_as_name(word.text()))
         {
             return Err(SyntaxError::QueryTermNotReserved {
                 hook: hook.name().to_owned(),
@@ -456,14 +593,9 @@ fn add_hooks(
             });
         }
         match hook.place() {
-            HookPlace::Statement | HookPlace::Expression | HookPlace::QueryTerm => {
-                check_not_a_query(&hook)?;
-            }
-            HookPlace::Prefix(level) => {
-                check_not_a_query(&hook)?;
+            HookPlace::Prefix(level) | HookPlace::Infix(level) | HookPlace::Postfix(level) => {
                 check_level(config, level)?;
             }
-            HookPlace::Infix(level) | HookPlace::Postfix(level) => check_level(config, level)?,
             HookPlace::Clause { owner, at } => {
                 let slot = ClauseSlot {
                     clause: SlotClause::Hook(hook.clause_key()),
@@ -471,18 +603,32 @@ fn add_hooks(
                 };
                 insert_slot(config.slots_of(*owner), slot, at)?;
             }
-            HookPlace::TableFactor | HookPlace::Join => {}
+            HookPlace::Query => {
+                if let Some(first) = config
+                    .hooks
+                    .iter()
+                    .find(|slot| *slot.place() == HookPlace::Query)
+                {
+                    return Err(SyntaxError::SecondQueryHook {
+                        first: first.name().to_owned(),
+                        second: hook.name().to_owned(),
+                    });
+                }
+            }
+            HookPlace::Statement
+            | HookPlace::Expression
+            | HookPlace::QueryTerm
+            | HookPlace::TableFactor
+            | HookPlace::Join => {}
         }
         config.hooks.push(hook);
     }
     // Checked last, so a hook and its clauses may be registered in any order.
-    let select = HookType::of::<crate::ansi::Select>();
     match config.slot_sets.iter().find(|set| {
-        set.owner != select
-            && !config
-                .hooks
-                .iter()
-                .any(|slot| slot.hook_type() == set.owner)
+        !config
+            .hooks
+            .iter()
+            .any(|slot| slot.hook_type() == set.owner)
     }) {
         Some(set) => Err(SyntaxError::UnknownSlotOwner {
             owner: set.owner.name().to_owned(),
@@ -491,26 +637,41 @@ fn add_hooks(
     }
 }
 
-/// The words the core grammar's queries begin with. A hook beginning with one, chosen where a
-/// query can stand, would hide every query or never be reached.
-fn check_not_a_query(hook: &HookSlot) -> Result<(), SyntaxError> {
-    match hook.first_words().words().first() {
-        Some(first)
-            if QUERY_START
-                .iter()
-                .any(|keyword| keyword.as_str() == first.text()) =>
-        {
-            Err(SyntaxError::AmbiguousForms {
-                first: "query".to_owned(),
-                second: hook.name().to_owned(),
-                lookahead: first.text().to_owned(),
+/// Fail unless the dialect can read `terminal`, which `used_by` begins with: a word it declares, a
+/// symbol its lexing reads, or a token form it has.
+fn check_terminal(
+    terminal: &Terminal,
+    used_by: &str,
+    token_forms: &[TokenForm],
+    lexical: &chronicle_lexer::LexicalConfig,
+    words: &chronicle_language::Words,
+) -> Result<(), SyntaxError> {
+    match terminal {
+        Terminal::Word(word) if !(is_word_token(word.text()) && words.is_declared(word.text())) => {
+            Err(SyntaxError::UndeclaredWord {
+                word: word.clone(),
+                used_by: used_by.to_owned(),
             })
         }
-        _ => Ok(()),
+        Terminal::Symbol(symbol) if !symbol_is_valid(symbol) => Err(SyntaxError::InvalidSymbol {
+            symbol: symbol.text().to_owned(),
+        }),
+        Terminal::Symbol(symbol)
+            if !symbol.is_scanned_by_default() && !lexical.declares(symbol) =>
+        {
+            Err(SyntaxError::UndeclaredSymbol {
+                symbol: symbol.clone(),
+                used_by: used_by.to_owned(),
+            })
+        }
+        Terminal::Token(name) if !token_forms.iter().any(|form| &form.name == name) => {
+            Err(SyntaxError::UnknownTokenForm { name: name.clone() })
+        }
+        Terminal::Word(_) | Terminal::Symbol(_) | Terminal::Token(_) | Terminal::Literal => Ok(()),
     }
 }
 
-fn check_level(config: &Grammar, level: &LevelKey) -> Result<(), SyntaxError> {
+fn check_level(config: &Grammar, level: &Name) -> Result<(), SyntaxError> {
     match config.operators.position(level) {
         Some(_) => Ok(()),
         None => Err(SyntaxError::UnknownLevel {
@@ -563,12 +724,6 @@ fn add_separators(
     Ok(())
 }
 
-/// The words a query begins with.
-const QUERY_START: [crate::keywords::Keyword; 2] = [
-    crate::keywords::Keyword::Select,
-    crate::keywords::Keyword::With,
-];
-
 /// How many node kinds a dialect can allocate: every `u16` at or above [`SyntaxKind::CORE_END`].
 pub(crate) const MAX_DIALECT_KINDS: usize = u16::MAX as usize + 1 - SyntaxKind::CORE_END as usize;
 
@@ -578,16 +733,18 @@ fn allocate_hook_kinds(config: &mut Grammar) -> Result<(), SyntaxError> {
     let too_many = SyntaxError::TooManyNodeKinds {
         max: MAX_DIALECT_KINDS,
     };
-    if config.private_kinds.len() + config.hooks.len() > MAX_DIALECT_KINDS {
+    let own = |slot: &&mut HookSlot| matches!(slot.hook_kind(), HookKind::Own(_));
+    config.hook_kinds = config.hooks.iter_mut().filter(own).count();
+    if config.private_kinds.len() + config.hook_kinds > MAX_DIALECT_KINDS {
         return Err(too_many);
     }
-    for (index, slot) in config.hooks.iter_mut().enumerate() {
+    for (index, slot) in config.hooks.iter_mut().filter(own).enumerate() {
         // Checked above: every number fits, so neither conversion fails.
         let raw = u16::try_from(config.private_kinds.len() + index)
             .ok()
             .and_then(|offset| SyntaxKind::CORE_END.checked_add(offset))
             .ok_or_else(|| too_many.clone())?;
-        slot.set_kind(SyntaxKind::from_raw(raw));
+        slot.set_own_kind(SyntaxKind::from_raw(raw));
     }
     Ok(())
 }
@@ -864,34 +1021,19 @@ fn check_dispatch(config: &Grammar) -> Result<(), SyntaxError> {
             .collect()
     };
 
-    // Each slot set is chosen in its own construct. SELECT's holds the core clauses.
-    let mut select_clauses: Forms = Vec::new();
+    // Each slot set is chosen in its own construct.
+    let mut query_clauses: Forms = Vec::new();
     for set in &config.slot_sets {
-        let mut clauses: Forms = if set.owner == HookType::of::<crate::ansi::Select>() {
-            core_clauses()
-        } else {
-            Vec::new()
-        };
+        let mut clauses: Forms = Vec::new();
         for slot in &set.slots {
-            match &slot.clause {
-                SlotClause::From => {}
-                // The core clauses are already registered above.
-                SlotClause::Rule(clause)
-                    if CoreClause::from_name(clause.name.as_str()).is_some() => {}
-                SlotClause::Rule(clause) => register(
-                    &mut clauses,
-                    clause.name.as_str(),
-                    clause.rule.dispatch_keys(),
-                )?,
-                SlotClause::Hook(clause) => register(
-                    &mut clauses,
-                    clause.hook().name(),
-                    slot.dispatch.iter().cloned().collect(),
-                )?,
-            }
+            let name = match &slot.clause {
+                SlotClause::Rule(clause) => clause.name.as_str(),
+                SlotClause::Hook(clause) => clause.hook().name(),
+            };
+            register(&mut clauses, name, slot.dispatch.iter().cloned().collect())?;
         }
-        if set.owner == HookType::of::<crate::ansi::Select>() {
-            select_clauses = clauses;
+        if set.of_a_query {
+            query_clauses.extend(clauses);
         }
     }
     // After a table comes a join, a clause or a set operator, each chosen by its first word: a hook
@@ -905,16 +1047,16 @@ fn check_dispatch(config: &Grammar) -> Result<(), SyntaxError> {
         })
         .collect();
     for hook in hooks_at(|place| *place == HookPlace::Join) {
-        check_first_word(hook, &select_clauses, &describe)?;
+        check_first_word(hook, &query_clauses, &describe)?;
         check_first_word(hook, &set_operators, &describe)?;
     }
-    // A set operator can follow the clauses of any query term, `SELECT` or a dialect's.
-    let select = HookType::of::<crate::ansi::Select>();
-    for hook in hooks_at(|place| matches!(place, HookPlace::Clause { .. })) {
+    // A set operator can follow the clauses of any query term.
+    for hook in &config.hooks {
         if let HookPlace::Clause { owner, .. } = hook.place()
-            && (*owner == select
-                || hooks_at(|place| *place == HookPlace::QueryTerm)
-                    .any(|term| term.hook_type() == *owner))
+            && config
+                .slot_sets
+                .iter()
+                .any(|set| set.owner == *owner && set.of_a_query)
         {
             check_first_word(hook, &set_operators, &describe)?;
         }
@@ -937,7 +1079,7 @@ fn check_dispatch(config: &Grammar) -> Result<(), SyntaxError> {
     };
     let is_operand =
         |place: &HookPlace| matches!(place, HookPlace::Expression | HookPlace::Prefix(_));
-    let mut operands = with_hooks(&config.forms, is_operand)?;
+    let operands = with_hooks(&config.forms, is_operand)?;
     with_hooks(&config.joins, |place| *place == HookPlace::Join)?;
     let statements = with_hooks(&config.statements, |place| *place == HookPlace::Statement)?;
     let mut sources: Forms = Vec::new();
@@ -957,13 +1099,35 @@ fn check_dispatch(config: &Grammar) -> Result<(), SyntaxError> {
     for hook in hooks_at(|place| matches!(place, HookPlace::Infix(_) | HookPlace::Postfix(_))) {
         register_hook(&mut after_operand, hook)?;
     }
-    // A query term stands as a statement and, in parentheses, as an expression. A statement is
-    // chosen by its first word alone, so sharing that word is enough to hide the query.
-    let mut terms: Forms = Vec::new();
-    for hook in hooks_at(|place| *place == HookPlace::QueryTerm) {
-        register_hook(&mut terms, hook)?;
+    // A query stands as a statement and, in brackets, as an expression, and is chosen there by its
+    // first word alone, so sharing that word is enough to hide one of the two.
+    let mut queries: Forms = Vec::new();
+    for hook in hooks_at(is_of_a_query) {
+        register_hook(&mut queries, hook)?;
         check_first_word(hook, &statements, &describe)?;
-        register_hook(&mut operands, hook)?;
+    }
+    for (_, keys) in &mut queries {
+        // A bracket begins an expression too; what follows it tells the two apart.
+        keys.retain(|key| matches!(key.first(), Some(Terminal::Word(_))));
+    }
+    for (name, keys) in &operands {
+        let first = |key: &Vec<Terminal>| key.first().cloned();
+        let shared = queries.iter().find_map(|(query, query_keys)| {
+            let word = query_keys.iter().find_map(|query_key| {
+                let word = first(query_key)?;
+                keys.iter()
+                    .any(|key| first(key).as_ref() == Some(&word))
+                    .then_some(word)
+            })?;
+            Some((query, word))
+        });
+        if let Some((query, word)) = shared {
+            return Err(SyntaxError::AmbiguousForms {
+                first: query.clone(),
+                second: name.clone(),
+                lookahead: describe(&word),
+            });
+        }
     }
     Ok(())
 }
@@ -975,34 +1139,18 @@ fn check_first_word(
     forms: &Forms,
     describe: &dyn Fn(&Terminal) -> String,
 ) -> Result<(), SyntaxError> {
-    let first = hook.first_words().terminals().into_iter().next();
-    match forms
-        .iter()
-        .find(|(_, keys)| keys.iter().any(|key| key.first() == first.as_ref()))
-    {
-        Some((other, _)) => Err(SyntaxError::AmbiguousForms {
-            first: other.clone(),
-            second: hook.name().to_owned(),
-            lookahead: first.iter().map(describe).collect(),
-        }),
-        None => Ok(()),
+    for first in hook.dispatch().iter().filter_map(|way| way.first()) {
+        let shares =
+            |keys: &BTreeSet<Vec<Terminal>>| keys.iter().any(|key| key.first() == Some(first));
+        if let Some((other, _)) = forms.iter().find(|(_, keys)| shares(keys)) {
+            return Err(SyntaxError::AmbiguousForms {
+                first: other.clone(),
+                second: hook.name().to_owned(),
+                lookahead: describe(first),
+            });
+        }
     }
-}
-
-/// The core clauses, each with the words it begins with.
-fn core_clauses() -> Forms {
-    CoreClause::ALL
-        .iter()
-        .map(|core| {
-            let key = core
-                .words()
-                .into_iter()
-                .take(LOOKAHEAD)
-                .map(Terminal::Word)
-                .collect();
-            (core.name().to_owned(), BTreeSet::from([key]))
-        })
-        .collect()
+    Ok(())
 }
 
 fn describe_terminal(terminal: &Terminal) -> String {

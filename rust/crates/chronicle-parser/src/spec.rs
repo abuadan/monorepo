@@ -10,7 +10,6 @@ use crate::hook::HookClause;
 use crate::names::{ClauseKey, Name, NodeName};
 use crate::operator_form::{Symbol, Word};
 use chronicle_language::Keyword;
-use chronicle_language::name;
 use std::collections::BTreeSet;
 
 /// Declares a fieldless enum whose variants each have a dialect-file name, and derives from one
@@ -489,535 +488,6 @@ pub struct FormSlot {
     pub dispatch: Vec<Vec<Terminal>>,
 }
 
-/// The expression forms of ANSI SQL that the engine interprets.
-pub(crate) fn core_forms() -> Vec<FormSpec> {
-    let role = |role| NodeRef::Role(role);
-    let when = || {
-        node(
-            role(Role::WhenBranch),
-            seq([word(Keyword::When), expr(), word(Keyword::Then), expr()]),
-        )
-    };
-    vec![
-        FormSpec::new(
-            name!("cast"),
-            role(Role::Cast),
-            seq([
-                word(Keyword::Cast),
-                symbol(Symbol::LParen),
-                expr(),
-                word(Keyword::As),
-                data_type(),
-                symbol(Symbol::RParen),
-            ]),
-        ),
-        FormSpec::new(
-            name!("case"),
-            role(Role::Case),
-            seq([
-                word(Keyword::Case),
-                opt(expr()),
-                when(),
-                many(when()),
-                opt(seq([word(Keyword::Else), expr()])),
-                word(Keyword::End),
-            ]),
-        ),
-        FormSpec::new(
-            name!("extract"),
-            role(Role::Extract),
-            seq([
-                word(Keyword::Extract),
-                symbol(Symbol::LParen),
-                name(),
-                word(Keyword::From),
-                expr(),
-                symbol(Symbol::RParen),
-            ]),
-        ),
-        FormSpec::new(
-            name!("trim"),
-            role(Role::SpecialCall),
-            seq([
-                word(Keyword::Trim),
-                symbol(Symbol::LParen),
-                opt(one_of([
-                    word(Keyword::Leading),
-                    word(Keyword::Trailing),
-                    word(Keyword::Both),
-                ])),
-                opt(expr()),
-                opt(seq([word(Keyword::From), expr()])),
-                symbol(Symbol::RParen),
-            ]),
-        ),
-        FormSpec::new(
-            name!("substring"),
-            role(Role::SpecialCall),
-            seq([
-                word(Keyword::Substring),
-                symbol(Symbol::LParen),
-                expr(),
-                one_of([
-                    seq([
-                        word(Keyword::From),
-                        expr(),
-                        opt(seq([word(Keyword::For), expr()])),
-                    ]),
-                    many(seq([symbol(Symbol::Comma), expr()])),
-                ]),
-                symbol(Symbol::RParen),
-            ]),
-        ),
-        FormSpec::new(
-            name!("position"),
-            role(Role::SpecialCall),
-            seq([
-                word(Keyword::Position),
-                symbol(Symbol::LParen),
-                expr(),
-                many(seq([symbol(Symbol::Comma), expr()])),
-                symbol(Symbol::RParen),
-            ]),
-        ),
-        FormSpec::new(
-            name!("overlay"),
-            role(Role::SpecialCall),
-            seq([
-                word(Keyword::Overlay),
-                symbol(Symbol::LParen),
-                expr(),
-                word(Word::other("PLACING")),
-                expr(),
-                word(Keyword::From),
-                expr(),
-                opt(seq([word(Keyword::For), expr()])),
-                symbol(Symbol::RParen),
-            ]),
-        ),
-        FormSpec::new(
-            name!("quantified"),
-            role(Role::Quantified),
-            seq([
-                one_of([word(Keyword::Any), word(Keyword::All), word(Keyword::Some)]),
-                symbol(Symbol::LParen),
-                one_of([query(), expr()]),
-                symbol(Symbol::RParen),
-            ]),
-        ),
-        FormSpec::new(
-            name!("interval"),
-            role(Role::Interval),
-            seq([
-                word(Word::other("INTERVAL")),
-                literal(),
-                opt(seq([
-                    interval_unit(),
-                    opt(seq([word(Word::other("TO")), interval_unit()])),
-                ])),
-            ]),
-        ),
-        FormSpec::new(
-            name!("typed_literal"),
-            role(Role::TypedLiteral),
-            seq([
-                one_of([
-                    word(Word::other("DATE")),
-                    word(Word::other("TIME")),
-                    word(Word::other("TIMESTAMP")),
-                    word(Word::other("DATETIME")),
-                ]),
-                literal(),
-            ]),
-        ),
-        FormSpec::new(
-            name!("array_literal"),
-            role(Role::ArrayLiteral),
-            seq([
-                word(Word::other("ARRAY")),
-                symbol(Symbol::LBracket),
-                opt(list(expr(), Symbol::Comma)),
-                symbol(Symbol::RBracket),
-            ]),
-        ),
-        FormSpec::new(
-            name!("struct_literal"),
-            role(Role::StructLiteral),
-            seq([
-                word(Word::other("STRUCT")),
-                symbol(Symbol::LParen),
-                opt(list(
-                    seq([expr(), opt(seq([word(Keyword::As), name()]))]),
-                    Symbol::Comma,
-                )),
-                symbol(Symbol::RParen),
-            ]),
-        ),
-    ]
-}
-
-/// One unit of an interval: `YEAR`, `DAY`, and so on.
-fn interval_unit() -> Rule {
-    one_of(
-        [
-            "YEAR", "QUARTER", "MONTH", "WEEK", "DAY", "HOUR", "MINUTE", "SECOND",
-        ]
-        .map(|unit| word(Word::other(unit))),
-    )
-}
-
-/// The statements of ANSI SQL besides a query: `CREATE`, `DROP`, `ALTER TABLE`, `INSERT`,
-/// `UPDATE`, `DELETE` and `MERGE`. A query statement is core grammar.
-pub(crate) fn core_statements() -> Vec<FormSpec> {
-    let role = |role| NodeRef::Role(role);
-    let exists = || opt(seq([word(Word::other("IF")), word(Keyword::Exists)]));
-    let column_names = || {
-        seq([
-            symbol(Symbol::LParen),
-            list(name(), Symbol::Comma),
-            symbol(Symbol::RParen),
-        ])
-    };
-    let column_path = || name_of(NameShape::Path, NameRole::Use, NamePosition::Column);
-    let where_clause = || opt(node(role(Role::Where), seq([word(Keyword::Where), expr()])));
-    let returning = || {
-        opt(node(
-            role(Role::Returning),
-            seq([word(Word::other("RETURNING")), list(expr(), Symbol::Comma)]),
-        ))
-    };
-    let default_or_expr = || one_of([word(Keyword::Default), expr()]);
-    let alias = || opt(seq([opt(word(Keyword::As)), defined_name()]));
-    let tables = || list(table_reference(), Symbol::Comma);
-    let assignments = || {
-        node(
-            role(Role::SetClause),
-            seq([
-                word(Keyword::Set),
-                list(
-                    node(
-                        role(Role::Assignment),
-                        seq([column_path(), symbol(Symbol::Eq), default_or_expr()]),
-                    ),
-                    Symbol::Comma,
-                ),
-            ]),
-        )
-    };
-    let values = || {
-        node(
-            role(Role::Values),
-            seq([
-                word(Keyword::Values),
-                list(
-                    node(
-                        role(Role::ValuesRow),
-                        seq([
-                            symbol(Symbol::LParen),
-                            list(default_or_expr(), Symbol::Comma),
-                            symbol(Symbol::RParen),
-                        ]),
-                    ),
-                    Symbol::Comma,
-                ),
-            ]),
-        )
-    };
-    let references = || {
-        seq([
-            word(Keyword::References),
-            qualified_name(),
-            opt(column_names()),
-        ])
-    };
-    let check = || {
-        seq([
-            word(Keyword::Check),
-            symbol(Symbol::LParen),
-            expr(),
-            symbol(Symbol::RParen),
-        ])
-    };
-    let column_constraint = || {
-        node(
-            role(Role::Constraint),
-            one_of([
-                seq([word(Keyword::Not), word(Keyword::Null)]),
-                word(Keyword::Null),
-                seq([word(Keyword::Primary), word(Word::other("KEY"))]),
-                word(Keyword::Unique),
-                seq([word(Keyword::Default), expr()]),
-                references(),
-                check(),
-            ]),
-        )
-    };
-    let table_constraint = || {
-        node(
-            role(Role::Constraint),
-            seq([
-                opt(seq([word(Keyword::Constraint), defined_name()])),
-                one_of([
-                    seq([
-                        word(Keyword::Primary),
-                        word(Word::other("KEY")),
-                        column_names(),
-                    ]),
-                    seq([word(Keyword::Unique), column_names()]),
-                    seq([
-                        word(Keyword::Foreign),
-                        word(Word::other("KEY")),
-                        column_names(),
-                        references(),
-                    ]),
-                    check(),
-                ]),
-            ]),
-        )
-    };
-    let column_def = || {
-        node(
-            role(Role::ColumnDef),
-            seq([defined_name(), opt(data_type()), many(column_constraint())]),
-        )
-    };
-    let table_element = || one_of([table_constraint(), column_def()]);
-    let alter_action = || {
-        node(
-            role(Role::AlterAction),
-            one_of([
-                seq([
-                    word(Word::other("ADD")),
-                    opt(word(Keyword::Column)),
-                    table_element(),
-                ]),
-                seq([
-                    word(Keyword::Drop),
-                    opt(word(Keyword::Column)),
-                    exists(),
-                    name(),
-                    opt(one_of([
-                        word(Word::other("CASCADE")),
-                        word(Word::other("RESTRICT")),
-                    ])),
-                ]),
-                seq([
-                    word(Word::other("RENAME")),
-                    one_of([
-                        seq([word(Keyword::To), defined_name()]),
-                        seq([
-                            opt(word(Keyword::Column)),
-                            name(),
-                            word(Keyword::To),
-                            defined_name(),
-                        ]),
-                    ]),
-                ]),
-                seq([
-                    word(Keyword::Alter),
-                    opt(word(Keyword::Column)),
-                    name(),
-                    opt(seq([word(Keyword::Set), word(Word::other("DATA"))])),
-                    word(Word::other("TYPE")),
-                    data_type(),
-                ]),
-            ]),
-        )
-    };
-    let merge_action = || {
-        one_of([
-            seq([word(Keyword::Update), assignments()]),
-            word(Keyword::Delete),
-            seq([
-                word(Keyword::Insert),
-                opt(column_names()),
-                one_of([
-                    values(),
-                    word(Keyword::Row),
-                    seq([word(Keyword::Default), word(Keyword::Values)]),
-                ]),
-            ]),
-        ])
-    };
-    let merge_when = || {
-        node(
-            role(Role::MergeWhen),
-            seq([
-                word(Keyword::When),
-                opt(word(Keyword::Not)),
-                word(Word::other("MATCHED")),
-                opt(seq([
-                    word(Keyword::By),
-                    one_of([word(Word::other("SOURCE")), word(Word::other("TARGET"))]),
-                ])),
-                opt(seq([word(Keyword::And), expr()])),
-                word(Keyword::Then),
-                merge_action(),
-            ]),
-        )
-    };
-    vec![
-        FormSpec::new(
-            name!("create"),
-            role(Role::Create),
-            seq([
-                word(Keyword::Create),
-                opt(seq([word(Keyword::Or), word(Word::other("REPLACE"))])),
-                opt(one_of([
-                    word(Word::other("TEMPORARY")),
-                    word(Word::other("TEMP")),
-                ])),
-                one_of([word(Keyword::Table), word(Word::other("VIEW"))]),
-                opt(seq([
-                    word(Word::other("IF")),
-                    word(Keyword::Not),
-                    word(Keyword::Exists),
-                ])),
-                defined_path(),
-                one_of([
-                    seq([
-                        symbol(Symbol::LParen),
-                        list(table_element(), Symbol::Comma),
-                        symbol(Symbol::RParen),
-                        opt(seq([word(Keyword::As), query()])),
-                    ]),
-                    seq([word(Keyword::As), query()]),
-                ]),
-            ]),
-        ),
-        FormSpec::new(
-            name!("drop"),
-            role(Role::Drop),
-            seq([
-                word(Keyword::Drop),
-                one_of([
-                    word(Keyword::Table),
-                    word(Word::other("VIEW")),
-                    word(Word::other("SCHEMA")),
-                    word(Word::other("INDEX")),
-                ]),
-                exists(),
-                list(qualified_name(), Symbol::Comma),
-                opt(one_of([
-                    word(Word::other("CASCADE")),
-                    word(Word::other("RESTRICT")),
-                ])),
-            ]),
-        ),
-        FormSpec::new(
-            name!("alter"),
-            role(Role::Alter),
-            seq([
-                word(Keyword::Alter),
-                word(Keyword::Table),
-                exists(),
-                qualified_name(),
-                list(alter_action(), Symbol::Comma),
-            ]),
-        ),
-        FormSpec::new(
-            name!("insert"),
-            role(Role::Insert),
-            seq([
-                word(Keyword::Insert),
-                word(Keyword::Into),
-                qualified_name(),
-                opt(column_names()),
-                one_of([
-                    values(),
-                    seq([word(Keyword::Default), word(Keyword::Values)]),
-                    query(),
-                ]),
-                returning(),
-            ]),
-        ),
-        FormSpec::new(
-            name!("update"),
-            role(Role::Update),
-            seq([
-                word(Keyword::Update),
-                qualified_name(),
-                alias(),
-                assignments(),
-                opt(seq([word(Keyword::From), tables()])),
-                where_clause(),
-                returning(),
-            ]),
-        ),
-        FormSpec::new(
-            name!("delete"),
-            role(Role::Delete),
-            seq([
-                word(Keyword::Delete),
-                word(Keyword::From),
-                qualified_name(),
-                alias(),
-                opt(seq([word(Keyword::Using), tables()])),
-                where_clause(),
-                returning(),
-            ]),
-        ),
-        FormSpec::new(
-            name!("merge"),
-            role(Role::Merge),
-            seq([
-                word(Keyword::Merge),
-                opt(word(Keyword::Into)),
-                table_reference(),
-                word(Keyword::Using),
-                table_reference(),
-                word(Keyword::On),
-                expr(),
-                merge_when(),
-                many(merge_when()),
-            ]),
-        ),
-    ]
-}
-
-/// The joins of ANSI SQL: `[NATURAL] [INNER | LEFT | RIGHT | FULL [OUTER] | CROSS] JOIN table
-/// [ON expr | USING (columns)]`.
-pub(crate) fn core_joins() -> Vec<FormSpec> {
-    let kind = one_of([
-        word(Keyword::Inner),
-        seq([
-            one_of([
-                word(Keyword::Left),
-                word(Keyword::Right),
-                word(Keyword::Full),
-            ]),
-            opt(word(Keyword::Outer)),
-        ]),
-        word(Keyword::Cross),
-    ]);
-    let condition = one_of([
-        node(
-            NodeRef::Role(Role::JoinOn),
-            seq([word(Keyword::On), expr()]),
-        ),
-        node(
-            NodeRef::Role(Role::JoinUsing),
-            seq([
-                word(Keyword::Using),
-                symbol(Symbol::LParen),
-                list(name(), Symbol::Comma),
-                symbol(Symbol::RParen),
-            ]),
-        ),
-    ]);
-    vec![FormSpec::new(
-        name!("join"),
-        NodeRef::Role(Role::Join),
-        seq([
-            opt(word(Keyword::Natural)),
-            opt(kind),
-            word(Keyword::Join),
-            table_reference(),
-            opt(condition),
-        ]),
-    )]
-}
-
 /// An extra form of a table in `FROM`, such as `@stage`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -1084,171 +554,17 @@ pub struct ClauseSlot {
     /// What parses the clause, which also says which clause it is ([`ClauseSlot::key`]).
     pub clause: SlotClause,
     /// The ways the clause can begin (see [`Rule::dispatch_keys`]), computed once when the dialect
-    /// is built. A core clause begins with its ANSI words.
+    /// is built.
     pub dispatch: Vec<Vec<Terminal>>,
 }
 
 /// What parses the clause of a slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlotClause {
-    /// `FROM`, which the parser's own code handles.
-    From,
-    /// A rule the engine interprets: a core clause's, or one a dialect declared.
+    /// A rule the engine interprets.
     Rule(ClauseSpec),
     /// A hook of the dialect.
     Hook(HookClause),
-}
-
-catalog! {
-/// A clause of an ANSI SELECT after the select list, in the order they appear. The core
-/// grammar implements the ones it implements; the names let a dialect place a clause relative to
-/// any of them, and the words stop a dialect clause from shadowing one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CoreClause {
-    From => "from",
-    Where => "where",
-    GroupBy => "group_by",
-    Having => "having",
-    Window => "window",
-    OrderBy => "order_by",
-    Limit => "limit",
-}
-}
-
-impl CoreClause {
-    /// The words the clause begins with.
-    pub fn words(self) -> Vec<Word> {
-        match self {
-            Self::From => vec![Keyword::From.into()],
-            Self::Where => vec![Keyword::Where.into()],
-            Self::GroupBy => vec![Keyword::Group.into(), Keyword::By.into()],
-            Self::Having => vec![Keyword::Having.into()],
-            Self::Window => vec![Keyword::Window.into()],
-            Self::OrderBy => vec![Keyword::Order.into(), Keyword::By.into()],
-            Self::Limit => vec![Word::other("LIMIT")],
-        }
-    }
-
-    /// The grammar of the clause that the engine interprets, with the role of its node. `FROM`
-    /// has none: the core grammar handles `FROM` itself.
-    pub(crate) fn grammar(self) -> Option<(Role, Rule)> {
-        Some(match self {
-            Self::From => return None,
-            Self::Where => (Role::Where, seq([word(Keyword::Where), expr()])),
-            Self::GroupBy => (
-                Role::GroupBy,
-                seq([
-                    word(Keyword::Group),
-                    word(Keyword::By),
-                    list(expr(), Symbol::Comma),
-                ]),
-            ),
-            Self::Having => (Role::Having, seq([word(Keyword::Having), expr()])),
-            Self::Window => (
-                Role::Window,
-                seq([
-                    word(Keyword::Window),
-                    list(
-                        node(
-                            NodeRef::Role(Role::NamedWindow),
-                            seq([defined_name(), word(Keyword::As), window_body()]),
-                        ),
-                        Symbol::Comma,
-                    ),
-                ]),
-            ),
-            Self::OrderBy => (Role::OrderBy, order_by_rule()),
-            Self::Limit => (
-                Role::Limit,
-                seq([
-                    word(Word::other("LIMIT")),
-                    expr(),
-                    opt(seq([word(Keyword::Offset), expr()])),
-                ]),
-            ),
-        })
-    }
-}
-
-/// `ORDER BY key [ASC | DESC] [NULLS FIRST | LAST] {, key ...}`.
-fn order_by_rule() -> Rule {
-    seq([
-        word(Keyword::Order),
-        word(Keyword::By),
-        list(
-            node(
-                NodeRef::Role(Role::SortItem),
-                seq([
-                    expr(),
-                    opt(one_of([
-                        word(Word::other("ASC")),
-                        word(Word::other("DESC")),
-                    ])),
-                    opt(seq([
-                        word(Word::other("NULLS")),
-                        one_of([word(Word::other("FIRST")), word(Word::other("LAST"))]),
-                    ])),
-                ]),
-            ),
-            Symbol::Comma,
-        ),
-    ])
-}
-
-/// `( [PARTITION BY exprs] [ORDER BY keys] [frame] )`.
-fn window_body() -> Rule {
-    let bound = || {
-        one_of([
-            seq([
-                word(Word::other("UNBOUNDED")),
-                one_of([
-                    word(Word::other("PRECEDING")),
-                    word(Word::other("FOLLOWING")),
-                ]),
-            ]),
-            seq([word(Keyword::Current), word(Keyword::Row)]),
-            seq([
-                expr(),
-                one_of([
-                    word(Word::other("PRECEDING")),
-                    word(Word::other("FOLLOWING")),
-                ]),
-            ]),
-        ])
-    };
-    let frame = node(
-        NodeRef::Role(Role::WindowFrame),
-        seq([
-            one_of([
-                word(Keyword::Rows),
-                word(Keyword::Range),
-                word(Keyword::Groups),
-            ]),
-            one_of([
-                seq([word(Keyword::Between), bound(), word(Keyword::And), bound()]),
-                bound(),
-            ]),
-        ]),
-    );
-    node(
-        NodeRef::Role(Role::WindowSpec),
-        seq([
-            symbol(Symbol::LParen),
-            opt(seq([
-                word(Keyword::Partition),
-                word(Keyword::By),
-                list(expr(), Symbol::Comma),
-            ])),
-            opt(node(NodeRef::Role(Role::OrderBy), order_by_rule())),
-            opt(frame),
-            symbol(Symbol::RParen),
-        ]),
-    )
-}
-
-/// What `OVER` takes: a window's name, or its definition in parentheses.
-pub(crate) fn window_spec_rule() -> Rule {
-    one_of([window_body(), name()])
 }
 
 /// One terminal that a rule begins with, used to tell two forms apart by lookahead. Words are
@@ -1260,6 +576,36 @@ pub enum Terminal {
     Token(Name),
     /// A literal: a number, a string or a parameter.
     Literal,
+}
+
+impl Terminal {
+    /// The terminal as written: a word or symbol itself, a token form by its name.
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Word(word) => word.text(),
+            Self::Symbol(symbol) => symbol.text(),
+            Self::Token(name) => name.as_str(),
+            Self::Literal => "a literal",
+        }
+    }
+}
+
+impl From<Word> for Terminal {
+    fn from(word: Word) -> Self {
+        Self::Word(word)
+    }
+}
+
+impl From<Keyword> for Terminal {
+    fn from(keyword: Keyword) -> Self {
+        Self::Word(keyword.into())
+    }
+}
+
+impl From<Symbol> for Terminal {
+    fn from(symbol: Symbol) -> Self {
+        Self::Symbol(symbol)
+    }
 }
 
 /// The most terminals the engine looks at to choose between forms.
@@ -1317,7 +663,6 @@ impl ClauseSlot {
     /// Which clause this slot is, for anchors and messages.
     pub fn key(&self) -> ClauseKey {
         match &self.clause {
-            SlotClause::From => CoreClause::From.into(),
             SlotClause::Rule(spec) => spec.name.clone().into(),
             SlotClause::Hook(clause) => ClauseKey::Hook(clause.clone()),
         }
@@ -1327,15 +672,6 @@ impl ClauseSlot {
     pub fn spec(&self) -> Option<&ClauseSpec> {
         match &self.clause {
             SlotClause::Rule(spec) => Some(spec),
-            SlotClause::From | SlotClause::Hook(_) => None,
-        }
-    }
-
-    /// The core clause this slot is, or `None` for a clause a dialect declared.
-    pub fn core(&self) -> Option<CoreClause> {
-        match &self.clause {
-            SlotClause::From => Some(CoreClause::From),
-            SlotClause::Rule(spec) => CoreClause::from_name(spec.name.as_str()),
             SlotClause::Hook(_) => None,
         }
     }
@@ -1374,6 +710,7 @@ impl std::fmt::Display for Separator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::name;
 
     fn keys(rule: &Rule) -> Vec<Vec<String>> {
         dispatch_keys_of(rule)

@@ -316,7 +316,7 @@ fn type_spellings_reject_invalid_and_duplicate_spellings() {
             spelling: "1BIT".into()
         }
         .to_string(),
-        "`1BIT` is not a valid type name (nodes are CamelCase; everything else is lower_snake_case)"
+        "`1BIT` is not a valid type name (1 to 8 words, each starting with a letter)"
     );
 }
 

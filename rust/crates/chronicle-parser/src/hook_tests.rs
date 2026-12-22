@@ -3,11 +3,11 @@
 //! recovery synchronises on every hook's first words.
 
 use super::{Event, Expectation, Input, NoProgress, ParseErrorKind, Syntax, grammar, parse};
-use crate::ansi;
 use crate::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 use crate::operator_form::{Symbol, Word};
 use crate::spec::Terminal;
 use crate::test_dialect::TestDialect;
+use crate::test_sql as sql;
 use chronicle_lexer::{SourceText, TextRange, TextSize};
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
 
@@ -101,7 +101,7 @@ impl SyntaxHook for Tolerant {
 }
 
 fn hooks() -> Syntax {
-    TestDialect::builder("hooks", ansi::syntax().lexical().clone())
+    TestDialect::builder("hooks", sql::syntax().lexical().clone())
         .reserve([
             Word::other("STALL"),
             Word::other("NEST"),
@@ -178,7 +178,7 @@ impl SyntaxHook for Loads {
 fn a_token_form_a_hook_eats_gets_the_same_name_node_as_in_a_rule() {
     let lexing = chronicle_lexer::LexicalConfig {
         word_prefixes: vec![Symbol::At],
-        ..ansi::syntax().lexical().clone()
+        ..sql::syntax().lexical().clone()
     };
     let dialect = TestDialect::builder("loads", lexing)
         .reserve([Word::other("LOAD")])
@@ -339,7 +339,12 @@ fn recovery_synchronises_on_a_hooks_first_words() {
     let parsed = parse(source, &hooks());
     assert_eq!(parsed.syntax().to_string(), source);
     assert_eq!(parsed.errors().len(), 1, "{:?}", parsed.errors());
-    assert_eq!(parsed.errors()[0].expected(), Some(&Expectation::Statement));
+    assert_eq!(
+        parsed.errors()[0].expected(),
+        Some(&Expectation::Statement(
+            ["SELECT", "WITH", "CREATE"].map(Word::other).into()
+        ))
+    );
     assert_eq!(parsed.errors()[0].span(), text_range(10, 11));
     let nested = hooks().hook_kind::<Nested>().unwrap();
     assert_eq!(nodes_of(&parsed.syntax(), nested), ["NEST (1)", "(1)"]);
@@ -347,7 +352,7 @@ fn recovery_synchronises_on_a_hooks_first_words() {
 
 #[test]
 fn a_dialect_without_the_hook_does_not_know_its_words() {
-    assert!(parse("NEST (1)", &ansi::syntax()).into_result().is_err());
+    assert!(parse("NEST (1)", &sql::syntax()).into_result().is_err());
 }
 
 #[test]
@@ -431,7 +436,7 @@ impl SyntaxHook for Unregistered {
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        Err(p.expected(Expectation::Statement))
+        Err(p.expected(Expectation::Literal))
     }
 }
 
@@ -510,7 +515,7 @@ impl SyntaxHook for Chooses {
 }
 
 fn careless() -> Syntax {
-    TestDialect::builder("careless", ansi::syntax().lexical().clone())
+    TestDialect::builder("careless", sql::syntax().lexical().clone())
         .reserve(["SKIP", "SPIN", "BORROW", "DEEP", "BUMP", "CHOOSE"].map(Word::other))
         .statement(SkipsToCloser)
         .statement(Spins)
@@ -599,8 +604,9 @@ fn a_self_recursive_hook_on_deeply_nested_input_gives_the_nesting_error() {
             limit: crate::parser::MAX_DEPTH
         }
     );
-    // The hook opened MAX_DEPTH nodes; the next `DEEP` is the one too deep.
-    let start = 5 * u32::try_from(crate::parser::MAX_DEPTH).unwrap();
+    // The hook opened MAX_DEPTH nodes past the ones not counted; the next `DEEP` is the one too deep.
+    let opened = crate::parser::MAX_DEPTH + crate::hook::UNCOUNTED_NODES;
+    let start = 5 * u32::try_from(opened).unwrap();
     assert_eq!(error.span(), text_range(start, start + 4));
 }
 

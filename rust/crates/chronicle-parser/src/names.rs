@@ -15,12 +15,10 @@
 //! ```
 //!
 //! A name that is not a literal comes from [`Name::new`] or [`NodeName::new`], which report why it
-//! is not accepted. The ANSI grammar's own levels and clauses are not names at all but
-//! [`AnsiLevel`] and [`crate::spec::CoreClause`], and a [`LevelKey`] or [`ClauseKey`] says
-//! which of the two a reference is.
+//! is not accepted. An operator level is known by its [`Name`]. A [`ClauseKey`] is the hook that parses a
+//! clause, or the name of one a rule describes.
 
 use crate::hook::HookClause;
-use crate::spec::CoreClause;
 pub use chronicle_language::{InvalidName, Name};
 use std::borrow::Cow;
 use std::fmt;
@@ -94,93 +92,9 @@ macro_rules! node_name {
     }};
 }
 
-/// The precedence levels of ANSI SQL, loosest first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum AnsiLevel {
-    Or,
-    And,
-    Not,
-    Is,
-    Comparison,
-    Predicate,
-    Additive,
-    Multiplicative,
-    Unary,
-    Cast,
-}
-
-impl AnsiLevel {
-    pub const ALL: [Self; 10] = [
-        Self::Or,
-        Self::And,
-        Self::Not,
-        Self::Is,
-        Self::Comparison,
-        Self::Predicate,
-        Self::Additive,
-        Self::Multiplicative,
-        Self::Unary,
-        Self::Cast,
-    ];
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Or => "or",
-            Self::And => "and",
-            Self::Not => "not",
-            Self::Is => "is",
-            Self::Comparison => "comparison",
-            Self::Predicate => "predicate",
-            Self::Additive => "additive",
-            Self::Multiplicative => "multiplicative",
-            Self::Unary => "unary",
-            Self::Cast => "cast",
-        }
-    }
-}
-
-/// A precedence level: one of the ANSI ones, or one a dialect added.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum LevelKey {
-    Ansi(AnsiLevel),
-    Custom(Name),
-}
-
-impl LevelKey {
-    pub fn as_str(&self) -> &str {
-        match self {
-            Self::Ansi(level) => level.name(),
-            Self::Custom(name) => name.as_str(),
-        }
-    }
-}
-
-impl From<AnsiLevel> for LevelKey {
-    fn from(level: AnsiLevel) -> Self {
-        Self::Ansi(level)
-    }
-}
-
-impl From<Name> for LevelKey {
-    /// A name that spells an ANSI level is that level, so one level has one key.
-    fn from(name: Name) -> Self {
-        AnsiLevel::ALL
-            .into_iter()
-            .find(|level| level.name() == name.as_str())
-            .map_or(Self::Custom(name), Self::Ansi)
-    }
-}
-
-impl fmt::Display for LevelKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// A clause of a slot set: one of SELECT's core clauses, or one a dialect added.
+/// A clause of a slot set.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ClauseKey {
-    Core(CoreClause),
     /// A clause a rule parses, by the name the dialect declared.
     Custom(Name),
     /// A clause a hook parses: the hook's type, with no name.
@@ -190,31 +104,15 @@ pub enum ClauseKey {
 impl ClauseKey {
     pub fn as_str(&self) -> &str {
         match self {
-            Self::Core(core) => core.name(),
             Self::Custom(name) => name.as_str(),
             Self::Hook(clause) => clause.words(),
         }
     }
-
-    /// The core clause this is, if it is one.
-    pub fn core(&self) -> Option<CoreClause> {
-        match self {
-            Self::Core(core) => Some(*core),
-            Self::Custom(_) | Self::Hook(_) => None,
-        }
-    }
-}
-
-impl From<CoreClause> for ClauseKey {
-    fn from(core: CoreClause) -> Self {
-        Self::Core(core)
-    }
 }
 
 impl From<Name> for ClauseKey {
-    /// A name that spells a core clause is that clause, so one clause has one key.
     fn from(name: Name) -> Self {
-        CoreClause::from_name(name.as_str()).map_or(Self::Custom(name), Self::Core)
+        Self::Custom(name)
     }
 }
 
@@ -227,7 +125,6 @@ impl fmt::Display for ClauseKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::name;
 
     #[test]
     fn names_check_their_shape_and_are_different_types() {
@@ -235,16 +132,5 @@ mod tests {
         assert!(NodeName::new("stage").is_err());
         assert!(NodeName::new("Stage_Ref").is_err());
         assert_eq!(node_name!("AB").to_string(), "AB");
-    }
-
-    #[test]
-    fn keys_say_whether_a_reference_is_ansi_or_the_dialects() {
-        assert_eq!(LevelKey::from(AnsiLevel::Additive).as_str(), "additive");
-        assert_eq!(LevelKey::from(name!("pipe")).as_str(), "pipe");
-        assert_eq!(
-            ClauseKey::from(CoreClause::Having).core(),
-            Some(CoreClause::Having)
-        );
-        assert_eq!(ClauseKey::from(name!("qualify")).core(), None);
     }
 }

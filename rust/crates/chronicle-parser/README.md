@@ -11,12 +11,10 @@ Concatenating every token in the tree reproduces the source exactly, including f
 ## Public API
 
 - `parse(source, &syntax) -> Parse`: the one entry point, given the `Syntax` the parser reads (D90); a dialect's users call `chronicle_authoring::parse(source, &dialect)`. It always returns a tree, plus `errors()`; an editor uses that directly, and a batch tool calls `.into_result()` to get the tree or every error found.
-- `Parse`: the immutable green tree and the `Syntax` it was parsed with (`Send + Sync`). `syntax()` gives a navigable tree; `dialect()` is the label of the dialect that produced it; `kind_name()` names dialect-private kinds; `added_constructs()` lists what the dialect adds to ANSI; `into_result()` turns it into `Result`.
+- `Parse`: the immutable green tree and the `Syntax` it was parsed with (`Send + Sync`). `syntax()` gives a navigable tree; `dialect()` is the label of the dialect that produced it; `kind_name()` names dialect-private kinds; `added_constructs()` lists the constructs that have a kind of the dialect's own; `into_result()` turns it into `Result`.
 - `ParseError` / `ParseErrors`: typed errors with exact spans (conventions R8, R9). `ParseError::to_diagnostic(source)` converts to the one diagnostic model in `chronicle-diagnostics`, which also renders it. The `chronicle` facade has `render_parse_errors` and `render_short`.
-- `Syntax`, its builder and `SyntaxError`, with the grammar vocabulary (`spec`, `operators`, `operator_form`, `names`, `extension`) and the hook API (`hook`: `SyntaxHook`, `ParserApi`, `Reported`). `Dialect` is assembled from a `Syntax` in `chronicle-authoring`.
-- SCAFFOLD(M20-12): `ansi`, ANSI's lexing, words, name rules, type spellings and grammar tables, with `ansi::syntax()` for the parser's tests.
-
-- `added_constructs(&Syntax)` lists the node kinds a dialect adds beyond ANSI, so lowering can report dialect syntax it does not handle by name.
+- `Syntax`, its builder and `SyntaxError`, with the grammar vocabulary (`spec`, `operators`, `operator_form`, `names`, `extension`) and the hook API (`hook`: `SyntaxHook`, `ParserApi`, `Reported`). `Dialect` is assembled from a `Syntax` in `chronicle-authoring`. The crate names no dialect and holds no SQL words: every one it reads or expects comes from the `Syntax`.
+- `added_constructs(&Syntax)` lists the node kinds a dialect adds beyond the core ones, so lowering can report dialect syntax it does not handle by name.
 
 Nothing else is public: the event stream and the tree builder are internal.
 
@@ -38,13 +36,15 @@ These are implementation terms; Chronicle's domain terms are in [GLOSSARY.md](..
 
 ## What parses today
 
+What a dialect's hooks and tables describe, and nothing without one. With `ansi` (`chronicle_dialects::ansi`), which the other built-in dialects extend:
+
 - Queries: `SELECT`, CTEs (`WITH`, `RECURSIVE`, `[NOT] MATERIALIZED`), set operations with precedence, subqueries, joins, windows.
 - Expressions through a Pratt parser that reads the dialect's operator table, including `INTERVAL`, typed literals, `ARRAY[...]` and `STRUCT(...)`.
 - DML: `INSERT`, `UPDATE`, `DELETE`, `MERGE`. DDL: `CREATE`, `ALTER`, `DROP`.
 - Multi-statement files.
 - Clauses, statements and expression forms a dialect declares, plus registered extensions.
 
-The built-in dialects (`ansi`, the ANSI SQL baseline; a minimal `postgres`; `snowflake`, a wiring example rather than full Snowflake; and `sqlite`) live in `chronicle-dialects`; parser tests build their own small dialects. None of this is a claim of ANSI SQL conformance.
+The built-in dialects (`ansi`, the ANSI SQL baseline; a minimal `postgres`; `snowflake`, a wiring example rather than full Snowflake; and `sqlite`) live in `chronicle-dialects`, with ANSI's grammar tests; the parser's own tests run a small grammar of test hooks (`test_sql`). None of this is a claim of ANSI SQL conformance.
 
 ## Recovery
 
@@ -58,8 +58,8 @@ Nesting deeper than `MAX_DEPTH` (256) is the error `NestingTooDeep`; lookahead i
 
 ## Layout
 
-Grammar is organised by production family in `src/grammar/` (`statement.rs`, `query.rs`, `select.rs`, `from.rs`, `expr.rs`, `name.rs`, `engine.rs` for dialect-declared syntax, and `hooks.rs` for running hooks). Errors are in `src/error.rs`, and their diagnostics in `src/error/diagnose.rs`.
+`src/grammar/` holds what the engine does around a dialect's constructs, one module per production family: `statement.rs`, `query.rs` (query terms and set operators), `from.rs`, `expr.rs` (the Pratt loop), `name.rs`, `engine.rs` for dispatch, clause slots and the `Rule` interpreter, and `hooks.rs` for running hooks. The hook API is `src/hook.rs`, and `src/syntax/` builds and checks a `Syntax`. Errors are in `src/error.rs`, and their diagnostics in `src/error/diagnose.rs`.
 
 ## Changes coming
 
-`engine.rs` interprets dialect `Rule` values linked by name strings. Typed hooks replace it (decisions.md D73, roadmap M20): a dialect's syntax hook parses its own construct through a parser API and emits the same lossless events.
+`engine.rs` still interprets the `Rule` values Snowflake declares. M20-03 ports them to typed hooks and deletes the interpreter (decisions.md D73).

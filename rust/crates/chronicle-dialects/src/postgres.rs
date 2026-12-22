@@ -21,13 +21,13 @@
 //! assert!(parsed.errors().is_empty());
 //! ```
 
+use crate::ansi::OperatorLevel;
 use chronicle_authoring::lexical::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarSign, Escapes,
     IdentifierContent, IdentifierPrefix, LeadingUnderscore, LengthMultipliers, LineComment, Names,
     NumberForms, PointNumbers, RadixIntegers, Repertoire, StringContent, StringContinuation,
     Whitespace,
 };
-use chronicle_authoring::names::AnsiLevel;
 use chronicle_authoring::operator_form::Symbol;
 use chronicle_authoring::operators::Operator;
 use chronicle_authoring::{
@@ -120,7 +120,7 @@ fn build() -> Dialect {
         .extends(&crate::ansi::dialect())
         .fold(Fold::Lower)
         .default_schema("public")
-        .operator(AnsiLevel::Comparison, Operator::infix(Symbol::BangEq))
+        .operator(OperatorLevel::Comparison, Operator::infix(Symbol::BangEq))
         .build()
         .unwrap_or_else(|error| unreachable!("the postgres dialect is valid: {error}"))
 }

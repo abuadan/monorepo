@@ -4,11 +4,11 @@
 
 use super::{Event, Expectation, Input, NoProgress, ParseErrorKind, Syntax, grammar, parse};
 use crate::hook::{After, Before, First, FirstWords, ParserApi, Reported, SyntaxHook};
-use crate::names::AnsiLevel;
 use crate::operator_form::{Symbol, Word};
-use crate::spec::{self, CoreClause, FormSpec, NamePosition, NodeRef, Separator, Terminal};
+use crate::spec::{self, FormSpec, NamePosition, NodeRef, Separator, Terminal};
 use crate::test_dialect::TestDialect;
-use crate::{SyntaxError, ansi, name, node_name};
+use crate::test_sql as sql;
+use crate::{SyntaxError, name, node_name};
 use chronicle_language::Keyword;
 use chronicle_lexer::{SourceText, TextRange, TextSize};
 use chronicle_syntax::{SyntaxKind, SyntaxNode};
@@ -38,10 +38,11 @@ enum At {
     TableFactor,
     Join,
     QueryTerm,
+    Query,
 }
 
 impl At {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Statement,
         Self::Clause,
         Self::Expression,
@@ -51,26 +52,28 @@ impl At {
         Self::TableFactor,
         Self::Join,
         Self::QueryTerm,
+        Self::Query,
     ];
 
     fn register(self, dialect: TestDialect, hook: impl SyntaxHook) -> TestDialect {
         match self {
             Self::Statement => dialect.statement(hook),
-            Self::Clause => dialect.clause::<ansi::Select>(hook, After(CoreClause::Having)),
+            Self::Clause => dialect.clause::<sql::Select>(hook, After(sql::Having)),
             Self::Expression => dialect.expression(hook),
-            Self::Prefix => dialect.prefix(AnsiLevel::Unary, hook),
-            Self::Infix => dialect.infix(AnsiLevel::Additive, hook),
-            Self::Postfix => dialect.postfix(AnsiLevel::Is, hook),
+            Self::Prefix => dialect.prefix(sql::Level::Unary, hook),
+            Self::Infix => dialect.infix(sql::Level::Additive, hook),
+            Self::Postfix => dialect.postfix(sql::Level::Is, hook),
             Self::TableFactor => dialect.table_factor(hook),
             Self::Join => dialect.join(hook),
             Self::QueryTerm => dialect.query_term(hook),
+            Self::Query => dialect.query(hook),
         }
     }
 
     /// SQL that is valid up to where a construct of this place begins.
     fn before(self) -> &'static str {
         match self {
-            Self::Statement => "",
+            Self::Statement | Self::Query => "",
             Self::Clause | Self::Join => "SELECT a FROM t ",
             Self::Expression | Self::Prefix => "SELECT ",
             Self::Infix | Self::Postfix => "SELECT a ",
@@ -83,6 +86,8 @@ impl At {
     fn after_a_mistake(self) -> &'static str {
         match self {
             Self::Statement | Self::QueryTerm => "SELECT 1; ) ",
+            // Every query runs the hook, so there is no `SELECT` to put before it.
+            Self::Query => ") ",
             Self::Clause | Self::Join => "SELECT a FROM 1 ",
             Self::Expression | Self::Prefix => "SELECT ), ",
             Self::Infix | Self::Postfix => "SELECT ), a ",
@@ -140,7 +145,7 @@ impl SyntaxHook for Unregistered {
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        Err(p.expected(Expectation::Statement))
+        Err(p.expected(Expectation::Literal))
     }
 }
 
@@ -227,14 +232,24 @@ impl SyntaxHook for Probe {
 }
 
 fn dialect() -> TestDialect {
-    TestDialect::builder("places", ansi::syntax().lexical().clone())
+    TestDialect::builder("places", sql::syntax().lexical().clone())
 }
 
-/// ANSI plus the probe at `at`.
+/// The test grammar with `PROBE` a word, and room for a hook at `at`: a dialect has one query hook,
+/// so a probe of that place goes where there is none yet.
+fn with_room_at(at: At) -> TestDialect {
+    let base = match at {
+        At::Query => {
+            TestDialect::builder("places", sql::lexical()).extends(sql::without_query_hook())
+        }
+        _ => dialect(),
+    };
+    base.reserve([Word::other("PROBE")])
+}
+
+/// The test grammar plus the probe at `at`.
 fn probe(at: At, does: Does) -> Syntax {
-    at.register(dialect().reserve([Word::other("PROBE")]), Probe(does))
-        .build()
-        .unwrap()
+    at.register(with_room_at(at), Probe(does)).build().unwrap()
 }
 
 /// Parses on a thread with the default stack and fails if it takes longer than the bound; checks
@@ -356,10 +371,14 @@ fn a_hook_that_consumes_nothing_is_reported_at_every_place_and_the_parse_ends() 
         );
         let start = at.before().len();
         assert_eq!(error.span(), range(start, start + 5), "{at:?}");
-        assert!(
-            texts(&parsed.syntax(), SyntaxKind::Select).contains(&"SELECT 2".to_owned()),
-            "{at:?}: the next statement still parses"
-        );
+        match at {
+            // The same hook runs for the next query, which is reached and reported too.
+            At::Query => assert_eq!(parsed.errors()[1].span(), range(9, 15)),
+            _ => assert!(
+                texts(&parsed.syntax(), SyntaxKind::Select).contains(&"SELECT 2".to_owned()),
+                "{at:?}: the next statement still parses"
+            ),
+        }
     }
 }
 
@@ -663,17 +682,18 @@ impl SyntaxHook for Rival {
 #[test]
 fn two_hooks_at_one_place_cannot_begin_alike() {
     for at in At::ALL {
-        let base = at.register(dialect().reserve([Word::other("PROBE")]), Probe(Does::Well));
-        // Both clauses go directly after HAVING, so the later one comes first in the set.
-        let (first, second) = match at {
-            At::Clause => ("Rival", "Probe"),
-            _ => ("Probe", "Rival"),
+        let base = at.register(with_room_at(at), Probe(Does::Well));
+        let expected = match at {
+            // Both clauses go directly after HAVING, so the later one comes first in the set.
+            At::Clause => ambiguous("Rival", "Probe", "PROBE"),
+            // There is no second one, whatever it begins with.
+            At::Query => Err(SyntaxError::SecondQueryHook {
+                first: "Probe".into(),
+                second: "Rival".into(),
+            }),
+            _ => ambiguous("Probe", "Rival", "PROBE"),
         };
-        assert_eq!(
-            at.register(base, Rival).build(),
-            ambiguous(first, second, "PROBE"),
-            "{at:?}"
-        );
+        assert_eq!(at.register(base, Rival).build(), expected, "{at:?}");
     }
 }
 
@@ -681,7 +701,7 @@ fn two_hooks_at_one_place_cannot_begin_alike() {
 fn a_hook_type_is_registered_once_whatever_the_places() {
     for first in At::ALL {
         for second in At::ALL {
-            let base = first.register(dialect().reserve([Word::other("PROBE")]), Probe(Does::Well));
+            let base = first.register(with_room_at(first), Probe(Does::Well));
             assert_eq!(
                 second.register(base, Probe(Does::Well)).build(),
                 Err(SyntaxError::DuplicateHook {
@@ -724,23 +744,23 @@ fn a_hook_cannot_begin_like_what_the_dialects_tables_already_hold_at_its_place()
     begins!(Wherever, "WHERE");
     assert_eq!(
         dialect()
-            .clause::<ansi::Select>(Wherever, After(CoreClause::Having))
+            .clause::<sql::Select>(Wherever, After(sql::Having))
             .build(),
-        ambiguous("where", "Wherever", "WHERE")
+        ambiguous("Where", "Wherever", "WHERE")
     );
     begins!(Negation, "NOT");
     assert_eq!(
-        dialect().prefix(AnsiLevel::Not, Negation).build(),
+        dialect().prefix(sql::Level::Not, Negation).build(),
         ambiguous("NOT", "Negation", "NOT")
     );
     begins!(NullTest, "IS", "NULL");
     assert_eq!(
-        dialect().postfix(AnsiLevel::Is, NullTest).build(),
+        dialect().postfix(sql::Level::Is, NullTest).build(),
         ambiguous("IS NULL", "NullTest", "IS NULL")
     );
     begins!(OneOf, "IN");
     assert_eq!(
-        dialect().infix(AnsiLevel::Predicate, OneOf).build(),
+        dialect().infix(sql::Level::Predicate, OneOf).build(),
         ambiguous("IN", "OneOf", "IN")
     );
     begins!(Choice, "CASE");
@@ -761,7 +781,7 @@ fn a_hook_cannot_begin_like_what_the_dialects_tables_already_hold_at_its_place()
     );
     assert_eq!(
         dialect().expression(Choice).build(),
-        ambiguous("case", "Choice", "CASE")
+        ambiguous("Case", "Choice", "CASE")
     );
     assert_eq!(
         dialect()
@@ -775,19 +795,28 @@ fn a_hook_cannot_begin_like_what_the_dialects_tables_already_hold_at_its_place()
 
 #[test]
 fn a_query_term_cannot_hide_or_be_hidden() {
-    begins!(MySelect, "SELECT", "TOP");
+    begins!(MySelect, "SELECT");
+    begins!(SelectTop, "SELECT", "TOP");
     begins!(Creates, "CREATE", "SERIES");
     begins!(Series, "SERIES");
     begins!(SeriesStatement, "SERIES", "TABLE");
     let base = || dialect().reserve(["TOP", "SERIES"].map(Word::other));
     assert_eq!(
         base().query_term(MySelect).build(),
-        ambiguous("query", "MySelect", "SELECT")
+        ambiguous("Select", "MySelect", "SELECT")
+    );
+    // Among query terms the longest way to begin wins, as it does at every place.
+    let top = base().query_term(SelectTop).build().unwrap();
+    assert_eq!(parse("SELECT a", &top).errors(), []);
+    assert_eq!(
+        parse("SELECT TOP", &top).errors()[0].expected(),
+        Some(&Expectation::Expression),
+        "the longer hook ran"
     );
     // A statement is chosen by its first word alone, so it would hide the query.
     assert_eq!(
         base().query_term(Creates).build(),
-        ambiguous("create", "Creates", "CREATE")
+        ambiguous("Create", "Creates", "CREATE")
     );
     assert_eq!(
         base().query_term(Series).statement(SeriesStatement).build(),
@@ -797,7 +826,7 @@ fn a_query_term_cannot_hide_or_be_hidden() {
     begins!(SeriesValue, "SERIES");
     assert_eq!(
         base().query_term(Series).expression(SeriesValue).build(),
-        ambiguous("SeriesValue", "Series", "SERIES")
+        ambiguous("Series", "SeriesValue", "SERIES")
     );
 }
 
@@ -809,7 +838,7 @@ fn a_join_or_clause_hook_cannot_take_over_a_clause_or_a_set_operator() {
     begins!(Keeps, "KEEPING", "JOIN");
     assert_eq!(
         dialect().join(Where).build(),
-        ambiguous("where", "Where", "WHERE")
+        ambiguous("Where", "Where", "WHERE")
     );
     assert_eq!(
         dialect().join(Unites).build(),
@@ -817,7 +846,7 @@ fn a_join_or_clause_hook_cannot_take_over_a_clause_or_a_set_operator() {
     );
     assert_eq!(
         dialect()
-            .clause::<ansi::Select>(Unites, After(CoreClause::Having))
+            .clause::<sql::Select>(Unites, After(sql::Having))
             .build(),
         ambiguous("UNION", "Unites", "UNION")
     );
@@ -834,7 +863,7 @@ fn a_join_or_clause_hook_cannot_take_over_a_clause_or_a_set_operator() {
     assert_eq!(
         dialect()
             .reserve([Word::other("KEEPING")])
-            .clause::<ansi::Select>(Keeping, After(CoreClause::Having))
+            .clause::<sql::Select>(Keeping, After(sql::Having))
             .join(Keeps)
             .build(),
         ambiguous("Keeping", "Keeps", "KEEPING")
@@ -898,7 +927,7 @@ fn a_query_term_cannot_begin_with_a_keyword_that_can_be_a_name() {
 
 #[test]
 fn a_hook_with_a_level_needs_one_the_dialect_has() {
-    let level = || crate::names::LevelKey::from(name!("nowhere"));
+    let level = || name!("nowhere");
     for built in [
         dialect()
             .reserve([Word::other("PROBE")])
@@ -1099,12 +1128,12 @@ fn flux() -> Syntax {
             ]
             .map(Word::other),
         )
-        .clause::<ansi::Select>(Keeping, After(CoreClause::Having))
-        .clause::<ansi::Select>(Hint, Before(CoreClause::From))
+        .clause::<sql::Select>(Keeping, After(sql::Having))
+        .clause::<sql::Select>(Hint, Before(sql::FromTables))
         .expression(Try)
-        .prefix(AnsiLevel::Unary, Prior)
-        .infix(AnsiLevel::Comparison, Within)
-        .postfix(AnsiLevel::Is, Stale)
+        .prefix(sql::Level::Unary, Prior)
+        .infix(sql::Level::Comparison, Within)
+        .postfix(sql::Level::Is, Stale)
         .table_factor(Changes)
         .join(Asof)
         .query_term(Series)
@@ -1135,7 +1164,7 @@ fn a_clause_hook_parses_its_expression_and_keeps_its_slot() {
     assert_eq!(late.len(), 1);
     assert_eq!(
         late[0].to_string(),
-        "the `where` clause must come before `KEEPING`"
+        "the `WHERE` clause must come before `KEEPING`"
     );
     assert_eq!(late[0].span(), range(26, 31));
 }
@@ -1224,7 +1253,7 @@ impl SyntaxHook for Loose {
 fn an_infix_hook_that_opens_no_node_for_its_left_operand_is_an_error() {
     let dialect = dialect()
         .reserve([Word::other("LOOSE")])
-        .infix(AnsiLevel::Additive, Loose)
+        .infix(sql::Level::Additive, Loose)
         .build()
         .unwrap();
     let parsed = checked_parse("SELECT a LOOSE 1", &dialect);
@@ -1298,9 +1327,7 @@ fn a_query_term_hook_stands_wherever_a_query_does() {
         "WITH s AS (SERIES 3) SELECT a FROM s",
         "SELECT a IN (SERIES 3)",
         "SELECT f(SERIES 3)",
-        "SELECT a = ANY (SERIES 3)",
         "CREATE TABLE t AS SERIES 3",
-        "INSERT INTO t SERIES 3",
     ] {
         assert_eq!(outline_of::<Series>(source, &flux), series, "{source}");
     }
@@ -1312,10 +1339,10 @@ fn a_query_term_hook_stands_wherever_a_query_does() {
 
 #[test]
 fn a_derived_dialect_keeps_its_bases_hooks_at_every_place() {
-    let derived = TestDialect::builder("derived", ansi::syntax().lexical().clone())
+    let derived = TestDialect::builder("derived", sql::syntax().lexical().clone())
         .extends(flux())
         .reserve([Word::other("PROBE")])
-        .clause::<ansi::Select>(Probe(Does::Well), After(Keeping))
+        .clause::<sql::Select>(Probe(Does::Well), After(Keeping))
         .build()
         .unwrap();
     for source in [
@@ -1515,7 +1542,7 @@ fn a_slot_sets_owner_and_anchors_are_checked_when_the_dialect_is_built() {
     // A clause of another set is no anchor.
     let built = exporting()
         .statement(Export)
-        .clause::<ansi::Select>(Target, After(CoreClause::From))
+        .clause::<sql::Select>(Target, After(sql::FromTables))
         .clause::<Export>(Format, After(Target))
         .build();
     assert!(
@@ -1614,7 +1641,7 @@ fn a_dialect_separates_statements_only_with_what_it_enables() {
             .unwrap();
         let builder = Syntax::builder(
             chronicle_language::DialectLabel::new("bare"),
-            ansi::syntax().lexical().clone(),
+            sql::syntax().lexical().clone(),
         )
         .statement(Probe(Does::Well));
         separators
@@ -1638,7 +1665,7 @@ fn a_dialect_separates_statements_only_with_what_it_enables() {
 fn the_separators_a_statement_may_end_with_are_named() {
     let message = |dialect: &Syntax| parse("SELECT a FROM t )", dialect).errors()[0].to_string();
     assert_eq!(
-        message(&ansi::syntax()),
+        message(&sql::syntax()),
         "expected `;` or end of input, found `)`"
     );
     assert_eq!(
@@ -1688,4 +1715,75 @@ fn operators_of_the_table_and_longer_hooks_choose_the_longest_form() {
         "the hook ran and failed at its first word"
     );
     assert!(parse("SELECT NOT a", &dialect).errors().is_empty());
+}
+
+// Nesting is counted where a hook could come back to itself, by every way there is.
+
+/// `$name` begins with `$first`, repeats through `$again`, and opens no node.
+macro_rules! repeats {
+    ($name:ident, $first:literal, $again:expr) => {
+        #[derive(Debug)]
+        struct $name;
+
+        impl SyntaxHook for $name {
+            fn first_words(&self) -> FirstWords {
+                FirstWords::word(Word::other($first))
+            }
+
+            fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+                p.expect(&word($first))?;
+                let again: fn(&mut ParserApi<'_>) -> Result<(), Reported> = $again;
+                again(p)
+            }
+        }
+    };
+}
+
+repeats!(Again, "AGAIN", |p| p.query());
+repeats!(Listed, "LISTED", |p| p.table_references());
+repeats!(Itself, "ITSELF", |p| p.clause::<Itself>().map(|_| ()));
+// Each owns the slot set the other stands in.
+repeats!(Ping, "PING", |p| p.clauses());
+repeats!(Pong, "PONG", |p| p.clauses());
+repeats!(Rally, "RALLY", |p| p.clause::<Ping>().map(|_| ()));
+// Out of the brackets and in again, through a clause, a table and a query term.
+repeats!(Bare, "BARE", |p| p.query());
+
+#[test]
+fn no_way_for_hooks_to_recurse_escapes_the_nesting_limit() {
+    let words = ["AGAIN", "LISTED", "ITSELF", "PING", "PONG", "RALLY", "BARE"].map(Word::other);
+    let around_queries = TestDialect::builder("again", sql::lexical())
+        .extends(sql::without_query_hook())
+        .reserve(words.clone())
+        .query(Again)
+        .build()
+        .unwrap();
+    let everywhere = dialect()
+        .reserve(words)
+        .table_factor(Listed)
+        .table_factor(Bare)
+        .clause::<sql::Select>(Itself, First)
+        .statement(Rally)
+        .clause::<Ping>(Pong, First)
+        .clause::<Pong>(Ping, First)
+        .build()
+        .unwrap();
+    for (start, again, syntax) in [
+        ("", "AGAIN ", &around_queries),
+        ("SELECT a FROM ", "LISTED ", &everywhere),
+        ("SELECT a ", "ITSELF ", &everywhere),
+        ("RALLY ", "PING PONG ", &everywhere),
+        ("", "SELECT a FROM BARE ", &everywhere),
+    ] {
+        let source = format!("{start}{}", again.repeat(50_000));
+        let parsed = checked_parse(&source, syntax);
+        assert!(
+            parsed
+                .errors()
+                .iter()
+                .any(|error| matches!(error.kind(), ParseErrorKind::NestingTooDeep { .. })),
+            "{again}: {:?}",
+            parsed.errors().first()
+        );
+    }
 }

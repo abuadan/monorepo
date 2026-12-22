@@ -18,7 +18,7 @@ use crate::names::ClauseKey;
 use crate::operator_form::{Form, Symbol, Word};
 pub use crate::spec::NamePosition;
 use crate::unicode::UnicodeEscapeError;
-use chronicle_diagnostics::Code;
+use chronicle_diagnostics::{Code, closest_match};
 use chronicle_lexer::{
     IdentifierQuote, LexError, LexErrorKind, NumberShape, Shape, SourceTooLarge, StringContent,
     TextRange, TextSize, Token,
@@ -337,9 +337,37 @@ struct Details {
     span: TextRange,
     help: Option<Help>,
     related: Option<(TextRange, RelatedKind)>,
-    /// For an unexpected token, the clean word directly before it (`FORM` in `SELECT x FORM t`),
-    /// so a suggestion can name it without reading the source's characters again (D91).
-    previous_word: Option<TextRange>,
+    /// For an unexpected token, a word directly before it that was read as a name but is close to
+    /// one of the dialect's clause words (`FORM` in `SELECT x FORM t`).
+    misread: Option<Misread>,
+}
+
+/// A word read as a name that may be a misspelt keyword.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Misread {
+    span: TextRange,
+    /// The keyword it is close to.
+    word: Box<str>,
+}
+
+impl Misread {
+    /// The word before `token`, if what was expected there says a clause was cut short and the word
+    /// is close to one the dialect names (`SyntaxBuilder::clause_words`).
+    fn before(token: Token<'_>, expected: &Expectation, input: &Input<'_>) -> Option<Self> {
+        if !matches!(
+            expected,
+            Expectation::StatementEnd(_) | Expectation::OneOf(_)
+        ) {
+            return None;
+        }
+        let written = input.previous_word(token)?;
+        let words = input.syntax().structure().clause_words.iter();
+        let best = closest_match(written.text, words.map(Word::text))?;
+        Some(Self {
+            span: written.span,
+            word: best.into(),
+        })
+    }
 }
 
 impl From<Details> for ParseError {
@@ -356,6 +384,7 @@ impl ParseError {
         input: &Input<'a>,
     ) -> Self {
         Details {
+            misread: Misread::before(token, &expected, input),
             kind: ParseErrorKind::UnexpectedToken {
                 found: FoundToken::describe(token, input),
                 expected,
@@ -363,7 +392,6 @@ impl ParseError {
             span: token.span,
             help: None,
             related: None,
-            previous_word: input.previous_word(token).map(|word| word.span),
         }
         .into()
     }
@@ -378,7 +406,7 @@ impl ParseError {
             span: TextRange::empty(at),
             help: Some(Help::AddMissing),
             related: None,
-            previous_word: None,
+            misread: None,
         }
         .into()
     }
@@ -399,7 +427,7 @@ impl ParseError {
                 ),
             }),
             related: None,
-            previous_word: None,
+            misread: None,
         }
         .into()
     }
@@ -418,7 +446,7 @@ impl ParseError {
             span: token.span,
             help: Some(Help::Static("remove one of the two clauses")),
             related: Some((first, RelatedKind::FirstClause)),
-            previous_word: None,
+            misread: None,
         }
         .into()
     }
@@ -440,7 +468,7 @@ impl ParseError {
                 "move the clause to where the grammar expects it",
             )),
             related: Some((later, RelatedKind::LaterClause)),
-            previous_word: None,
+            misread: None,
         }
         .into()
     }
@@ -457,7 +485,7 @@ impl ParseError {
                 "add parentheses to say which comparison goes first",
             )),
             related: Some((previous, RelatedKind::PreviousOperator)),
-            previous_word: None,
+            misread: None,
         }
         .into()
     }
@@ -471,7 +499,7 @@ impl ParseError {
             span,
             help: Some(Help::Static("write a function call before this operator")),
             related: None,
-            previous_word: None,
+            misread: None,
         }
         .into()
     }
@@ -490,7 +518,7 @@ impl ParseError {
                 }
             })),
             related: None,
-            previous_word: None,
+            misread: None,
         }
         .into()
     }
@@ -507,7 +535,7 @@ impl ParseError {
                 CheckedContent::Bits => "write only the digits 0 and 1 between the quotes",
             })),
             related: None,
-            previous_word: None,
+            misread: None,
         }
         .into()
     }
@@ -524,7 +552,7 @@ impl ParseError {
             span,
             help: Some(Help::Static(cause.help())),
             related: None,
-            previous_word: None,
+            misread: None,
         }
         .into()
     }
@@ -542,7 +570,7 @@ impl ParseError {
                 "this is a fault in the dialect: register the hook type whose node it builds",
             )),
             related: None,
-            previous_word: None,
+            misread: None,
         }
         .into()
     }
@@ -556,7 +584,7 @@ impl ParseError {
                 "this is a fault in the dialect: its hook must wrap everything it consumes in the first node it opens",
             )),
             related: None,
-            previous_word: None,
+            misread: None,
         }
         .into()
     }
@@ -573,7 +601,7 @@ impl ParseError {
                 "this is a fault in the dialect: consume a word as a keyword or as a name",
             )),
             related: None,
-            previous_word: None,
+            misread: None,
         }
         .into()
     }
@@ -587,7 +615,7 @@ impl ParseError {
                 "simplify the query, for example by splitting a deeply nested part into a CTE",
             )),
             related: None,
-            previous_word: None,
+            misread: None,
         }
         .into()
     }
@@ -611,7 +639,7 @@ impl ParseError {
             span: TextRange::empty(at),
             help: Some(Help::CloseDelimiter(delimiter)),
             related: Some((open, RelatedKind::OpeningDelimiter(delimiter))),
-            previous_word: None,
+            misread: None,
         }
         .into()
     }
@@ -783,7 +811,7 @@ impl From<LexError> for ParseError {
             span: error.span,
             help: None,
             related: None,
-            previous_word: None,
+            misread: None,
         }
         .into()
     }
@@ -797,7 +825,7 @@ impl From<SourceTooLarge> for ParseError {
             span: TextRange::empty(TextSize::from(0)),
             help: None,
             related: None,
-            previous_word: None,
+            misread: None,
         }
         .into()
     }
@@ -973,12 +1001,12 @@ mod wording_tests {
     //! stays as it was.
 
     use super::{Help, NoProgress, ParseError, ParseErrorKind};
-    use crate::ansi;
+    use crate::test_sql as sql;
     use chronicle_lexer::{LexErrorKind, Lexer, SourceText, TextRange, Token};
 
     fn token(source: &str) -> Token<'_> {
         let source = SourceText::try_from(source).expect("small source");
-        Lexer::new(source, ansi::lexical())
+        Lexer::new(source, sql::lexical())
             .next()
             .expect("one token")
     }
@@ -989,7 +1017,7 @@ mod wording_tests {
             span: TextRange::default(),
             help: None,
             related: None,
-            previous_word: None,
+            misread: None,
         }
         .into()
     }

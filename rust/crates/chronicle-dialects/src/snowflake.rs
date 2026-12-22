@@ -8,15 +8,15 @@
 //! Snowflake's editor grammar is marked unverified, and the lexical fixture
 //! (`tests/lexical.rs`) names the worksheet query that would confirm it.
 
+use crate::ansi::{self, OperatorLevel};
 use chronicle_authoring::lexical::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarSign, Escapes,
     LeadingUnderscore, LengthMultipliers, LineComment, Names, NumberForms, PointNumbers,
     RadixIntegers, Repertoire, StringContent, StringContinuation, Whitespace,
 };
-use chronicle_authoring::names::AnsiLevel;
 use chronicle_authoring::operator_form::{Symbol, Word};
 use chronicle_authoring::operators::Operator;
-use chronicle_authoring::spec::{self, Anchor, ClauseSpec, CoreClause, NodeRef, Role, SourceSpec};
+use chronicle_authoring::spec::{self, Anchor, ClauseSpec, NodeRef, Role, SourceSpec};
 use chronicle_authoring::{
     Dialect, DollarQuotes, IdentifierQuote, LexicalConfig, ParameterStyles, StringPrefix, name,
     node_name,
@@ -109,9 +109,9 @@ pub fn lexical() -> LexicalConfig {
 
 fn build() -> Dialect {
     Dialect::builder("snowflake", lexical())
-        .extends(&crate::ansi::dialect())
+        .extends(&ansi::dialect())
         .reserve([Word::other("QUALIFY")])
-        .operator(AnsiLevel::Comparison, Operator::infix(Symbol::BangEq))
+        .operator(OperatorLevel::Comparison, Operator::infix(Symbol::BangEq))
         .default_schema("PUBLIC")
         // `@stage`, one token by the lexing above, is a stage: usable as a table in FROM.
         .token_form(name!("stage"), Symbol::At)
@@ -121,9 +121,9 @@ fn build() -> Dialect {
             spec::token(name!("stage")),
         ))
         // `QUALIFY <expr>` after HAVING: the shared window-filter role.
-        .select_clause(ClauseSpec::new(
+        .select_clause::<ansi::Select>(ClauseSpec::new(
             name!("qualify"),
-            Anchor::After(CoreClause::Having.into()),
+            Anchor::After(ansi::Having.into()),
             NodeRef::Role(Role::WindowFilter),
             spec::seq([spec::word(Word::other("QUALIFY")), spec::expr()]),
         ))
@@ -134,6 +134,7 @@ fn build() -> Dialect {
 #[cfg(test)]
 mod tests {
     use super::dialect;
+    use crate::ansi;
     use chronicle_authoring::operator_form::Symbol;
     use chronicle_authoring::spec::{NodeRef, Role};
     use chronicle_authoring::{DollarQuotes, KeywordClass, SyntaxKind};
@@ -187,7 +188,7 @@ mod tests {
             snowflake.words().keyword_class("select"),
             Some(KeywordClass::Reserved)
         );
-        assert_ne!(snowflake, crate::ansi::dialect());
+        assert_ne!(snowflake, ansi::dialect());
     }
 
     #[test]
@@ -195,17 +196,19 @@ mod tests {
         let snowflake = dialect();
         let names: Vec<_> = snowflake
             .syntax()
-            .select_clauses()
+            .clauses_of::<ansi::Select>()
             .iter()
             .map(|slot| slot.key().to_string())
             .collect();
         assert_eq!(
             names,
             [
-                "from", "where", "group_by", "having", "qualify", "window", "order_by", "limit"
+                "FROM", "WHERE", "GROUP BY", "HAVING", "qualify", "WINDOW", "ORDER BY", "LIMIT"
             ]
         );
-        let qualify = snowflake.syntax().select_clauses()[4].spec().unwrap();
+        let qualify = snowflake.syntax().clauses_of::<ansi::Select>()[4]
+            .spec()
+            .unwrap();
         assert_eq!(qualify.node, NodeRef::Role(Role::WindowFilter));
         assert_eq!(snowflake.syntax().table_sources().len(), 1);
         // A role needs no private kind. The `@` token form's name node gets one, then the stage
@@ -234,9 +237,9 @@ mod tests {
         assert_eq!(snowflake.syntax().private_kind_name(3), None);
         // The ANSI dialect is untouched.
         assert!(
-            !crate::ansi::dialect()
+            !ansi::dialect()
                 .syntax()
-                .select_clauses()
+                .clauses_of::<ansi::Select>()
                 .iter()
                 .any(|slot| slot.key().as_str() == "qualify")
         );

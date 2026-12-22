@@ -10,20 +10,20 @@
 //! use chronicle::operator_form::{Symbol, Word};
 //! use chronicle::{name, node_name};
 //! use chronicle::operators::{Assoc, Level, LevelPlacement, Operator};
-//! use chronicle::names::AnsiLevel;
-//! use chronicle::spec::{self, Anchor, ClauseSpec, CoreClause, NodeRef, Role, SourceSpec};
+//! use chronicle::spec::{self, Anchor, ClauseSpec, NodeRef, Role, SourceSpec};
+//! use chronicle::dialects::ansi::{self, OperatorLevel};
 //! use chronicle::{Dialect, LexicalConfig, parse};
 //!
 //! // A dialect states its whole lexing. This one reads `|>` too, makes `@` a word prefix (so
 //! // `@stage` is one token), and takes `ansi`'s other choices.
-//! let ansi = chronicle::dialects::ansi::dialect().lexical().clone();
+//! let base = ansi::dialect().lexical().clone();
 //! let lexical = LexicalConfig {
-//!     symbols: [ansi.symbols.clone(), vec![Symbol::PipeForward]].concat(),
+//!     symbols: [base.symbols.clone(), vec![Symbol::PipeForward]].concat(),
 //!     word_prefixes: vec![Symbol::At],
-//!     ..ansi
+//!     ..base
 //! };
 //! let acme = Dialect::builder("acme", lexical)
-//!     .extends(&chronicle::dialects::ansi::dialect())
+//!     .extends(&ansi::dialect())
 //!     .reserve([Word::other("QUALIFY")])
 //!     .token_form(name!("stage"), Symbol::At)
 //!     .table_source(SourceSpec::new(
@@ -31,15 +31,15 @@
 //!         NodeRef::Private(node_name!("StageReference")),
 //!         spec::token(name!("stage")),
 //!     ))
-//!     .select_clause(ClauseSpec::new(
+//!     .select_clause::<ansi::Select>(ClauseSpec::new(
 //!         name!("qualify"),
-//!         Anchor::After(CoreClause::Having.into()),
+//!         Anchor::After(ansi::Having.into()),
 //!         NodeRef::Role(Role::WindowFilter),
 //!         spec::seq([spec::word(Word::other("QUALIFY")), spec::expr()]),
 //!     ))
 //!     .operator_level(
 //!         Level::new(name!("pipe"), Assoc::Left, [Operator::infix(Symbol::PipeForward)]),
-//!         LevelPlacement::LooserThan(AnsiLevel::Additive.into()),
+//!         LevelPlacement::LooserThan(OperatorLevel::Additive.into()),
 //!     )
 //!     .build()?;
 //!

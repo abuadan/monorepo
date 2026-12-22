@@ -23,13 +23,13 @@
 //! assert!(parsed.errors().is_empty());
 //! ```
 
+use crate::ansi::OperatorLevel;
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 use chronicle_authoring::lexical::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarSign, Escapes,
     LeadingUnderscore, LengthMultipliers, LineComment, Names, NumberForms, PointNumbers,
     RadixIntegers, Repertoire, StringContent, StringContinuation, Whitespace,
 };
-use chronicle_authoring::names::AnsiLevel;
 use chronicle_authoring::operator_form::{Form, Symbol, Word};
 use chronicle_authoring::operators::Operator;
 use chronicle_authoring::spec::{NamePosition, Terminal};
@@ -110,8 +110,7 @@ pub fn lexical() -> LexicalConfig {
 fn build() -> Dialect {
     let word = |text: &'static str| Word::other(text);
     let not = Word::from(Keyword::Not);
-    // SCAFFOLD(M20-12): remove when M20-12 makes SQLite register ANSI's constructs one by one
-    // (D74).
+    // SCAFFOLD(M20-28): remove when SQLite registers ANSI's constructs one by one (D74).
     let mut builder = Dialect::builder("sqlite", lexical())
         .extends(&crate::ansi::dialect())
         .reserve([word("PRAGMA")])
@@ -119,15 +118,15 @@ fn build() -> Dialect {
         .default_schema("main")
         .name_parts(2)
         .non_reserved([word("GLOB"), word("REGEXP"), word("MATCH")])
-        .operator(AnsiLevel::Comparison, Operator::infix(Symbol::BangEq))
-        .operator(AnsiLevel::Additive, Operator::infix(Symbol::Arrow))
-        .operator(AnsiLevel::Additive, Operator::infix(Symbol::LongArrow))
+        .operator(OperatorLevel::Comparison, Operator::infix(Symbol::BangEq))
+        .operator(OperatorLevel::Additive, Operator::infix(Symbol::Arrow))
+        .operator(OperatorLevel::Additive, Operator::infix(Symbol::LongArrow))
         .statement(PragmaStatement);
     for text in ["GLOB", "REGEXP", "MATCH"] {
         builder = builder
-            .operator(AnsiLevel::Predicate, Operator::infix(word(text)))
+            .operator(OperatorLevel::Predicate, Operator::infix(word(text)))
             .operator(
-                AnsiLevel::Predicate,
+                OperatorLevel::Predicate,
                 Operator::infix(Form::words([not.clone(), word(text)])),
             );
     }

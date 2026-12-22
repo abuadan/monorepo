@@ -1,28 +1,18 @@
-//! Tests of the owned form of queries and expressions, and of the visitors over it.
+//! Queries and expressions, and the visitors over them.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
+use super::*;
 
-use chronicle_language::{DialectLabel, Words, name};
-use chronicle_parser::hook::{After, FirstWords, ParserApi, Reported, SyntaxHook};
-use chronicle_parser::operator_form::{Symbol, Word};
-use chronicle_parser::spec::{self, CoreClause, FormSpec, NodeRef, Role, Terminal};
-use chronicle_parser::{Keyword, Syntax, ansi, parse};
-use chronicle_source::FileId;
-use chronicle_syntax::SyntaxKind;
-
-use crate::*;
-
-fn query_in(sql: &str, syntax: &Syntax) -> Query {
+fn query_in(sql: &str, syntax: &Dialect) -> Query {
     let parsed = parse(sql, syntax);
     assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
-    match lower(&parsed, &ansi::name_rules(), FileId(0)).as_slice() {
+    match lower(&parsed, ansi::dialect().name_rules(), FileId(0)).as_slice() {
         [Statement::Query(query)] => (**query).clone(),
         other => panic!("{sql}: {other:?}"),
     }
 }
 
 fn query(sql: &str) -> Query {
-    query_in(sql, &ansi::syntax())
+    query_in(sql, &ansi::dialect())
 }
 
 fn select(sql: &str) -> Select {
@@ -83,7 +73,7 @@ fn parts_not_checked(query: &Query) -> usize {
 }
 
 /// ANSI with `* EXCEPT (a) REPLACE (b + 1 AS b)`, which no built-in dialect declares yet.
-fn with_wildcards() -> Syntax {
+fn with_wildcards() -> Dialect {
     let bracketed = |list| {
         spec::seq([
             spec::symbol(Symbol::LParen),
@@ -108,26 +98,18 @@ fn with_wildcards() -> Syntax {
             )),
         ]),
     );
-    let words = Words::builder()
-        .extends(&ansi::words())
+    over_ansi("wildcards", ansi::dialect().lexical().clone())
         .non_reserved([Word::other("REPLACE")])
+        .expression_form(FormSpec::new(
+            name!("wildcard"),
+            NodeRef::Role(Role::Wildcard),
+            spec::seq([
+                spec::symbol(Symbol::Star),
+                spec::one_of([spec::seq([except, spec::opt(replace.clone())]), replace]),
+            ]),
+        ))
         .build()
-        .unwrap();
-    Syntax::builder(
-        DialectLabel::new("wildcards"),
-        ansi::syntax().lexical().clone(),
-    )
-    .extends(&ansi::syntax())
-    .expression_form(FormSpec::new(
-        name!("wildcard"),
-        NodeRef::Role(Role::Wildcard),
-        spec::seq([
-            spec::symbol(Symbol::Star),
-            spec::one_of([spec::seq([except, spec::opt(replace.clone())]), replace]),
-        ]),
-    ))
-    .build(words, ansi::type_spellings())
-    .unwrap()
+        .unwrap()
 }
 
 #[test]
@@ -578,7 +560,7 @@ fn a_query_as_deep_as_the_parser_allows_lowers() {
         };
         let deepest = (1..=256)
             .rev()
-            .find(|depth| parse(&nested(*depth), &ansi::syntax()).errors().is_empty())
+            .find(|depth| parse(&nested(*depth), &ansi::dialect()).errors().is_empty())
             .unwrap();
         assert!(deepest > 10, "{open}: {deepest}");
         exercise(&nested(deepest));
@@ -612,19 +594,11 @@ fn a_dialects_query_term_is_reported_wherever_a_query_stands() {
             self.0.push(part.reason.clone());
         }
     }
-    let words = Words::builder()
-        .extends(&ansi::words())
+    let syntax = over_ansi("series", ansi::dialect().lexical().clone())
         .reserve([Word::other("SERIES")])
+        .query_term(Series)
         .build()
         .unwrap();
-    let syntax = Syntax::builder(
-        DialectLabel::new("series"),
-        ansi::syntax().lexical().clone(),
-    )
-    .extends(&ansi::syntax())
-    .query_term(Series)
-    .build(words, ansi::type_spellings())
-    .unwrap();
     for sql in [
         "SERIES 3",
         "(SERIES 3)",
@@ -639,7 +613,7 @@ fn a_dialects_query_term_is_reported_wherever_a_query_stands() {
         let parsed = parse(sql, &syntax);
         assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
         let mut found = Reasons(Vec::new());
-        for statement in lower(&parsed, &ansi::name_rules(), FileId(0)) {
+        for statement in lower(&parsed, ansi::dialect().name_rules(), FileId(0)) {
             match statement {
                 Statement::Query(query) => found.visit_query(&query),
                 Statement::NotChecked(part) => found.visit_not_checked(&part),
@@ -682,16 +656,11 @@ core_clause!(MoreTables, "BESIDE", FromClause, |p| p.table_reference());
 /// The second of two clauses with one place is reported, and the first stays where it is.
 #[test]
 fn a_second_clause_of_one_kind_does_not_replace_the_first() {
-    let words = Words::builder()
-        .extends(&ansi::words())
+    let syntax = over_ansi("twice", ansi::dialect().lexical().clone())
         .reserve(["ALSO", "BESIDE"].map(Word::other))
+        .clause::<ansi::Select>(MoreItems, After(ansi::Having))
+        .clause::<ansi::Select>(MoreTables, After(ansi::Having))
         .build()
-        .unwrap();
-    let syntax = Syntax::builder(DialectLabel::new("twice"), ansi::syntax().lexical().clone())
-        .extends(&ansi::syntax())
-        .clause::<ansi::Select>(MoreItems, After(CoreClause::Having))
-        .clause::<ansi::Select>(MoreTables, After(CoreClause::Having))
-        .build(words, ansi::type_spellings())
         .unwrap();
     for (sql, second) in [
         ("SELECT a FROM t ALSO b", "ALSO b"),

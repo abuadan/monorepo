@@ -29,6 +29,8 @@ mod type_spellings;
 mod word;
 mod words;
 
+/// The logical types a type spelling stands for.
+pub use chronicle_types::{DataType, FloatWidth, IntWidth};
 pub use keywords::{Keyword, KeywordClass};
 pub use label::DialectLabel;
 pub use name::{InvalidName, Name};

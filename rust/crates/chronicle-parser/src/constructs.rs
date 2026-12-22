@@ -1,8 +1,8 @@
-//! What a dialect adds to the ANSI grammar, as a list a tool can walk.
+//! What a dialect adds to the SQL Chronicle knows, as a list a tool can walk.
 
 use crate::Syntax;
 use crate::hook::HookPlace;
-use crate::spec::NodeRef;
+use crate::spec::{NodeRef, Role};
 use chronicle_syntax::SyntaxKind;
 
 use crate::grammar;
@@ -22,6 +22,8 @@ pub enum DialectForm {
     Expression,
     /// What can stand where a `SELECT` does.
     QueryTerm,
+    /// The whole query, around its terms.
+    Query,
 }
 
 /// One construct a dialect adds: its declared name, what kind of thing it is, and the node kind it
@@ -37,30 +39,23 @@ pub struct AddedConstruct {
 }
 
 /// Every construct `dialect` adds, in declaration order: select clauses, table sources, statement
-/// forms, join forms, expression forms, then hooks. A rule-based construct whose kind the
-/// ANSI dialect also produces, whose kind is `Error`, or whose name is empty is left out. A hook
-/// always has a kind of its own, so every hook is listed: a clause by the words it begins with, any
-/// other by its type.
+/// forms, join forms, expression forms, then hooks. A construct that builds a node Chronicle already
+/// knows (`CASE`, a `CaseExpr`) is another spelling of it and is left out, and so is one with no
+/// name. A hook with a kind of its own is listed: a clause by the words it begins with, any other by
+/// its type.
 pub fn added_constructs(syntax: &Syntax) -> Vec<AddedConstruct> {
-    let ansi = crate::ansi::syntax();
-    let core: Vec<SyntaxKind> = declared(&ansi)
-        .into_iter()
-        .map(|construct| construct.kind)
-        .collect();
     declared(syntax)
         .into_iter()
-        .filter(|construct| {
-            !core.contains(&construct.kind)
-                && construct.kind != SyntaxKind::Error
-                && !construct.name.is_empty()
-        })
-        .chain(syntax.hooks().iter().map(|slot| AddedConstruct {
-            name: match slot.place() {
-                HookPlace::Clause { .. } => slot.clause_key().words().to_owned(),
-                _ => slot.name().to_owned(),
-            },
-            form: form_at(slot.place()),
-            kind: slot.kind(),
+        .filter(|construct| construct.kind != SyntaxKind::Error && !construct.name.is_empty())
+        .chain(syntax.hooks().iter().filter_map(|slot| {
+            Some(AddedConstruct {
+                name: match slot.place() {
+                    HookPlace::Clause { .. } => slot.clause_key().words().to_owned(),
+                    _ => slot.name().to_owned(),
+                },
+                form: form_at(slot.place()),
+                kind: slot.own_kind()?,
+            })
         }))
         .collect()
 }
@@ -77,20 +72,34 @@ fn form_at(place: &HookPlace) -> DialectForm {
         HookPlace::TableFactor => DialectForm::TableSource,
         HookPlace::Join => DialectForm::Join,
         HookPlace::QueryTerm => DialectForm::QueryTerm,
+        HookPlace::Query => DialectForm::Query,
     }
 }
 
-/// Every construct `dialect` declares, before any filtering.
+/// Whether only dialects have constructs of `role`, so that one is worth naming.
+fn is_dialects_own(role: Role) -> bool {
+    matches!(
+        role,
+        Role::WindowFilter | Role::TableSource | Role::Wildcard
+    )
+}
+
+/// Every construct a rule of `syntax` describes, other than spellings of what Chronicle knows.
 fn declared(syntax: &Syntax) -> Vec<AddedConstruct> {
     let mut found = Vec::new();
     let mut add = |node: &NodeRef, name: &str, form| {
+        if let NodeRef::Role(role) = node
+            && !is_dialects_own(*role)
+        {
+            return;
+        }
         found.push(AddedConstruct {
             name: name.to_owned(),
             form,
             kind: grammar::node_kind(syntax, node),
         });
     };
-    for slot in syntax.select_clauses() {
+    for slot in syntax.query_clauses() {
         if let Some(spec) = slot.spec() {
             add(&spec.node, spec.name.as_str(), DialectForm::Clause);
         }

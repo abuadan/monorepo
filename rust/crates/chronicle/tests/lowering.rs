@@ -2,11 +2,11 @@
 
 use chronicle::catalog::{Completeness, InMemoryCatalog};
 use chronicle::hook::{After, FirstWords, ParserApi, Reported, SyntaxHook};
-use chronicle::names::AnsiLevel;
 use chronicle::operator_form::Word;
-use chronicle::spec::{CoreClause, Terminal};
+use chronicle::spec::Terminal;
 use chronicle::{Dialect, FileId, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, TextRange};
-use chronicle_dialects::{Registry, ansi};
+use chronicle_dialects::Registry;
+use chronicle_dialects::ansi::{self, OperatorLevel};
 
 /// The fixtures of the built-in dialects, embedded so Cargo and Bazel read them the same way.
 const FIXTURES: [(&str, &str); 4] = [
@@ -177,7 +177,7 @@ hook!(CoreLimit, "CORELIMITX", |p| p.expr(), |p| {
     SyntaxKind::LimitClause
 });
 
-/// ANSI with a hook at each of the nine places, and three that build a core node.
+/// ANSI with a hook at each place a construct stands in, and three that build a core node.
 fn hooked() -> Dialect {
     let ansi = ansi::dialect();
     Dialect::builder("hooked", ansi.lexical().clone())
@@ -200,12 +200,12 @@ fn hooked() -> Dialect {
             .map(Word::other),
         )
         .statement(Statement)
-        .clause::<ansi::Select>(Clause, After(CoreClause::Having))
-        .clause::<ansi::Select>(CoreLimit, After(CoreClause::Limit))
+        .clause::<ansi::Select>(Clause, After(ansi::Having))
+        .clause::<ansi::Select>(CoreLimit, After(ansi::Limit))
         .expression(Atom)
-        .prefix(AnsiLevel::Unary, Prefix)
-        .infix(AnsiLevel::Additive, Infix)
-        .postfix(AnsiLevel::Is, Postfix)
+        .prefix(OperatorLevel::Unary, Prefix)
+        .infix(OperatorLevel::Additive, Infix)
+        .postfix(OperatorLevel::Is, Postfix)
         .table_factor(Factor)
         .table_factor(Source)
         .join(Join)

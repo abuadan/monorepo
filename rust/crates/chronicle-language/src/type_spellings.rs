@@ -162,7 +162,7 @@ impl fmt::Display for TypeSpellingsError {
         match self {
             Self::InvalidSpelling { spelling } => write!(
                 f,
-                "`{spelling}` is not a valid type name (nodes are CamelCase; everything else is lower_snake_case)"
+                "`{spelling}` is not a valid type name (1 to {MAX_SPELLING_WORDS} words, each starting with a letter)"
             ),
             Self::DuplicateSpelling { spelling } => {
                 write!(f, "the type name `{spelling}` is declared more than once")

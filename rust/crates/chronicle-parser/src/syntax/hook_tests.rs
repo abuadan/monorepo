@@ -5,7 +5,8 @@ use crate::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 use crate::operator_form::Word;
 use crate::spec::{self, FormSpec, NodeRef};
 use crate::test_dialect::TestDialect;
-use crate::{Expectation, SyntaxError, ansi, name, node_name};
+use crate::test_sql as sql;
+use crate::{Expectation, SyntaxError, name, node_name};
 use chronicle_syntax::SyntaxKind;
 
 /// A hook whose parsing does not matter here: it fails at once.
@@ -20,7 +21,7 @@ macro_rules! hook {
             }
 
             fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-                Err(p.expected(Expectation::Statement))
+                Err(p.expected(Expectation::Literal))
             }
         }
     };
@@ -39,7 +40,7 @@ fn words() -> [Word; 5] {
 
 #[test]
 fn each_hook_type_gets_a_kind_after_the_private_kinds() {
-    let dialect = TestDialect::builder("hooks", ansi::syntax().lexical().clone())
+    let dialect = TestDialect::builder("hooks", sql::syntax().lexical().clone())
         .reserve(words())
         .statement_form(FormSpec::new(
             name!("thing"),
@@ -59,17 +60,17 @@ fn each_hook_type_gets_a_kind_after_the_private_kinds() {
     assert_eq!(dialect.private_kind_name(pragma.raw()), Some("Pragma"));
     assert_eq!(dialect.private_kind_name(vacuum.raw()), Some("Vacuum"));
     assert_eq!(dialect.hook_kind::<NotRegistered>(), None);
-    assert_eq!(ansi::syntax().hook_kind::<Pragma>(), None);
+    assert_eq!(sql::syntax().hook_kind::<Pragma>(), None);
 }
 
 #[test]
 fn a_derived_dialect_keeps_its_bases_hooks_and_adds_its_own() {
-    let base = TestDialect::builder("base", ansi::syntax().lexical().clone())
+    let base = TestDialect::builder("base", sql::syntax().lexical().clone())
         .reserve(words())
         .statement(Pragma)
         .build()
         .unwrap();
-    let derived = TestDialect::builder("derived", ansi::syntax().lexical().clone())
+    let derived = TestDialect::builder("derived", sql::syntax().lexical().clone())
         .extends(base)
         .statement(Vacuum)
         .build()
@@ -83,7 +84,7 @@ fn a_derived_dialect_keeps_its_bases_hooks_and_adds_its_own() {
 
 #[test]
 fn hooks_that_share_a_first_word_but_differ_later_are_not_ambiguous() {
-    let dialect = TestDialect::builder("show", ansi::syntax().lexical().clone())
+    let dialect = TestDialect::builder("show", sql::syntax().lexical().clone())
         .reserve(words())
         .statement(ShowTables)
         .statement(ShowColumns)
@@ -98,7 +99,7 @@ fn hooks_that_share_a_first_word_but_differ_later_are_not_ambiguous() {
 #[test]
 fn a_hooks_first_words_must_be_declared() {
     assert_eq!(
-        TestDialect::builder("x", ansi::syntax().lexical().clone())
+        TestDialect::builder("x", sql::syntax().lexical().clone())
             .statement(Frob)
             .build(),
         Err(SyntaxError::UndeclaredWord {
@@ -111,7 +112,7 @@ fn a_hooks_first_words_must_be_declared() {
 #[test]
 fn a_hook_type_is_registered_once() {
     assert_eq!(
-        TestDialect::builder("x", ansi::syntax().lexical().clone())
+        TestDialect::builder("x", sql::syntax().lexical().clone())
             .reserve(words())
             .statement(Pragma)
             .statement(Pragma)
@@ -125,7 +126,7 @@ fn a_hook_type_is_registered_once() {
 #[test]
 fn a_hook_cannot_begin_like_a_statement_form_or_another_hook() {
     assert_eq!(
-        TestDialect::builder("x", ansi::syntax().lexical().clone())
+        TestDialect::builder("x", sql::syntax().lexical().clone())
             .reserve(words())
             .statement_form(FormSpec::new(
                 name!("pragma"),
@@ -142,7 +143,7 @@ fn a_hook_cannot_begin_like_a_statement_form_or_another_hook() {
     );
     hook!(OtherPragma, "PRAGMA");
     assert_eq!(
-        TestDialect::builder("x", ansi::syntax().lexical().clone())
+        TestDialect::builder("x", sql::syntax().lexical().clone())
             .reserve(words())
             .statement(Pragma)
             .statement(OtherPragma)
@@ -161,23 +162,23 @@ fn a_hook_cannot_begin_like_a_query() {
     hook!(MySelect, "SELECT", "TOP");
     hook!(MyWith, "WITH");
     assert_eq!(
-        TestDialect::builder("x", ansi::syntax().lexical().clone())
+        TestDialect::builder("x", sql::syntax().lexical().clone())
             .reserve([Word::other("TOP")])
             .statement(MySelect)
             .build(),
         Err(SyntaxError::AmbiguousForms {
-            first: "query".into(),
-            second: "MySelect".into(),
+            first: "MySelect".into(),
+            second: "Select".into(),
             lookahead: "SELECT".into(),
         })
     );
     assert_eq!(
-        TestDialect::builder("x", ansi::syntax().lexical().clone())
+        TestDialect::builder("x", sql::syntax().lexical().clone())
             .statement(MyWith)
             .build(),
         Err(SyntaxError::AmbiguousForms {
-            first: "query".into(),
-            second: "MyWith".into(),
+            first: "MyWith".into(),
+            second: "Query".into(),
             lookahead: "WITH".into(),
         })
     );
@@ -186,8 +187,11 @@ fn a_hook_cannot_begin_like_a_query() {
 #[test]
 fn first_words_keep_their_order() {
     assert_eq!(
-        ShowTables.first_words().words(),
-        [Word::other("SHOW"), Word::other("TABLES")]
+        ShowTables.first_words().ways(),
+        [vec![
+            Word::other("SHOW").into(),
+            Word::other("TABLES").into()
+        ]]
     );
 }
 
@@ -209,7 +213,7 @@ fn a_dialect_with_more_kinds_than_fit_fails_to_build() {
     // Every kind number at or above `CORE_END` is a dialect's; `Big` takes the first of them.
     let free = usize::from(u16::MAX - SyntaxKind::CORE_END) + 1;
     let builder = || {
-        TestDialect::builder("big", ansi::syntax().lexical().clone())
+        TestDialect::builder("big", sql::syntax().lexical().clone())
             .reserve(words())
             .reserve([Word::other("BIG")])
             .statement_form(form_with_private_kinds(free - 2))

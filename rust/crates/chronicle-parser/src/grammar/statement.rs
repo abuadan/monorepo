@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! root      = { terminator | batch_line | statement [ terminator | batch_line ] }
-//! statement = a form the dialect declares (the ANSI one: CREATE ... AS query) | query
+//! statement = a form or a hook of the dialect | query
 //! ```
 //!
 //! A file is a list of statements separated by what the dialect enables (`Separator`): terminators
@@ -15,12 +15,13 @@
 //! the statement after it is still parsed. A statement that starts with a word nobody declares
 //! (`GRANT SELECT ...`) is an unknown statement and is skipped to the `;` whole, since a keyword
 //! inside it does not start a new statement. The statements a dialect declares are interpreted by
-//! [`super::engine`]; a query is the one statement the core grammar owns.
+//! [`super::engine`]; a query, whose terms are the dialect's too, is a statement by itself.
 //!
 //! Termination: every iteration of the loop consumes a token (a `;`, or the statement, or the
 //! tokens skipped by recovery, which always skips at least the token that failed).
 
 use super::{engine, query};
+use crate::operator_form::Word;
 use crate::parser::{Parser, Recover};
 use crate::{Expectation, ParseError};
 
@@ -37,22 +38,21 @@ pub(super) fn parse_statements(parser: &mut Parser<'_>) {
 /// Parse the statements up to the next batch separator or the end of input.
 fn parse_batch(parser: &mut Parser<'_>) {
     while parser.peek().is_some() {
-        if engine::at_terminator(parser) {
-            parser.bump();
+        if engine::eat_terminator(parser) {
             continue;
         }
         if !at_statement_start(parser) && !parser.at_word() {
             parser.guard(
                 Recover::Statement,
                 |parser| engine::at_terminator(parser) || at_statement_start(parser),
-                |parser| Err(parser.error(Expectation::Statement)),
+                |parser| Err(expected_statement(parser)),
             );
             continue;
         }
         parser.guard(Recover::Statement, engine::at_terminator, parse_statement);
         match parser.peek() {
             None => {}
-            Some(_) if engine::at_terminator(parser) => parser.bump(),
+            Some(_) if engine::eat_terminator(parser) => {}
             // Something follows a complete statement without a separator: report it and skip
             // to the next statement.
             Some(_) => parser.guard(Recover::Statement, engine::at_terminator, |parser| {
@@ -75,5 +75,23 @@ fn parse_statement(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     if query::at_query_start(parser) {
         return query::parse_query(parser);
     }
-    Err(parser.error(Expectation::Statement))
+    Err(expected_statement(parser))
+}
+
+/// How many statements an error names as examples.
+const STATEMENT_EXAMPLES: usize = 3;
+
+/// The error where a statement was needed, with words the dialect's own begin with: its query
+/// terms' first, then its query hook's and its other statements'.
+fn expected_statement(parser: &Parser<'_>) -> ParseError {
+    let mut examples: Vec<Word> = Vec::new();
+    for word in parser.syntax().statement_words() {
+        if examples.len() == STATEMENT_EXAMPLES {
+            break;
+        }
+        if !examples.contains(word) {
+            examples.push(word.clone());
+        }
+    }
+    parser.error(Expectation::Statement(examples.into()))
 }

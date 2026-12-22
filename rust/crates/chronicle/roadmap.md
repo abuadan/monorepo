@@ -7,7 +7,7 @@ When each part of Chronicle gets built, and where things stand. What Chronicle i
 **Built and verified** (M0 to M5, M6-01, M6-02, M7-01, M20-01, M20-02, M20-04, M20-06, M20-08 to M20-11, M20-13 to M20-16, M20-22 to M20-26; tickets in `.scratch/chronicle-archive/`):
 
 - the parser: a lossless Rowan CST with UTF-8 byte spans; a two-stage lexer configured by `LexicalConfig`; a recursive-descent grammar with a Pratt expression parser reading the dialect's operator levels; queries, set operations, CTEs, joins, windows, DML and DDL; multi-statement files with recovery, including after stray punctuation;
-- dialects assembled in `chronicle-authoring` with `Dialect::builder` from language data (`chronicle-language`) and a `Syntax` the parser validates, with no default base and typed syntax hooks at nine places (the built-in dialects use one, SQLite's `PRAGMA`); `chronicle-dialects` with ANSI (`ansi`, which the others extend), a minimal Postgres, Snowflake and SQLite; the conformance harness in `chronicle-dialect-testing`;
+- dialects assembled in `chronicle-authoring` with `Dialect::builder` from language data (`chronicle-language`) and a `Syntax` the parser validates, with no default base and typed syntax hooks at ten places; `chronicle-dialects` with ANSI built from hooks (`ansi`, which the others extend), a minimal Postgres, Snowflake and SQLite; the conformance harness in `chronicle-dialect-testing`;
 - typed CST views, one diagnostic model with suggestions, `chronicle --check`, and `chronicle_cli::run` for a binary with dialects of its own;
 - the owned AST of a whole query, every clause included, with visitors and written equality (`CREATE TABLE` in part, other statements not yet); every part no analysis reads is counted as not checked;
 - the first catalog and binder: table references in one file or piece of SQL resolve against the tables it creates, with `ObjectKey`s, names compared by folded parts, and "did you mean" help.
@@ -17,10 +17,10 @@ When each part of Chronicle gets built, and where things stand. What Chronicle i
 **Verification** (the rule is in [conventions.md](conventions.md)) was met in the real repository workspace with Rust 1.100.1 (checked 22 December 2026):
 
 - `cargo build --locked --all-targets`: no warnings; `rust/Cargo.lock` is current.
-- `cargo test --locked`: 721 tests in 48 test binaries (unit, integration and doc tests) pass.
+- `cargo test --locked`: 752 tests in 55 test binaries (unit, integration and doc tests) pass.
 - `cargo clippy --locked --all-targets -- -D warnings`: clean, with the workspace lints inherited.
 - `cargo doc --locked --no-deps`: no warnings.
-- `bazel test //rust/crates/...`: 34 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
+- `bazel test //rust/crates/...`: 40 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
 
 Known gap: Bazel's clippy check does not cover `cargo_build_script` targets (`chronicle-language/build.rs`); `cargo clippy` does.
 
@@ -31,7 +31,9 @@ Re-run before quoting these counts.
 | Today | Decided | Fixed in |
 |---|---|---|
 | dialect grammar is a `Rule` interpreter linked by name strings | typed hooks (D73) | M20 |
-| ANSI's lexing, words, name rules, type spellings and grammar sit in the parser's scaffold `ansi` module, and `chronicle_dialects::ansi` builds them with authoring's `ansi_grammar` step; there is no `Lowering` | ANSI a dialect in `chronicle-dialects` that registers its constructs; `Lowering` in the AST layer (D90) | M20 (12, 07) |
+| there is no `Lowering` | `Lowering` in the AST layer (D90) | M20 (07) |
+| SQLite extends `ansi`, so it accepts ANSI constructs it lacks | SQLite registers the ones it has, one by one, over its own words (D74, D82) | M20 (27, 28) |
+| `NULL`, `TRUE` and `CURRENT_DATE` lower as columns | literal words are the dialect's data with kinds of their own (D90) | M20 (29) |
 | lowering has no dialect hooks | dialect hooks own lowering (D21) | M20 |
 | missing name levels filled from dialect defaults (`public`, `main`) or `Qualifier::SessionDefault` | a stated, layered resolution context; nothing assumed (D46, D48, D50) | M21 |
 | `--project` takes one file or quoted SQL; no folders, no project description | `chronicle.toml` and one environment per run (D49, D52) | M21 |

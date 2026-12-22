@@ -352,7 +352,6 @@ name = "chronicle-views"
 version = "0.1.0"
 dependencies = [
  "chronicle-language",
- "chronicle-parser",
  "chronicle-syntax",
  "chronicle-types",
 ]

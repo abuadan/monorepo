@@ -2,7 +2,8 @@
 //!
 //! ```text
 //! expr     = prefix_operator expr | atom { infix_operator expr | postfix_operator }
-//! atom     = name | number | string | "(" expr ")" | "(" query ")" | a form or hook of the dialect
+//! atom     = path [ arguments ] | literal | a form or a hook of the dialect
+//! arguments = "(" [ "*" | query | [ set_quantifier ] expr { "," expr } ] ")"
 //! ```
 //!
 //! No operator, word or precedence number appears here. The dialect's `OperatorTable` lists its
@@ -11,9 +12,9 @@
 //! A dialect that adds a level or an operator changes how expressions parse without any change here.
 //!
 //! The tree: an operator wraps its operands in `BinaryExpression`, `PrefixExpression` or
-//! `PostfixExpression` (or a private kind the operator names), and a parenthesised expression is a
-//! `ParenthesizedExpression`. A subquery is a `SubqueryExpr` holding `(`, one `Query` and `)`. A chain of same-level, left-associative infix operators is one flat
-//! `BinaryExpression` holding every operand and operator in order (`a + b - c` is one node with
+//! `PostfixExpression` (or a private kind the operator names). What a bracket holds, a row, a value
+//! or a query, is a hook of the dialect. A chain of same-level, left-associative infix operators is
+//! one flat `BinaryExpression` holding every operand and operator in order (`a + b - c` is one node with
 //! three operands), so a tree's depth does not grow with a chain's length (M20-15); every other
 //! operator nests, counted against the nesting limit. Names and literals stay single tokens. An
 //! operator symbol beyond the common lexical set must be one the dialect declares in
@@ -24,13 +25,12 @@ use super::{engine, hooks, name, query};
 use crate::Syntax;
 use crate::error::Delimiter;
 use crate::hook::Entry;
-use crate::keywords::Keyword;
 use crate::operator_form::{Form, Part};
-use crate::operators::{Binding, LeftOperand, MAX_FORM_LEN, OpKind, Operand, Operator, Position};
+use crate::operators::{Binding, MAX_FORM_LEN, OpKind, Operand, Operator, Position};
 use crate::parser::{Parser, is_literal, is_quoted_or_literal};
 use crate::spec::NodeRef;
 use crate::{Expectation, NamePosition, ParseError};
-use chronicle_lexer::{TextRange, TokenKind};
+use chronicle_lexer::TextRange;
 use chronicle_syntax::SyntaxKind;
 
 pub(super) fn parse_expr(parser: &mut Parser<'_>) -> Result<(), ParseError> {
@@ -45,12 +45,12 @@ pub(super) fn parse_operand(parser: &mut Parser<'_>, power: u8) -> Result<(), Pa
     expr_bp(parser, syntax, power)
 }
 
-/// Whether the next token can begin an expression: a name, a literal, `(`, or a prefix operator.
+/// Whether the next token can begin an expression: a name, a literal, a prefix operator, or a form
+/// or a hook of the dialect.
 pub(super) fn at_expr_start(parser: &Parser<'_>) -> bool {
-    parser.peek().is_some_and(|token| {
-        parser.is_name_or_literal(token)
-            || (token.error().is_none() && token.kind() == TokenKind::LParen)
-    }) || operator_at(parser, parser.syntax(), OpKind::Prefix).is_some()
+    let token = parser.peek();
+    token.is_some_and(|token| parser.is_name_or_literal(token))
+        || operator_at(parser, parser.syntax(), OpKind::Prefix).is_some()
         || engine::expression_form_at(parser).is_some()
 }
 
@@ -179,7 +179,7 @@ fn operators_after(
                 break;
             }
             check_associative(&hook.binding, hook.span, previous, || {
-                Form::words(hook.slot.first_words().words().iter().cloned())
+                hooks::form_at(parser, hook.slot)
             })?;
             parser.enter_nesting()?;
             *wraps += 1;
@@ -211,11 +211,6 @@ fn operators_after(
         check_associative(&found.binding, found.span, previous, || {
             found.operator.form.clone()
         })?;
-        if found.operator.left == LeftOperand::Call
-            && parser.node_kind_at(start) != Some(SyntaxKind::CallExpr)
-        {
-            return Err(ParseError::needs_call(&found.operator.form, found.span));
-        }
         let chains = is_chain_operator(&found);
         if chains && chain == Some(found.binding.left) && parser.reopen_last() {
             bump_tokens(parser, found.len);
@@ -229,9 +224,6 @@ fn operators_after(
         bump_tokens(parser, found.len);
         let mut third = false;
         match &found.operator.position {
-            Position::Infix(Operand::Rule(rule)) => {
-                engine::parse_rule(parser, syntax, rule)?;
-            }
             Position::Infix(Operand::Primitive(primitive)) => {
                 engine::parse_primitive(parser, *primitive)?;
             }
@@ -378,48 +370,26 @@ fn prefix_or_atom(
             name::bump_literal(parser);
             Ok(())
         }
-        Some(token) if token.error().is_none() && token.kind() == TokenKind::LParen => {
-            if query::at_query_words(parser, 1) {
-                query::parse_subquery_expr(parser)
-            } else {
-                // More than one expression is a row, as in `(a, b) IN ((1, 2))`.
-                parser.start(SyntaxKind::ParenthesizedExpression);
-                parser.delimited(Delimiter::Parenthesis, |parser| {
-                    expr_bp(parser, syntax, 0)?;
-                    while parser.at_kind(SyntaxKind::Comma) {
-                        parser.bump();
-                        expr_bp(parser, syntax, 0)?;
-                    }
-                    Ok(())
-                })?;
-                parser.finish();
-                Ok(())
-            }
-        }
         _ => Err(parser.error(Expectation::Expression)),
     }
 }
 
-/// `( [DISTINCT | ALL] expr {, expr} )`, `( * )`, `( query )` or `()`.
+/// `( [ set_quantifier ] expr {, expr} )`, `( * )`, `( query )` or `()`.
 fn parse_arg_list(parser: &mut Parser<'_>, syntax: &Syntax) -> Result<(), ParseError> {
     parser.start(SyntaxKind::ArgList);
     parser.delimited(Delimiter::Parenthesis, |parser| {
         if parser.at_kind(SyntaxKind::RParen) {
             return Ok(());
         }
-        if parser.at_kind(SyntaxKind::Star) {
-            parser.bump();
+        if parser.eat_kind(SyntaxKind::Star) {
             return Ok(());
         }
         if query::at_query_words(parser, 0) {
             return query::parse_query(parser);
         }
-        if parser.at_keyword(Keyword::Distinct) || parser.at_keyword(Keyword::All) {
-            parser.bump_keyword();
-        }
+        query::eat_set_quantifier(parser);
         expr_bp(parser, syntax, 0)?;
-        while parser.at_kind(SyntaxKind::Comma) {
-            parser.bump();
+        while parser.eat_kind(SyntaxKind::Comma) {
             expr_bp(parser, syntax, 0)?;
         }
         Ok(())

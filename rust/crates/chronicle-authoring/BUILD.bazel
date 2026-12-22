@@ -33,6 +33,32 @@ rust_test(
     deps = ["//rust/crates/chronicle-syntax"],
 )
 
+# Cargo integration test: tests/dialect.rs (the builder over a real base).
+rust_test(
+    name = "dialect_test",
+    srcs = ["tests/dialect.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle-authoring",
+        "//rust/crates/chronicle-dialects",
+        "//rust/crates/chronicle-language",
+        "//rust/crates/chronicle-parser",
+    ],
+)
+
+# Cargo integration test: tests/rendering.rs (parse errors as text).
+rust_test(
+    name = "rendering_test",
+    srcs = ["tests/rendering.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle-authoring",
+        "//rust/crates/chronicle-dialects",
+    ],
+)
+
 rust_doc_test(
     name = "chronicle_authoring_doc_test",
     crate = ":chronicle-authoring",

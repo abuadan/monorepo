@@ -1,5 +1,5 @@
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
-load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_library")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -19,14 +19,5 @@ rust_library(
         "//rust/crates/chronicle-language",
         "//rust/crates/chronicle-syntax",
         "//rust/crates/chronicle-types",
-    ],
-)
-
-rust_test(
-    name = "chronicle_views_test",
-    crate = ":chronicle-views",
-    lint_config = ":lints",
-    deps = [
-        "//rust/crates/chronicle-parser",
     ],
 )

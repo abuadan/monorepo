@@ -47,10 +47,47 @@ rust_test(
 # Cargo integration test: tests/invariants.rs (generated-input invariants).
 rust_test(
     name = "invariants_test",
+    srcs = ["tests/invariants.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle",
+        "//rust/crates/chronicle-dialects",
+    ],
+)
+
+# Cargo integration test: tests/long_chains.rs (M20-15: no input aborts the process).
+rust_test(
+    name = "long_chains_test",
     # The 200,000-term chains take over four minutes in an unoptimised build; the default limit is
     # five.
     timeout = "long",
-    srcs = ["tests/invariants.rs"],
+    srcs = ["tests/long_chains.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle",
+        "//rust/crates/chronicle-dialects",
+    ],
+)
+
+# Cargo integration test: tests/ast/ (how ANSI's SQL lowers into the owned AST).
+rust_test(
+    name = "ast_test",
+    srcs = glob(["tests/ast/*.rs"]),
+    crate_root = "tests/ast/main.rs",
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle",
+        "//rust/crates/chronicle-dialects",
+    ],
+)
+
+# Cargo integration test: tests/views.rs (the typed views over ANSI's trees).
+rust_test(
+    name = "views_test",
+    srcs = ["tests/views.rs"],
     edition = "2024",
     lint_config = ":lints",
     deps = [

@@ -85,6 +85,7 @@ fn dialect_message(dialect: &str, construct: &str, form: DialectForm) -> String 
         DialectForm::Join => (construct.to_owned(), "join"),
         DialectForm::Expression => (construct.to_owned(), "expression"),
         DialectForm::QueryTerm => (construct.to_owned(), "query term"),
+        DialectForm::Query => (construct.to_owned(), "query"),
     };
     format!("{dialect} `{name}` {noun} is not checked: the dialect declares no lowering for it")
 }

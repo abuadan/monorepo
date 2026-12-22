@@ -5,15 +5,13 @@
 //! nothing here is linked by a name string:
 //!
 //! ```text
-//! .clause::<ansi::Select>(Qualify, After(CoreClause::Having))
+//! .clause::<ansi::Select>(Qualify, After(ansi::Having))
 //! .clause::<Export>(Target, First)
 //! .clause::<Export>(Format, After(Target))
 //! ```
 
 use super::{FirstWords, SyntaxHook};
-use crate::ansi;
-use crate::names::{ClauseKey, LevelKey};
-use crate::operator_form::Word;
+use crate::names::{ClauseKey, Name};
 use std::any::TypeId;
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -76,10 +74,9 @@ pub struct HookClause {
 
 impl HookClause {
     pub(crate) fn new(hook: HookType, first_words: &FirstWords) -> Self {
-        let words: Vec<&str> = first_words.words().iter().map(Word::text).collect();
         Self {
             hook,
-            words: words.join(" ").into(),
+            words: first_words.text().into(),
         }
     }
 
@@ -114,11 +111,8 @@ pub trait SlotOwner: 'static {}
 
 impl<H: SyntaxHook> SlotOwner for H {}
 
-/// SCAFFOLD(M20-12): remove when `SELECT` is a hook, which owns its slot set like any other. The
-/// core grammar parses `SELECT` until then.
-impl SlotOwner for ansi::Select {}
-
-/// Directly after a clause of the same slot set: a hook, or a core clause (`CoreClause::Having`).
+/// Directly after a clause of the same slot set: a hook (`After(ansi::Having)`), or the name of a clause a
+/// rule describes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct After<C>(pub C);
 
@@ -173,15 +167,45 @@ pub enum HookPlace {
     /// An expression that stands by itself: `TRY_CAST(x AS int)`.
     Expression,
     /// An expression form that takes the operand on its right, which binds as this level does.
-    Prefix(LevelKey),
+    Prefix(Name),
     /// A form after an operand, with more operands of its own, that binds as this level does.
-    Infix(LevelKey),
+    Infix(Name),
     /// A form after an operand that ends it, and binds as this level does.
-    Postfix(LevelKey),
+    Postfix(Name),
     /// A table in `FROM`; the engine reads the alias after it.
     TableFactor,
     /// A join in `FROM`.
     Join,
     /// What can stand where a `SELECT` does: an operand of `UNION`, a subquery, a query statement.
     QueryTerm,
+    /// The whole query: what stands before and after the query terms. A dialect has one at most.
+    Query,
+}
+
+/// How far inside a query a place is, outermost first. A hook that parses something further in than
+/// itself cannot come back to itself that way, so only a step that goes no further in is nesting
+/// (`ParserApi::enter`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Depth {
+    Statement,
+    Query,
+    QueryTerm,
+    Clause,
+    Table,
+    Operand,
+}
+
+impl HookPlace {
+    pub(crate) fn depth(&self) -> Depth {
+        match self {
+            Self::Statement => Depth::Statement,
+            Self::Query => Depth::Query,
+            Self::QueryTerm => Depth::QueryTerm,
+            Self::Clause { .. } => Depth::Clause,
+            Self::TableFactor | Self::Join => Depth::Table,
+            Self::Expression | Self::Prefix(_) | Self::Infix(_) | Self::Postfix(_) => {
+                Depth::Operand
+            }
+        }
+    }
 }

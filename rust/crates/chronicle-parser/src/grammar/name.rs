@@ -4,18 +4,17 @@
 //! path     = name_ref { "." name_ref }
 //! name_ref = identifier                       a name that refers to something (a column, a table)
 //! name     = identifier                       a name that defines something (an alias, a CTE)
-//! alias    = [ "AS" ] name
+//! alias    = [ alias_word ] name                the word is the dialect's
 //! data_type = path [ "(" number { "," number } ")" ]
 //! ```
 //!
 //! The two node kinds for a name keep semantic code simple: every `NameRef` is a use to resolve and
-//! every `Name` is a definition to record, wherever it appears. A bare alias (without `AS`) is
+//! every `Name` is a definition to record, wherever it appears. A bare alias (without the word) is
 //! stricter than a name: a word the dialect reserves is the next clause or join, not an alias.
 
 use super::engine;
 use crate::CheckedContent;
 use crate::error::Delimiter;
-use crate::keywords::Keyword;
 use crate::operator_form::Symbol;
 use crate::parser::{Parser, is_length, is_literal, is_string};
 use crate::spec::{NameRole, NameShape, NameSpec};
@@ -35,8 +34,8 @@ pub(super) fn parse_path(
     // A dot only continues the path when a name follows, so `t.*` leaves the dot to the caller.
     while parser.at_kind(SyntaxKind::Dot)
         && parser.nth(1).is_some_and(|token| parser.is_name(token))
+        && parser.eat_kind(SyntaxKind::Dot)
     {
-        parser.bump();
         parse_name_ref(parser, position)?;
     }
     parser.finish();
@@ -53,8 +52,8 @@ pub(super) fn parse_defined_path(
     parse_name(parser, position)?;
     while parser.at_kind(SyntaxKind::Dot)
         && parser.nth(1).is_some_and(|token| parser.is_name(token))
+        && parser.eat_kind(SyntaxKind::Dot)
     {
-        parser.bump();
         parse_name(parser, position)?;
     }
     parser.finish();
@@ -99,9 +98,9 @@ fn parse_name_node(
 /// A literal token, checked against the content its prefix declared, with the `UESCAPE` clause
 /// that may follow a `U&` string.
 pub(super) fn bump_literal(parser: &mut Parser<'_>) {
-    let token = parser.peek();
-    parser.bump();
-    if let Some(token) = token {
+    if let Some(token) = parser.peek()
+        && parser.eat_fixed()
+    {
         check_content(parser, token);
         unicode_escapes(parser, token);
     }
@@ -138,12 +137,12 @@ fn check_content(parser: &mut Parser<'_>, literal: Token<'_>) {
 }
 
 /// After a string or name whose prefix declared Unicode escapes, `U&'..'` or `U&".."` in `ansi`
-/// (SQL:2023 5.2 SR14–23, 5.3 SR3): an optional `UESCAPE 'c'` naming its escape character, then a
-/// check of every escape, reported at the bad one. The content kind is read from the token's
+/// (SQL:2023 5.2 SR14–23, 5.3 SR3): an optional clause naming its escape character, begun by the
+/// dialect's word for it (`UESCAPE`), then a check of every escape, reported at the bad one. The content kind is read from the token's
 /// shape, never the prefix's spelling.
 ///
 /// ```text
-/// unicode_literal = unicode-escapes-string-or-name [ "UESCAPE" string ]
+/// unicode_literal = unicode-escapes-string-or-name [ unicode_escape_word string ]
 /// ```
 fn unicode_escapes(parser: &mut Parser<'_>, literal: Token<'_>) {
     let unicode = match literal.shape() {
@@ -157,7 +156,8 @@ fn unicode_escapes(parser: &mut Parser<'_>, literal: Token<'_>) {
         return;
     };
     let mut escape = DEFAULT_ESCAPE;
-    if parser.nth_is_word(0, "UESCAPE") {
+    let word = parser.syntax().structure().unicode_escape_word.as_ref();
+    if word.is_some_and(|word| parser.nth_is_word(0, word.text())) {
         parser.start(SyntaxKind::UescapeClause);
         parser.bump_as(SyntaxKind::Keyword);
         let value = parser.peek().filter(|token| is_string(*token));
@@ -167,7 +167,7 @@ fn unicode_escapes(parser: &mut Parser<'_>, literal: Token<'_>) {
             parser.finish();
             return;
         };
-        parser.bump();
+        parser.eat_fixed();
         parser.finish();
         match unicode_escape_character(value.text) {
             Ok(character) => escape = character,
@@ -183,20 +183,21 @@ fn unicode_escapes(parser: &mut Parser<'_>, literal: Token<'_>) {
     }
 }
 
-/// An optional alias: `AS name`, or a bare name that cannot be mistaken for something else.
+/// An optional alias: a name after the dialect's alias word (`AS`), or a bare name that cannot be mistaken for something else.
 pub(super) fn parse_opt_alias(parser: &mut Parser<'_>) -> Result<(), ParseError> {
-    let has_as = parser.at_keyword(Keyword::As);
-    if !has_as
+    let word = parser.syntax().structure().alias_word.as_ref();
+    let has_word = word.is_some_and(|word| parser.nth_is_word(0, word.text()));
+    if !has_word
         && !parser.peek().is_some_and(|token| {
             parser.is_bare_alias(token)
-                && !engine::at_select_clause(parser)
+                && !engine::at_query_clause(parser)
                 && !engine::at_join(parser)
         })
     {
         return Ok(());
     }
     parser.start(SyntaxKind::Alias);
-    if has_as {
+    if has_word {
         parser.bump_keyword();
     }
     parse_name(parser, NamePosition::Alias)?;
@@ -235,14 +236,11 @@ fn array_brackets(
     while at_symbol_text(parser, 0, "[") {
         parser.enter_nesting()?;
         *wraps += 1;
-        parser.bump();
-        if parser.at_kind(SyntaxKind::Number) {
-            parser.bump();
-        }
-        if !at_symbol_text(parser, 0, "]") {
+        parser.eat_fixed(); // the `[`
+        parser.eat_kind(SyntaxKind::Number);
+        if !engine::eat_symbol(parser, "]") {
             return Err(parser.error(Expectation::Symbol(Symbol::RBracket)));
         }
-        parser.bump();
         parser.start_at(start, SyntaxKind::DataType);
     }
     Ok(())
@@ -282,11 +280,16 @@ fn parse_base_type(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     })
 }
 
-/// The form and word count of the longest catalog spelling at token `offset`.
-pub(super) fn at_catalog_type(parser: &Parser<'_>) -> bool {
+/// Whether a type begins where one is optional: a catalog spelling, or a name a clause would not
+/// claim (`a PRIMARY KEY` has no type, because `PRIMARY` is reserved).
+pub(super) fn at_data_type(parser: &Parser<'_>) -> bool {
     longest_type_at(parser, 0).is_some()
+        || parser
+            .peek()
+            .is_some_and(|token| parser.is_bare_alias(token))
 }
 
+/// The form and word count of the longest catalog spelling at token `offset`.
 fn longest_type_at(parser: &Parser<'_>, offset: usize) -> Option<(TypeForm, usize)> {
     parser
         .syntax()
@@ -325,10 +328,9 @@ fn parse_size_args(parser: &mut Parser<'_>) -> Result<(), ParseError> {
                 return Err(parser.error(Expectation::TypeSize));
             }
             bump_literal(parser);
-            if !parser.at_kind(SyntaxKind::Comma) {
+            if !parser.eat_kind(SyntaxKind::Comma) {
                 return Ok(());
             }
-            parser.bump();
         }
     })
 }
@@ -338,12 +340,11 @@ fn parse_angle(
     parser: &mut Parser<'_>,
     inner: fn(&mut Parser<'_>) -> Result<(), ParseError>,
 ) -> Result<(), ParseError> {
-    parser.bump(); // the `<`
+    parser.eat_fixed(); // the `<`
     inner(parser)?;
-    if !at_symbol_text(parser, 0, ">") {
+    if !engine::eat_symbol(parser, ">") {
         return Err(parser.error(Expectation::Symbol(Symbol::Gt)));
     }
-    parser.bump();
     Ok(())
 }
 
@@ -359,10 +360,9 @@ fn parse_struct_fields(parser: &mut Parser<'_>) -> Result<(), ParseError> {
             parse_name(parser, NamePosition::Column)?;
         }
         parse_data_type(parser)?;
-        if !parser.at_kind(SyntaxKind::Comma) {
+        if !parser.eat_kind(SyntaxKind::Comma) {
             return Ok(());
         }
-        parser.bump();
     }
 }
 

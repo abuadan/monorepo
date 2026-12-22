@@ -3,9 +3,9 @@
 //! Grammar productions live in `grammar/` and use only the `pub(crate)` methods here. The cursor
 //! sees significant tokens only; trivia is placed by the tree sink (see `sink.rs`).
 
+use crate::KeywordClass;
 use crate::error::Delimiter;
 use crate::input::TreeKind;
-use crate::keywords::{Keyword, KeywordClass};
 use crate::{Event, Expectation, Input, NamePosition, ParseError};
 use chronicle_lexer::{LexError, NumberShape, Shape, TextRange, TextSize, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
@@ -60,6 +60,21 @@ impl OpenBrackets {
     fn has_paren(&self) -> bool {
         self.0.iter().rev().any(|open| *open == Bracket::Round)
     }
+}
+
+/// The opener of a pair that [`Parser::open_delimiter`] consumed, to be given back to
+/// [`Parser::close_delimiter`].
+#[must_use = "close it with `close_delimiter`"]
+pub(crate) struct OpenDelimiter {
+    delimiter: Delimiter,
+    at: TextRange,
+}
+
+/// Where a construct began, in open nodes and tokens consumed.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Mark {
+    open: usize,
+    position: usize,
 }
 
 /// Where a failed construct resumes, which decides how recovery skips.
@@ -186,15 +201,6 @@ impl<'a> Parser<'a> {
 
     // Cursor and event helpers
 
-    pub(crate) fn expect_keyword(&mut self, keyword: Keyword) -> Result<(), ParseError> {
-        if self.at_keyword(keyword) {
-            self.bump_keyword();
-            Ok(())
-        } else {
-            Err(self.error(Expectation::Keyword(keyword)))
-        }
-    }
-
     /// The error for a name that was needed and is not here. A clean reserved word where a name
     /// was needed gets its own error and a quoting hint.
     pub(crate) fn name_error(&self, position: NamePosition) -> ParseError {
@@ -213,19 +219,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    pub(crate) fn expect_kind(
-        &mut self,
-        kind: SyntaxKind,
-        expected: Expectation,
-    ) -> Result<(), ParseError> {
-        if self.at_kind(kind) {
-            self.bump();
-            Ok(())
-        } else {
-            Err(self.error(expected))
-        }
-    }
-
     /// Parse `open inner close` for a paired delimiter.
     ///
     /// If input ends before the closer the error is `UnclosedDelimiter`; if another token is found it
@@ -235,30 +228,52 @@ impl<'a> Parser<'a> {
         delimiter: Delimiter,
         inner: impl FnOnce(&mut Self) -> Result<(), ParseError>,
     ) -> Result<(), ParseError> {
-        let (open_kind, close_kind) = match delimiter {
-            Delimiter::Parenthesis => (SyntaxKind::LParen, SyntaxKind::RParen),
-        };
-        let Some(open) = self.peek().map(|token| token.span) else {
-            return Err(self.error(Expectation::Symbol(delimiter.open())));
-        };
-        self.expect_kind(open_kind, Expectation::Symbol(delimiter.open()))?;
-        self.parens += 1;
+        let opened = self.open_delimiter(delimiter)?;
         let result = self.nested(inner);
+        self.close_delimiter(opened, result)
+    }
+
+    /// Consume the opener of a pair. Pair each success with
+    /// [`close_delimiter`](Self::close_delimiter).
+    pub(crate) fn open_delimiter(
+        &mut self,
+        delimiter: Delimiter,
+    ) -> Result<OpenDelimiter, ParseError> {
+        let at = self.next_span();
+        let kind = match delimiter {
+            Delimiter::Parenthesis => SyntaxKind::LParen,
+        };
+        if !self.eat_kind(kind) {
+            return Err(self.error(Expectation::Symbol(delimiter.open())));
+        }
+        self.parens += 1;
+        Ok(OpenDelimiter { delimiter, at })
+    }
+
+    /// Consume the closer of `opened`, given how its contents ended.
+    pub(crate) fn close_delimiter(
+        &mut self,
+        opened: OpenDelimiter,
+        contents: Result<(), ParseError>,
+    ) -> Result<(), ParseError> {
+        let OpenDelimiter { delimiter, at } = opened;
+        let kind = match delimiter {
+            Delimiter::Parenthesis => SyntaxKind::RParen,
+        };
         self.parens -= 1;
-        if let Err(inner_error) = result {
+        if let Err(inner_error) = contents {
             // The contents failed. If recovery will not stop at the closer, also report the closer
             // that is missing, so one mistake does not hide the other.
-            if self.at_kind(close_kind) {
+            if self.at_kind(kind) {
                 return Err(inner_error);
             }
             self.report(inner_error);
-            return Err(self.closer_error(delimiter, open));
+            return Err(self.closer_error(delimiter, at));
         }
-        if self.at_kind(close_kind) {
-            self.bump();
+        if self.eat_kind(kind) {
             return Ok(());
         }
-        Err(self.closer_error(delimiter, open))
+        Err(self.closer_error(delimiter, at))
     }
 
     fn closer_error(&self, delimiter: Delimiter, open: TextRange) -> ParseError {
@@ -268,10 +283,6 @@ impl<'a> Parser<'a> {
                 .error(Expectation::Symbol(delimiter.close()))
                 .with_open_delimiter(open, delimiter),
         }
-    }
-
-    pub(crate) fn at_keyword(&self, keyword: Keyword) -> bool {
-        self.nth_is_keyword(0, keyword)
     }
 
     /// Whether the next token is a word (a keyword or an unquoted name).
@@ -306,23 +317,24 @@ impl<'a> Parser<'a> {
         self.nth(0)
     }
 
-    /// Consume the next token, which is not a word, with the kind it has wherever it is consumed
-    /// (punctuation, a literal). A word's kind is the grammar's choice (D91): consume it with
+    /// Consume the next token if it is not a word, with the kind it has wherever it is consumed
+    /// (punctuation, an operator, a literal), and say whether it was. A word's kind is the
+    /// grammar's choice (D91), so a word is left where it is: consume it with
     /// [`bump_keyword`](Self::bump_keyword) or [`bump_name`](Self::bump_name).
-    ///
-    /// A word here is a bug in the grammar. Debug builds stop on it; release builds keep the
-    /// token, as an `Error` token, so the tree stays lossless and shows the fault, never a guess.
-    pub(crate) fn bump(&mut self) {
-        if let Some(token) = self.peek() {
-            let kind = match self.input.tree_kind(token) {
-                TreeKind::Fixed(kind) => kind,
-                TreeKind::Word => {
-                    debug_assert!(false, "the grammar bumped the word `{}`", token.text);
-                    SyntaxKind::Error
-                }
-            };
-            self.bump_as(kind);
+    pub(crate) fn eat_fixed(&mut self) -> bool {
+        match self.peek().map(|token| self.input.tree_kind(token)) {
+            Some(TreeKind::Fixed(kind)) => {
+                self.bump_as(kind);
+                true
+            }
+            Some(TreeKind::Word) | None => false,
         }
+    }
+
+    /// Consume the next token if it is one of `kind`, and say whether it was. A word has no kind of
+    /// its own, so it is never consumed here.
+    pub(crate) fn eat_kind(&mut self, kind: SyntaxKind) -> bool {
+        self.at_kind(kind) && self.eat_fixed()
     }
 
     /// Consume the next token as a keyword of the construct being parsed.
@@ -333,15 +345,13 @@ impl<'a> Parser<'a> {
     /// Consume one token of an operator's form: a word in it is a keyword of the operator, and a
     /// symbol keeps its kind.
     pub(crate) fn bump_operator_part(&mut self) {
-        match self.peek().map(|token| self.input.tree_kind(token)) {
-            Some(TreeKind::Word) => self.bump_keyword(),
-            Some(TreeKind::Fixed(_)) => self.bump(),
-            None => {}
+        if !self.eat_fixed() {
+            self.bump_keyword();
         }
     }
 
     /// Consume a name token. A name is always an `Identifier` or `QuotedIdentifier` in the tree, even
-    /// when its spelling is on the ANSI reserved word list, so semantic code can find names by kind.
+    /// when its spelling is a reserved word of the standard, so semantic code can find names by kind.
     pub(crate) fn bump_name(&mut self) {
         match self.peek() {
             Some(token) if token.kind() == TokenKind::QuotedIdentifier => {
@@ -459,12 +469,6 @@ impl<'a> Parser<'a> {
         true
     }
 
-    /// Whether the significant token `n` places ahead is the keyword `spelling`.
-    pub(crate) fn nth_is_keyword(&self, n: usize, keyword: Keyword) -> bool {
-        self.nth(n)
-            .is_some_and(|token| self.input.is_keyword(token, keyword.as_str()))
-    }
-
     /// Whether the significant token `n` places ahead is the word `spelling`, whatever its keyword
     /// class. For words a grammar uses in one place but a dialect need not reserve.
     pub(crate) fn nth_is_word(&self, n: usize, spelling: &str) -> bool {
@@ -502,14 +506,35 @@ impl<'a> Parser<'a> {
         stop: impl Fn(&Self) -> bool,
         inner: impl FnOnce(&mut Self) -> Result<(), ParseError>,
     ) {
-        let depth = self.open;
-        let before = self.pos;
+        let mark = self.mark();
         if let Err(error) = inner(self) {
-            self.report(error);
-            self.finish_down_to(depth);
-            let unclosed = self.unclosed_since(before);
-            self.recover_to(mode, next_item, stop, unclosed, self.pos == before);
+            self.recover(&mark, error, mode, next_item, stop);
         }
+    }
+
+    /// Where a construct that may fail begins, for [`recover`](Self::recover).
+    pub(crate) fn mark(&self) -> Mark {
+        Mark {
+            open: self.open,
+            position: self.pos,
+        }
+    }
+
+    /// Report `error`, close the nodes left open since `mark`, and skip to where the parse goes on
+    /// (see [`guard_item`](Self::guard_item)).
+    pub(crate) fn recover(
+        &mut self,
+        mark: &Mark,
+        error: ParseError,
+        mode: Recover,
+        next_item: impl Fn(&Self) -> bool,
+        stop: impl Fn(&Self) -> bool,
+    ) {
+        self.report(error);
+        self.finish_down_to(mark.open);
+        let unclosed = self.unclosed_since(mark.position);
+        let no_progress = self.pos == mark.position;
+        self.recover_to(mode, next_item, stop, unclosed, no_progress);
     }
 
     /// The brackets consumed since the position `before` that are not closed yet.
@@ -579,16 +604,15 @@ impl<'a> Parser<'a> {
     /// chooses a skipped word's kind (D91): a keyword if the dialect reserves the word, otherwise a
     /// name. The tree marks the skip with its `Error` node.
     fn bump_skipped(&mut self) {
-        match self.peek() {
-            Some(token) if self.input.tree_kind(token) == TreeKind::Word => {
-                if self.syntax().words().keyword_class(token.text) == Some(KeywordClass::Reserved) {
-                    self.bump_keyword();
-                } else {
-                    self.bump_name();
-                }
-            }
-            Some(_) => self.bump(),
-            None => {}
+        if self.eat_fixed() {
+            return;
+        }
+        if self.peek().is_some_and(|token| {
+            self.syntax().words().keyword_class(token.text) == Some(KeywordClass::Reserved)
+        }) {
+            self.bump_keyword();
+        } else {
+            self.bump_name();
         }
     }
 

@@ -6,19 +6,22 @@
 //! where the 2023 rule text is not freely published. A declaration that rests on a 2011 rule can
 //! be rechecked against the 2023 text. Item IDs are those of `research-q2-sql-clause-5.md` §4.1.
 
-use chronicle_lexer::{
-    BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarQuotes, DollarSign,
-    Escapes, IdentifierContent, IdentifierPrefix, IdentifierQuote, LeadingUnderscore,
-    LengthMultipliers, LexicalConfig, LineComment, Names, NumberForms, ParameterStyles,
-    PointNumbers, RadixIntegers, Repertoire, StringContent, StringContinuation, StringPrefix,
-    Symbol, Whitespace,
+use chronicle_authoring::lexical::{
+    BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarSign, Escapes,
+    IdentifierContent, IdentifierPrefix, LeadingUnderscore, LengthMultipliers, LineComment, Names,
+    NumberForms, PointNumbers, RadixIntegers, Repertoire, StringContent, StringContinuation,
+    Whitespace,
+};
+use chronicle_authoring::operator_form::Symbol;
+use chronicle_authoring::{
+    DollarQuotes, IdentifierQuote, LexicalConfig, ParameterStyles, StringPrefix,
 };
 
 #[allow(
     clippy::expect_used,
     reason = "invariant: each symbol and prefix below is a literal that `custom` and `new` accept"
 )]
-pub(crate) fn lexical() -> LexicalConfig {
+pub(super) fn lexical() -> LexicalConfig {
     let symbol = |text: &str| Symbol::custom(text).expect("a standard token");
     // Every string prefix states its content and its escapes: the standard has only `''`.
     let prefix = |text: &str, content| {

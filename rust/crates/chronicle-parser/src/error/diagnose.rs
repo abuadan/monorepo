@@ -11,7 +11,7 @@
 //! A fix that keeps the meaning for certain is [`Applicability::MachineApplicable`]; a guess is
 //! [`Applicability::MaybeIncorrect`].
 
-use super::{Expectation, FoundToken, Help, ParseError, ParseErrorKind, RelatedKind};
+use super::{Expectation, FoundToken, Help, Misread, ParseError, ParseErrorKind, RelatedKind};
 use crate::operator_form::Symbol;
 use crate::spec::Terminal;
 use chronicle_diagnostics::{Applicability, Diagnostic, Edit, Label, Suggestion, closest_match};
@@ -66,7 +66,7 @@ impl ParseError {
                         TextSize::try_from(before.trim_end().len()).unwrap_or(self.0.span.start());
                     out.push(insert_closer(closer, at));
                 }
-                if let Some(suggestion) = self.misread_clause_word(expected, source) {
+                if let Some(suggestion) = self.misread_clause_word(source) {
                     out.push(suggestion);
                 }
                 if let Some(suggestion) = self.did_you_mean(found, expected, source) {
@@ -128,20 +128,13 @@ impl ParseError {
 
     /// `SELECT x FORM t`: the misspelt clause word was read as an alias, so the error is at the
     /// token after it. If the word before the error is close to a clause word, say so.
-    fn misread_clause_word(&self, expected: &Expectation, source: &str) -> Option<Suggestion> {
-        if !matches!(
-            expected,
-            Expectation::StatementEnd(_) | Expectation::OneOf(_)
-        ) {
-            return None;
-        }
-        let span = self.0.previous_word?;
+    fn misread_clause_word(&self, source: &str) -> Option<Suggestion> {
+        let Misread { span, word } = self.0.misread.as_ref()?;
         let written = source.get(usize::from(span.start())..usize::from(span.end()))?;
-        let best = closest_match(written, CLAUSE_WORDS.iter().copied())?;
         Some(Suggestion::new(
-            format!("`{written}` was read as a name; if you meant the keyword, write `{best}`"),
+            format!("`{written}` was read as a name; if you meant the keyword, write `{word}`"),
             Applicability::MaybeIncorrect,
-            [Edit::replace(span, best)],
+            [Edit::replace(*span, word.as_ref())],
         ))
     }
 
@@ -170,29 +163,6 @@ impl ParseError {
     }
 }
 
-/// Words that begin the clauses of a query, for spotting a misspelling the grammar read as a name.
-const CLAUSE_WORDS: &[&str] = &[
-    "FROM",
-    "WHERE",
-    "GROUP",
-    "HAVING",
-    "ORDER",
-    "LIMIT",
-    "OFFSET",
-    "UNION",
-    "EXCEPT",
-    "INTERSECT",
-    "WINDOW",
-    "JOIN",
-    "INNER",
-    "LEFT",
-    "RIGHT",
-    "FULL",
-    "CROSS",
-    "ON",
-    "USING",
-];
-
 fn insert_closer(closer: Symbol, at: TextSize) -> Suggestion {
     Suggestion::new(
         format!("insert the missing `{}`", closer.text()),
@@ -214,7 +184,6 @@ fn expected_closer(expected: &Expectation) -> Option<Symbol> {
 /// The spellings of the words the grammar accepts at this point.
 fn expected_words(expected: &Expectation) -> Vec<String> {
     match expected {
-        Expectation::Keyword(keyword) => vec![keyword.to_string()],
         Expectation::Word(word) => vec![word.text().to_owned()],
         Expectation::OneOf(terminals) => terminals
             .iter()

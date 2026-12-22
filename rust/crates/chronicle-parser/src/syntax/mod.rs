@@ -18,18 +18,20 @@ mod compile;
 #[cfg(test)]
 mod hook_tests;
 
+use compile::Grammar;
 use compile::GrammarInput;
-pub(crate) use compile::{Grammar, SlotSet};
+pub(crate) use compile::Structure;
 
 use crate::extension::{ExtensionSlot, ParserExtension};
 use crate::hook::{HookPlace, HookSlot, HookType, SlotOwner, SlotPlace, SyntaxHook};
-use crate::names::{ClauseKey, LevelKey, Name};
+use crate::names::{ClauseKey, Name};
 use crate::operator_form::{Form, Symbol, Word};
 use crate::operators::{
     Level, LevelPlacement, Operator, OperatorTable, SetOperators, SetPlacement,
 };
 use crate::spec::{
-    ClauseSlot, ClauseSpec, FormSlot, FormSpec, Role, Separator, SourceSlot, SourceSpec, TokenForm,
+    ClauseSlot, ClauseSpec, FormSlot, FormSpec, Role, Separator, SourceSlot, SourceSpec, Terminal,
+    TokenForm,
 };
 use chronicle_language::{DialectLabel, TypeSpellings, Words};
 use chronicle_lexer::{
@@ -104,7 +106,7 @@ impl Syntax {
         &self.0.types
     }
 
-    /// Whether the grammar has a statement: a statement form or a statement hook.
+    /// Whether the grammar has a statement: a statement form, a statement hook or a query term.
     pub fn has_statements(&self) -> bool {
         self.0.grammar.has_statements()
     }
@@ -119,19 +121,59 @@ impl Syntax {
         &self.0.grammar.operators
     }
 
-    /// The select clause slots after the select list, in the order a SELECT must have them.
-    pub fn select_clauses(&self) -> &[ClauseSlot] {
-        self.clauses_of(HookType::of::<crate::ansi::Select>())
+    /// The clause slots of the set `Owner` owns, in order; empty if it owns none:
+    /// `syntax.clauses_of::<ansi::Select>()`.
+    pub fn clauses_of<Owner: SlotOwner>(&self) -> &[ClauseSlot] {
+        self.slots_of(HookType::of::<Owner>())
     }
 
     /// The clause slots of the set `owner` owns, in order; empty if it owns none.
-    pub fn clauses_of(&self, owner: HookType) -> &[ClauseSlot] {
+    pub(crate) fn slots_of(&self, owner: HookType) -> &[ClauseSlot] {
         self.0
             .grammar
             .slot_sets
             .iter()
             .find(|set| set.owner == owner)
             .map_or(&[], |set| &set.slots)
+    }
+
+    /// The clause slots of every construct of a query: a query term's, and the query hook's.
+    pub(crate) fn query_clauses(&self) -> impl Iterator<Item = &ClauseSlot> {
+        let sets = self.0.grammar.slot_sets.iter();
+        sets.filter(|set| set.of_a_query).flat_map(|set| &set.slots)
+    }
+
+    /// The hooks of each place, as indexes into [`hooks`](Self::hooks).
+    pub(crate) fn places(&self) -> &compile::Places {
+        &self.0.grammar.places
+    }
+
+    /// The words the dialect's query terms begin with. A term that begins with a bracket has none.
+    pub(crate) fn query_term_words(&self) -> impl Iterator<Item = &Word> {
+        let terms = self.places().query_terms.iter();
+        terms.flat_map(|&index| self.hooks()[index].words())
+    }
+
+    /// The words the dialect's statements begin with: its query terms', its query hook's, then its
+    /// other statements'.
+    pub(crate) fn statement_words(&self) -> impl Iterator<Item = &Word> {
+        let places = self.places();
+        let hooks = places.query.iter().chain(&places.statements);
+        let forms = self
+            .statement_forms()
+            .iter()
+            .flat_map(|form| &form.dispatch);
+        self.query_term_words()
+            .chain(hooks.flat_map(|&index| self.hooks()[index].words()))
+            .chain(forms.filter_map(|way| match way.first() {
+                Some(Terminal::Word(word)) => Some(word),
+                _ => None,
+            }))
+    }
+
+    /// The words the grammar reads around its constructs.
+    pub(crate) fn structure(&self) -> &Structure {
+        &self.0.grammar.structure
     }
 
     /// What may stand between statements.
@@ -205,7 +247,7 @@ impl Syntax {
             None => grammar
                 .hooks
                 .iter()
-                .find(|slot| slot.kind().raw() == raw)
+                .find(|slot| slot.own_kind().is_some_and(|kind| kind.raw() == raw))
                 .map(HookSlot::name),
         }
     }
@@ -216,12 +258,12 @@ impl Syntax {
         kind.raw()
             .checked_sub(SyntaxKind::CORE_END)
             .is_none_or(|index| {
-                usize::from(index) < grammar.private_kinds.len() + grammar.hooks.len()
+                usize::from(index) < grammar.private_kinds.len() + grammar.hook_kinds
             })
     }
 
-    /// The node kind allocated for hook type `H` when this syntax was built, or `None` if it does
-    /// not register it.
+    /// The node kind hook type `H` builds, a core kind or the one allocated for it when this syntax
+    /// was built, or `None` if it does not register it.
     pub fn hook_kind<H: SyntaxHook>(&self) -> Option<SyntaxKind> {
         self.hook(HookType::of::<H>()).map(HookSlot::kind)
     }
@@ -243,10 +285,6 @@ impl Syntax {
 enum Base {
     /// No grammar: only what the dialect registers (D74).
     Nothing,
-    /// SCAFFOLD(M20-12): remove when M20-12 moves ANSI's parts into `chronicle-dialects`. ANSI's
-    /// grammar tables, which the parser holds until ANSI is a dialect that registers its
-    /// constructs.
-    Ansi,
     /// Another dialect's grammar.
     Syntax(Syntax),
 }
@@ -269,11 +307,30 @@ impl SyntaxBuilder {
         self
     }
 
-    /// SCAFFOLD(M20-12): remove when M20-12 moves ANSI's parts into `chronicle-dialects`. Start
-    /// from the ANSI grammar tables the parser holds. Only the ANSI dialect calls this; every other
-    /// dialect extends a dialect.
-    pub fn ansi_grammar(mut self) -> Self {
-        self.base = Base::Ansi;
+    /// Set the word that can introduce an alias: `AS`. A dialect without one has bare aliases only.
+    pub fn alias_word(mut self, word: impl Into<Word>) -> Self {
+        self.input.alias_word = Some(word.into());
+        self
+    }
+
+    /// Set the words that say whether duplicates count (SQL's set quantifiers, `ALL` and
+    /// `DISTINCT`): one may follow a set operator or begin the arguments of a call.
+    pub fn set_quantifiers<W: Into<Word>>(mut self, words: impl IntoIterator<Item = W>) -> Self {
+        self.input.set_quantifiers = Some(words.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// Set the word after a string or name with Unicode escapes that names its escape character:
+    /// `UESCAPE`.
+    pub fn unicode_escape_word(mut self, word: impl Into<Word>) -> Self {
+        self.input.unicode_escape_word = Some(word.into());
+        self
+    }
+
+    /// Set the words inside a query that, when misspelt, are read as a name (`SELECT x FORM t`), so
+    /// that an error can say which one was meant.
+    pub fn clause_words<W: Into<Word>>(mut self, words: impl IntoIterator<Item = W>) -> Self {
+        self.input.clause_words = Some(words.into_iter().map(Into::into).collect());
         self
     }
 
@@ -284,27 +341,28 @@ impl SyntaxBuilder {
         self
     }
 
-    /// Add an operator level, placed relative to an existing one.
+    /// Add an operator level.
     pub fn operator_level(mut self, level: Level, placement: LevelPlacement) -> Self {
         self.input.level_inserts.push((level, placement));
         self
     }
 
     /// Add an operator to an existing level.
-    pub fn operator(mut self, level: impl Into<LevelKey>, operator: Operator) -> Self {
+    pub fn operator(mut self, level: impl Into<Name>, operator: Operator) -> Self {
         self.input.operator_adds.push((level.into(), operator));
         self
     }
 
-    /// Add a set operator, placed relative to an existing one.
+    /// Add a set operator.
     pub fn set_operator(mut self, word: impl Into<Word>, placement: SetPlacement) -> Self {
         self.input.set_operator_adds.push((word.into(), placement));
         self
     }
 
-    /// Add a clause to SELECT, placed relative to an existing clause.
-    pub fn select_clause(mut self, clause: ClauseSpec) -> Self {
-        self.input.clauses.push(clause);
+    /// Add a clause that a rule describes to the slot set `Owner` owns, placed relative to an
+    /// existing clause: `.select_clause::<ansi::Select>(..)`.
+    pub fn select_clause<Owner: SlotOwner>(mut self, clause: ClauseSpec) -> Self {
+        self.input.clauses.push((HookType::of::<Owner>(), clause));
         self
     }
 
@@ -326,7 +384,7 @@ impl SyntaxBuilder {
     }
 
     /// Add a clause to the slot set `Owner` owns, at `place` among the clauses it has:
-    /// `.clause::<ansi::Select>(Qualify, After(CoreClause::Having))`. The set is keyed by the type
+    /// `.clause::<ansi::Select>(Qualify, After(ansi::Having))`. The set is keyed by the type
     /// that owns it and a clause by its hook's type, so neither has a name (D90).
     pub fn clause<Owner: SlotOwner>(
         self,
@@ -348,19 +406,19 @@ impl SyntaxBuilder {
     /// Add an expression form that takes the operand on its right
     /// ([`ParserApi::operand`](crate::hook::ParserApi::operand)), binding as `level` does. A plain
     /// prefix operator belongs in the operator table ([`operator`](Self::operator)).
-    pub fn prefix(self, level: impl Into<LevelKey>, hook: impl SyntaxHook) -> Self {
+    pub fn prefix(self, level: impl Into<Name>, hook: impl SyntaxHook) -> Self {
         self.hook(hook, HookPlace::Prefix(level.into()))
     }
 
     /// Add a form that stands between operands and that the operator table cannot express, binding
     /// as `level` does.
-    pub fn infix(self, level: impl Into<LevelKey>, hook: impl SyntaxHook) -> Self {
+    pub fn infix(self, level: impl Into<Name>, hook: impl SyntaxHook) -> Self {
         self.hook(hook, HookPlace::Infix(level.into()))
     }
 
     /// Add a form that ends an operand and that the operator table cannot express, binding as
     /// `level` does.
-    pub fn postfix(self, level: impl Into<LevelKey>, hook: impl SyntaxHook) -> Self {
+    pub fn postfix(self, level: impl Into<Name>, hook: impl SyntaxHook) -> Self {
         self.hook(hook, HookPlace::Postfix(level.into()))
     }
 
@@ -378,6 +436,13 @@ impl SyntaxBuilder {
     /// operand of a set operator.
     pub fn query_term(self, hook: impl SyntaxHook) -> Self {
         self.hook(hook, HookPlace::QueryTerm)
+    }
+
+    /// Set how a query is built around its terms: what stands before them (`WITH`) and after them
+    /// (`ORDER BY` after a set operation). A dialect has one at most; without one, a query is its
+    /// terms and set operators alone.
+    pub fn query(self, hook: impl SyntaxHook) -> Self {
+        self.hook(hook, HookPlace::Query)
     }
 
     fn hook(mut self, hook: impl SyntaxHook, place: HookPlace) -> Self {
@@ -417,7 +482,6 @@ impl SyntaxBuilder {
     pub fn build(self, words: Words, types: TypeSpellings) -> Result<Syntax, SyntaxError> {
         let base = match self.base {
             Base::Nothing => Grammar::empty(),
-            Base::Ansi => crate::ansi::grammar(),
             Base::Syntax(syntax) => syntax.0.grammar.clone(),
         };
         let grammar = compile::compile(&base, &self.lexical, &words, self.input)?;
@@ -437,7 +501,6 @@ pub enum Construct {
     Node,
     TokenForm,
     OperatorLevel,
-    Type,
     SetOperator,
     Clause,
     TableSource,
@@ -454,7 +517,6 @@ impl Construct {
             Self::Node => "node",
             Self::TokenForm => "token form",
             Self::OperatorLevel => "operator level",
-            Self::Type => "type",
             Self::SetOperator => "set operator",
             Self::Clause => "clause",
             Self::TableSource => "table source",
@@ -497,7 +559,7 @@ pub enum SyntaxError {
     /// A name was declared twice.
     DuplicateName { what: Construct, name: String },
     /// A placement names an operator level that does not exist.
-    UnknownLevel { level: LevelKey },
+    UnknownLevel { level: Name },
     /// A placement names a set operator that does not exist.
     UnknownSetOperator { operator: Word },
     /// A placement names a select clause that does not exist.
@@ -540,6 +602,11 @@ pub enum SyntaxError {
     TooManyNodeKinds { max: usize },
     /// The same hook type was registered twice. `hook` is its type name.
     DuplicateHook { hook: String },
+    /// Two hooks were registered as the dialect's one query hook. Both are type names.
+    SecondQueryHook { first: String, second: String },
+    /// A hook says it builds a core node kind, and the kind it names is not one. `hook` is its type
+    /// name.
+    NotACoreKind { hook: String },
     /// A clause was added to the slot set of a hook type the dialect does not register. `owner` is
     /// its type name.
     UnknownSlotOwner { owner: String },
@@ -590,6 +657,14 @@ impl fmt::Display for SyntaxError {
             Self::DuplicateHook { hook } => {
                 write!(f, "the hook `{hook}` is registered more than once")
             }
+            Self::SecondQueryHook { first, second } => write!(
+                f,
+                "the dialect has two query hooks, `{first}` and `{second}`; it can have one"
+            ),
+            Self::NotACoreKind { hook } => write!(
+                f,
+                "the hook `{hook}` names a core node kind that does not exist; leave `core_kind` out to get a kind of its own"
+            ),
             Self::UnknownSlotOwner { owner } => write!(
                 f,
                 "a clause belongs to the hook `{owner}`, which is not registered"

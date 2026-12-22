@@ -1,0 +1,439 @@
+//! The expression forms of `ansi`: brackets, and the calls and literals with a syntax of their own.
+//!
+//! ```text
+//! parenthesized  = "(" query ")" | "(" expr { "," expr } ")"
+//! cast           = "CAST" "(" expr "AS" data_type ")"
+//! case           = "CASE" [ expr ] when { when } [ "ELSE" expr ] "END"
+//! when           = "WHEN" expr "THEN" expr
+//! extract        = "EXTRACT" "(" name "FROM" expr ")"
+//! trim           = "TRIM" "(" [ "LEADING" | "TRAILING" | "BOTH" ] [ expr ] [ "FROM" expr ] ")"
+//! substring      = "SUBSTRING" "(" expr ( "FROM" expr [ "FOR" expr ] | "," expr { "," expr } ) ")"
+//! position       = "POSITION" "(" expr { "," expr } ")"          `x IN y` is one expression
+//! overlay        = "OVERLAY" "(" expr "PLACING" expr "FROM" expr [ "FOR" expr ] ")"
+//! quantified     = ( "ANY" | "ALL" | "SOME" ) "(" ( query | expr ) ")"
+//! interval       = "INTERVAL" literal [ unit [ "TO" unit ] ]
+//! typed_literal  = ( "DATE" | "TIME" | "TIMESTAMP" | "DATETIME" ) literal
+//! array_literal  = "ARRAY" "[" [ expr { "," expr } ] "]"
+//! struct_literal = "STRUCT" "(" [ field { "," field } ] ")"
+//! field          = expr [ "AS" name ]
+//! ```
+//!
+//! Each is chosen only when its first words are all there, so a column named `cast` or `date` is
+//! still a column.
+
+use super::parts::{
+    COMMA, LPAREN, Parsed, RPAREN, at, eat, eat_any, expect, expect_any, expected_any, list,
+};
+use super::query::bracketed_query;
+use super::word;
+use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
+use chronicle_authoring::operator_form::{Symbol, Word};
+use chronicle_authoring::spec::{NamePosition, Terminal};
+use chronicle_authoring::{Keyword, SyntaxKind};
+
+/// `KEYWORD (`, how most of these begin.
+fn call(name: impl Into<Word>) -> FirstWords {
+    FirstWords::word(name).then(Symbol::LParen)
+}
+
+/// `( ... )` where an expression stands: a value or a row in a `ParenthesizedExpression`, or a
+/// subquery in a `SubqueryExpr`, told apart by the word after the bracket. More than one
+/// expression is a row, as in `(a, b) IN ((1, 2))`.
+#[derive(Debug, Clone, Copy)]
+pub struct Parenthesized;
+
+impl SyntaxHook for Parenthesized {
+    fn first_words(&self) -> FirstWords {
+        FirstWords::symbol(Symbol::LParen)
+    }
+
+    fn core_kind(&self) -> Option<SyntaxKind> {
+        Some(SyntaxKind::ParenthesizedExpression)
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        if p.at_query_nth(1)? {
+            return bracketed_query(p, SyntaxKind::SubqueryExpr);
+        }
+        p.wrap(SyntaxKind::ParenthesizedExpression, |p| {
+            p.brackets(|p| list(p, ParserApi::expr))
+        })
+    }
+}
+
+/// `CAST(x AS type)`.
+#[derive(Debug, Clone, Copy)]
+pub struct Cast;
+
+impl SyntaxHook for Cast {
+    fn first_words(&self) -> FirstWords {
+        call(Keyword::Cast)
+    }
+
+    fn core_kind(&self) -> Option<SyntaxKind> {
+        Some(SyntaxKind::CastExpr)
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        p.wrap(SyntaxKind::CastExpr, |p| {
+            expect(p, Keyword::Cast)?;
+            p.expect(&LPAREN)?;
+            p.expr()?;
+            expect(p, Keyword::As)?;
+            p.data_type()?;
+            p.expect(&RPAREN)
+        })
+    }
+}
+
+/// `CASE [x] WHEN a THEN b ... [ELSE c] END`.
+#[derive(Debug, Clone, Copy)]
+pub struct Case;
+
+impl SyntaxHook for Case {
+    fn first_words(&self) -> FirstWords {
+        FirstWords::word(Keyword::Case)
+    }
+
+    fn core_kind(&self) -> Option<SyntaxKind> {
+        Some(SyntaxKind::CaseExpr)
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        p.wrap(SyntaxKind::CaseExpr, |p| {
+            expect(p, Keyword::Case)?;
+            if p.at_expr()? {
+                p.expr()?;
+            }
+            when_branch(p)?;
+            while at(p, Keyword::When)? {
+                when_branch(p)?;
+            }
+            if eat(p, Keyword::Else)? {
+                p.expr()?;
+            }
+            expect(p, Keyword::End)
+        })
+    }
+}
+
+fn when_branch(p: &mut ParserApi<'_>) -> Parsed {
+    p.wrap(SyntaxKind::WhenBranch, |p| {
+        expect(p, Keyword::When)?;
+        p.expr()?;
+        expect(p, Keyword::Then)?;
+        p.expr()
+    })
+}
+
+/// `EXTRACT(field FROM x)`.
+#[derive(Debug, Clone, Copy)]
+pub struct Extract;
+
+impl SyntaxHook for Extract {
+    fn first_words(&self) -> FirstWords {
+        call(Keyword::Extract)
+    }
+
+    fn core_kind(&self) -> Option<SyntaxKind> {
+        Some(SyntaxKind::ExtractExpr)
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        p.wrap(SyntaxKind::ExtractExpr, |p| {
+            expect(p, Keyword::Extract)?;
+            p.expect(&LPAREN)?;
+            p.name(NamePosition::Column)?;
+            expect(p, Keyword::From)?;
+            p.expr()?;
+            p.expect(&RPAREN)
+        })
+    }
+}
+
+/// `TRIM([LEADING | TRAILING | BOTH] [characters] [FROM] x)`.
+#[derive(Debug, Clone, Copy)]
+pub struct Trim;
+
+impl SyntaxHook for Trim {
+    fn first_words(&self) -> FirstWords {
+        call(Keyword::Trim)
+    }
+
+    fn core_kind(&self) -> Option<SyntaxKind> {
+        Some(SyntaxKind::SpecialCallExpr)
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        p.wrap(SyntaxKind::SpecialCallExpr, |p| {
+            expect(p, Keyword::Trim)?;
+            p.expect(&LPAREN)?;
+            eat_any(
+                p,
+                &[
+                    Keyword::Leading.into(),
+                    Keyword::Trailing.into(),
+                    Keyword::Both.into(),
+                ],
+            )?;
+            if p.at_expr()? {
+                p.expr()?;
+            }
+            if eat(p, Keyword::From)? {
+                p.expr()?;
+            }
+            p.expect(&RPAREN)
+        })
+    }
+}
+
+/// `SUBSTRING(x FROM start [FOR length])`, or with commas.
+#[derive(Debug, Clone, Copy)]
+pub struct Substring;
+
+impl SyntaxHook for Substring {
+    fn first_words(&self) -> FirstWords {
+        call(Keyword::Substring)
+    }
+
+    fn core_kind(&self) -> Option<SyntaxKind> {
+        Some(SyntaxKind::SpecialCallExpr)
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        p.wrap(SyntaxKind::SpecialCallExpr, |p| {
+            expect(p, Keyword::Substring)?;
+            p.expect(&LPAREN)?;
+            p.expr()?;
+            if eat(p, Keyword::From)? {
+                p.expr()?;
+                if eat(p, Keyword::For)? {
+                    p.expr()?;
+                }
+            } else {
+                expect_any(p, &[Keyword::From.into(), COMMA])?;
+                list(p, ParserApi::expr)?;
+            }
+            p.expect(&RPAREN)
+        })
+    }
+}
+
+/// `POSITION(x IN y)`.
+#[derive(Debug, Clone, Copy)]
+pub struct Position;
+
+impl SyntaxHook for Position {
+    fn first_words(&self) -> FirstWords {
+        call(Keyword::Position)
+    }
+
+    fn core_kind(&self) -> Option<SyntaxKind> {
+        Some(SyntaxKind::SpecialCallExpr)
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        p.wrap(SyntaxKind::SpecialCallExpr, |p| {
+            expect(p, Keyword::Position)?;
+            p.expect(&LPAREN)?;
+            list(p, ParserApi::expr)?;
+            p.expect(&RPAREN)
+        })
+    }
+}
+
+/// `OVERLAY(x PLACING y FROM start [FOR length])`.
+#[derive(Debug, Clone, Copy)]
+pub struct Overlay;
+
+impl SyntaxHook for Overlay {
+    fn first_words(&self) -> FirstWords {
+        call(Keyword::Overlay)
+    }
+
+    fn core_kind(&self) -> Option<SyntaxKind> {
+        Some(SyntaxKind::SpecialCallExpr)
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        p.wrap(SyntaxKind::SpecialCallExpr, |p| {
+            expect(p, Keyword::Overlay)?;
+            p.expect(&LPAREN)?;
+            p.expr()?;
+            p.expect(&Terminal::Word(word!("PLACING")))?;
+            p.expr()?;
+            expect(p, Keyword::From)?;
+            p.expr()?;
+            if eat(p, Keyword::For)? {
+                p.expr()?;
+            }
+            p.expect(&RPAREN)
+        })
+    }
+}
+
+/// `ANY (...)`, `ALL (...)` or `SOME (...)`, after a comparison.
+#[derive(Debug, Clone, Copy)]
+pub struct Quantified;
+
+impl SyntaxHook for Quantified {
+    fn first_words(&self) -> FirstWords {
+        call(Keyword::Any)
+            .or(call(Keyword::All))
+            .or(call(Keyword::Some))
+    }
+
+    fn core_kind(&self) -> Option<SyntaxKind> {
+        Some(SyntaxKind::QuantifiedExpr)
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        p.wrap(SyntaxKind::QuantifiedExpr, |p| {
+            expect_any(
+                p,
+                &[
+                    Keyword::Any.into(),
+                    Keyword::All.into(),
+                    Keyword::Some.into(),
+                ],
+            )?;
+            p.expect(&LPAREN)?;
+            if p.at_query()? {
+                p.query()?;
+            } else if p.at_expr()? {
+                p.expr()?;
+            } else {
+                return Err(expected_any(p, &[]));
+            }
+            p.expect(&RPAREN)
+        })
+    }
+}
+
+/// `INTERVAL '1' DAY`.
+#[derive(Debug, Clone, Copy)]
+pub struct Interval;
+
+/// The units of an interval.
+const UNITS: [Terminal; 8] = [
+    Terminal::Word(Word::Keyword(Keyword::Year)),
+    Terminal::Word(word!("QUARTER")),
+    Terminal::Word(Word::Keyword(Keyword::Month)),
+    Terminal::Word(word!("WEEK")),
+    Terminal::Word(Word::Keyword(Keyword::Day)),
+    Terminal::Word(Word::Keyword(Keyword::Hour)),
+    Terminal::Word(Word::Keyword(Keyword::Minute)),
+    Terminal::Word(Word::Keyword(Keyword::Second)),
+];
+
+impl SyntaxHook for Interval {
+    fn first_words(&self) -> FirstWords {
+        FirstWords::word(Keyword::Interval).then(Terminal::Literal)
+    }
+
+    fn core_kind(&self) -> Option<SyntaxKind> {
+        Some(SyntaxKind::IntervalExpr)
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        p.wrap(SyntaxKind::IntervalExpr, |p| {
+            expect(p, Keyword::Interval)?;
+            p.expect(&Terminal::Literal)?;
+            if eat_any(p, &UNITS)? && eat(p, Keyword::To)? {
+                expect_any(p, &UNITS)?;
+            }
+            Ok(())
+        })
+    }
+}
+
+/// `DATE '2024-01-01'` and its kin: a type's name before a string of it.
+#[derive(Debug, Clone, Copy)]
+pub struct TypedLiteral;
+
+/// The types that can stand before a literal.
+fn literal_types() -> [Terminal; 4] {
+    [
+        Keyword::Date.into(),
+        Keyword::Time.into(),
+        Keyword::Timestamp.into(),
+        Terminal::Word(word!("DATETIME")),
+    ]
+}
+
+impl SyntaxHook for TypedLiteral {
+    fn first_words(&self) -> FirstWords {
+        let typed = |name: Word| FirstWords::word(name).then(Terminal::Literal);
+        typed(Keyword::Date.into())
+            .or(typed(Keyword::Time.into()))
+            .or(typed(Keyword::Timestamp.into()))
+            .or(typed(word!("DATETIME")))
+    }
+
+    fn core_kind(&self) -> Option<SyntaxKind> {
+        Some(SyntaxKind::TypedLiteralExpr)
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        p.wrap(SyntaxKind::TypedLiteralExpr, |p| {
+            expect_any(p, &literal_types())?;
+            p.expect(&Terminal::Literal)
+        })
+    }
+}
+
+/// `ARRAY[1, 2]`.
+#[derive(Debug, Clone, Copy)]
+pub struct ArrayLiteral;
+
+impl SyntaxHook for ArrayLiteral {
+    fn first_words(&self) -> FirstWords {
+        FirstWords::word(Keyword::Array).then(Symbol::LBracket)
+    }
+
+    fn core_kind(&self) -> Option<SyntaxKind> {
+        Some(SyntaxKind::ArrayExpr)
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        p.wrap(SyntaxKind::ArrayExpr, |p| {
+            expect(p, Keyword::Array)?;
+            p.expect(&Symbol::LBracket.into())?;
+            if p.at_expr()? {
+                list(p, ParserApi::expr)?;
+            }
+            p.expect(&Symbol::RBracket.into())
+        })
+    }
+}
+
+/// `STRUCT(1 AS a, 'x')`.
+#[derive(Debug, Clone, Copy)]
+pub struct StructLiteral;
+
+impl SyntaxHook for StructLiteral {
+    fn first_words(&self) -> FirstWords {
+        call(word!("STRUCT"))
+    }
+
+    fn core_kind(&self) -> Option<SyntaxKind> {
+        Some(SyntaxKind::StructExpr)
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        p.wrap(SyntaxKind::StructExpr, |p| {
+            p.expect(&Terminal::Word(word!("STRUCT")))?;
+            p.expect(&LPAREN)?;
+            if p.at_expr()? {
+                list(p, |p| {
+                    p.expr()?;
+                    if eat(p, Keyword::As)? {
+                        p.name(NamePosition::Column)?;
+                    }
+                    Ok(())
+                })?;
+            }
+            p.expect(&RPAREN)
+        })
+    }
+}

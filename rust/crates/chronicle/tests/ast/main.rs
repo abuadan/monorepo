@@ -1,0 +1,23 @@
+//! How ANSI's SQL, and what a dialect adds to it, lowers into the owned AST (`chronicle-ast`, which
+//! sits below the dialects and so cannot test them itself).
+
+use chronicle::ast::*;
+use chronicle::hook::{After, FirstWords, ParserApi, Reported, SyntaxHook};
+use chronicle::lexical::LexicalConfig;
+use chronicle::operator_form::{Symbol, Word};
+use chronicle::spec::{
+    self, Anchor, ClauseSpec, FormSpec, NodeRef, Role, Separator, SourceSpec, Terminal,
+};
+use chronicle::{
+    Dialect, DialectBuilder, FileId, IdentifierQuote, Keyword, SyntaxKind, name, node_name, parse,
+};
+use chronicle_dialects::ansi;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+mod queries;
+mod statements;
+
+/// A dialect over ANSI, with `lexical` as its lexing.
+fn over_ansi(name: &str, lexical: LexicalConfig) -> DialectBuilder {
+    Dialect::builder(name, lexical).extends(&ansi::dialect())
+}

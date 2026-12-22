@@ -489,7 +489,7 @@ mod tests {
     use crate::check_invariants;
     use chronicle_authoring::hook::{After, FirstWords, ParserApi, Reported, SyntaxHook};
     use chronicle_authoring::operator_form::{Symbol, Word};
-    use chronicle_authoring::spec::{self, CoreClause, FormSpec, NodeRef, Role, Terminal};
+    use chronicle_authoring::spec::{self, FormSpec, NodeRef, Role, Terminal};
     use chronicle_authoring::{Dialect, Keyword, name};
     use chronicle_dialects::{ansi, postgres};
 
@@ -520,7 +520,7 @@ mod tests {
         Dialect::builder("filtered", ansi::dialect().lexical().clone())
             .extends(&ansi::dialect())
             .reserve([Word::other("FILTERED")])
-            .clause::<ansi::Select>(Filtered, After(CoreClause::From))
+            .clause::<ansi::Select>(Filtered, After(ansi::From))
             .build()
             .unwrap()
     }

@@ -43,6 +43,31 @@ rust_test(
     ],
 )
 
+# Cargo integration test: tests/grammar/ (ANSI's grammar, and what a dialect over it can change).
+rust_test(
+    name = "grammar_test",
+    srcs = glob(["tests/grammar/*.rs"]),
+    crate_root = "tests/grammar/main.rs",
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle-dialects",
+        "//rust/crates/chronicle-authoring",
+    ],
+)
+
+# Cargo integration test: tests/diagnostics.rs (the fixes a diagnostic offers).
+rust_test(
+    name = "diagnostics_test",
+    srcs = ["tests/diagnostics.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle-dialects",
+        "//rust/crates/chronicle-authoring",
+    ],
+)
+
 # Cargo integration test: tests/lexical.rs, the lexical fixture (M20-22).
 rust_test(
     name = "lexical_test",
