@@ -37,7 +37,7 @@ Tests first (conventions.md).
 ## Out of scope
 
 - ANSI's word data (27); SQLite on its own and `FETCH FIRST` (28); literal words (29)
-- gating `::` and `$`, removing inherited forms and deleting the interpreter (03)
+- gating `::`, removing inherited forms and deleting the interpreter (03)
 
 ## Docs
 
@@ -46,7 +46,7 @@ Tests first (conventions.md).
 
 ## Answer
 
-Built on 22 December 2026, not committed. ANSI is a dialect in `chronicle-dialects/src/ansi/`, built with the API any dialect uses, and `chronicle-parser` holds no SQL words outside its tests. Word data, SQLite on its own and literal words are tickets 27, 28 and 29.
+Built on 22 December 2026 (`526b3a9`). ANSI is a dialect in `chronicle-dialects/src/ansi/`, built with the API any dialect uses, and `chronicle-parser` holds no SQL words outside its tests. Word data, SQLite on its own and literal words are tickets 27, 28 and 29.
 
 **What was built**
 

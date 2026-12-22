@@ -24,7 +24,7 @@ Chronicle is the bottom layer: it understands SQL, and other tools are built on 
 
 ## Today
 
-The parser builds a lossless syntax tree, recovers from errors and lets a dialect add syntax through typed hooks at ten places, as its ANSI dialect does for every construct, but it accepts only part of real SQL. Measured on 22 December 2026 over 615 statements harvested from sqlparser-rs's test suites, counting a statement as accepted when it parses without a diagnostic:
+The parser builds a lossless syntax tree, recovers from errors and lets a dialect add syntax through typed hooks at ten places, as its ANSI dialect does for its constructs, beside tables for operators and types, but it accepts only part of real SQL. Measured on 22 December 2026 over 615 statements harvested from sqlparser-rs's test suites, counting a statement as accepted when it parses without a diagnostic:
 
 | Upstream file | Parsed with | Accepted |
 |---|---|---|

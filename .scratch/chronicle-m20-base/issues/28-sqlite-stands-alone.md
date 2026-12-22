@@ -31,7 +31,7 @@ Tests first (conventions.md).
 
 ## Out of scope
 
-- porting SQLite's remaining rules, if any (03)
+- removing `LIMIT` and `RETURNING` from `ansi` (03)
 
 ## Docs
 

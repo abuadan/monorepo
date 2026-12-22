@@ -1172,7 +1172,7 @@ fn a_dialect_with_no_base_and_no_statement_fails_to_build() {
     assert_eq!(empty, Err(DialectError::NoStatements));
     assert_eq!(
         DialectError::NoStatements.to_string(),
-        "a dialect that extends no other dialect must register a statement"
+        "a dialect that extends no other dialect must register a statement or a query term"
     );
 }
 

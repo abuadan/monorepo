@@ -30,11 +30,10 @@ Re-run before quoting these counts.
 
 | Today | Decided | Fixed in |
 |---|---|---|
-| dialect grammar is a `Rule` interpreter linked by name strings | typed hooks (D73) | M20 |
-| there is no `Lowering` | `Lowering` in the AST layer (D90) | M20 (07) |
+| Snowflake's `QUALIFY` and `@stage` go through a `Rule` interpreter linked by name strings | typed hooks (D73) | M20 (03) |
+| there is no `Lowering`: lowering has no dialect hooks | `Lowering` in the AST layer, owned by dialect hooks (D21, D90) | M20 (07) |
 | SQLite extends `ansi`, so it accepts ANSI constructs it lacks | SQLite registers the ones it has, one by one, over its own words (D74, D82) | M20 (27, 28) |
-| `NULL`, `TRUE` and `CURRENT_DATE` lower as columns | literal words are the dialect's data with kinds of their own (D90) | M20 (29) |
-| lowering has no dialect hooks | dialect hooks own lowering (D21) | M20 |
+| `NULL`, `TRUE` and `CURRENT_DATE` lower as columns | literal words are the dialect's data with kinds of their own (D73) | M20 (29) |
 | missing name levels filled from dialect defaults (`public`, `main`) or `Qualifier::SessionDefault` | a stated, layered resolution context; nothing assumed (D46, D48, D50) | M21 |
 | `--project` takes one file or quoted SQL; no folders, no project description | `chronicle.toml` and one environment per run (D49, D52) | M21 |
 | the binder reads the catalog | binding reads only semantic models; the catalog builds on them (D29, D30) | M22 |
@@ -48,7 +47,7 @@ Numbered from M20 so they never collide with the archived M0 to M15 (D70). Each 
 
 | Milestone | A user can then | Decisions | Tickets | State |
 |---|---|---|---|---|
-| **M20 Base foundations** | parse real-world Postgres (95% of a frozen corpus) into a complete owned AST through typed dialect hooks, with `--dialect ansi` | D2, D21, D38, D42, D43, D57 (mapped spans), D72, D73, D74, D90, D91 | `.scratch/chronicle-m20-base/` | in progress: `ansi` renamed (01), statement hooks with SQLite `PRAGMA` (02), the dialect layer groomed (09, D90), the lexer knows only the common lexical set (22, D91) and lexes declared token shapes (23), a token carries the shape it matched (24), Unicode escapes are a declared content kind (25), and a string prefix that pairs them with backslash escapes fails the dialect's build (26); the dialect layer is split (10): language data in `chronicle-language`, `Syntax` and the hook API in the parser, `Dialect` in authoring with no default base; the hook API is hardened (16): a hook ends at the end of input or when it loops without consuming, nests within the nesting limit, and gets no silent kinds, and only the grammar gives a word its kind; a chain of same-level operators is one flat node, so no long input overflows the stack (15); and the Postgres corpus runs with the Postgres dialect behind an accepted-list, with one Snowflake file (08); a hook can add syntax at nine places, and each core node kind has a shape contract (11); the owned AST has a place for every part of a query (06), and every clause no analysis reads is counted (13); a binary can bring its own dialects (04); and the documents state measured coverage (14) |
+| **M20 Base foundations** | parse real-world Postgres (95% of a frozen corpus) into a complete owned AST through typed dialect hooks, with `--dialect ansi` | D2, D21, D38, D42, D43, D57 (mapped spans), D72, D73, D74, D90, D91 | `.scratch/chronicle-m20-base/` | in progress: `ansi` renamed (01), statement hooks with SQLite `PRAGMA` (02), the dialect layer groomed (09, D90), the lexer knows only the common lexical set (22, D91) and lexes declared token shapes (23), a token carries the shape it matched (24), Unicode escapes are a declared content kind (25), and a string prefix that pairs them with backslash escapes fails the dialect's build (26); the dialect layer is split (10): language data in `chronicle-language`, `Syntax` and the hook API in the parser, `Dialect` in authoring with no default base; the hook API is hardened (16): a hook ends at the end of input or when it loops without consuming, nests within the nesting limit, and gets no silent kinds, and only the grammar gives a word its kind; a chain of same-level operators is one flat node, so no long input overflows the stack (15); and the Postgres corpus runs with the Postgres dialect behind an accepted-list, with one Snowflake file (08); a hook can add syntax at each of the engine's places, and each core node kind has a shape contract (11); the owned AST has a place for every part of a query (06), and every clause no analysis reads is counted (13); a binary can bring its own dialects (04); and the documents state measured coverage (14) |
 | **M21 Project description** | run `chronicle --env dev` against a `chronicle.toml` with environments, engines and folder rules | D46 to D50, D52 | `.scratch/chronicle-m21-project/` | planned |
 | **M22 Binding a project** | see every unknown table, column, CTE and `*` input across a project and the projects it reads, with certainty and fixes, as `text` | D8, D9, D10, D28, D29, D34, D42, D51, D53, D63, D77, D79, D89 | `.scratch/chronicle-m22-binding/` | planned |
 | **M23 Types and constraints** | see type mismatches, invalid literals and invalid `GROUP BY`s | D4 to D7, D24 | `.scratch/chronicle-m23-types/` | planned |
@@ -152,6 +151,7 @@ Current behaviour that is wrong and not settled by a decision.
 | The shared type catalog reaches every dialect and a dialect cannot remove a type: Postgres and Snowflake accept `BLOB` (`BLOB` was added for M20-24; `BYTEA`, `TEXT` and `BOOL` leak the same way). A test pins it. | M20 (with 'A dialect cannot remove an ANSI expression form' below) |
 | A size argument takes a large-object length (`10K`) for any type: `INTEGER(10K)` and `VARCHAR(10K)` parse (they did before M20-24, which narrowed only value positions). Needs a per-type size rule. | M23 |
 | The ANSI grammar accepts `IF [NOT] EXISTS` guards in every dialect; they are not ANSI SQL (Postgres calls them an extension; checked 14 December 2026). | M26 (each dialect declares its guard forms) |
+| `ansi` accepts `LIMIT` and `RETURNING`, which are not ANSI SQL. | M20-03 |
 | A dialect cannot remove an ANSI expression form (`STRUCT(..)`, `DATE '..'`). | M20 |
 | The SQLite example lacks `INSERT OR REPLACE`, `ON CONFLICT`, `WITHOUT ROWID` and `@name`/`$name` parameters. | later |
 

@@ -11,7 +11,7 @@ use chronicle_authoring::{DialectBuilder, Keyword, KeywordClass};
 ///
 /// This is deliberately smaller than the 376-word SQL reserved list: `date`, `user` and `value` are
 /// reserved there but are accepted as names here. A dialect that wants more calls `reserve`, and
-/// checking the full list is a lint rule (M13). See chronicle/decisions.md.
+/// checking the full list is a lint rule (M26). See chronicle/decisions.md.
 const NAME_RESERVED: &[&str] = &[
     "ALL",
     "ALTER",

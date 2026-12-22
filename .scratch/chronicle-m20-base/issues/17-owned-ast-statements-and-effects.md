@@ -14,7 +14,7 @@ Every core statement beyond queries has a place in the owned AST, and each recor
 
 ## Touches
 
-- what is lowered here is what the core grammar parses today: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `CREATE TABLE`, `CREATE VIEW`, `ALTER` and `DROP`. Every other statement and query form below gets its node, its effect and its place in the visitors; its dialect's hook lowers to it later (07 the mechanism, 21 Postgres)
+- what is lowered here is what `ansi`'s grammar parses today: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `CREATE TABLE`, `CREATE VIEW`, `ALTER` and `DROP`. Every other statement and query form below gets its node, its effect and its place in the visitors; its dialect's hook lowers to it later (07 the mechanism, 21 Postgres)
 - DML (`INSERT`, `UPDATE`, `DELETE`, `MERGE`) and DDL (`CREATE`, `ALTER`, `DROP`, `IF [NOT] EXISTS`)
 - `CREATE VIEW` and `CREATE MATERIALIZED VIEW`, with their query lowered as a `Query` (lineage reads it); a view is one `NotChecked` part today
 - the other objects SQL depends on: `CREATE SCHEMA`, `CREATE INDEX`, `CREATE SEQUENCE`, `CREATE FUNCTION` (its body kept as one unchecked unit for now; checking SQL bodies, D80, is in the later spec)
@@ -34,7 +34,7 @@ Every core statement beyond queries has a place in the owned AST, and each recor
 
 Tests first (conventions.md).
 
-- each statement the core grammar parses lowers to its node, with its effect tested by variant
+- each statement `ansi`'s grammar parses lowers to its node, with its effect tested by variant
 - each other statement listed in Touches has a node; its effect and its visitor walk are tested on values built in the test
 - the query of `CREATE VIEW v AS SELECT a FROM t` is a `Query`, equal to the same query on its own
 - `VALUES (1)` and `TABLE t` have cases in `QueryBody`, tested the same way at the top level, in `FROM` and in a set operation

@@ -10,7 +10,7 @@ A word that is a value lowers as that value, not as a column of that name. Split
 
 ## Slice
 
-Today `NULL` and `null` are unequal after lowering, and a visitor that renames columns renames `NULL`. `ansi` declares a table of literal words, each with a typed meaning; the parser gives each meaning a core node kind, and lowering reads the kind, never the text (D90).
+Today `NULL` and `null` are unequal after lowering, and a visitor that renames columns renames `NULL`. `ansi` declares a table of literal words, each with a typed meaning; the parser gives each meaning a core node kind, and lowering reads the kind, never the text (D73, D90).
 
 ## Touches
 
@@ -34,4 +34,4 @@ Tests first (conventions.md).
 
 ## Docs
 
-- D90 or D73 names the table; design.md's table of dialect parts; the row about `NULL` in roadmap.md's table of differences
+- design.md's table of dialect parts; the row about `NULL` in roadmap.md's table of differences

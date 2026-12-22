@@ -68,7 +68,7 @@ Any spelling a dialect accepts that is not ANSI SQL; parsed by that dialect's ho
 Typed Rust code a dialect supplies for one construct: how it parses (`SyntaxHook`) and how it lowers (`LowerHook`), on one type registered once.
 
 **Place**:
-A point in the grammar where the parser engine lets a dialect register a syntax hook: statement, clause, expression atom, prefix, infix, postfix, table factor, join, query term (`HookPlace`), and, once built, after a star.
+A point in the grammar where the parser engine lets a dialect register a syntax hook: statement, clause, expression atom, prefix, infix, postfix, table factor, join, query term, the whole query (`HookPlace`), and, once built, after a star.
 _Avoid_: position (that is where a name stands, `NamePosition`), extension point
 
 **Slot set**:

@@ -32,12 +32,14 @@
 //!   not count. A hook that returns `Ok` with a token outside that node is reported
 //!   (`HookMadeNoNode`): lowering reads and reports nodes, so the token would be lost without a
 //!   word.
-//! - **Bounded nesting.** Each [`ParserApi::wrap`] and each building block that can contain a hook
-//!   ([`ParserApi::expr`], [`ParserApi::operand`], [`ParserApi::query`], [`ParserApi::data_type`],
-//!   [`ParserApi::table_reference`], [`ParserApi::clauses`]) counts against the parser's nesting
-//!   limit, as the core grammar's nesting does, so a hook that recurses through any of them fails
-//!   with `NestingTooDeep` instead of overflowing the stack. A hook whose own code recurses
-//!   through none of them is not counted.
+//! - **Bounded nesting.** A level is counted against the parser's nesting limit wherever a hook could
+//!   come back to itself, so one that recurses through its [`ParserApi`] fails with
+//!   `NestingTooDeep` instead of overflowing the stack. An expression, a query term, a data type and
+//!   [`ParserApi::brackets`] always count. [`ParserApi::query`], [`ParserApi::table_reference`],
+//!   [`ParserApi::table_references`], [`ParserApi::clause`] and [`ParserApi::clauses`] count when
+//!   they go no further into a query than the hook's own place, unless the hook has already counted
+//!   a level around them. [`ParserApi::wrap`] counts past the first [`UNCOUNTED_NODES`] nodes open
+//!   inside one another. A hook whose own code recurses through none of them is not counted.
 //! - **No silent kinds.** [`ParserApi::node_self`] is the hook's own kind, and a core kind is
 //!   named directly (`SyntaxKind::WhereClause`). [`ParserApi::node`] for a type the dialect does
 //!   not register fails with `HookNodeNotRegistered`, and so does [`ParserApi::wrap`] with a
@@ -51,7 +53,7 @@
 //!   ended.
 //! - **Recovery.** After an error, parsing resumes where the grammar knows a start: a statement, a
 //!   clause, a join, or the next item of a select list or of `FROM`. Hooks are chosen there by
-//!   their first words, and the words of statement, query term, clause and join hooks are
+//!   their first words, and the words of statement, query term, query, clause and join hooks are
 //!   themselves stops. An error inside an expression or a table factor is recovered at the item
 //!   that holds it.
 //!

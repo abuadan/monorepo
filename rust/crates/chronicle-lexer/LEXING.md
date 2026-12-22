@@ -104,7 +104,3 @@ The test, from D91. A dialect contradicts an item when, under its default settin
 | `string_parts`, `unquote_identifier` | lexer | where the quoted parts of a string token are (read through its shape), and an ordinary quoted name's text: the token's own structure, not a meaning |
 | `Parse::shape` | parser | a syntax token's shape: asks the lexer to re-lex the token with the dialect it was parsed with, the one place outside the lexer that recomputes a shape |
 | `UnicodeLiteral`, `UnicodeEscapeError` (module `unicode`) | parser | what a `U&` literal's escapes mean, which depends on the `UESCAPE` clause after it: grammar, so not the lexer's. It reads the `UnicodeEscapes` content kind from the token's shape, never the prefix's spelling |
-
-## Where the code is today
-
-These are the departures from the above, each with the ticket that fixes it.

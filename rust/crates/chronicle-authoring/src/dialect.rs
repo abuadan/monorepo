@@ -143,8 +143,8 @@ impl fmt::Display for Dialect {
 pub enum DialectError {
     /// The name is empty or only whitespace.
     EmptyName,
-    /// The dialect extends no other dialect and registers no statement, so it has nothing to
-    /// parse (D74).
+    /// The dialect extends no other dialect and registers no statement and no query term, so it has
+    /// nothing to parse (D74).
     NoStatements,
     /// Not a valid keyword spelling: letters, digits, `_` and `-`, starting with a letter.
     InvalidWord { word: String },
@@ -241,9 +241,9 @@ impl fmt::Display for DialectError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyName => f.write_str("a dialect needs a name"),
-            Self::NoStatements => {
-                f.write_str("a dialect that extends no other dialect must register a statement")
-            }
+            Self::NoStatements => f.write_str(
+                "a dialect that extends no other dialect must register a statement or a query term",
+            ),
             Self::InvalidNameParts { parts } => write!(
                 f,
                 "a relation name has 1 to 3 parts (catalog, schema, name), not {parts}"
