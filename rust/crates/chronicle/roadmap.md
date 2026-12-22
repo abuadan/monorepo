@@ -149,8 +149,6 @@ Current behaviour that is wrong and not settled by a decision.
 | A size argument takes a large-object length (`10K`) for any type: `INTEGER(10K)` and `VARCHAR(10K)` parse (they did before M20-24, which narrowed only value positions). Needs a per-type size rule. | M23 |
 | The ANSI grammar accepts `IF [NOT] EXISTS` guards in every dialect; they are not ANSI SQL (Postgres calls them an extension; checked 14 December 2026). | M26 (each dialect declares its guard forms) |
 | A dialect cannot remove an ANSI expression form (`STRUCT(..)`, `DATE '..'`). | M20 |
-| A long left-associative chain (`1 + 1 + ...`, 50,000 terms under `--compile`, 100,000 under `--check`) overflows the stack and aborts the process. | M20-15 |
-| A syntax hook can hang the parser: `bump` does nothing at end of input and `ParserApi` has no `at_end`; an unregistered `node::<H>()` silently gives the `Error` kind. | M20-16 |
 | The SQLite example lacks `INSERT OR REPLACE`, `ON CONFLICT`, `WITHOUT ROWID` and `@name`/`$name` parameters. | later |
 | Corpus acceptance counts are stale. | re-run before quoting (conventions.md) |
 

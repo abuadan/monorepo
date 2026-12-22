@@ -36,6 +36,13 @@ pub enum Expectation {
     Named(Box<str>),
     /// A `;` or the end of input, after a complete statement.
     StatementEnd,
+    /// Any token: what a hook that consumes the next token, whatever it is, needed when input
+    /// ended.
+    AnyToken,
+    /// Any word: what a hook or an extension that consumes a word as a keyword needed.
+    AnyWord,
+    /// Any word, or a quoted name: what a hook that consumes a name needed.
+    AnyName,
 }
 
 impl fmt::Display for Expectation {
@@ -71,6 +78,9 @@ impl fmt::Display for Expectation {
             }
             Self::Named(description) => f.write_str(description),
             Self::StatementEnd => f.write_str("`;` or end of input"),
+            Self::AnyToken => f.write_str("more input"),
+            Self::AnyWord => f.write_str("a word"),
+            Self::AnyName => f.write_str("a word or a quoted name"),
         }
     }
 }

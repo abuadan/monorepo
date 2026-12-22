@@ -6,9 +6,11 @@ currently parses. Each case has exactly two fields: `id` and `sql`.
 ## Corpus layout
 
 - `corpus/ansi.jsonl`: examples parsed with `chronicle_dialects::ansi::dialect()`.
-- `corpus/snowflake_poc.jsonl`: examples parsed with `chronicle_dialects::snowflake::dialect()`, a small
-  wiring example rather than full Snowflake.
-- `corpus/{bigquery,databricks,hive,postgres,snowflake}.jsonl`: examples for
+- `corpus/postgres.jsonl`: examples parsed with `chronicle_dialects::postgres::dialect()`. It is
+  guarded by `corpus/postgres_accepted.txt`, a generated list of the case IDs the dialect accepts
+  (see the ratchet below).
+- `corpus/snowflake.jsonl`: examples parsed with `chronicle_dialects::snowflake::dialect()`.
+- `corpus/{bigquery,databricks,hive}.jsonl`: examples for
   dialects that do not yet have Chronicle configurations. These stay as
   examples until those configurations can be selected by the parser.
 - `corpus/upstream/{bigquery,databricks,hive,postgres,snowflake}.jsonl`: about 600
@@ -24,12 +26,6 @@ expected outcomes, implementation status, or legacy parser verdicts in the
 cases. These examples are a language test corpus, not a parity target
 (decisions.md D86): the corpus is a baseline, the upstream corpus a ratchet, and
 reference engines, when used, optional test oracles.
-
-**Not yet as decided.** D86 says one file per dialect, and Postgres is the first
-corpus target (D43). Today `postgres.jsonl` is still among the pending dialect
-files that nothing parses, although a minimal Postgres dialect exists, and
-Snowflake has two files (`snowflake_poc.jsonl`, run, and `snowflake.jsonl`,
-pending). Both change in M20.
 
 Add cases by adding an `id` and the exact `sql` to the relevant JSONL file. For
 new dialects, add the examples to that dialect's file; once Chronicle exposes
@@ -58,7 +54,8 @@ link only if Apple's clang built it. `rust/.cargo/config.toml` sets
 when `CC=clang` resolves to a newer Homebrew LLVM. Bazel uses its own pinned
 toolchain.
 
-The tests assert a small ANSI SQL and Snowflake-POC smoke set. The separate
+The tests assert a small ANSI SQL and Snowflake smoke set, and guard the
+Postgres corpus and the upstream corpus with their accepted-lists (below). The separate
 `corpus_report` command is informational and non-gating: it lists accepted
 examples and rejected case IDs with byte offsets and expectations. It does not
 assert that the full corpus passes. Other dialect examples are counted as
@@ -66,7 +63,7 @@ unrun until Chronicle has configurations for them.
 
 The upstream corpus is a ratchet, not a parity target. Every upstream case is
 parsed (Snowflake with `chronicle_dialects::snowflake::dialect()`, the rest with
-`chronicle_dialects::ansi::dialect()` until their dialects exist), and the accepted IDs must
+`chronicle_dialects::ansi::dialect()`: Postgres until M20-14 maps it to its dialect, BigQuery, Databricks and Hive until they have dialects), and the accepted IDs must
 match `accepted.txt` exactly. A case in the list that stops parsing is a
 regression and fails the test. A case that starts parsing also fails the test
 until it is added, so every gain is protected from then on. After a change
@@ -74,6 +71,15 @@ that makes more cases parse, refresh the list and commit it:
 
 ```sh
 CHRONICLE_UPDATE_UPSTREAM_BASELINE=1 cargo test --manifest-path rust/Cargo.toml -p chronicle-benchmark upstream
+```
+
+The Postgres corpus is a ratchet too: every case is parsed with
+`chronicle_dialects::postgres::dialect()`, and the accepted IDs must match
+`corpus/postgres_accepted.txt` exactly, in both directions. After a change that makes more
+Postgres cases parse, refresh the list and commit it:
+
+```sh
+CHRONICLE_UPDATE_POSTGRES_BASELINE=1 cargo test --manifest-path rust/Cargo.toml -p chronicle-benchmark postgres
 ```
 
 The Criterion target

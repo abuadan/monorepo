@@ -29,7 +29,7 @@
 //!             } else if cx.at_symbol(0, &Symbol::RParen) {
 //!                 depth -= 1;
 //!             }
-//!             cx.bump();
+//!             cx.bump()?;
 //!             if depth == 0 {
 //!                 return Ok(());
 //!             }
@@ -64,11 +64,15 @@ pub trait ExtensionContext {
     /// Whether the token `offset` ahead is `symbol`.
     fn at_symbol(&self, offset: usize, symbol: &Symbol) -> bool;
 
-    /// Consume the next token as the parser classifies it.
-    fn bump(&mut self);
+    /// Consume the next token, which is not a word: punctuation or a literal keeps its kind. A
+    /// word's kind is the grammar's choice (D91), so a word fails here, as does the end of input;
+    /// consume a word with [`bump_keyword`](Self::bump_keyword). Return the failure to give up.
+    fn bump(&mut self) -> Result<(), ExtensionFailed>;
 
-    /// Consume the next token as a keyword of the construct, whether or not it is reserved.
-    fn bump_keyword(&mut self);
+    /// Consume the next word as a keyword of the construct, whether or not it is reserved. Any
+    /// other token, or the end of input, fails expecting a word, as a hook's `bump_keyword` does.
+    /// Return the failure to give up.
+    fn bump_keyword(&mut self) -> Result<(), ExtensionFailed>;
 
     /// Open a node of the dialect's own kind. Close it with [`finish_node`](Self::finish_node).
     fn start_node(&mut self, node: &NodeName);

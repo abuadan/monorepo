@@ -12,9 +12,12 @@
 //!
 //! The tree: an operator wraps its operands in `BinaryExpression`, `PrefixExpression` or
 //! `PostfixExpression` (or a private kind the operator names), and a parenthesised expression is a
-//! `ParenthesizedExpression`. Names and literals stay single tokens. An operator symbol beyond the
-//! common lexical set must be one the dialect declares in `LexicalConfig::symbols`, or the dialect
-//! does not build.
+//! `ParenthesizedExpression`. A chain of same-level, left-associative infix operators is one flat
+//! `BinaryExpression` holding every operand and operator in order (`a + b - c` is one node with
+//! three operands), so a tree's depth does not grow with a chain's length (M20-15); every other
+//! operator nests, counted against the nesting limit. Names and literals stay single tokens. An
+//! operator symbol beyond the common lexical set must be one the dialect declares in
+//! `LexicalConfig::symbols`, or the dialect does not build.
 
 use super::{engine, name, query};
 use crate::Syntax;
@@ -134,15 +137,42 @@ fn expr_bp_at_depth(
 ) -> Result<(), ParseError> {
     let start = parser.checkpoint();
     prefix_or_atom(parser, syntax, start)?;
+    let mut wraps = 0;
+    let result = operators_after(parser, syntax, min_bp, start, &mut wraps);
+    parser.leave_nesting_by(wraps);
+    result
+}
+
+/// The postfix and infix operators after the operand that began at `start`, each wrapping
+/// everything since `start`.
+///
+/// Each node built here wraps the one before it, one level deeper in the tree, though the parse
+/// is a loop: so each counts against the nesting limit as recursion does, and `wraps` says how
+/// many levels to give back. The one exception is a chain of same-level, left-associative infix
+/// operators (`a + b - c`): their operands and operators join one flat node, so a tree's depth does
+/// not grow with a chain's length (M20-15).
+fn operators_after(
+    parser: &mut Parser<'_>,
+    syntax: &Syntax,
+    min_bp: u8,
+    start: usize,
+    wraps: &mut usize,
+) -> Result<(), ParseError> {
     // The last infix operator applied at this level, to reject chaining a non-associative one.
     let mut previous: Option<(Binding, TextRange)> = None;
+    // The level of the flat node that wraps everything since `start`, while it is the last node
+    // built here: another operator of that level joins it.
+    let mut chain: Option<u8> = None;
     loop {
         let look = Lookahead::scan(parser, syntax);
         if let Some(found) = operator_in(parser, syntax, &look, OpKind::Postfix)
             && found.binding.left >= min_bp
         {
+            parser.enter_nesting()?;
+            *wraps += 1;
             bump_tokens(parser, found.len);
             parser.start_at(start, node_kind(syntax, found.operator));
+            chain = None;
             continue;
         }
         let Some(found) = operator_in(parser, syntax, &look, OpKind::Infix) else {
@@ -166,6 +196,16 @@ fn expr_bp_at_depth(
         {
             return Err(ParseError::needs_call(&found.operator.form, found.span));
         }
+        let chains = is_chain_operator(&found);
+        if chains && chain == Some(found.binding.left) && parser.reopen_last() {
+            bump_tokens(parser, found.len);
+            expr_bp(parser, syntax, found.binding.right)?;
+            parser.finish();
+            previous = Some((found.binding, found.span));
+            continue;
+        }
+        parser.enter_nesting()?;
+        *wraps += 1;
         bump_tokens(parser, found.len);
         let mut third = false;
         match &found.operator.position {
@@ -198,9 +238,21 @@ fn expr_bp_at_depth(
             node_kind(syntax, found.operator)
         };
         parser.start_at(start, kind);
+        chain = chains.then_some(found.binding.left);
         previous = Some((found.binding, found.span));
     }
     Ok(())
+}
+
+/// Whether `found` joins a flat chain of its level: a left-associative infix operator with an
+/// expression on its right that builds the core `BinaryExpression` (`+`, `AND`, `||`). A
+/// non-associative or right-associative operator, a private node, a three-operand form and an
+/// operator whose right side is not an expression (`::`, `OVER`) each build their own node.
+fn is_chain_operator(found: &Found<'_>) -> bool {
+    found.operator.position == Position::Infix(Operand::Expression)
+        && found.operator.node.is_none()
+        && !found.binding.non_associative
+        && found.binding.right > found.binding.left
 }
 
 /// Whether the next tokens are the parts of `form`.
@@ -225,14 +277,16 @@ fn expect_form(parser: &mut Parser<'_>, form: &Form) -> Result<(), ParseError> {
                 Part::Symbol(symbol) => Expectation::Symbol(symbol.clone()),
             }));
         }
-        parser.bump();
+        parser.bump_operator_part();
     }
     Ok(())
 }
 
+/// Consume the `count` tokens of an operator's form. A word in a form is a keyword of the
+/// operator, whether or not the dialect reserves it (D91).
 fn bump_tokens(parser: &mut Parser<'_>, count: usize) {
     for _ in 0..count {
-        parser.bump();
+        parser.bump_operator_part();
     }
 }
 
@@ -306,7 +360,7 @@ fn parse_arg_list(parser: &mut Parser<'_>, syntax: &Syntax) -> Result<(), ParseE
             return query::parse_query(parser);
         }
         if parser.at_keyword(Keyword::Distinct) || parser.at_keyword(Keyword::All) {
-            parser.bump();
+            parser.bump_keyword();
         }
         expr_bp(parser, syntax, 0)?;
         while parser.at_kind(SyntaxKind::Comma) {

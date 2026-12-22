@@ -4,9 +4,10 @@
 //! sees significant tokens only; trivia is placed by the tree sink (see `sink.rs`).
 
 use crate::error::Delimiter;
+use crate::input::TreeKind;
 use crate::keywords::{Keyword, KeywordClass};
 use crate::{Event, Expectation, Input, NamePosition, ParseError};
-use chronicle_lexer::{LexError, NumberShape, Shape, TextRange, Token, TokenKind};
+use chronicle_lexer::{LexError, NumberShape, Shape, TextRange, TextSize, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
 
 pub(crate) struct Parser<'a> {
@@ -60,17 +61,50 @@ impl<'a> Parser<'a> {
         &mut self,
         inner: impl FnOnce(&mut Self) -> Result<T, ParseError>,
     ) -> Result<T, ParseError> {
+        self.enter_nesting()?;
+        let result = inner(self);
+        self.leave_nesting();
+        result
+    }
+
+    /// Go one level deeper, or fail with `NestingTooDeep` at the next token past [`MAX_DEPTH`].
+    /// The one place nesting is counted: [`nested`](Self::nested) for the core grammar and
+    /// `ParserApi::wrap` for hooks both come here, so both fail with the same error. Pair each
+    /// success with [`leave_nesting`](Self::leave_nesting).
+    pub(crate) fn enter_nesting(&mut self) -> Result<(), ParseError> {
         if self.depth >= MAX_DEPTH {
-            let span = match self.peek() {
-                Some(token) => token.span,
-                None => TextRange::empty(self.input.eof()),
-            };
-            return Err(ParseError::nesting_too_deep(MAX_DEPTH, span));
+            return Err(ParseError::nesting_too_deep(MAX_DEPTH, self.next_span()));
         }
         self.depth += 1;
-        let result = inner(self);
-        self.depth -= 1;
-        result
+        Ok(())
+    }
+
+    /// Come back up the level [`enter_nesting`](Self::enter_nesting) went down.
+    pub(crate) fn leave_nesting(&mut self) {
+        self.leave_nesting_by(1);
+    }
+
+    /// Come back up `levels` levels that [`enter_nesting`](Self::enter_nesting) went down. Every
+    /// caller gives back only levels it entered, so more would be our own bug (R4).
+    pub(crate) fn leave_nesting_by(&mut self, levels: usize) {
+        debug_assert!(
+            levels <= self.depth,
+            "left {levels} nesting levels at depth {}",
+            self.depth
+        );
+        self.depth -= levels;
+    }
+
+    /// Where an error about the next token points: the token, or zero-width after the last
+    /// significant token when input has ended (R8).
+    pub(crate) fn next_span(&self) -> TextRange {
+        match self.peek() {
+            Some(token) => token.span,
+            None => TextRange::empty(
+                self.last_consumed()
+                    .map_or_else(|| TextSize::from(0), |token| token.end()),
+            ),
+        }
     }
 
     /// Record an error without stopping.
@@ -104,7 +138,7 @@ impl<'a> Parser<'a> {
 
     pub(crate) fn expect_keyword(&mut self, keyword: Keyword) -> Result<(), ParseError> {
         if self.at_keyword(keyword) {
-            self.bump();
+            self.bump_keyword();
             Ok(())
         } else {
             Err(self.error(Expectation::Keyword(keyword)))
@@ -198,7 +232,7 @@ impl<'a> Parser<'a> {
 
     pub(crate) fn at_kind(&self, kind: SyntaxKind) -> bool {
         self.peek()
-            .is_some_and(|token| self.input.syntax_kind(token) == kind)
+            .is_some_and(|token| self.input.tree_kind(token) == TreeKind::Fixed(kind))
     }
 
     /// The significant token `n` places after the next one (0 is the next), without consuming it.
@@ -217,10 +251,37 @@ impl<'a> Parser<'a> {
         self.input.nth(self.pos)
     }
 
-    /// Consume the next token, choosing its syntax kind from the input.
+    /// Consume the next token, which is not a word, with the kind it has wherever it is consumed
+    /// (punctuation, a literal). A word's kind is the grammar's choice (D91): consume it with
+    /// [`bump_keyword`](Self::bump_keyword) or [`bump_name`](Self::bump_name).
+    ///
+    /// A word here is a bug in the grammar. Debug builds stop on it; release builds keep the
+    /// token, as an `Error` token, so the tree stays lossless and shows the fault, never a guess.
     pub(crate) fn bump(&mut self) {
         if let Some(token) = self.peek() {
-            self.bump_as(self.input.syntax_kind(token));
+            let kind = match self.input.tree_kind(token) {
+                TreeKind::Fixed(kind) => kind,
+                TreeKind::Word => {
+                    debug_assert!(false, "the grammar bumped the word `{}`", token.text);
+                    SyntaxKind::Error
+                }
+            };
+            self.bump_as(kind);
+        }
+    }
+
+    /// Consume the next token as a keyword of the construct being parsed.
+    pub(crate) fn bump_keyword(&mut self) {
+        self.bump_as(SyntaxKind::Keyword);
+    }
+
+    /// Consume one token of an operator's form: a word in it is a keyword of the operator, and a
+    /// symbol keeps its kind.
+    pub(crate) fn bump_operator_part(&mut self) {
+        match self.peek().map(|token| self.input.tree_kind(token)) {
+            Some(TreeKind::Word) => self.bump_keyword(),
+            Some(TreeKind::Fixed(_)) => self.bump(),
+            None => {}
         }
     }
 
@@ -280,7 +341,7 @@ impl<'a> Parser<'a> {
     }
 
     /// The last significant token consumed, which is where missing syntax is reported.
-    fn last_consumed(&self) -> Option<Token<'a>> {
+    pub(crate) fn last_consumed(&self) -> Option<Token<'a>> {
         self.pos
             .checked_sub(1)
             .and_then(|index| self.input.nth(index))
@@ -313,6 +374,19 @@ impl<'a> Parser<'a> {
     pub(crate) fn start_at(&mut self, checkpoint: usize, kind: SyntaxKind) {
         self.events.insert(checkpoint, Event::Start(kind));
         self.events.push(Event::Finish);
+    }
+
+    /// Reopen the node the last event finished, so that what is parsed next joins it, and say
+    /// whether there was one; close it again with [`finish`](Self::finish). This is how a chain of
+    /// same-level operators stays one flat node (M20-15): the node [`start_at`](Self::start_at)
+    /// built around the chain so far takes the next operator and operand too.
+    pub(crate) fn reopen_last(&mut self) -> bool {
+        if self.events.last() != Some(&Event::Finish) {
+            return false;
+        }
+        self.events.pop();
+        self.open += 1;
+        true
     }
 
     /// Whether the significant token `n` places ahead is the keyword `spelling`.
@@ -388,10 +462,27 @@ impl<'a> Parser<'a> {
                     _ => {}
                 }
             }
-            self.bump();
+            self.bump_skipped();
         }
         if skipped {
             self.finish();
+        }
+    }
+
+    /// Consume a token recovery skips. Recovery is the grammar position that consumes it, so it
+    /// chooses a skipped word's kind (D91): a keyword if the dialect reserves the word, otherwise a
+    /// name. The tree marks the skip with its `Error` node.
+    fn bump_skipped(&mut self) {
+        match self.peek() {
+            Some(token) if self.input.tree_kind(token) == TreeKind::Word => {
+                if self.syntax().words().keyword_class(token.text) == Some(KeywordClass::Reserved) {
+                    self.bump_keyword();
+                } else {
+                    self.bump_name();
+                }
+            }
+            Some(_) => self.bump(),
+            None => {}
         }
     }
 

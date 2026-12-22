@@ -47,3 +47,4 @@ Tests first (conventions.md).
 ## Comments
 
 - 18 December 2026: D91 and 22 take over this ticket's lexical items: `$` as a word character becomes a declared choice, and `backslash_escapes` and `nested_block_comments` become enums. This ticket keeps the grammar side, moving the `::` cast out of ANSI's operator table.
+- 22 December 2026: the M20-16/15/08 review panel (`.scratch/chronicle-reviews/2026-12-22-docs/m20-16-15-08-panel/judge.md`, J16): `ExtensionContext` has no no-progress budget, unlike `ParserApi` (16), so an extension that loops without consuming is not stopped. Nothing is added to it: it goes when this ticket deletes the interpreter and `ParserExtension`. design.md "The parser engine" says so.

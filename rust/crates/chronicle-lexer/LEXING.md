@@ -109,4 +109,4 @@ The test, from D91. A dialect contradicts an item when, under its default settin
 
 These are the departures from the above, each with the ticket that fixes it.
 
-- Two stages decide whether a word is a keyword or a name. The parser's `Input` maps reserved words to `Keyword`, and the grammar then decides the tree kind where it consumes the word (`bump_name`, `bump_keyword`). Fixed in M20-16.
+- Only the grammar gives a word its tree kind (D91), but in the core grammar that is checked, not made impossible: a word that reaches `Parser::bump` without the grammar choosing keyword or name stops a `debug_assert` over the test suite, and a release build keeps it as an `Error` token. A hook gets a typed error instead (`WordWithoutKind`). Fixed in M20-12.

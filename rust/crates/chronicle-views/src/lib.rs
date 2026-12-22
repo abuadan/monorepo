@@ -37,13 +37,6 @@ fn child<T: AstNode>(node: &SyntaxNode) -> Option<T> {
     children(node).next()
 }
 
-/// A token child of `node` of the given kind.
-fn token(node: &SyntaxNode, kind: SyntaxKind) -> Option<SyntaxToken> {
-    node.children_with_tokens()
-        .filter_map(SyntaxElement::into_token)
-        .find(|token| token.kind() == kind)
-}
-
 /// Declares a struct viewing nodes of one kind.
 macro_rules! node {
     ($(#[$meta:meta])* $name:ident = $kind:ident) => {
@@ -323,16 +316,16 @@ impl ParenthesizedQuery {
     }
 }
 
+/// A chain of set operations on one precedence level: `a UNION b EXCEPT c` is one node with three
+/// operands and two operators. A tighter level is an operand of its own.
 impl SetOperation {
-    pub fn left(&self) -> Option<QueryBody> {
-        child(&self.0)
+    /// The queries the operators join, in order.
+    pub fn operands(&self) -> impl Iterator<Item = QueryBody> + use<> {
+        children(&self.0)
     }
-    pub fn right(&self) -> Option<QueryBody> {
-        children::<QueryBody>(&self.0).nth(1)
-    }
-    /// The operator word, such as `UNION`.
-    pub fn operator(&self) -> Option<SyntaxToken> {
-        token(&self.0, SyntaxKind::SetOperator)
+    /// The operators between the operands, in order, such as `UNION` and `EXCEPT ALL`.
+    pub fn operators(&self) -> impl Iterator<Item = InfixOperator> + use<> {
+        infix_operators(&self.0, |element| QueryBody::can_cast(element.kind()))
     }
 }
 
@@ -498,17 +491,69 @@ impl CreateStatement {
     }
 }
 
+/// A chain of infix operators on one precedence level: `a + b - c` is one node with three operands
+/// and two operators, so a long chain is a wide node, not a deep tree. A tighter level is an
+/// operand of its own: `a + b * c` has the operands `a` and `b * c`.
 impl BinaryExpr {
-    pub fn lhs(&self) -> Option<Operand> {
-        operands(&self.0).next()
+    /// The operands, in order.
+    pub fn operands(&self) -> impl Iterator<Item = Operand> + use<> {
+        operands(&self.0)
     }
-    pub fn rhs(&self) -> Option<Operand> {
-        operands(&self.0).nth(1)
+    /// The operators between the node's parts, in order, such as `+` or `IS DISTINCT FROM`. A
+    /// part that is not an expression is not an operand but keeps its operator: `x::int` (a data
+    /// type) and `x IN (SELECT 1)` (a subquery) have one operand and one operator.
+    pub fn operators(&self) -> impl Iterator<Item = InfixOperator> + use<> {
+        infix_operators(&self.0, |element| Operand::cast(element.clone()).is_some())
     }
-    /// The first operator token, such as `+` or `AND`.
-    pub fn operator(&self) -> Option<SyntaxToken> {
-        operator_token(&self.0)
+}
+
+/// One operator between two operands of a chain: its tokens, in order, one or more.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct InfixOperator(Vec<SyntaxToken>);
+
+impl InfixOperator {
+    /// The operator's tokens, such as `IS`, `DISTINCT` and `FROM`.
+    pub fn tokens(&self) -> &[SyntaxToken] {
+        &self.0
     }
+    /// The operator as written, its tokens joined by one space: `IS DISTINCT FROM`.
+    pub fn text(&self) -> String {
+        self.0
+            .iter()
+            .map(SyntaxToken::text)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+/// The operators in `node`: each run of tokens between two of its parts, trivia left out. A part
+/// is a child node or an operand token (`is_operand`), so a part that is not an operand, such as
+/// the data type of `x::int` or the subquery of `x IN (SELECT 1)`, still ends an operator's run.
+fn infix_operators(
+    node: &SyntaxNode,
+    is_operand: impl Fn(&SyntaxElement) -> bool,
+) -> std::vec::IntoIter<InfixOperator> {
+    let mut runs = Vec::new();
+    let mut run = Vec::new();
+    for element in node.children_with_tokens() {
+        let is_part = element.as_node().is_some() || is_operand(&element);
+        if is_part {
+            if !run.is_empty() {
+                runs.push(InfixOperator(std::mem::take(&mut run)));
+            }
+        } else if let SyntaxElement::Token(token) = element
+            && !matches!(
+                token.kind(),
+                SyntaxKind::Whitespace | SyntaxKind::LineComment | SyntaxKind::BlockComment
+            )
+        {
+            run.push(token);
+        }
+    }
+    if !run.is_empty() {
+        runs.push(InfixOperator(run));
+    }
+    runs.into_iter()
 }
 
 impl PrefixExpr {
@@ -611,12 +656,13 @@ mod tests {
         let Some(Operand::Expr(Expr::Binary(sum))) = items[1].expr() else {
             panic!("expected a binary expression");
         };
-        assert_eq!(
-            sum.operator().map(|t| t.text().to_owned()),
-            Some("+".into())
-        );
-        assert!(matches!(sum.lhs(), Some(Operand::Expr(Expr::Column(_)))));
-        assert!(matches!(sum.rhs(), Some(Operand::Literal(_))));
+        let operators: Vec<_> = sum.operators().map(|o| o.text()).collect();
+        assert_eq!(operators, ["+"]);
+        let operands: Vec<_> = sum.operands().collect();
+        assert!(matches!(
+            operands.as_slice(),
+            [Operand::Expr(Expr::Column(_)), Operand::Literal(_)]
+        ));
 
         let table = select.from_clause().unwrap().tables().next().unwrap();
         let segments: Vec<_> = table
@@ -642,12 +688,88 @@ mod tests {
         let Some(QueryBody::Set(set)) = query.body() else {
             panic!("expected a set operation");
         };
-        assert_eq!(
-            set.operator().map(|t| t.text().to_owned()),
-            Some("UNION".into())
+        let operators: Vec<_> = set.operators().map(|o| o.text()).collect();
+        assert_eq!(operators, ["UNION"]);
+        let operands: Vec<_> = set.operands().collect();
+        assert!(matches!(
+            operands.as_slice(),
+            [QueryBody::Select(_), QueryBody::Select(_)]
+        ));
+    }
+
+    /// The only expression of `SELECT <expression>`.
+    fn only_expression(sql: &str) -> Option<Operand> {
+        let root = root(sql);
+        let select = only_select(&root);
+        let item = select.select_list()?.items().next()?;
+        item.expr()
+    }
+
+    #[test]
+    fn a_chain_is_one_binary_expression_with_every_operand_and_operator_in_order() {
+        let Some(Operand::Expr(Expr::Binary(chain))) =
+            only_expression("SELECT a + 1 - b IS DISTINCT FROM c")
+        else {
+            panic!("expected a binary expression");
+        };
+        // `IS DISTINCT FROM` binds looser, so the `+ -` chain is its first operand.
+        let operators: Vec<_> = chain.operators().map(|o| o.text()).collect();
+        assert_eq!(operators, ["IS DISTINCT FROM"]);
+        let operands: Vec<_> = chain.operands().collect();
+        let [
+            Operand::Expr(Expr::Binary(sum)),
+            Operand::Expr(Expr::Column(_)),
+        ] = operands.as_slice()
+        else {
+            panic!("expected the sum and a column: {operands:?}");
+        };
+        let operators: Vec<_> = sum.operators().map(|o| o.text()).collect();
+        assert_eq!(operators, ["+", "-"]);
+        let operands: Vec<_> = sum.operands().collect();
+        assert!(matches!(
+            operands.as_slice(),
+            [
+                Operand::Expr(Expr::Column(_)),
+                Operand::Literal(_),
+                Operand::Expr(Expr::Column(_))
+            ]
+        ));
+    }
+
+    #[test]
+    fn an_operator_beside_a_part_that_is_not_an_operand_is_kept() {
+        // A data type and a subquery are parts of the node but not operands.
+        for (sql, operator) in [
+            ("SELECT x::int", "::"),
+            ("SELECT x IN (SELECT 1)", "IN"),
+            ("SELECT x NOT IN (SELECT 1)", "NOT IN"),
+            ("SELECT (SELECT 1) + 1", "+"),
+        ] {
+            let Some(Operand::Expr(Expr::Binary(binary))) = only_expression(sql) else {
+                panic!("expected a binary expression: {sql}");
+            };
+            let operators: Vec<_> = binary.operators().map(|o| o.text()).collect();
+            assert_eq!(operators, [operator], "{sql}");
+            assert_eq!(binary.operands().count(), 1, "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_chain_of_set_operations_is_one_node_with_every_operand_and_operator_in_order() {
+        let root = root("SELECT 1 UNION SELECT 2 EXCEPT ALL SELECT 3");
+        let Some(Statement::Query(query)) = root.statements().next() else {
+            panic!()
+        };
+        let Some(QueryBody::Set(set)) = query.body() else {
+            panic!("expected a set operation");
+        };
+        let operators: Vec<_> = set.operators().map(|o| o.text()).collect();
+        assert_eq!(operators, ["UNION", "EXCEPT ALL"]);
+        assert_eq!(set.operands().count(), 3);
+        assert!(
+            set.operands()
+                .all(|operand| matches!(operand, QueryBody::Select(_)))
         );
-        assert!(matches!(set.left(), Some(QueryBody::Select(_))));
-        assert!(matches!(set.right(), Some(QueryBody::Select(_))));
     }
 
     #[test]

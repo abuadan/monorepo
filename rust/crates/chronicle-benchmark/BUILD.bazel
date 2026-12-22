@@ -16,7 +16,10 @@ rust_library(
     compile_data = glob([
         "corpus/*.jsonl",
         "corpus/upstream/*.jsonl",
-    ]) + ["corpus/upstream/accepted.txt"],
+    ]) + [
+        "corpus/postgres_accepted.txt",
+        "corpus/upstream/accepted.txt",
+    ],
     edition = "2024",
     lint_config = ":lints",
     deps = [

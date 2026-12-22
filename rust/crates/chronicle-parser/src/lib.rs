@@ -41,7 +41,7 @@ pub use chronicle_lexer::{DollarQuotes, IdentifierQuote, LexicalConfig, Paramete
 pub use constructs::{AddedConstruct, DialectForm, added_constructs};
 pub use error::{
     CheckedContent, Delimiter, EmptyErrorList, Expectation, FoundToken, Help, NamePosition,
-    ParseError, ParseErrorKind, ParseErrors, RelatedKind,
+    NoProgress, ParseError, ParseErrorKind, ParseErrors, RelatedKind,
 };
 use event::Event;
 use input::Input;

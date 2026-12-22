@@ -25,7 +25,7 @@ pub(super) fn parse_select(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     parser.start(SyntaxKind::Select);
     parser.expect_keyword(Keyword::Select)?;
     if parser.at_keyword(Keyword::Distinct) || parser.at_keyword(Keyword::All) {
-        parser.bump();
+        parser.bump_keyword();
     }
     parse_list(parser);
     let from = if parser.at_keyword(Keyword::From) {

@@ -147,13 +147,13 @@ impl SyntaxHook for PragmaStatement {
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        p.wrap(p.node::<Self>(), |p| {
+        p.wrap(p.node_self(), |p| {
             p.expect(&Terminal::Word(Word::other("PRAGMA")))?;
             p.name_path(NamePosition::Function)?;
-            if p.eat(&Terminal::Symbol(Symbol::Eq)) {
+            if p.eat(&Terminal::Symbol(Symbol::Eq))? {
                 return pragma_value(p);
             }
-            if p.eat(&Terminal::Symbol(Symbol::LParen)) {
+            if p.eat(&Terminal::Symbol(Symbol::LParen))? {
                 pragma_value(p)?;
                 return p.expect(&Terminal::Symbol(Symbol::RParen));
             }
@@ -165,20 +165,18 @@ impl SyntaxHook for PragmaStatement {
 /// A value: a signed number, a literal, or a word. A word is one SQLite does not reserve (`WAL`,
 /// `users`), or one of the keywords its grammar takes here: `ON`, `DELETE` and `DEFAULT`.
 fn pragma_value(p: &mut ParserApi<'_>) -> Result<(), Reported> {
-    if p.eat(&Terminal::Symbol(Symbol::Minus)) || p.eat(&Terminal::Symbol(Symbol::Plus)) {
+    if p.eat(&Terminal::Symbol(Symbol::Minus))? || p.eat(&Terminal::Symbol(Symbol::Plus))? {
         return p.expect_number();
     }
-    let keyword = |keyword: Keyword| Terminal::Word(Word::from(keyword));
-    let accepted = p.eat(&Terminal::Literal)
-        || p.eat_bare_word()
-        || [Keyword::On, Keyword::Delete, Keyword::Default]
-            .into_iter()
-            .any(|word| p.eat(&keyword(word)));
-    if accepted {
-        Ok(())
-    } else {
-        Err(p.expected(Expectation::LiteralOrWord))
+    if p.eat(&Terminal::Literal)? || p.eat_bare_word()? {
+        return Ok(());
     }
+    for keyword in [Keyword::On, Keyword::Delete, Keyword::Default] {
+        if p.eat(&Terminal::Word(Word::from(keyword)))? {
+            return Ok(());
+        }
+    }
+    Err(p.expected(Expectation::LiteralOrWord))
 }
 
 #[cfg(test)]
@@ -235,6 +233,38 @@ mod tests {
 
     // The shapes below are the ones the `Rule` interpreter produced before the port; only the
     // node's name changed, from the rule's `Pragma` to the hook's type, `PragmaStatement`.
+
+    /// An operator word is a keyword of the operator wherever it is consumed, even one SQLite does
+    /// not reserve (D91). The input used to guess `Identifier` for an unreserved word.
+    #[test]
+    fn an_unreserved_operator_word_is_a_keyword_of_the_operator() {
+        assert_eq!(
+            snapshot("SELECT a NOT GLOB b"),
+            [
+                "Root@0..19",
+                "  Query@0..19",
+                "    Select@0..19",
+                "      Keyword@0..6 \"SELECT\"",
+                "      Whitespace@6..7 \" \"",
+                "      SelectList@7..19",
+                "        SelectItem@7..19",
+                "          BinaryExpression@7..19",
+                "            ColumnRef@7..8",
+                "              Path@7..8",
+                "                NameRef@7..8",
+                "                  Identifier@7..8 \"a\"",
+                "            Whitespace@8..9 \" \"",
+                "            Keyword@9..12 \"NOT\"",
+                "            Whitespace@12..13 \" \"",
+                "            Keyword@13..17 \"GLOB\"",
+                "            Whitespace@17..18 \" \"",
+                "            ColumnRef@18..19",
+                "              Path@18..19",
+                "                NameRef@18..19",
+                "                  Identifier@18..19 \"b\"",
+            ]
+        );
+    }
 
     #[test]
     fn pragma_assigning_a_number() {

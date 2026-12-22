@@ -1,2 +1,3 @@
 {"id": "select_quoted", "sql": "SELECT \"alias\".\"bar baz\" FROM \"a table\" AS \"alias\""}
 {"id": "snowflake_projection_modifiers", "sql": "SELECT name.* EXCLUDE department_id FROM employee_table"}
+{"id": "snowflake_qualify", "sql": "SELECT x FROM @stage QUALIFY x"}

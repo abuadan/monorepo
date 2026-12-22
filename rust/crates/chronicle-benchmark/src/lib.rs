@@ -27,8 +27,12 @@ pub fn ansi_cases() -> Vec<Case> {
     load(include_str!("../corpus/ansi.jsonl"))
 }
 
+pub fn postgres_cases() -> Vec<Case> {
+    load(include_str!("../corpus/postgres.jsonl"))
+}
+
 pub fn snowflake_cases() -> Vec<Case> {
-    load(include_str!("../corpus/snowflake_poc.jsonl"))
+    load(include_str!("../corpus/snowflake.jsonl"))
 }
 
 /// Dialect examples stay in separate files until Chronicle exposes those
@@ -38,9 +42,20 @@ pub fn pending_dialect_cases() -> Vec<Case> {
         .into_iter()
         .chain(load(include_str!("../corpus/databricks.jsonl")))
         .chain(load(include_str!("../corpus/hive.jsonl")))
-        .chain(load(include_str!("../corpus/postgres.jsonl")))
-        .chain(load(include_str!("../corpus/snowflake.jsonl")))
         .collect()
+}
+
+/// IDs of the Postgres corpus cases the Postgres dialect accepts, sorted. The ratchet test
+/// compares against the checked-in list in `corpus/postgres_accepted.txt`.
+pub fn postgres_accepted_ids() -> Vec<String> {
+    let dialect = chronicle_dialects::postgres::dialect();
+    let mut ids: Vec<String> = postgres_cases()
+        .into_iter()
+        .filter(|case| chronicle::parse(&case.sql, &dialect).errors().is_empty())
+        .map(|case| case.id)
+        .collect();
+    ids.sort();
+    ids
 }
 
 /// Statements harvested from sqlparser-rs's per-dialect test suites, one file per dialect.
@@ -96,7 +111,8 @@ pub fn upstream_accepted_ids() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ansi_cases, pending_dialect_cases, snowflake_cases, upstream_accepted_ids, upstream_cases,
+        ansi_cases, pending_dialect_cases, postgres_accepted_ids, postgres_cases, snowflake_cases,
+        upstream_accepted_ids, upstream_cases,
     };
     use chronicle::parse;
     use std::collections::BTreeSet;
@@ -147,6 +163,71 @@ mod tests {
         );
     }
 
+    const POSTGRES_ACCEPTED: &str = include_str!("../corpus/postgres_accepted.txt");
+
+    /// Ratchet over the Postgres corpus, parsed with the Postgres dialect (D43, D86): a case in
+    /// `postgres_accepted.txt` must keep parsing, and a newly accepted case fails until the list
+    /// is refreshed with `CHRONICLE_UPDATE_POSTGRES_BASELINE=1 cargo test -p chronicle-benchmark postgres`.
+    #[test]
+    fn postgres_corpus_never_loses_an_accepted_case() {
+        let accepted = postgres_accepted_ids();
+        if std::env::var_os("CHRONICLE_UPDATE_POSTGRES_BASELINE").is_some() {
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/corpus/postgres_accepted.txt");
+            let header = "# Postgres corpus cases Chronicle accepts with the Postgres dialect. Generated; do not edit by hand.\n\
+                          # Refresh: CHRONICLE_UPDATE_POSTGRES_BASELINE=1 cargo test -p chronicle-benchmark postgres\n";
+            std::fs::write(path, format!("{header}{}\n", accepted.join("\n"))).unwrap();
+            return;
+        }
+        let baseline: BTreeSet<&str> = POSTGRES_ACCEPTED
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .collect();
+        let now: BTreeSet<&str> = accepted.iter().map(String::as_str).collect();
+        let known: BTreeSet<String> = postgres_cases().into_iter().map(|case| case.id).collect();
+        let regressed: Vec<_> = baseline.difference(&now).collect();
+        let newly_accepted: Vec<_> = now.difference(&baseline).collect();
+        let unknown: Vec<_> = baseline.iter().filter(|id| !known.contains(**id)).collect();
+        assert!(
+            regressed.is_empty() && newly_accepted.is_empty() && unknown.is_empty(),
+            "postgres corpus baseline is out of date\n\
+             no longer accepted (regressions): {regressed:?}\n\
+             newly accepted (add to postgres_accepted.txt): {newly_accepted:?}\n\
+             in postgres_accepted.txt but not in the corpus: {unknown:?}\n\
+             If only new cases pass, refresh with CHRONICLE_UPDATE_POSTGRES_BASELINE=1 cargo test -p chronicle-benchmark postgres"
+        );
+    }
+
+    /// The Postgres corpus is not empty and the accepted list is not either, so the ratchet guards something.
+    #[test]
+    fn postgres_corpus_is_parsed_and_guarded() {
+        assert!(!postgres_cases().is_empty());
+        assert!(!postgres_accepted_ids().is_empty());
+    }
+
+    /// One Snowflake file (D86): the former proof-of-concept cases live in `snowflake.jsonl`.
+    #[test]
+    fn snowflake_has_one_file_holding_every_case() {
+        let ids: Vec<String> = snowflake_cases().into_iter().map(|case| case.id).collect();
+        for id in [
+            "select_quoted",
+            "snowflake_projection_modifiers",
+            "snowflake_qualify",
+        ] {
+            assert!(
+                ids.iter().any(|found| found == id),
+                "{id} missing from snowflake.jsonl"
+            );
+        }
+        // A guard on the merge (M20-08), not a reference: the old file must not come back. It is
+        // meaningful under Cargo only; Bazel's runfiles never hold the file, so there it passes.
+        let poc = concat!(env!("CARGO_MANIFEST_DIR"), "/corpus/snowflake_poc.jsonl");
+        assert!(
+            !std::path::Path::new(poc).exists(),
+            "snowflake_poc.jsonl still exists"
+        );
+    }
+
     #[test]
     fn upstream_ids_are_unique_and_name_their_dialect() {
         let mut seen = BTreeSet::new();
@@ -183,14 +264,14 @@ mod tests {
     }
 
     #[test]
-    fn snowflake_poc_smoke_case_parses() {
+    fn snowflake_smoke_case_parses() {
         let case = snowflake_cases()
             .into_iter()
             .find(|case| case.id == "snowflake_qualify")
-            .expect("Snowflake POC smoke case exists");
+            .expect("Snowflake smoke case exists");
         let _ = parse(&case.sql, &chronicle_dialects::snowflake::dialect())
             .into_result()
-            .expect("Snowflake POC example should parse");
+            .expect("Snowflake smoke example should parse");
     }
 
     #[test]
@@ -204,7 +285,6 @@ mod tests {
 
         for line in [
             include_str!("../corpus/ansi.jsonl"),
-            include_str!("../corpus/snowflake_poc.jsonl"),
             include_str!("../corpus/bigquery.jsonl"),
             include_str!("../corpus/databricks.jsonl"),
             include_str!("../corpus/hive.jsonl"),

@@ -23,6 +23,7 @@ fn text_range(start: usize, end: usize) -> TextRange {
 }
 use super::ParseErrorKind;
 use crate::Keyword;
+use crate::input::TreeKind;
 use crate::names::{AnsiLevel, ClauseKey, Name, NodeName};
 use crate::operator_form::{Symbol, Word};
 use crate::operators::{Assoc, Level, LevelPlacement, Operator};
@@ -231,13 +232,14 @@ fn dialect_keyword_interpretation_is_above_the_raw_lexer() {
     let ansi_word = ansi.nth(0).unwrap();
     assert_eq!(ansi_word.kind(), TokenKind::Word);
     assert!(!ansi.is_keyword(ansi_word, "QUALIFY"));
-    assert_eq!(ansi.syntax_kind(ansi_word), SyntaxKind::Identifier);
+    // The input reports facts about a word, never its tree kind: the grammar decides that (D91).
+    assert_eq!(ansi.tree_kind(ansi_word), TreeKind::Word);
 
     let snowflake = Input::new(src("QUALIFY"), &qualify_and_stage());
     let snowflake_word = snowflake.nth(0).unwrap();
     assert_eq!(snowflake_word.kind(), TokenKind::Word);
     assert!(snowflake.is_keyword(snowflake_word, "QUALIFY"));
-    assert_eq!(snowflake.syntax_kind(snowflake_word), SyntaxKind::Keyword);
+    assert_eq!(snowflake.tree_kind(snowflake_word), TreeKind::Word);
 }
 
 #[test]
@@ -1167,11 +1169,11 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
 }
 
 #[test]
-fn ansi_reserved_words_are_keyword_tokens_in_the_input() {
+fn ansi_reserved_words_are_reported_as_keywords_but_not_given_a_tree_kind_by_the_input() {
     let input = Input::new(src("CREATE"), &ansi::syntax());
     let token = input.nth(0).unwrap();
     assert!(input.is_keyword(token, "CREATE"));
-    assert_eq!(input.syntax_kind(token), SyntaxKind::Keyword);
+    assert_eq!(input.tree_kind(token), TreeKind::Word);
 }
 
 #[test]
@@ -1614,15 +1616,19 @@ fn the_parser_input_passes_the_lexers_prefixed_word_through_unchanged() {
     let kinds: Vec<_> = (0..3)
         .map(|n| {
             let token = input.nth(n).unwrap();
-            (token.kind(), token.text, input.syntax_kind(token))
+            (token.kind(), token.text, input.tree_kind(token))
         })
         .collect();
     assert_eq!(
         kinds,
         [
-            (TokenKind::PrefixedWord, "@stage", SyntaxKind::PrefixedWord),
-            (TokenKind::Unknown, "@", SyntaxKind::Error),
-            (TokenKind::Word, "stage", SyntaxKind::Identifier),
+            (
+                TokenKind::PrefixedWord,
+                "@stage",
+                TreeKind::Fixed(SyntaxKind::PrefixedWord)
+            ),
+            (TokenKind::Unknown, "@", TreeKind::Fixed(SyntaxKind::Error)),
+            (TokenKind::Word, "stage", TreeKind::Word),
         ]
     );
 }
@@ -1703,14 +1709,62 @@ fn sexpr(element: SyntaxElement) -> String {
                 .join(" ");
             format!("({operator} {operands})")
         }
-        // Binary, and a dialect's private expression kinds, which have the same shape.
-        kind if kind == SyntaxKind::BinaryExpression || !kind.is_core() => format!(
+        // A chain of same-level operators is one flat node (M20-15): `(chain a + b - c)` when it
+        // has more than one operator, `(+ a b)` when it has one.
+        SyntaxKind::BinaryExpression => {
+            let mut operands = Vec::new();
+            let mut operators: Vec<Vec<String>> = Vec::new();
+            let mut after_operand = false;
+            for part in &parts {
+                if is_chain_operand(part) {
+                    operands.push(sexpr(part.clone()));
+                    after_operand = true;
+                } else {
+                    if after_operand {
+                        operators.push(Vec::new());
+                        after_operand = false;
+                    }
+                    if let Some(operator) = operators.last_mut() {
+                        operator.push(part.to_string());
+                    }
+                }
+            }
+            if let ([left, right], [operator]) = (operands.as_slice(), operators.as_slice()) {
+                format!("({} {left} {right})", operator.join(" "))
+            } else {
+                let mut chain = vec!["(chain".to_owned()];
+                for (index, operand) in operands.iter().enumerate() {
+                    if index > 0 {
+                        chain.push(operators[index - 1].join(" "));
+                    }
+                    chain.push(operand.clone());
+                }
+                format!("{})", chain.join(" "))
+            }
+        }
+        // A dialect's private expression kinds, which have the binary shape.
+        kind if !kind.is_core() => format!(
             "({} {} {})",
             words(&parts[1..last]),
             sexpr(parts[0].clone()),
             sexpr(parts[last].clone())
         ),
         _ => node.text().to_string(),
+    }
+}
+
+/// Whether `part` of a binary expression is an operand: a node, or a literal or name token. The
+/// rest (operator symbols and words) are its operators.
+fn is_chain_operand(part: &SyntaxElement) -> bool {
+    match part {
+        SyntaxElement::Node(_) => true,
+        SyntaxElement::Token(token) => matches!(
+            token.kind(),
+            SyntaxKind::Number
+                | SyntaxKind::String
+                | SyntaxKind::Parameter
+                | SyntaxKind::QuotedIdentifier
+        ),
     }
 }
 
@@ -1737,15 +1791,21 @@ fn ansi_precedence_and_associativity_come_from_the_operator_table() {
             "a OR b AND c = 1 + 2 * 3",
             "(OR a (AND b (= c (+ 1 (* 2 3)))))",
         ),
-        ("1 - 2 - 3", "(- (- 1 2) 3)"),
-        ("1 + 2 * 3 - 4", "(- (+ 1 (* 2 3)) 4)"),
-        ("a OR b OR c", "(OR (OR a b) c)"),
+        // A chain of one level is one flat node (M20-15).
+        ("1 - 2 - 3", "(chain 1 - 2 - 3)"),
+        ("1 + 2 * 3 - 4", "(chain 1 + (* 2 3) - 4)"),
+        ("a OR b OR c", "(chain a OR b OR c)"),
+        ("a * b + c * d + e", "(chain (* a b) + (* c d) + e)"),
+        (
+            "a IS DISTINCT FROM b IS NOT DISTINCT FROM c",
+            "(chain a IS DISTINCT FROM b IS NOT DISTINCT FROM c)",
+        ),
         ("NOT a = b", "(NOT (= a b))"),
         ("NOT a AND b", "(AND (NOT a) b)"),
         ("NOT NOT a", "(NOT (NOT a))"),
         ("-a * b", "(* (- a) b)"),
         ("a + -b", "(+ a (- b))"),
-        ("a || b || c", "(|| (|| a b) c)"),
+        ("a || b || c", "(chain a || b || c)"),
         ("a::int + 1", "(+ (:: a int) 1)"),
         ("(a + b) * c", "(* [(+ a b)] c)"),
         ("a < b AND c <> d", "(AND (< a b) (<> c d))"),
@@ -2884,17 +2944,28 @@ fn the_tree_has_no_wrapper_nodes_around_a_lone_select() {
 
 #[test]
 fn intersect_binds_tighter_than_union_and_except_and_each_level_is_left_associative() {
+    // `(UNION a b)` for one operator; a chain on one level is one flat node (M20-15), written
+    // `(chain a UNION b EXCEPT c)`.
     let shape = |source: &str| -> String {
         fn go(node: &SyntaxNode) -> String {
             match node.kind() {
                 SyntaxKind::SetOperation => {
-                    let operator = node
+                    let operators: Vec<_> = node
                         .children_with_tokens()
                         .filter_map(|e| e.into_token())
-                        .find(|t| t.kind() == SyntaxKind::SetOperator)
-                        .unwrap();
+                        .filter(|t| t.kind() == SyntaxKind::SetOperator)
+                        .map(|t| t.text().to_owned())
+                        .collect();
                     let operands: Vec<_> = node.children().map(|c| go(&c)).collect();
-                    format!("({} {})", operator.text(), operands.join(" "))
+                    if let [operator] = operators.as_slice() {
+                        return format!("({operator} {})", operands.join(" "));
+                    }
+                    let mut chain = vec!["(chain".to_owned(), operands[0].clone()];
+                    for (operator, operand) in operators.iter().zip(&operands[1..]) {
+                        chain.push(operator.clone());
+                        chain.push(operand.clone());
+                    }
+                    format!("{})", chain.join(" "))
                 }
                 SyntaxKind::Select => node.text().to_string().replace("SELECT ", ""),
                 _ => node.children().map(|c| go(&c)).collect::<Vec<_>>().join(""),
@@ -2916,15 +2987,15 @@ fn intersect_binds_tighter_than_union_and_except_and_each_level_is_left_associat
     );
     assert_eq!(
         shape("SELECT a UNION SELECT b EXCEPT SELECT c"),
-        "(EXCEPT (UNION a b) c)"
+        "(chain a UNION b EXCEPT c)"
     );
     assert_eq!(
         shape("SELECT a UNION ALL SELECT b UNION SELECT c"),
-        "(UNION (UNION a b) c)"
+        "(chain a UNION b UNION c)"
     );
     assert_eq!(
         shape("SELECT a INTERSECT SELECT b INTERSECT SELECT c"),
-        "(INTERSECT (INTERSECT a b) c)"
+        "(chain a INTERSECT b INTERSECT c)"
     );
     // Parentheses override precedence; the parenthesised query is the same node for a subquery.
     assert_eq!(
@@ -3793,8 +3864,7 @@ impl crate::extension::ParserExtension for PragmaValue {
         cx: &mut dyn crate::extension::ExtensionContext,
     ) -> Result<(), crate::extension::ExtensionFailed> {
         if cx.at_word(0, "ON") || cx.at_word(0, "OFF") {
-            cx.bump_keyword();
-            Ok(())
+            cx.bump_keyword()
         } else {
             cx.parse(spec::Primitive::Literal)
                 .map_err(|_| cx.expected("`ON`, `OFF` or a literal"))
@@ -4262,4 +4332,231 @@ fn a_length_is_the_large_object_size_and_no_value() {
     assert!(errors.first().to_string().contains("large-object length"));
     // The plain number and the radix integer are values.
     assert!(parse("SELECT 10, 0x1F", &dialect).errors().is_empty());
+}
+
+/// `TAKE x`: an extension that consumes the next token with plain `bump`, which does not say
+/// whether a word is a keyword or a name.
+#[derive(Debug)]
+struct TakesAnyToken;
+
+impl crate::extension::ParserExtension for TakesAnyToken {
+    fn parse(
+        &self,
+        cx: &mut dyn crate::extension::ExtensionContext,
+    ) -> Result<(), crate::extension::ExtensionFailed> {
+        cx.bump()
+    }
+}
+
+fn take_dialect() -> Syntax {
+    use spec::{extension, seq, word};
+    TestDialect::builder("take", ansi::syntax().lexical().clone())
+        .reserve([Word::other("TAKE")])
+        .extension(name!("take_any"), TakesAnyToken)
+        .statement_form(FormSpec::new(
+            name!("take"),
+            NodeRef::Private(node_name!("Take")),
+            seq([word(Word::other("TAKE")), extension(name!("take_any"))]),
+        ))
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn an_extension_that_bumps_a_word_fails_and_names_itself() {
+    let parsed = parse("TAKE x", &take_dialect());
+    assert_eq!(parsed.errors().len(), 1, "{:?}", parsed.errors());
+    let error = &parsed.errors()[0];
+    assert_eq!(
+        error.kind(),
+        &ParseErrorKind::WordWithoutKind {
+            construct: "take_any".into()
+        }
+    );
+    assert_eq!(error.span(), text_range(5, 6));
+    assert!(parse("TAKE 1", &take_dialect()).errors().is_empty());
+}
+
+#[test]
+fn an_extension_that_bumps_at_the_end_of_input_fails() {
+    let error = first_error("TAKE ", &take_dialect());
+    assert_eq!(
+        error.kind(),
+        &ParseErrorKind::UnexpectedEof {
+            expected: Expectation::AnyToken
+        }
+    );
+    assert_eq!(error.span(), text_range(4, 4));
+}
+
+/// `KEY x`: an extension that consumes the next token as a keyword, whatever it is.
+#[derive(Debug)]
+struct TakesAKeyword;
+
+impl crate::extension::ParserExtension for TakesAKeyword {
+    fn parse(
+        &self,
+        cx: &mut dyn crate::extension::ExtensionContext,
+    ) -> Result<(), crate::extension::ExtensionFailed> {
+        cx.bump_keyword()
+    }
+}
+
+fn key_dialect() -> Syntax {
+    use spec::{extension, seq, word};
+    TestDialect::builder("key", ansi::syntax().lexical().clone())
+        .reserve([Word::other("KEY")])
+        .extension(name!("key_word"), TakesAKeyword)
+        .statement_form(FormSpec::new(
+            name!("key"),
+            NodeRef::Private(node_name!("Key")),
+            seq([word(Word::other("KEY")), extension(name!("key_word"))]),
+        ))
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn an_extension_that_bumps_a_keyword_at_a_non_word_fails() {
+    let error = first_error("KEY (", &key_dialect());
+    assert!(
+        matches!(
+            error.kind(),
+            ParseErrorKind::UnexpectedToken {
+                expected: Expectation::AnyWord,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(error.span(), text_range(4, 5));
+    assert!(parse("KEY x", &key_dialect()).errors().is_empty());
+}
+
+#[test]
+fn an_extension_that_bumps_a_keyword_at_the_end_of_input_fails() {
+    let error = first_error("KEY ", &key_dialect());
+    assert_eq!(
+        error.kind(),
+        &ParseErrorKind::UnexpectedEof {
+            expected: Expectation::AnyWord
+        }
+    );
+    assert_eq!(error.span(), text_range(3, 3));
+}
+
+// M20-15: a chain of same-level, left-associative operators is one flat node, so a tree's depth
+// does not grow with a chain's length; real nesting is bounded by `MAX_DEPTH`.
+
+/// The ranges of the nodes and tokens directly inside `node`, trivia left out.
+fn child_ranges(node: &SyntaxNode) -> Vec<(SyntaxKind, TextRange)> {
+    node.children_with_tokens()
+        .filter(|child| !is_trivia_kind(child.kind()))
+        .map(|child| (child.kind(), child.text_range()))
+        .collect()
+}
+
+#[test]
+fn a_left_associative_chain_is_one_flat_node_with_its_operands_at_their_exact_spans() {
+    let parsed = parse("SELECT a + b + c", &ansi::syntax())
+        .into_result()
+        .unwrap();
+    let chains: Vec<_> = parsed
+        .syntax()
+        .descendants()
+        .filter(|node| node.kind() == SyntaxKind::BinaryExpression)
+        .collect();
+    assert_eq!(chains.len(), 1, "one node for the whole chain");
+    assert_eq!(chains[0].text_range(), text_range(7, 16));
+    assert_eq!(
+        child_ranges(&chains[0]),
+        [
+            (SyntaxKind::ColumnRef, text_range(7, 8)),
+            (SyntaxKind::Operator, text_range(9, 10)),
+            (SyntaxKind::ColumnRef, text_range(11, 12)),
+            (SyntaxKind::Operator, text_range(13, 14)),
+            (SyntaxKind::ColumnRef, text_range(15, 16)),
+        ]
+    );
+}
+
+#[test]
+fn a_chain_of_set_operations_on_one_level_is_one_flat_node() {
+    let source = "SELECT 1 UNION SELECT 2 INTERSECT SELECT 3 EXCEPT ALL SELECT 4";
+    let parsed = parse(source, &ansi::syntax()).into_result().unwrap();
+    let sets: Vec<_> = parsed
+        .syntax()
+        .descendants()
+        .filter(|node| node.kind() == SyntaxKind::SetOperation)
+        .collect();
+    // The `UNION ... EXCEPT` chain, and the tighter `INTERSECT` inside it.
+    assert_eq!(sets.len(), 2, "{sets:?}");
+    assert_eq!(
+        child_ranges(&sets[0]),
+        [
+            (SyntaxKind::Select, text_range(0, 8)),
+            (SyntaxKind::SetOperator, text_range(9, 14)),
+            (SyntaxKind::SetOperation, text_range(15, 42)),
+            (SyntaxKind::SetOperator, text_range(43, 49)),
+            (SyntaxKind::Keyword, text_range(50, 53)),
+            (SyntaxKind::Select, text_range(54, 62)),
+        ]
+    );
+}
+
+#[test]
+fn a_long_chain_builds_a_shallow_tree() {
+    let source = format!("SELECT 1{}", " + 1".repeat(10_000));
+    let parsed = parse(&source, &ansi::syntax()).into_result().unwrap();
+    let deepest = parsed
+        .syntax()
+        .descendants()
+        .map(|node| node.ancestors().count())
+        .max()
+        .unwrap();
+    assert!(deepest < 10, "tree depth {deepest}");
+}
+
+#[test]
+fn parentheses_past_the_nesting_limit_are_nesting_too_deep_at_the_parenthesis_too_deep() {
+    let source = format!("SELECT {}1{}", "(".repeat(300), ")".repeat(300));
+    let error = first_error(&source, &ansi::syntax());
+    assert_eq!(
+        error.kind(),
+        &ParseErrorKind::NestingTooDeep {
+            limit: crate::parser::MAX_DEPTH
+        }
+    );
+    // The query and the select item's expression take two levels, and each parenthesis two
+    // more; the 128th `(` is consumed at the limit, so the next one is too deep.
+    assert_eq!(error.span(), text_range(7 + 128, 7 + 129));
+}
+
+#[test]
+fn a_postfix_chain_past_the_nesting_limit_is_nesting_too_deep_at_the_operator_too_deep() {
+    // Each `IS NULL` wraps everything before it: real nesting, though the parse is a loop.
+    let source = format!("SELECT 1{}", " IS NULL".repeat(300));
+    let error = first_error(&source, &ansi::syntax());
+    assert_eq!(
+        error.kind(),
+        &ParseErrorKind::NestingTooDeep {
+            limit: crate::parser::MAX_DEPTH
+        }
+    );
+    // Two levels for the query and the expression, then one per `IS NULL`: the 255th `IS` is
+    // the one too deep.
+    let start = 8 + 8 * 254 + 1;
+    assert_eq!(error.span(), text_range(start, start + 2));
+}
+
+#[test]
+fn array_brackets_past_the_nesting_limit_are_nesting_too_deep() {
+    let source = format!("SELECT CAST(1 AS INTEGER{})", "[]".repeat(300));
+    let error = first_error(&source, &ansi::syntax());
+    assert_eq!(
+        error.kind(),
+        &ParseErrorKind::NestingTooDeep {
+            limit: crate::parser::MAX_DEPTH
+        }
+    );
 }

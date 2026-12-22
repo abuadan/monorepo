@@ -205,6 +205,9 @@ pub enum DialectError {
     },
     /// The operator table has more precedence levels than the parser supports, `max`.
     TooManyLevels { max: usize },
+    /// The dialect's private node kinds and hook kinds together need more numbers than a node
+    /// kind has: at most `max`.
+    TooManyNodeKinds { max: usize },
     /// The same hook type was registered twice. `hook` is its type name.
     DuplicateHook { hook: String },
     /// A rule names an extension that was not registered.
@@ -322,6 +325,9 @@ impl fmt::Display for DialectError {
             ),
             Self::TooManyLevels { max } => {
                 write!(f, "a dialect can have at most {max} operator levels")
+            }
+            Self::TooManyNodeKinds { max } => {
+                write!(f, "a dialect can have at most {max} node kinds of its own")
             }
         }
     }
@@ -617,6 +623,7 @@ impl From<SyntaxError> for DialectError {
                 lookahead,
             },
             SyntaxError::TooManyLevels { max } => Self::TooManyLevels { max },
+            SyntaxError::TooManyNodeKinds { max } => Self::TooManyNodeKinds { max },
             SyntaxError::DuplicateHook { hook } => Self::DuplicateHook { hook },
             SyntaxError::UnknownExtension { name } => Self::UnknownExtension { name },
         }
@@ -1641,7 +1648,7 @@ mod tests {
             &self,
             p: &mut chronicle_parser::hook::ParserApi<'_>,
         ) -> Result<(), chronicle_parser::hook::Reported> {
-            p.wrap(p.node::<Self>(), |p| {
+            p.wrap(p.node_self(), |p| {
                 p.expect(&spec::Terminal::Word(Word::other("VACUUM")))
             })
         }
@@ -1665,6 +1672,32 @@ mod tests {
         assert_eq!(vacuum.syntax().statement_hooks().len(), 1);
         assert!(vacuum.parse("VACUUM").errors().is_empty());
         assert!(!vacuum.parse("SELECT 1").errors().is_empty());
+    }
+
+    /// A dialect whose node kinds do not fit the numbers above the core's fails `build()` with
+    /// `DialectError::TooManyNodeKinds`, never a saturated kind (M20-16).
+    #[test]
+    fn a_dialect_with_more_node_kinds_than_fit_fails_to_build() {
+        let free = usize::from(u16::MAX - SyntaxKind::CORE_END) + 1;
+        // `Big` and the `free - 1` nodes inside it take every number, so the hook does not fit.
+        let nodes = (0..free - 1).map(|index| {
+            let node = NodeName::new(&format!("N{index}")).unwrap();
+            spec::node(NodeRef::Private(node), spec::word(Word::other("BIG")))
+        });
+        let big = FormSpec::new(
+            name!("big"),
+            NodeRef::Private(node_name!("Big")),
+            spec::seq(std::iter::once(spec::word(Word::other("BIG"))).chain(nodes)),
+        );
+        let built = Dialect::builder("big", ansi().lexical().clone())
+            .reserve([Word::other("BIG"), Word::other("VACUUM")])
+            .statement_form(big)
+            .statement(Vacuum)
+            .build();
+        assert!(
+            matches!(built, Err(DialectError::TooManyNodeKinds { max }) if max == free),
+            "{built:?}"
+        );
     }
 
     /// The same dialect extending ANSI has ANSI's words, levels and statements too.
@@ -1893,6 +1926,7 @@ mod display_parity {
                 lookahead: "X".into(),
             },
             SyntaxError::TooManyLevels { max: 64 },
+            SyntaxError::TooManyNodeKinds { max: 65_446 },
             SyntaxError::DuplicateHook {
                 hook: "Pragma".into(),
             },
@@ -1920,6 +1954,7 @@ mod display_parity {
                 | SyntaxError::RuleMustStartWithTerminal { .. }
                 | SyntaxError::AmbiguousForms { .. }
                 | SyntaxError::TooManyLevels { .. }
+                | SyntaxError::TooManyNodeKinds { .. }
                 | SyntaxError::DuplicateHook { .. }
                 | SyntaxError::UnknownExtension { .. } => {}
             }

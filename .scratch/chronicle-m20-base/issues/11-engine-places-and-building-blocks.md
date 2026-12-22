@@ -24,7 +24,8 @@ A test dialect adds a hook at each place: a clause in `SELECT`'s slot set, an ex
 
 Tests first (conventions.md).
 
-- for each place, the engine's guarantees are tested with test hooks: progress, balanced events, exact spans, recovery on the hook's first words
+- for each place, the engine's guarantees (D90) are tested with test hooks: progress at the hook's calls to its parser, balanced events, nesting bounded by the nesting limit through `wrap`, node kinds the dialect allocated, word kinds the grammar chooses (D91), exact spans, recovery on the hook's first words
+- an expression hook that recurses through `p.expr()` on deeply nested input ends with `NestingTooDeep`, not a stack overflow, in a test thread with the default stack (design.md, "The parser engine", leaves this recursion to this ticket)
 - a test dialect enables `GO` as a batch separator, and recovery stops at it
 - a test hook that emits a malformed core node (a `WhereClause` with no expression) is reported by the shape contract
 - every built-in dialect's harness and corpus results are unchanged

@@ -1,5 +1,5 @@
 use chronicle::{Dialect, Lexer, SourceText, parse};
-use chronicle_benchmark::{ansi_cases, snowflake_cases};
+use chronicle_benchmark::{ansi_cases, postgres_cases, snowflake_cases};
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 
@@ -42,7 +42,13 @@ fn benchmark_corpus(c: &mut Criterion) {
     );
     benchmark_cases(
         c,
-        "snowflake_poc",
+        "postgres",
+        postgres_cases(),
+        &chronicle_dialects::postgres::dialect(),
+    );
+    benchmark_cases(
+        c,
+        "snowflake",
         snowflake_cases(),
         &chronicle_dialects::snowflake::dialect(),
     );

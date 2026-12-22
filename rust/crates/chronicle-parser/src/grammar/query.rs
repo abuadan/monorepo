@@ -27,7 +27,8 @@
 //! ```
 //!
 //! The tree is as shallow as the grammar allows: `Query` holds an optional `WithClause` and then the
-//! body, which is a `Select`, a `ParenthesizedQuery`, or a `SetOperation { left, operator, right }`.
+//! body, which is a `Select`, a `ParenthesizedQuery`, or a `SetOperation`: the operands of one
+//! level's chain with the operators between them, in order (M20-15).
 //! A lone `SELECT` has no wrapper. A parenthesized query is the same node whether it is a subquery or
 //! a CTE body; the parent gives it meaning.
 //!
@@ -79,7 +80,7 @@ fn parse_with_clause(p: &mut Parser<'_>) -> Result<(), ParseError> {
     p.start(SyntaxKind::WithClause);
     p.expect_keyword(Keyword::With)?;
     if p.at_keyword(Keyword::Recursive) {
-        p.bump();
+        p.bump_keyword();
     }
     loop {
         parse_cte(p)?;
@@ -126,21 +127,35 @@ fn parse_cte_columns(p: &mut Parser<'_>) -> Result<(), ParseError> {
     Ok(())
 }
 
-/// Operands joined by set operators, grouped by precedence and left to right within a level.
+/// Operands joined by set operators, grouped by precedence. Every level is left-associative, and
+/// a chain on one level is one flat `SetOperation` holding its operands and operators in order
+/// (`a UNION b EXCEPT c` is one node with three operands), so a tree's depth does not grow with a
+/// chain's length (M20-15). A tighter level inside it is a `SetOperation` of its own.
 fn parse_set_expression(p: &mut Parser<'_>, min_bp: u8) -> Result<(), ParseError> {
     p.nested(|p| {
         let start = p.checkpoint();
         parse_set_operand(p)?;
+        // The level of the flat node that wraps everything since `start`, if one does. Each
+        // operator found here binds no tighter than the last (a tighter one was taken by the
+        // operand before it), so a new node is built only for a looser level, at most once per
+        // level.
+        let mut chain: Option<u8> = None;
         while let Some((left, right)) = set_operator_at(p) {
             if left < min_bp {
                 break;
             }
+            let joins = chain == Some(left) && p.reopen_last();
             p.bump_as(SyntaxKind::SetOperator);
             if p.at_keyword(Keyword::All) || p.at_keyword(Keyword::Distinct) {
-                p.bump();
+                p.bump_keyword();
             }
             parse_set_expression(p, right)?;
-            p.start_at(start, SyntaxKind::SetOperation);
+            if joins {
+                p.finish();
+            } else {
+                p.start_at(start, SyntaxKind::SetOperation);
+                chain = Some(left);
+            }
         }
         Ok(())
     })

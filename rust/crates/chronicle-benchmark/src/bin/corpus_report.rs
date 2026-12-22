@@ -1,5 +1,7 @@
 use chronicle::{Dialect, parse};
-use chronicle_benchmark::{Case, ansi_cases, pending_dialect_cases, snowflake_cases};
+use chronicle_benchmark::{
+    Case, ansi_cases, pending_dialect_cases, postgres_cases, snowflake_cases,
+};
 
 fn report(name: &str, cases: Vec<Case>, dialect: &Dialect) {
     let mut accepted = Vec::new();
@@ -32,7 +34,12 @@ fn main() {
     println!("Chronicle corpus report (informational; not a pass/fail parity check)");
     report("ANSI", ansi_cases(), &chronicle_dialects::ansi::dialect());
     report(
-        "Snowflake POC",
+        "Postgres",
+        postgres_cases(),
+        &chronicle_dialects::postgres::dialect(),
+    );
+    report(
+        "Snowflake",
         snowflake_cases(),
         &chronicle_dialects::snowflake::dialect(),
     );

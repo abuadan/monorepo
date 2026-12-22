@@ -22,6 +22,7 @@ ANSI is a dialect like any other, built in `chronicle-dialects` with the authori
 - ANSI's word data (D82; 10 already removed the fallbacks, so it is explicit `Words`): `keywords.txt` and `non_reserved.txt` become `ansi`'s data; drop `non_reserved.txt`'s 73 words that are not in SQL:2023 (`research-q2-sql-clause-5.md` §5.4). `LIMIT` and `RETURNING` leave `ansi`'s structural list for Postgres and SQLite
 - SQLite declares its own words from SQLite's published keyword list, because it starts from the common lexical set (D74)
 - the parser's ANSI tests move to `chronicle-dialects/tests/`, beside ANSI's fixture; the parser keeps engine tests with test hooks
+- make a word that the grammar has not chosen a kind for impossible by type, and remove the `debug_assert` in `Parser::bump` with the grammar's move to hooks (M20-16/15/08 review, J15)
 - Postgres and Snowflake extend `ansi`. SQLite does not: it registers the ANSI constructs it has, one by one (`.statement(ansi::Select)`, …), and leaves out those it lacks, such as `FETCH FIRST` (D74). The ANSI hook types are public. Each dialect's own remaining rules stay interpreted until 03
 
 ## Done when
@@ -49,3 +50,4 @@ Tests first (conventions.md).
 - 18 December 2026: D82 rewritten, so there are no word fallbacks. The Touches above now list deleting `NAME_RESERVED` and the `keywords::classify` default, `ansi`'s keyword files, and SQLite's own words.
 - 21 December 2026: 10 now removes the word fallbacks and holds ANSI's parts in a scaffold module in the parser; Touches say this ticket moves that module and deletes `.ansi_grammar()`. D74 now requires a dialect that extends nothing to register a statement, so the query check above uses a dialect with one statement of its own.
 - 21 December 2026: the M20-10 review panel (`.scratch/chronicle-reviews/2026-12-21-docs/m20-10-panel/judge.md`) left J7, J8's `Construct::Type` and message text, and J16 to this ticket; Touches and Docs list them. `DialectBuilder::extends` now takes `&Dialect`.
+- 22 December 2026: the M20-16/15/08 review panel (`.scratch/chronicle-reviews/2026-12-22-docs/m20-16-15-08-panel/judge.md`, J15) left this to this ticket: the core grammar's rule that no word reaches the tree without the grammar choosing keyword or name rests on a `debug_assert` in `Parser::bump` (16). Make an unchosen word impossible by type (for example, entry points that take only punctuation or only literals, beside `bump_keyword` and `bump_name`) and remove the `debug_assert`. Touches list it.

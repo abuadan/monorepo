@@ -26,7 +26,7 @@ use crate::spec::{
     CoreClause, FormSpec, NamePosition, NameRole, NameShape, NameSpec, NodeRef, Primitive, Role,
     Rule, Terminal, TokenForm,
 };
-use crate::{Expectation, ParseError};
+use crate::{Expectation, NoProgress, ParseError};
 use chronicle_lexer::{TextRange, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
 
@@ -194,22 +194,19 @@ pub(super) fn at_statement_form(parser: &Parser<'_>) -> bool {
 /// Run a hook chosen by its first words, lending it the parser. A hook that consumed nothing is
 /// reported at the token it was chosen by, so the caller's recovery skips it.
 fn run_hook(parser: &mut Parser<'_>, slot: &HookSlot) -> Result<(), ParseError> {
-    let start = parser.peek();
+    let start = parser.next_span();
     let before = parser.position();
-    let mut api = ParserApi::new(parser.lend());
+    let mut api = ParserApi::new(parser.lend(), slot);
     let outcome = slot.hook().parse(&mut api);
     *parser = api.into_parser();
     match outcome {
         Err(reported) => Err(reported.into_error()),
-        Ok(()) if parser.position() == before => Err(no_progress(parser, slot, start)),
+        Ok(()) if parser.position() == before => Err(ParseError::hook_made_no_progress(
+            slot.name(),
+            NoProgress::ConsumedNothing,
+            start,
+        )),
         Ok(()) => Ok(()),
-    }
-}
-
-fn no_progress(parser: &Parser<'_>, slot: &HookSlot, start: Option<Token<'_>>) -> ParseError {
-    match start {
-        Some(token) => ParseError::hook_made_no_progress(slot.name(), token),
-        None => parser.error(Expectation::Statement),
     }
 }
 
@@ -614,7 +611,17 @@ pub(super) fn parse_primitive(
 struct ExtensionCx<'p, 'a> {
     parser: &'p mut Parser<'a>,
     syntax: &'p Syntax,
+    /// The extension's registered name, for an error about how it used the parser.
+    name: &'p Name,
     error: Option<ParseError>,
+}
+
+impl ExtensionCx<'_, '_> {
+    /// Record `error` as the extension's failure and return the marker to fail with.
+    fn fail(&mut self, error: ParseError) -> ExtensionFailed {
+        self.error = Some(error);
+        ExtensionFailed
+    }
 }
 
 impl ExtensionContext for ExtensionCx<'_, '_> {
@@ -634,15 +641,33 @@ impl ExtensionContext for ExtensionCx<'_, '_> {
         at_symbol(self.parser, offset, symbol.text())
     }
 
-    fn bump(&mut self) {
-        if !self.at_end() {
-            self.parser.bump();
+    fn bump(&mut self) -> Result<(), ExtensionFailed> {
+        match self.parser.peek() {
+            None => {
+                let error = self.parser.error(Expectation::AnyToken);
+                Err(self.fail(error))
+            }
+            Some(token) if token.error().is_none() && token.kind() == TokenKind::Word => {
+                let error = ParseError::word_without_kind(self.name.as_str(), token.span);
+                Err(self.fail(error))
+            }
+            Some(_) => {
+                self.parser.bump();
+                Ok(())
+            }
         }
     }
 
-    fn bump_keyword(&mut self) {
-        if !self.at_end() {
-            self.parser.bump_as(SyntaxKind::Keyword);
+    fn bump_keyword(&mut self) -> Result<(), ExtensionFailed> {
+        match self.parser.peek() {
+            Some(token) if token.error().is_none() && token.kind() == TokenKind::Word => {
+                self.parser.bump_keyword();
+                Ok(())
+            }
+            _ => {
+                let error = self.parser.error(Expectation::AnyWord);
+                Err(self.fail(error))
+            }
         }
     }
 
@@ -685,6 +710,7 @@ fn parse_extension(
     let mut cx = ExtensionCx {
         parser,
         syntax,
+        name,
         error: None,
     };
     match extension.parse(&mut cx) {

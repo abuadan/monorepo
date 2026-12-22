@@ -197,7 +197,7 @@ pub(super) fn parse_opt_alias(parser: &mut Parser<'_>) -> Result<(), ParseError>
     }
     parser.start(SyntaxKind::Alias);
     if has_as {
-        parser.bump();
+        parser.bump_keyword();
     }
     parse_name(parser, NamePosition::Alias)?;
     parser.finish();
@@ -218,8 +218,23 @@ pub(super) fn parse_opt_alias(parser: &mut Parser<'_>) -> Result<(), ParseError>
 pub(super) fn parse_data_type(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     let start = parser.checkpoint();
     parse_base_type(parser)?;
-    // `T[]` and `T[3]` wrap the type before them, once per pair of brackets.
+    let mut wraps = 0;
+    let result = array_brackets(parser, start, &mut wraps);
+    parser.leave_nesting_by(wraps);
+    result
+}
+
+/// `T[]` and `T[3]` wrap the type before them, once per pair of brackets. Each pair is one level
+/// deeper in the tree, though the parse is a loop, so each counts against the nesting limit;
+/// `wraps` says how many levels to give back.
+fn array_brackets(
+    parser: &mut Parser<'_>,
+    start: usize,
+    wraps: &mut usize,
+) -> Result<(), ParseError> {
     while at_symbol_text(parser, 0, "[") {
+        parser.enter_nesting()?;
+        *wraps += 1;
         parser.bump();
         if parser.at_kind(SyntaxKind::Number) {
             parser.bump();

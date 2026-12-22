@@ -307,7 +307,8 @@ fn list_sql_files(root: &Path) -> Result<Vec<PathBuf>, CliError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, CliError, collect_sql_files};
+    use super::{Args, CliError, collect_sql_files, dispatch};
+    use chronicle_dialects::Registry;
     use clap::Parser;
     use std::{fs, path::Path};
 
@@ -346,6 +347,62 @@ mod tests {
                 path: temp.path().to_owned()
             })
         );
+    }
+
+    /// `SELECT t op t op ... t` with `terms` terms.
+    fn chain(term: &str, operator: &str, terms: usize) -> String {
+        let mut source = format!("SELECT {term}");
+        for _ in 1..terms {
+            source.push_str(&format!(" {operator} {term}"));
+        }
+        source
+    }
+
+    /// `SELECT 1 UNION SELECT 1 INTERSECT SELECT 1 UNION ...` with `terms` queries.
+    fn alternating_set_operations(terms: usize) -> String {
+        let mut source = String::from("SELECT 1");
+        for index in 1..terms {
+            source.push_str(if index % 2 == 1 {
+                " UNION SELECT 1"
+            } else {
+                " INTERSECT SELECT 1"
+            });
+        }
+        source
+    }
+
+    /// M20-15: no input aborts the process. Every mode runs on the test thread, with the default
+    /// test-thread stack, over 200,000-term chains, set operations included; the parenthesised `=`
+    /// comparisons nested on the left are real nesting and end in the nesting error, so those
+    /// modes report failure.
+    #[test]
+    fn every_mode_runs_a_two_hundred_thousand_term_chain_without_aborting() {
+        const LONG: usize = 200_000;
+        let nested = format!("SELECT {}x = 1{}", "(".repeat(LONG), ") = 1".repeat(LONG));
+        let inputs = [
+            (chain("1", "+", LONG), true),
+            (chain("x", "AND", LONG), true),
+            (chain("'a'", "||", LONG), true),
+            (chain("(x = 1)", "AND", LONG), true),
+            (chain("1", "UNION SELECT", LONG), true),
+            (alternating_set_operations(LONG), true),
+            (nested, false),
+        ];
+        let registry = Registry::builtin();
+        let temp = tempfile::tempdir().unwrap();
+        for (index, (source, clean)) in inputs.into_iter().enumerate() {
+            let file = temp.path().join(format!("chain{index}.sql"));
+            fs::write(&file, &source).unwrap();
+            let file = file.display().to_string();
+            for mode in ["--compile", "--check", "--project"] {
+                let args = Args::try_parse_from(["chronicle", mode, &file]).unwrap();
+                assert_eq!(
+                    dispatch(&args, &registry),
+                    Ok(clean),
+                    "{mode} on input {index}"
+                );
+            }
+        }
     }
 
     #[test]

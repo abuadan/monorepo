@@ -43,3 +43,7 @@ Tests first (conventions.md).
 ## Docs
 
 - design.md, the structures (owned AST), if the shape differs; `chronicle-ast` `//!` docs
+
+## Comments
+
+- 22 December 2026: a subquery inside an expression is not an operand in the views. The grammar parses `x IN (SELECT 1)` and `(SELECT 1) + 1` as a `BinaryExpression` with a `ParenthesizedQuery` child. `ParenthesizedQuery` is not an `Expr` in `chronicle-views`, so `Operand::cast` skips it. `BinaryExpr::operands` then gives one operand while `BinaryExpr::operators` gives one operator (15's J2 fix keeps the operator). The views' `BinaryExpr::lhs`/`rhs` had the same gap before 15. The cause is that the CST uses one kind, `ParenthesizedQuery`, for both a query term (`(SELECT 1) UNION (SELECT 2)`) and a scalar subquery in expression position. The clean fix belongs here, with the owned AST's subquery shape: the parser emits a distinct core kind for a subquery in expression position, with its own shape contract (D90). The views gain an `Expr` variant for it, the invariant in `chronicle/tests/invariants.rs` tightens back to operands equal to parts where the only other part is a subquery, and the tree snapshots change. Rejected for now: accepting `ParenthesizedQuery` itself as an `Expr` in the views, because every accessor that looks for an `Expr` among a node's children would then also find query-term parentheses (the M20-16/15/08 review, 22 December 2026).

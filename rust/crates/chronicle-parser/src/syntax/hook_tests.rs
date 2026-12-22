@@ -190,3 +190,39 @@ fn first_words_keep_their_order() {
         [Word::other("SHOW"), Word::other("TABLES")]
     );
 }
+
+/// A statement form that declares `count` private node kinds, one per node inside its rule.
+fn form_with_private_kinds(count: usize) -> FormSpec {
+    let nodes = (0..count).map(|index| {
+        let node = crate::names::NodeName::new(&format!("N{index}")).unwrap();
+        spec::node(NodeRef::Private(node), spec::word(Word::other("BIG")))
+    });
+    FormSpec::new(
+        name!("big"),
+        NodeRef::Private(node_name!("Big")),
+        spec::seq(std::iter::once(spec::word(Word::other("BIG"))).chain(nodes)),
+    )
+}
+
+#[test]
+fn a_dialect_with_more_kinds_than_fit_fails_to_build() {
+    // Every kind number at or above `CORE_END` is a dialect's; `Big` takes the first of them.
+    let free = usize::from(u16::MAX - SyntaxKind::CORE_END) + 1;
+    let builder = || {
+        TestDialect::builder("big", ansi::syntax().lexical().clone())
+            .reserve(words())
+            .reserve([Word::other("BIG")])
+            .statement_form(form_with_private_kinds(free - 2))
+    };
+    // `Big`, the nodes inside it and one hook fill every number.
+    let full = builder().statement(Pragma).build().unwrap();
+    assert_eq!(
+        full.hook_kind::<Pragma>(),
+        Some(SyntaxKind::from_raw(u16::MAX))
+    );
+    // One hook more does not fit.
+    assert_eq!(
+        builder().statement(Pragma).statement(Vacuum).build(),
+        Err(SyntaxError::TooManyNodeKinds { max: free })
+    );
+}

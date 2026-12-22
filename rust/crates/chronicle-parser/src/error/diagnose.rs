@@ -21,8 +21,8 @@ impl ParseError {
     /// This error as a diagnostic over `source`, the text it was parsed from.
     pub fn to_diagnostic(&self, source: &str) -> Diagnostic {
         let mut diagnostic = Diagnostic::error(self.code(), self.to_string())
-            .with_label(Label::primary(self.span, self.label()));
-        if let Some((span, kind)) = self.related {
+            .with_label(Label::primary(self.0.span, self.label()));
+        if let Some((span, kind)) = self.0.related {
             let text = match kind {
                 RelatedKind::OpeningDelimiter(delimiter) => {
                     format!("this `{}` is not closed", delimiter.open())
@@ -38,7 +38,7 @@ impl ParseError {
             fixed = true;
             diagnostic = diagnostic.with_suggestion(suggestion);
         }
-        match &self.help {
+        match &self.0.help {
             // These two are the fix itself, already offered as an edit.
             Some(Help::QuoteReservedWord(_) | Help::CloseDelimiter(_)) if fixed => {}
             Some(help) => diagnostic = diagnostic.with_note(help.to_string()),
@@ -49,21 +49,21 @@ impl ParseError {
 
     fn suggestions(&self, source: &str) -> Vec<Suggestion> {
         let mut out = Vec::new();
-        match &self.kind {
+        match &self.0.kind {
             ParseErrorKind::UnclosedDelimiter { delimiter } => {
-                out.push(insert_closer(delimiter.close(), self.span.start()));
+                out.push(insert_closer(delimiter.close(), self.0.span.start()));
             }
             ParseErrorKind::UnexpectedEof { expected } => {
                 if let Some(closer) = expected_closer(expected) {
-                    out.push(insert_closer(closer, self.span.start()));
+                    out.push(insert_closer(closer, self.0.span.start()));
                 }
             }
             ParseErrorKind::UnexpectedToken { found, expected } => {
                 if let Some(closer) = expected_closer(expected) {
                     // Directly after the last token, not after the whitespace before the stray one.
-                    let before = source.get(..usize::from(self.span.start())).unwrap_or("");
+                    let before = source.get(..usize::from(self.0.span.start())).unwrap_or("");
                     let at =
-                        TextSize::try_from(before.trim_end().len()).unwrap_or(self.span.start());
+                        TextSize::try_from(before.trim_end().len()).unwrap_or(self.0.span.start());
                     out.push(insert_closer(closer, at));
                 }
                 if let Some(suggestion) = self.misread_clause_word(expected, source) {
@@ -84,7 +84,7 @@ impl ParseError {
                     out.push(Suggestion::new(
                         format!("quote `{word}` as {}", quote.quote(text)),
                         Applicability::MaybeIncorrect,
-                        [Edit::replace(self.span, quote.quote(text))],
+                        [Edit::replace(self.0.span, quote.quote(text))],
                     ));
                 }
             }
@@ -93,7 +93,7 @@ impl ParseError {
                     out.push(Suggestion::new(
                         format!("close the string with `{quote}`"),
                         Applicability::MaybeIncorrect,
-                        [Edit::insert(self.span.end(), quote.to_string())],
+                        [Edit::insert(self.0.span.end(), quote.to_string())],
                     ));
                 }
             }
@@ -103,7 +103,7 @@ impl ParseError {
     }
 
     fn span_range(&self) -> std::ops::Range<usize> {
-        usize::from(self.span.start())..usize::from(self.span.end())
+        usize::from(self.0.span.start())..usize::from(self.0.span.end())
     }
 
     /// The word that was written is close to one the grammar accepts here.
@@ -122,7 +122,7 @@ impl ParseError {
         Some(Suggestion::new(
             format!("did you mean `{best}`?"),
             Applicability::MaybeIncorrect,
-            [Edit::replace(self.span, best)],
+            [Edit::replace(self.0.span, best)],
         ))
     }
 
@@ -132,7 +132,7 @@ impl ParseError {
         if !matches!(expected, Expectation::StatementEnd | Expectation::OneOf(_)) {
             return None;
         }
-        let span = self.previous_word?;
+        let span = self.0.previous_word?;
         let written = source.get(usize::from(span.start())..usize::from(span.end()))?;
         let best = closest_match(written, CLAUSE_WORDS.iter().copied())?;
         Some(Suggestion::new(
@@ -153,7 +153,7 @@ impl ParseError {
         ) {
             return None;
         }
-        let before = source.get(..usize::from(self.span.start()))?;
+        let before = source.get(..usize::from(self.0.span.start()))?;
         let trimmed = before.trim_end();
         if !trimmed.ends_with(',') {
             return None;

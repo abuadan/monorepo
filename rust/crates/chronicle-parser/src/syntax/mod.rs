@@ -440,6 +440,9 @@ pub enum SyntaxError {
     },
     /// The operator table has more precedence levels than the parser supports, `max`.
     TooManyLevels { max: usize },
+    /// The dialect's private node kinds and hook kinds together need more numbers than a node
+    /// kind has: at most `max`.
+    TooManyNodeKinds { max: usize },
     /// The same hook type was registered twice. `hook` is its type name.
     DuplicateHook { hook: String },
     /// A rule names an extension that was not registered.
@@ -541,6 +544,9 @@ impl fmt::Display for SyntaxError {
             ),
             Self::TooManyLevels { max } => {
                 write!(f, "a dialect can have at most {max} operator levels")
+            }
+            Self::TooManyNodeKinds { max } => {
+                write!(f, "a dialect can have at most {max} node kinds of its own")
             }
         }
     }

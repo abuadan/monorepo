@@ -6,7 +6,7 @@
 
 use crate::Syntax;
 use chronicle_language::KeywordClass;
-use chronicle_lexer::{Lexer, SourceText, TextSize, Token, TokenKind};
+use chronicle_lexer::{Lexer, SourceText, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
 
 /// All tokens of one source text, after dialect interpretation.
@@ -53,13 +53,6 @@ impl<'src> Input<'src> {
         &self.all
     }
 
-    /// Where the source ends: the position diagnostics use when input runs out.
-    pub fn eof(&self) -> TextSize {
-        self.all
-            .last()
-            .map_or_else(|| TextSize::from(0), |token| token.end())
-    }
-
     /// Index into `tokens()` of the `n`th significant token, or `tokens().len()` past the end.
     pub(crate) fn token_index(&self, n: usize) -> usize {
         self.significant.get(n).copied().unwrap_or(self.all.len())
@@ -93,18 +86,16 @@ impl<'src> Input<'src> {
         self.is_identifier(previous).then_some(previous)
     }
 
-    pub fn syntax_kind(&self, token: Token<'src>) -> SyntaxKind {
+    /// The tree kind `token` has wherever it is consumed, or [`TreeKind::Word`] for a clean
+    /// word, whose kind (keyword or name) only the grammar decides where it consumes it (D91).
+    /// The input reports facts about a word ([`Input::is_keyword`],
+    /// [`Input::is_reserved_as_name`]) but never guesses its kind.
+    pub fn tree_kind(&self, token: Token<'src>) -> TreeKind {
         if token.error().is_some() {
-            return SyntaxKind::Error;
+            return TreeKind::Fixed(SyntaxKind::Error);
         }
-        match token.kind() {
-            TokenKind::Word
-                if self.syntax.words().keyword_class(token.text)
-                    == Some(KeywordClass::Reserved) =>
-            {
-                SyntaxKind::Keyword
-            }
-            TokenKind::Word => SyntaxKind::Identifier,
+        TreeKind::Fixed(match token.kind() {
+            TokenKind::Word => return TreeKind::Word,
             TokenKind::QuotedIdentifier => SyntaxKind::QuotedIdentifier,
             TokenKind::Number => SyntaxKind::Number,
             TokenKind::String => SyntaxKind::String,
@@ -124,8 +115,19 @@ impl<'src> Input<'src> {
             // What a prefixed word means, and its node, is the grammar's, where it parses it.
             TokenKind::PrefixedWord => SyntaxKind::PrefixedWord,
             TokenKind::Unknown => SyntaxKind::Error,
-        }
+        })
     }
+}
+
+/// The tree kind a token has before any grammar position consumes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeKind {
+    /// The kind the token has wherever it is consumed: punctuation, a literal, trivia, a quoted
+    /// name, or `Error` for a token with a lexical error.
+    Fixed(SyntaxKind),
+    /// A clean word. The grammar consumes it as a `Keyword` or as a name (`Identifier`); nothing
+    /// before that decides which (D91).
+    Word,
 }
 
 /// Trivia the grammar never sees. A comment with a lexical error (unterminated `/*`) is not trivia:

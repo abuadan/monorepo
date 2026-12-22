@@ -4,7 +4,7 @@ The Chronicle grammar: tokens in, a lossless Rowan CST out, with every error it 
 
 ## Pipeline
 
-`Scanner` (extents) → `Lexer` (token kinds), both in `chronicle-lexer` ([LEXING.md](../chronicle-lexer/LEXING.md)) → `Input` (dialect classification: keyword or identifier, `SyntaxKind`; it glues and reclassifies nothing) → grammar, which emits `Event`s → `build_tree` places whitespace and comments and builds the green tree. `Event`, `Input` and `build_tree` are crate-private.
+`Scanner` (extents) → `Lexer` (token kinds), both in `chronicle-lexer` ([LEXING.md](../chronicle-lexer/LEXING.md)) → `Input` (the significant tokens and the dialect's facts about them, such as whether a word is reserved; it gives punctuation and literals their `SyntaxKind` but never a word, whose kind, keyword or name, the grammar chooses where it consumes it (D91); it glues and reclassifies nothing) → grammar, which emits `Event`s → `build_tree` places whitespace and comments and builds the green tree. `Event`, `Input` and `build_tree` are crate-private.
 
 Concatenating every token in the tree reproduces the source exactly, including for input with errors.
 
@@ -26,7 +26,7 @@ These are implementation terms; Chronicle's domain terms are in [GLOSSARY.md](..
 
 - **Trivia**: whitespace and comments. The tree keeps them, the grammar never sees them.
 - **Event**: one step of the flat stream the grammar emits: `Start(kind)`, `Token { kind }` (consume the next significant token) or `Finish`. Events carry no text and no spans. They exist so that trivia is placed by one rule in one place (`build_tree`), not by every grammar rule.
-- **Input**: the dialect-classified tokens, trivia included, that events refer to.
+- **Input**: the tokens, trivia included, that events refer to, with the dialect's facts about them.
 - **Green tree**: Rowan's immutable, shareable tree (`GreenNode`). `build_tree` replays events into one.
 - **Parse**: a green tree, its errors and its dialect. Storing the dialect makes it `Send + Sync` and lets it name dialect kinds. `syntax()` makes a navigable red tree from it.
 
@@ -54,7 +54,7 @@ Between statements (decisions.md D78): stray punctuation before a statement give
 
 ## Limits
 
-Nesting deeper than `MAX_DEPTH` (256) is the error `NestingTooDeep`; lookahead is two tokens; modules aim at about 300 lines. These were chosen, not derived. A left-associative chain of 128,000 operators parses in about 2.4 s including printing; the O(n) wrap insert matters only above about 100,000 operators.
+Nesting deeper than `MAX_DEPTH` (256) is the error `NestingTooDeep`; lookahead is two tokens; modules aim at about 300 lines. These were chosen, not derived. A left-associative chain is one flat node (M20-15), so its cost is linear in its length: `chronicle --compile` parses and prints a chain of 128,000 operators in about 0.5 s and one of 200,000 in about 0.8 s (release build, measured 22 December 2026).
 
 ## Layout
 

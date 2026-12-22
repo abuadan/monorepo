@@ -14,6 +14,7 @@
 //!   whatever comes next at the parent level.
 //! - Trivia after the last token ends up in the root, which is the only node that may end in it.
 
+use crate::input::TreeKind;
 use crate::{Event, Input};
 use chronicle_syntax::{GreenNode, GreenNodeBuilder, Language, Sql, SyntaxKind};
 
@@ -36,7 +37,13 @@ pub(crate) fn build_tree(events: impl IntoIterator<Item = Event>, input: &Input<
     let flush_trivia = |builder: &mut GreenNodeBuilder<'_>, next_token: &mut usize, upto: usize| {
         while *next_token < upto {
             if let Some(&token) = input.tokens().get(*next_token) {
-                builder.token(Sql::kind_to_raw(input.syntax_kind(token)), token.text);
+                // Only trivia is flushed: the grammar consumes every significant token, words
+                // included, so no word reaches the tree here without the grammar's choice.
+                let kind = match input.tree_kind(token) {
+                    TreeKind::Fixed(kind) => kind,
+                    TreeKind::Word => SyntaxKind::Error,
+                };
+                builder.token(Sql::kind_to_raw(kind), token.text);
             }
             *next_token += 1;
         }

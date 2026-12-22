@@ -32,3 +32,7 @@ Tests first (conventions.md).
 ## Docs
 
 - design.md "Where the code is today"
+
+## Comments
+
+- 22 December 2026: 15 flattens left-associative chains but leaves `::` casts nested, bounded by the nesting limit (`x::int::text` is two nested `BinaryExpression`s; past 256 casts, `nesting_too_deep`), because the right side of `::` is a type, not an expression (15's Answer; the M20-16/15/08 review panel, J14, ruled). The `x::type` cast hook this ticket adds gives `::` its node shape, chained casts included.

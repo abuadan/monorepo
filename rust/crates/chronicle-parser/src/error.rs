@@ -13,6 +13,7 @@ mod diagnose;
 
 use crate::Input;
 pub use crate::expectation::Expectation;
+use crate::input::TreeKind;
 use crate::names::ClauseKey;
 use crate::operator_form::{Form, Symbol, Word};
 pub use crate::spec::NamePosition;
@@ -75,11 +76,28 @@ pub enum ParseErrorKind {
     SourceTooLarge {
         len: usize,
     },
-    /// A dialect's syntax hook was chosen by its first words and then consumed nothing. This is a
-    /// fault in the dialect, not in the SQL; the parse goes on past the token.
+    /// A dialect's syntax hook made no progress: it was chosen by its first words and consumed
+    /// nothing, or it kept calling the parser without consuming. This is a fault in the dialect,
+    /// not in the SQL; the parse goes on past the token.
     HookMadeNoProgress {
         /// The hook's type name, such as `PragmaStatement`.
         hook: Box<str>,
+        /// Which of the two it did.
+        cause: NoProgress,
+    },
+    /// A dialect's syntax hook asked for the node kind of a hook type the dialect does not
+    /// register. This is a fault in the dialect, not in the SQL.
+    HookNodeNotRegistered {
+        /// The type name of the hook that asked, such as `PragmaStatement`.
+        hook: Box<str>,
+        /// The type name it asked for.
+        node: Box<str>,
+    },
+    /// A dialect's hook or extension consumed a word without saying whether it is a keyword or a
+    /// name, which only the grammar decides (D91). This is a fault in the dialect, not in the SQL.
+    WordWithoutKind {
+        /// The hook's type name, or the extension's registered name.
+        construct: Box<str>,
     },
     /// An escape in a `U&` string or name, or the escape character its `UESCAPE` clause names, is
     /// invalid. The span is the bad escape, or the `UESCAPE` value.
@@ -191,11 +209,16 @@ impl FoundToken {
                 word: token.text[prefix.len()..].into(),
             };
         }
-        match input.syntax_kind(token) {
-            SyntaxKind::Keyword => Self::Keyword(Word::other(token.text)),
-            SyntaxKind::Identifier if input.is_identifier(token) => {
-                Self::Identifier(token.text.into())
+        let kind = match input.tree_kind(token) {
+            // A found word is described by the dialect's word data: no grammar position consumed
+            // it, so it has no tree kind (D91).
+            TreeKind::Word if input.is_keyword(token, token.text) => {
+                return Self::Keyword(Word::other(token.text));
             }
+            TreeKind::Word => return Self::Identifier(token.text.into()),
+            TreeKind::Fixed(kind) => kind,
+        };
+        match kind {
             SyntaxKind::QuotedIdentifier => Self::QuotedIdentifier,
             SyntaxKind::Number
                 if matches!(token.shape(), Shape::Number(NumberShape::Length(_))) =>
@@ -264,8 +287,45 @@ impl fmt::Display for Help {
     }
 }
 
+/// How a hook made no progress ([`ParseErrorKind::HookMadeNoProgress`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NoProgress {
+    /// The hook was chosen by its first words and returned having consumed nothing.
+    ConsumedNothing,
+    /// The hook called its parser [`NO_PROGRESS_BUDGET`](crate::hook::NO_PROGRESS_BUDGET) times at
+    /// one position without consuming a token, so every call failed from then on.
+    LoopedInPlace,
+}
+
+impl NoProgress {
+    /// What the dialect's author does about it.
+    fn help(self) -> &'static str {
+        match self {
+            Self::ConsumedNothing => {
+                "this is a fault in the dialect: its hook must consume the words it was chosen by"
+            }
+            Self::LoopedInPlace => {
+                "this is a fault in the dialect: its hook must consume a token on every pass of a loop, or leave the loop"
+            }
+        }
+    }
+}
+
+/// A parse error: what went wrong ([`ParseError::kind`]) and exactly where ([`ParseError::span`]).
+///
+/// The details are boxed, so a `Result<_, ParseError>` is one pointer wide. Every recursive
+/// production returns one, and an unoptimised build gives each such value its own stack slot, so
+/// a wide error would multiply the stack each nesting level takes (M20-15).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParseError {
+pub struct ParseError(Box<Details>);
+
+// The box keeps every `Result<_, ParseError>` one pointer wide; a wider error would bring back the
+// stack cost per nesting level that the box removed (M20-15).
+const _: () = assert!(size_of::<Result<(), ParseError>>() == size_of::<usize>());
+
+/// What a [`ParseError`] holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Details {
     kind: ParseErrorKind,
     span: TextRange,
     help: Option<Help>,
@@ -275,6 +335,12 @@ pub struct ParseError {
     previous_word: Option<TextRange>,
 }
 
+impl From<Details> for ParseError {
+    fn from(details: Details) -> Self {
+        Self(Box::new(details))
+    }
+}
+
 impl ParseError {
     /// The parser found `token` where `expected` was needed. The span is the token.
     pub(crate) fn unexpected_token<'a>(
@@ -282,7 +348,7 @@ impl ParseError {
         expected: Expectation,
         input: &Input<'a>,
     ) -> Self {
-        Self {
+        Details {
             kind: ParseErrorKind::UnexpectedToken {
                 found: FoundToken::describe(token, input),
                 expected,
@@ -292,6 +358,7 @@ impl ParseError {
             related: None,
             previous_word: input.previous_word(token).map(|word| word.span),
         }
+        .into()
     }
 
     /// Input ended where `expected` was needed. `after` is the last significant token consumed;
@@ -299,19 +366,20 @@ impl ParseError {
     /// trailing whitespace or comments.
     pub(crate) fn unexpected_eof(after: Option<Token<'_>>, expected: Expectation) -> Self {
         let at = after.map_or(TextSize::from(0), |token| token.end());
-        Self {
+        Details {
             kind: ParseErrorKind::UnexpectedEof { expected },
             span: TextRange::empty(at),
             help: Some(Help::AddMissing),
             related: None,
             previous_word: None,
         }
+        .into()
     }
 
     /// `token` is a reserved word used as a name.
     pub(crate) fn reserved_word_as_name(token: Token<'_>, quote: Option<IdentifierQuote>) -> Self {
         let word: Box<str> = token.text.to_ascii_uppercase().into();
-        Self {
+        Details {
             kind: ParseErrorKind::ReservedWordAsName {
                 word: word.clone(),
                 quote,
@@ -326,16 +394,17 @@ impl ParseError {
             related: None,
             previous_word: None,
         }
+        .into()
     }
 
     pub(crate) fn with_help(mut self, help: &'static str) -> Self {
-        self.help = Some(Help::Static(help));
+        self.0.help = Some(Help::Static(help));
         self
     }
 
     /// `token` begins a second `clause` where one is allowed; `first` is where it began before.
     pub(crate) fn duplicate_clause(token: Token<'_>, clause: &ClauseKey, first: TextRange) -> Self {
-        Self {
+        Details {
             kind: ParseErrorKind::DuplicateClause {
                 clause: clause.clone(),
             },
@@ -344,6 +413,7 @@ impl ParseError {
             related: Some((first, RelatedKind::FirstClause)),
             previous_word: None,
         }
+        .into()
     }
 
     /// `token` begins `clause`, which must come before `must_precede`, already seen at `later`.
@@ -353,7 +423,7 @@ impl ParseError {
         must_precede: &ClauseKey,
         later: TextRange,
     ) -> Self {
-        Self {
+        Details {
             kind: ParseErrorKind::ClauseOutOfOrder {
                 clause: clause.clone(),
                 must_precede: must_precede.clone(),
@@ -365,12 +435,13 @@ impl ParseError {
             related: Some((later, RelatedKind::LaterClause)),
             previous_word: None,
         }
+        .into()
     }
 
     /// `operator`, at `span`, chains after another operator of the same non-associative level,
     /// which began at `previous`.
     pub(crate) fn non_associative(operator: &Form, span: TextRange, previous: TextRange) -> Self {
-        Self {
+        Details {
             kind: ParseErrorKind::NonAssociativeOperator {
                 operator: operator.clone(),
             },
@@ -381,11 +452,12 @@ impl ParseError {
             related: Some((previous, RelatedKind::PreviousOperator)),
             previous_word: None,
         }
+        .into()
     }
 
     /// `operator`, at `span`, needs a function call on its left.
     pub(crate) fn needs_call(operator: &Form, span: TextRange) -> Self {
-        Self {
+        Details {
             kind: ParseErrorKind::OperatorNeedsCall {
                 operator: operator.clone(),
             },
@@ -394,11 +466,12 @@ impl ParseError {
             related: None,
             previous_word: None,
         }
+        .into()
     }
 
     /// The escape at `span` (or the `UESCAPE` value there) cannot be read.
     pub(crate) fn invalid_unicode_escape(error: UnicodeEscapeError, span: TextRange) -> Self {
-        Self {
+        Details {
             kind: ParseErrorKind::InvalidUnicodeEscape { error },
             span,
             help: Some(Help::Static(match error {
@@ -412,11 +485,12 @@ impl ParseError {
             related: None,
             previous_word: None,
         }
+        .into()
     }
 
     /// The string at `span` holds a character its prefix's declared `content` cannot hold.
     pub(crate) fn invalid_string_content(content: CheckedContent, span: TextRange) -> Self {
-        Self {
+        Details {
             kind: ParseErrorKind::InvalidStringContent { content },
             span,
             help: Some(Help::Static(match content {
@@ -428,24 +502,64 @@ impl ParseError {
             related: None,
             previous_word: None,
         }
+        .into()
     }
 
-    /// The hook `hook` accepted its first words at `token` and consumed nothing.
-    pub(crate) fn hook_made_no_progress(hook: &str, token: Token<'_>) -> Self {
-        Self {
-            kind: ParseErrorKind::HookMadeNoProgress { hook: hook.into() },
-            span: token.span,
+    /// The hook `hook` made no progress at `span`, for `cause`: it accepted its first words and
+    /// consumed nothing, or called the parser too many times without consuming a token. `span` is
+    /// the next token, or zero-width after the last significant token at the end of input (R8).
+    pub(crate) fn hook_made_no_progress(hook: &str, cause: NoProgress, span: TextRange) -> Self {
+        Details {
+            kind: ParseErrorKind::HookMadeNoProgress {
+                hook: hook.into(),
+                cause,
+            },
+            span,
+            help: Some(Help::Static(cause.help())),
+            related: None,
+            previous_word: None,
+        }
+        .into()
+    }
+
+    /// The hook `hook` asked, at `span`, for the node kind of `node`, a hook type the dialect does
+    /// not register.
+    pub(crate) fn hook_node_not_registered(hook: &str, node: &str, span: TextRange) -> Self {
+        Details {
+            kind: ParseErrorKind::HookNodeNotRegistered {
+                hook: hook.into(),
+                node: node.into(),
+            },
+            span,
             help: Some(Help::Static(
-                "this is a fault in the dialect: its hook must consume the words it was chosen by",
+                "this is a fault in the dialect: register the hook type whose node it builds",
             )),
             related: None,
             previous_word: None,
         }
+        .into()
+    }
+
+    /// The hook or extension `construct` consumed the word at `span` without saying whether it is
+    /// a keyword or a name.
+    pub(crate) fn word_without_kind(construct: &str, span: TextRange) -> Self {
+        Details {
+            kind: ParseErrorKind::WordWithoutKind {
+                construct: construct.into(),
+            },
+            span,
+            help: Some(Help::Static(
+                "this is a fault in the dialect: consume a word as a keyword or as a name",
+            )),
+            related: None,
+            previous_word: None,
+        }
+        .into()
     }
 
     /// Nesting passed `limit` at `span`.
     pub(crate) fn nesting_too_deep(limit: usize, span: TextRange) -> Self {
-        Self {
+        Details {
             kind: ParseErrorKind::NestingTooDeep { limit },
             span,
             help: Some(Help::Static(
@@ -454,11 +568,12 @@ impl ParseError {
             related: None,
             previous_word: None,
         }
+        .into()
     }
 
     /// Attach the opening delimiter that this error is about as a second span.
     pub(crate) fn with_open_delimiter(mut self, open: TextRange, delimiter: Delimiter) -> Self {
-        self.related = Some((open, RelatedKind::OpeningDelimiter(delimiter)));
+        self.0.related = Some((open, RelatedKind::OpeningDelimiter(delimiter)));
         self
     }
 
@@ -470,41 +585,42 @@ impl ParseError {
         after: Option<Token<'_>>,
     ) -> Self {
         let at = after.map_or(TextSize::from(0), |token| token.end());
-        Self {
+        Details {
             kind: ParseErrorKind::UnclosedDelimiter { delimiter },
             span: TextRange::empty(at),
             help: Some(Help::CloseDelimiter(delimiter)),
             related: Some((open, RelatedKind::OpeningDelimiter(delimiter))),
             previous_word: None,
         }
+        .into()
     }
 
     pub fn kind(&self) -> &ParseErrorKind {
-        &self.kind
+        &self.0.kind
     }
 
     /// Half-open UTF-8 byte range in the original source.
     pub fn span(&self) -> TextRange {
-        self.span
+        self.0.span
     }
 
     pub fn help(&self) -> Option<&Help> {
-        self.help.as_ref()
+        self.0.help.as_ref()
     }
 
     /// Other places in the source this error is about, such as the unclosed `(`.
     pub fn related_spans(&self) -> impl Iterator<Item = TextRange> + '_ {
-        self.related.iter().map(|(span, _)| *span)
+        self.0.related.iter().map(|(span, _)| *span)
     }
 
     /// Why the related span is attached, if there is one.
     pub fn related_kind(&self) -> Option<RelatedKind> {
-        self.related.map(|(_, kind)| kind)
+        self.0.related.map(|(_, kind)| kind)
     }
 
     /// What the grammar wanted, if this error is about grammar.
     pub fn expected(&self) -> Option<&Expectation> {
-        match &self.kind {
+        match &self.0.kind {
             ParseErrorKind::UnexpectedToken { expected, .. }
             | ParseErrorKind::UnexpectedEof { expected } => Some(expected),
             _ => None,
@@ -513,14 +629,14 @@ impl ParseError {
 
     /// The token that was found instead; `None` at end of input and for non-grammar errors.
     pub fn found(&self) -> Option<&FoundToken> {
-        match &self.kind {
+        match &self.0.kind {
             ParseErrorKind::UnexpectedToken { found, .. } => Some(found),
             _ => None,
         }
     }
 
     pub fn code(&self) -> Code {
-        Code::new(match &self.kind {
+        Code::new(match &self.0.kind {
             ParseErrorKind::Lexical(LexErrorKind::UnexpectedCharacter) => {
                 "chronicle::lex::unexpected_character"
             }
@@ -555,6 +671,10 @@ impl ParseError {
             ParseErrorKind::HookMadeNoProgress { .. } => {
                 "chronicle::dialect::hook_made_no_progress"
             }
+            ParseErrorKind::HookNodeNotRegistered { .. } => {
+                "chronicle::dialect::hook_node_not_registered"
+            }
+            ParseErrorKind::WordWithoutKind { .. } => "chronicle::dialect::word_without_kind",
             ParseErrorKind::InvalidUnicodeEscape { .. } => {
                 "chronicle::parse::invalid_unicode_escape"
             }
@@ -566,7 +686,7 @@ impl ParseError {
 
     /// The short text under the primary span.
     fn label(&self) -> String {
-        match &self.kind {
+        match &self.0.kind {
             ParseErrorKind::Lexical(LexErrorKind::UnexpectedCharacter) => {
                 "not a recognized SQL token".to_owned()
             }
@@ -605,8 +725,16 @@ impl ParseError {
             }
             ParseErrorKind::NestingTooDeep { .. } => "nested too deeply".to_owned(),
             ParseErrorKind::SourceTooLarge { .. } => "source is too large to index".to_owned(),
-            ParseErrorKind::HookMadeNoProgress { .. } => {
-                "chosen here, then nothing parsed".to_owned()
+            ParseErrorKind::HookMadeNoProgress { cause, .. } => match cause {
+                NoProgress::ConsumedNothing => "chosen here, then nothing parsed",
+                NoProgress::LoopedInPlace => "stuck here, consuming nothing",
+            }
+            .to_owned(),
+            ParseErrorKind::HookNodeNotRegistered { node, .. } => {
+                format!("`{node}` is not registered")
+            }
+            ParseErrorKind::WordWithoutKind { .. } => {
+                "neither a keyword nor a name was chosen".to_owned()
             }
             ParseErrorKind::InvalidUnicodeEscape { error } => match error {
                 UnicodeEscapeError::InvalidEscapeCharacter => "not a valid escape character",
@@ -625,32 +753,34 @@ impl ParseError {
 
 impl From<LexError> for ParseError {
     fn from(error: LexError) -> Self {
-        Self {
+        Details {
             kind: ParseErrorKind::Lexical(error.kind),
             span: error.span,
             help: None,
             related: None,
             previous_word: None,
         }
+        .into()
     }
 }
 
 /// The source cannot be indexed with Rowan's `u32` offsets, so nothing was parsed.
 impl From<SourceTooLarge> for ParseError {
     fn from(error: SourceTooLarge) -> Self {
-        Self {
+        Details {
             kind: ParseErrorKind::SourceTooLarge { len: error.len },
             span: TextRange::empty(TextSize::from(0)),
             help: None,
             related: None,
             previous_word: None,
         }
+        .into()
     }
 }
 
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.kind {
+        match &self.0.kind {
             ParseErrorKind::Lexical(kind) => kind.fmt(f),
             ParseErrorKind::UnexpectedToken { found, expected } => {
                 write!(f, "expected {expected}, found {found}")
@@ -690,9 +820,24 @@ impl fmt::Display for ParseError {
                     "source is {len} bytes, which exceeds the supported maximum"
                 )
             }
-            ParseErrorKind::HookMadeNoProgress { hook } => {
-                write!(f, "the dialect's `{hook}` hook consumed no input")
-            }
+            ParseErrorKind::HookMadeNoProgress { hook, cause } => match cause {
+                NoProgress::ConsumedNothing => {
+                    write!(f, "the dialect's `{hook}` hook consumed no input")
+                }
+                NoProgress::LoopedInPlace => write!(
+                    f,
+                    "the dialect's `{hook}` hook called the parser {} times without consuming input",
+                    crate::hook::NO_PROGRESS_BUDGET
+                ),
+            },
+            ParseErrorKind::HookNodeNotRegistered { hook, node } => write!(
+                f,
+                "the dialect's `{hook}` hook asked for the node of `{node}`, which the dialect does not register"
+            ),
+            ParseErrorKind::WordWithoutKind { construct } => write!(
+                f,
+                "the dialect's `{construct}` consumed a word without choosing keyword or name"
+            ),
             ParseErrorKind::InvalidUnicodeEscape { error } => {
                 write!(f, "invalid Unicode escape: {error}")
             }
@@ -799,7 +944,7 @@ mod wording_tests {
     //! The words these errors show a person, pinned: M20-10 moved the code and promised the text
     //! stays as it was.
 
-    use super::{Help, ParseError, ParseErrorKind};
+    use super::{Help, NoProgress, ParseError, ParseErrorKind};
     use crate::ansi;
     use chronicle_lexer::{LexErrorKind, Lexer, SourceText, TextRange, Token};
 
@@ -811,18 +956,23 @@ mod wording_tests {
     }
 
     fn lexical(kind: LexErrorKind) -> ParseError {
-        ParseError {
+        super::Details {
             kind: ParseErrorKind::Lexical(kind),
             span: TextRange::default(),
             help: None,
             related: None,
             previous_word: None,
         }
+        .into()
     }
 
     #[test]
     fn a_hook_that_consumed_nothing_keeps_its_code_and_wording() {
-        let error = ParseError::hook_made_no_progress("pragma", token("PRAGMA"));
+        let error = ParseError::hook_made_no_progress(
+            "pragma",
+            NoProgress::ConsumedNothing,
+            token("PRAGMA").span,
+        );
         assert_eq!(
             error.code().as_str(),
             "chronicle::dialect::hook_made_no_progress"
@@ -835,6 +985,44 @@ mod wording_tests {
             error.help().map(Help::to_string).as_deref(),
             Some(
                 "this is a fault in the dialect: its hook must consume the words it was chosen by"
+            )
+        );
+    }
+
+    #[test]
+    fn a_hook_that_consumed_nothing_keeps_its_label() {
+        let error = ParseError::hook_made_no_progress(
+            "pragma",
+            NoProgress::ConsumedNothing,
+            token("PRAGMA").span,
+        );
+        assert_eq!(error.label(), "chosen here, then nothing parsed");
+    }
+
+    #[test]
+    fn a_hook_that_looped_in_place_says_so_with_the_same_code() {
+        let error =
+            ParseError::hook_made_no_progress("pragma", NoProgress::LoopedInPlace, token("x").span);
+        assert_eq!(
+            error.kind(),
+            &ParseErrorKind::HookMadeNoProgress {
+                hook: "pragma".into(),
+                cause: NoProgress::LoopedInPlace,
+            }
+        );
+        assert_eq!(
+            error.code().as_str(),
+            "chronicle::dialect::hook_made_no_progress"
+        );
+        assert_eq!(
+            error.to_string(),
+            "the dialect's `pragma` hook called the parser 1024 times without consuming input"
+        );
+        assert_eq!(error.label(), "stuck here, consuming nothing");
+        assert_eq!(
+            error.help().map(Help::to_string).as_deref(),
+            Some(
+                "this is a fault in the dialect: its hook must consume a token on every pass of a loop, or leave the loop"
             )
         );
     }

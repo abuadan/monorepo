@@ -98,7 +98,7 @@ pub(crate) fn compile(
 ) -> Result<Grammar, SyntaxError> {
     let declared = &|word: &str| words.is_declared(word);
     let mut config = base.clone();
-    let mut private_nodes = base.private_kinds.clone();
+    let mut private_nodes = PrivateNodes::new(&base.private_kinds);
 
     // Token forms.
     for form in input.token_forms {
@@ -331,8 +331,8 @@ pub(crate) fn compile(
     add_hooks(input.statement_hooks, &mut config.statement_hooks, declared)?;
     check_extensions(&config)?;
     check_dispatch(&config)?;
-    config.private_kinds = private_nodes.into_iter().collect();
-    allocate_hook_kinds(&mut config);
+    config.private_kinds = private_nodes.order;
+    allocate_hook_kinds(&mut config)?;
     Ok(config)
 }
 
@@ -345,7 +345,7 @@ fn add_forms(
     token_forms: &[TokenForm],
     lexical: &chronicle_lexer::LexicalConfig,
     declared: &dyn Fn(&str) -> bool,
-    private_nodes: &mut Vec<NodeName>,
+    private_nodes: &mut PrivateNodes,
 ) -> Result<(), SyntaxError> {
     for spec in specs {
         if slots.iter().any(|slot| slot.spec.name == spec.name) {
@@ -415,24 +415,53 @@ const QUERY_START: [crate::keywords::Keyword; 2] = [
     crate::keywords::Keyword::With,
 ];
 
-/// Number each hook's kind after the private kinds. Numbers need not be stable across versions.
-fn allocate_hook_kinds(config: &mut Grammar) {
-    let first = SyntaxKind::CORE_END
-        .saturating_add(u16::try_from(config.private_kinds.len()).unwrap_or(u16::MAX));
+/// How many node kinds a dialect can allocate: every `u16` at or above [`SyntaxKind::CORE_END`].
+pub(crate) const MAX_DIALECT_KINDS: usize = u16::MAX as usize + 1 - SyntaxKind::CORE_END as usize;
+
+/// Number each hook's kind after the private kinds, or fail when the private kinds and the hooks
+/// together need more numbers than a kind has (R4). Numbers need not be stable across versions.
+fn allocate_hook_kinds(config: &mut Grammar) -> Result<(), SyntaxError> {
+    let too_many = SyntaxError::TooManyNodeKinds {
+        max: MAX_DIALECT_KINDS,
+    };
+    if config.private_kinds.len() + config.statement_hooks.len() > MAX_DIALECT_KINDS {
+        return Err(too_many);
+    }
     for (index, slot) in config.statement_hooks.iter_mut().enumerate() {
-        let index = u16::try_from(index).unwrap_or(u16::MAX);
-        slot.set_kind(SyntaxKind::from_raw(first.saturating_add(index)));
+        // Checked above: every number fits, so neither conversion fails.
+        let raw = u16::try_from(config.private_kinds.len() + index)
+            .ok()
+            .and_then(|offset| SyntaxKind::CORE_END.checked_add(offset))
+            .ok_or_else(|| too_many.clone())?;
+        slot.set_kind(SyntaxKind::from_raw(raw));
+    }
+    Ok(())
+}
+
+/// The private node names declared so far, in the order their kinds are numbered, with a set
+/// to find a duplicate without scanning them all.
+struct PrivateNodes {
+    order: Vec<NodeName>,
+    seen: std::collections::HashSet<NodeName>,
+}
+
+impl PrivateNodes {
+    fn new(base: &[NodeName]) -> Self {
+        Self {
+            order: base.to_vec(),
+            seen: base.iter().cloned().collect(),
+        }
     }
 }
 
-fn register_node(nodes: &mut Vec<NodeName>, name: &NodeName) -> Result<(), SyntaxError> {
-    if nodes.contains(name) {
+fn register_node(nodes: &mut PrivateNodes, name: &NodeName) -> Result<(), SyntaxError> {
+    if !nodes.seen.insert(name.clone()) {
         return Err(SyntaxError::DuplicateName {
             what: Construct::Node,
             name: name.to_string(),
         });
     }
-    nodes.push(name.clone());
+    nodes.order.push(name.clone());
     Ok(())
 }
 
@@ -488,7 +517,7 @@ fn validate_construct(
     token_forms: &[TokenForm],
     lexical: &chronicle_lexer::LexicalConfig,
     declared: &dyn Fn(&str) -> bool,
-    private_nodes: &mut Vec<NodeName>,
+    private_nodes: &mut PrivateNodes,
 ) -> Result<(), SyntaxError> {
     match node {
         NodeRef::Role(role) if !role.fits(place) => {
@@ -516,7 +545,7 @@ fn validate_rule(
     token_forms: &[TokenForm],
     lexical: &chronicle_lexer::LexicalConfig,
     declared: &dyn Fn(&str) -> bool,
-    private_nodes: &mut Vec<NodeName>,
+    private_nodes: &mut PrivateNodes,
 ) -> Result<(), SyntaxError> {
     rule.try_walk(&mut |node| match node {
         // A node inside a rule: a role must be one meant for inside a rule, a private name is
