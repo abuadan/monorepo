@@ -13,6 +13,7 @@ extract_cargo_lints(
 rust_library(
     name = "chronicle_cli",
     srcs = [
+        "src/console.rs",
         "src/error.rs",
         "src/lib.rs",
     ],

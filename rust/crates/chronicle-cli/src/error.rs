@@ -30,6 +30,9 @@ pub enum CliError {
         kind: io::ErrorKind,
         reason: String,
     },
+    /// Standard output or standard error could not be written, for a reason other than its reader
+    /// having closed it (a full disk).
+    WriteOutput { kind: io::ErrorKind, reason: String },
     /// `--dialect` names no registered dialect. `known` lists the registered names, in order.
     UnknownDialect { name: String, known: Vec<String> },
     /// The binary registered a dialect under a name its registry already held.
@@ -74,7 +77,9 @@ impl CliError {
     #[must_use]
     pub fn reason(&self) -> Option<&str> {
         match self {
-            Self::ReadDirectory { reason, .. } | Self::ReadFile { reason, .. } => Some(reason),
+            Self::ReadDirectory { reason, .. }
+            | Self::ReadFile { reason, .. }
+            | Self::WriteOutput { reason, .. } => Some(reason),
             Self::NoInput
             | Self::PathNotFound { .. }
             | Self::NoSqlFiles { .. }
@@ -98,6 +103,7 @@ impl CliError {
             | Self::ProjectDirectory { .. }
             | Self::ReadDirectory { .. }
             | Self::ReadFile { .. }
+            | Self::WriteOutput { .. }
             | Self::DuplicateDialect { .. } => None,
         }
     }
@@ -124,6 +130,7 @@ impl fmt::Display for CliError {
             Self::ReadFile { path, .. } => {
                 write!(f, "{}: could not read SQL file", path.display())
             }
+            Self::WriteOutput { .. } => f.write_str("could not write the output"),
             Self::UnknownDialect { name, known } => write!(
                 f,
                 "unknown dialect `{name}`; expected one of: {}",

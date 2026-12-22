@@ -12,13 +12,25 @@ use std::{
 /// The set does not know what the texts hold: it lists everything, and the caller chooses. It is
 /// shared between threads, so files can be read in parallel.
 pub trait SourceSet: Send + Sync {
-    /// The path of every source, sorted. A listed path need not be readable text: a set may name a
-    /// link to a directory or a special file, and [`read`](Self::read) then says what is wrong.
-    fn list(&self) -> Result<Vec<PathBuf>, SourceSetError>;
+    /// Every source, and every place that could not be searched for more. A listed path need not be
+    /// readable text: a set may name a link to a directory or a special file, and
+    /// [`read`](Self::read) then says what is wrong.
+    fn list(&self) -> Listing;
 
     /// The text of one source. A path the set does not hold is a [`SourceSetError::Read`] of kind
     /// [`io::ErrorKind::NotFound`].
     fn read(&self, path: &Path) -> Result<String, SourceSetError>;
+}
+
+/// What [`SourceSet::list`] found. A place that cannot be searched does not hide the others, so a
+/// listing with problems may lack sources, and holds all that could be found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[must_use]
+pub struct Listing {
+    /// The path of every source found, sorted.
+    pub paths: Vec<PathBuf>,
+    /// Why there may be more: a root that is not there, or directories that could not be read.
+    pub problems: Vec<SourceSetError>,
 }
 
 /// Why a [`SourceSet`] could not list or read its sources.
@@ -72,7 +84,8 @@ impl Error for SourceSetError {}
 /// This is decided from the path alone, so a link below the root is read wherever it leads.
 ///
 /// `list` gives everything that is not a directory. A link to a directory is listed, not
-/// followed, and so is a special file such as a socket.
+/// followed, and so is a special file such as a socket. A directory that cannot be read is one of
+/// the listing's problems.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiskSources {
     root: PathBuf,
@@ -94,34 +107,30 @@ impl DiskSources {
 }
 
 impl SourceSet for DiskSources {
-    fn list(&self) -> Result<Vec<PathBuf>, SourceSetError> {
+    fn list(&self) -> Listing {
+        let mut listing = Listing::default();
         if self.root.is_file() {
-            return Ok(vec![self.root.clone()]);
+            listing.paths.push(self.root.clone());
+            return listing;
         }
         if !self.root.is_dir() {
-            return Err(SourceSetError::NotFound {
+            listing.problems.push(SourceSetError::NotFound {
                 path: self.root.clone(),
             });
+            return listing;
         }
         let mut pending = vec![self.root.clone()];
-        let mut files = Vec::new();
         while let Some(directory) = pending.pop() {
-            let failed = |error: io::Error| SourceSetError::List {
-                path: directory.clone(),
-                kind: error.kind(),
-                reason: error.to_string(),
-            };
-            for entry in fs::read_dir(&directory).map_err(failed)? {
-                let entry = entry.map_err(failed)?;
-                if entry.file_type().map_err(failed)?.is_dir() {
-                    pending.push(entry.path());
-                } else {
-                    files.push(entry.path());
-                }
+            if let Err(error) = list_directory(&directory, &mut listing.paths, &mut pending) {
+                listing.problems.push(SourceSetError::List {
+                    path: directory,
+                    kind: error.kind(),
+                    reason: error.to_string(),
+                });
             }
         }
-        files.sort();
-        Ok(files)
+        listing.paths.sort();
+        listing
     }
 
     fn read(&self, path: &Path) -> Result<String, SourceSetError> {
@@ -134,6 +143,24 @@ impl SourceSet for DiskSources {
             reason: error.to_string(),
         })
     }
+}
+
+/// Adds what `directory` holds to `files` and `directories`, up to the first entry that cannot be
+/// read.
+fn list_directory(
+    directory: &Path,
+    files: &mut Vec<PathBuf>,
+    directories: &mut Vec<PathBuf>,
+) -> io::Result<()> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            directories.push(entry.path());
+        } else {
+            files.push(entry.path());
+        }
+    }
+    Ok(())
 }
 
 /// Texts held in memory: fixtures, and files a tool generated.
@@ -155,8 +182,11 @@ impl<P: Into<PathBuf>, T: Into<String>> FromIterator<(P, T)> for InMemorySources
 }
 
 impl SourceSet for InMemorySources {
-    fn list(&self) -> Result<Vec<PathBuf>, SourceSetError> {
-        Ok(self.texts.keys().cloned().collect())
+    fn list(&self) -> Listing {
+        Listing {
+            paths: self.texts.keys().cloned().collect(),
+            problems: Vec::new(),
+        }
     }
 
     fn read(&self, path: &Path) -> Result<String, SourceSetError> {
@@ -169,7 +199,7 @@ impl SourceSet for InMemorySources {
 
 #[cfg(test)]
 mod tests {
-    use crate::{InMemorySources, SourceSet, SourceSetError};
+    use crate::{InMemorySources, Listing, SourceSet, SourceSetError};
     use std::{
         io,
         path::{Path, PathBuf},
@@ -182,9 +212,12 @@ mod tests {
             .collect();
         assert_eq!(
             sources.list(),
-            Ok(["a/z.sql", "b.sql", "notes.txt"]
-                .map(PathBuf::from)
-                .to_vec())
+            Listing {
+                paths: ["a/z.sql", "b.sql", "notes.txt"]
+                    .map(PathBuf::from)
+                    .to_vec(),
+                problems: Vec::new(),
+            }
         );
         assert_eq!(sources.read(Path::new("a/z.sql")), Ok("one".to_owned()));
         assert_eq!(sources.read(Path::new("b.sql")), Ok("two".to_owned()));
@@ -193,7 +226,7 @@ mod tests {
     #[test]
     fn reading_a_path_the_set_does_not_hold_names_the_path() {
         let sources = InMemorySources::default();
-        assert_eq!(sources.list(), Ok(Vec::new()));
+        assert_eq!(sources.list(), Listing::default());
         let error = sources.read(Path::new("a.sql")).unwrap_err();
         assert!(
             matches!(

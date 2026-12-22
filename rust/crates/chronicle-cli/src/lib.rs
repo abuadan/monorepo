@@ -1,7 +1,7 @@
 //! The Chronicle command line.
 //!
 //! Library crates never print (conventions.md R12); this crate does, through [`run`]. Failures
-//! are [`CliError`] values until the last moment, when [`run`] prints one and exits non-zero.
+//! are [`CliError`] values until the last moment, when [`run`] prints them and exits non-zero.
 //!
 //! Dialect names are looked up in `chronicle_dialects::Registry`. An unknown name is
 //! `CliError::UnknownDialect` (exit 1, not clap's exit 2), with a `help:` line pointing at
@@ -10,6 +10,7 @@
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+mod console;
 mod error;
 
 pub use error::CliError;
@@ -24,8 +25,9 @@ use chronicle_diagnostics::{render_mapped, render_mapped_short};
 use chronicle_dialects::{DuplicateDialect, Registry};
 use chronicle_source::{DiskSources, SourceMap, SourceSet};
 use clap::Parser;
+use console::Console;
 use std::{
-    io,
+    io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -78,92 +80,237 @@ struct Args {
 /// `Registry::builtin().with(a).and_then(|registry| registry.with(b))`. A refused registration is
 /// reported like any other [`CliError`], and nothing else runs.
 pub fn run(registry: impl Into<Result<Registry, DuplicateDialect>>) -> ExitCode {
-    execute(&Args::parse(), registry.into())
+    let args = Args::parse();
+    let console = Console::new(io::stdout().lock(), io::stderr().lock());
+    if Run::new(console).execute(&args, registry.into()) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
-fn execute(args: &Args, registry: Result<Registry, DuplicateDialect>) -> ExitCode {
-    match command(args, registry) {
-        Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => ExitCode::FAILURE,
-        Err(error) => {
-            report(&error);
-            ExitCode::FAILURE
+/// One run of a command: where it prints, and whether it has found a problem yet.
+///
+/// The methods fail only when the output cannot be written, which ends the run. Problems are noted
+/// before they are printed, so the exit code is right even if the reader has gone.
+struct Run<'a> {
+    console: Console<'a>,
+    clean: bool,
+}
+
+impl<'a> Run<'a> {
+    fn new(console: Console<'a>) -> Self {
+        Self {
+            console,
+            clean: true,
         }
+    }
+
+    /// Runs the command. True means no problems were found.
+    fn execute(mut self, args: &Args, registry: Result<Registry, DuplicateDialect>) -> bool {
+        let written = match command(args, registry) {
+            Ok(command) => self.dispatch(command),
+            Err(error) => self.fail(&error),
+        };
+        self.finish(written)
+    }
+
+    /// Ends the run. A closed pipe is not a failure: whoever read the output has seen enough.
+    fn finish(mut self, written: io::Result<()>) -> bool {
+        match written.and_then(|()| self.console.flush()) {
+            Ok(()) => self.clean,
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => self.clean,
+            Err(error) => {
+                let error = CliError::WriteOutput {
+                    kind: error.kind(),
+                    reason: error.to_string(),
+                };
+                // Nothing is left to tell if standard error fails too.
+                let _ = report(self.console.err_only(), &error);
+                false
+            }
+        }
+    }
+
+    /// Reports an error; the run goes on, and is not clean.
+    fn fail(&mut self, error: &CliError) -> io::Result<()> {
+        self.clean = false;
+        report(self.console.err()?, error)
+    }
+
+    fn dispatch(&mut self, command: Command<'_>) -> io::Result<()> {
+        let Command { dialect, action } = command;
+        match action {
+            Action::Compile(path) => self.compile(&DiskSources::new(path), path, &dialect),
+            Action::Query(sql) => self.compile_source("<query>", sql, &dialect),
+            Action::Check { path, short } => {
+                self.check(&DiskSources::new(path), path, &dialect, short)
+            }
+            Action::Project(project) => self.project(project, &dialect),
+        }
+    }
+
+    /// `chronicle --check`: every diagnostic in every SQL file of `sources`, and a one-line summary.
+    fn check(
+        &mut self,
+        sources: &dyn SourceSet,
+        named: &Path,
+        dialect: &Dialect,
+        short: bool,
+    ) -> io::Result<()> {
+        let SqlFiles { files, problems } = sql_files(sources, named);
+        let (mut errors, mut unreadable) = (0_usize, problems.len());
+        for problem in &problems {
+            self.fail(problem)?;
+        }
+        for file in &files {
+            match check_file(sources, file, dialect, short) {
+                Ok(checked) => {
+                    errors += checked.errors;
+                    if checked.errors > 0 {
+                        self.clean = false;
+                        write!(self.console.err()?, "{}", checked.report)?;
+                    }
+                }
+                Err(error) => {
+                    unreadable += 1;
+                    self.fail(&error)?;
+                }
+            }
+        }
+        match files.len() {
+            // The problems above say why.
+            0 => Ok(()),
+            count if errors == 0 && unreadable == 0 => {
+                writeln!(
+                    self.console.out(),
+                    "checked {count} file(s): no problems found"
+                )
+            }
+            count => writeln!(
+                self.console.err()?,
+                "checked {count} file(s): {errors} error(s), {unreadable} unreadable"
+            ),
+        }
+    }
+
+    /// `chronicle --compile`: the syntax tree of every SQL file of `sources`.
+    fn compile(
+        &mut self,
+        sources: &dyn SourceSet,
+        named: &Path,
+        dialect: &Dialect,
+    ) -> io::Result<()> {
+        let SqlFiles { files, problems } = sql_files(sources, named);
+        for problem in &problems {
+            self.fail(problem)?;
+        }
+        for file in &files {
+            match sources.read(file) {
+                Ok(source) => {
+                    self.compile_source(&file.display().to_string(), &source, dialect)?;
+                }
+                Err(error) => self.fail(&error.into())?,
+            }
+        }
+        Ok(())
+    }
+
+    fn compile_source(
+        &mut self,
+        source_name: &str,
+        source: &str,
+        dialect: &Dialect,
+    ) -> io::Result<()> {
+        writeln!(self.console.out(), "==> {source_name}")?;
+        match parse(source, dialect).into_result() {
+            Ok(parsed) => print_tree(self.console.out(), &parsed.syntax(), 0),
+            Err(errors) => {
+                self.clean = false;
+                let report = render_parse_errors(&errors, source_name, source);
+                write!(self.console.err()?, "{report}")
+            }
+        }
+    }
+
+    /// `chronicle --project`: parse, then bind every table name against the tables the SQL creates.
+    fn project(&mut self, project: &str, dialect: &Dialect) -> io::Result<()> {
+        let checked = match check_project(project, dialect) {
+            Ok(checked) => checked,
+            Err(error) => return self.fail(&error),
+        };
+        self.clean &= checked.errors == 0;
+        if !checked.report.is_empty() {
+            write!(self.console.err()?, "{}", checked.report)?;
+        }
+        // Always every count.
+        let out = if checked.errors == 0 {
+            self.console.out()
+        } else {
+            self.console.err()?
+        };
+        writeln!(
+            out,
+            "checked 1 file(s): {} error(s), {} part(s) not checked",
+            checked.errors, checked.not_checked
+        )
     }
 }
 
 /// Prints an error: its `Display` text, then the operating system's reason if there is one.
-fn report(error: &CliError) {
+fn report(out: &mut dyn Write, error: &CliError) -> io::Result<()> {
     match error.reason() {
-        Some(reason) => eprintln!("{error}: {reason}"),
-        None => eprintln!("{error}"),
+        Some(reason) => writeln!(out, "{error}: {reason}")?,
+        None => writeln!(out, "{error}")?,
     }
-    if let Some(help) = error.help() {
-        eprintln!("help: {help}");
-    }
-}
-
-/// Runs the command over the registry, or fails with the reason there is none.
-fn command(args: &Args, registry: Result<Registry, DuplicateDialect>) -> Result<bool, CliError> {
-    dispatch(args, &registry?)
-}
-
-/// Runs the command; `Ok(true)` means no problems were found.
-fn dispatch(args: &Args, registry: &Registry) -> Result<bool, CliError> {
-    let dialect = registry.get(&args.dialect)?;
-    if let Some(project) = &args.project {
-        return check_project(project, &dialect);
-    }
-    if let Some(path) = &args.check {
-        let files = collect_sql_files(path)?;
-        return Ok(check(&DiskSources::new(path), &files, &dialect, args.short));
-    }
-    match (&args.compile, &args.query) {
-        (Some(path), None) => {
-            let sources = DiskSources::new(path);
-            let mut clean = true;
-            for file in collect_sql_files(path)? {
-                clean &= match sources.read(&file) {
-                    Ok(source) => compile_source(&file.display().to_string(), &source, &dialect),
-                    Err(error) => {
-                        report(&error.into());
-                        false
-                    }
-                };
-            }
-            Ok(clean)
-        }
-        (None, Some(query)) => Ok(compile_source("<query>", query, &dialect)),
-        _ => Err(CliError::NoInput),
+    match error.help() {
+        Some(help) => writeln!(out, "help: {help}"),
+        None => Ok(()),
     }
 }
 
-/// `chronicle --check`: every diagnostic in every one of `files`, and a one-line summary. True
-/// means no problems were found.
-fn check(sources: &dyn SourceSet, files: &[PathBuf], dialect: &Dialect, short: bool) -> bool {
-    let (mut errors, mut unreadable) = (0_usize, 0_usize);
-    for file in files {
-        match check_file(sources, file, dialect, short) {
-            Ok(checked) => {
-                errors += checked.errors;
-                eprint!("{}", checked.report);
-            }
-            Err(error) => {
-                report(&error);
-                unreadable += 1;
-            }
-        }
-    }
-    if errors == 0 && unreadable == 0 {
-        println!("checked {} file(s): no problems found", files.len());
-        true
-    } else {
-        eprintln!(
-            "checked {} file(s): {errors} error(s), {unreadable} unreadable",
-            files.len()
-        );
-        false
-    }
+/// What the arguments ask for.
+struct Command<'args> {
+    dialect: Dialect,
+    action: Action<'args>,
+}
+
+enum Action<'args> {
+    Compile(&'args Path),
+    Query(&'args str),
+    Check { path: &'args Path, short: bool },
+    Project(&'args str),
+}
+
+/// Reads the arguments against the registry, or fails with the reason there is none.
+fn command(
+    args: &Args,
+    registry: Result<Registry, DuplicateDialect>,
+) -> Result<Command<'_>, CliError> {
+    let dialect = registry?.get(&args.dialect)?;
+    let action = match args {
+        Args {
+            project: Some(project),
+            ..
+        } => Action::Project(project),
+        Args {
+            check: Some(path),
+            short,
+            ..
+        } => Action::Check {
+            path,
+            short: *short,
+        },
+        Args {
+            compile: Some(path),
+            ..
+        } => Action::Compile(path),
+        Args {
+            query: Some(sql), ..
+        } => Action::Query(sql),
+        _ => return Err(CliError::NoInput),
+    };
+    Ok(Command { dialect, action })
 }
 
 /// What checking one source found.
@@ -219,12 +366,18 @@ fn text_of(map: &SourceMap, file: FileId) -> &str {
         .text()
 }
 
-/// `chronicle --project`: parse, then bind every table name against the tables the SQL creates.
-///
-/// One file or one piece of text.
+/// What checking a project found.
+struct CheckedProject {
+    errors: usize,
+    not_checked: usize,
+    /// Every diagnostic and every part not checked, rendered; empty when there is none.
+    report: String,
+}
+
+/// Checks one file or one piece of text.
 ///
 /// SCAFFOLD(M21-01): remove when M21-01 makes a project span the files under its folder rules.
-fn check_project(project: &str, dialect: &Dialect) -> Result<bool, CliError> {
+fn check_project(project: &str, dialect: &Dialect) -> Result<CheckedProject, CliError> {
     let path = Path::new(project);
     let mut map = SourceMap::new();
     let file = if path.is_dir() {
@@ -271,80 +424,62 @@ fn check_project(project: &str, dialect: &Dialect) -> Result<bool, CliError> {
             .iter()
             .map(chronicle_binder::not_checked_diagnostic),
     );
-    let not_checked = model.not_checked().len();
-
-    if !problems.is_empty() {
-        eprint!("{}", render_mapped(&problems, &map, file));
-    }
-    let summary = project_summary(errors, not_checked);
-    if errors == 0 {
-        println!("{summary}");
-        Ok(true)
-    } else {
-        eprintln!("{summary}");
-        Ok(false)
-    }
+    Ok(CheckedProject {
+        errors,
+        not_checked: model.not_checked().len(),
+        report: render_mapped(&problems, &map, file),
+    })
 }
 
-/// The one-line result of `--project`: always every count.
-fn project_summary(errors: usize, not_checked: usize) -> String {
-    format!("checked 1 file(s): {errors} error(s), {not_checked} part(s) not checked")
-}
-
-fn compile_source(source_name: &str, source: &str, dialect: &Dialect) -> bool {
-    println!("==> {source_name}");
-    match parse(source, dialect).into_result() {
-        Ok(parsed) => {
-            print_tree(&parsed.syntax(), 0);
-            true
-        }
-        Err(errors) => {
-            eprint!("{}", render_parse_errors(&errors, source_name, source));
-            false
-        }
-    }
-}
-
-fn print_tree(node: &SyntaxNode, depth: usize) {
+fn print_tree(out: &mut dyn Write, node: &SyntaxNode, depth: usize) -> io::Result<()> {
     let indent = "  ".repeat(depth);
-    println!("{indent}{:?}", node.kind());
+    writeln!(out, "{indent}{:?}", node.kind())?;
     for child in node.children_with_tokens() {
         match child {
-            SyntaxElement::Node(child_node) => print_tree(&child_node, depth + 1),
-            SyntaxElement::Token(token) => println!(
+            SyntaxElement::Node(child_node) => print_tree(out, &child_node, depth + 1)?,
+            SyntaxElement::Token(token) => writeln!(
+                out,
                 "{}{:?} {:?} {:?}",
                 "  ".repeat(depth + 1),
                 token.kind(),
                 token.text(),
                 token.text_range()
-            ),
+            )?,
         }
     }
+    Ok(())
 }
 
-/// The SQL files on disk at `path`: the file itself, or every `.sql` file under a directory.
-fn collect_sql_files(path: &Path) -> Result<Vec<PathBuf>, CliError> {
-    sql_files(&DiskSources::new(path), path)
+/// The SQL files of a source set.
+struct SqlFiles {
+    files: Vec<PathBuf>,
+    /// Why there may be more, or why there is none.
+    problems: Vec<CliError>,
 }
 
-/// The SQL files of `sources`, sorted: every `.sql` file, and `named` whatever its extension.
-fn sql_files(sources: &dyn SourceSet, named: &Path) -> Result<Vec<PathBuf>, CliError> {
-    let mut files = sources.list()?;
-    files.retain(|file| file == named || file.extension().is_some_and(|ext| ext == "sql"));
-    if files.is_empty() {
-        return Err(CliError::NoSqlFiles {
+/// The SQL files of `sources`, sorted: every `.sql` file, whatever its case, and `named` whatever
+/// its extension.
+fn sql_files(sources: &dyn SourceSet, named: &Path) -> SqlFiles {
+    let listing = sources.list();
+    let mut files = listing.paths;
+    files.retain(|file| {
+        file == named
+            || file
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("sql"))
+    });
+    let mut problems: Vec<CliError> = listing.problems.into_iter().map(CliError::from).collect();
+    if files.is_empty() && problems.is_empty() {
+        problems.push(CliError::NoSqlFiles {
             path: named.to_owned(),
         });
     }
-    Ok(files)
+    SqlFiles { files, problems }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Args, CliError, check, check_file, check_source, collect_sql_files, command, dispatch,
-        sql_files,
-    };
+    use super::{Args, CliError, Console, Run, check_file, check_source, sql_files};
     use chronicle_dialects::{Registry, ansi};
     use chronicle_source::{
         DiskSources, InMemorySources, Piece, SourceMap, SourceSet, SourceSetError, Span,
@@ -352,8 +487,61 @@ mod tests {
     use clap::Parser;
     use std::{
         fs,
+        io::{self, Write},
         path::{Path, PathBuf},
     };
+
+    /// What a run gave: whether it was clean, its standard output and its standard error.
+    #[derive(Debug)]
+    struct Ran {
+        clean: bool,
+        out: String,
+        err: String,
+    }
+
+    /// Runs `body` over a console in memory.
+    fn ran(body: impl FnOnce(Run<'_>) -> bool) -> Ran {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let clean = body(Run::new(Console::new(&mut out, &mut err)));
+        Ran {
+            clean,
+            out: String::from_utf8(out).unwrap(),
+            err: String::from_utf8(err).unwrap(),
+        }
+    }
+
+    /// A stream that refuses everything, for `kind`.
+    struct Refuses(io::ErrorKind);
+
+    impl Write for Refuses {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(self.0.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn output_that_cannot_be_written_is_an_error_unless_its_reader_has_gone() {
+        let args = Args::try_parse_from(["chronicle", "--query", "SELECT 1"]).unwrap();
+        for (kind, clean, message) in [
+            (io::ErrorKind::BrokenPipe, true, ""),
+            (
+                io::ErrorKind::StorageFull,
+                false,
+                "could not write the output: ",
+            ),
+        ] {
+            let mut err = Vec::new();
+            let run = Run::new(Console::new(Refuses(kind), &mut err));
+            assert_eq!(run.execute(&args, Ok(Registry::builtin())), clean);
+            let err = String::from_utf8(err).unwrap();
+            assert!(err.starts_with(message), "{err}");
+            assert_eq!(err.is_empty(), message.is_empty(), "{err}");
+        }
+    }
 
     #[test]
     fn accepts_query_and_dialect_options() {
@@ -373,10 +561,12 @@ mod tests {
         fs::write(nested.join("b.sql"), "SELECT 2").unwrap();
         fs::write(nested.join("notes.txt"), "not SQL").unwrap();
 
-        let files = collect_sql_files(Path::new(temp.path())).unwrap();
-        assert_eq!(files.len(), 2);
-        assert!(files[0].ends_with("a.sql"));
-        assert!(files[1].ends_with("b.sql"));
+        let found = sql_files(&DiskSources::new(temp.path()), temp.path());
+        assert_eq!(
+            found.files,
+            [temp.path().join("a.sql"), nested.join("b.sql")]
+        );
+        assert_eq!(found.problems, []);
     }
 
     #[test]
@@ -384,11 +574,12 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         fs::write(temp.path().join("notes.txt"), "not SQL").unwrap();
 
+        let found = sql_files(&DiskSources::new(temp.path()), temp.path());
         assert_eq!(
-            collect_sql_files(temp.path()),
-            Err(CliError::NoSqlFiles {
+            found.problems,
+            [CliError::NoSqlFiles {
                 path: temp.path().to_owned()
-            })
+            }]
         );
     }
 
@@ -439,11 +630,8 @@ mod tests {
             let file = file.display().to_string();
             for mode in ["--compile", "--check", "--project"] {
                 let args = Args::try_parse_from(["chronicle", mode, &file]).unwrap();
-                assert_eq!(
-                    dispatch(&args, &registry),
-                    Ok(clean),
-                    "{mode} on input {index}"
-                );
+                let ran = ran(|run| run.execute(&args, Ok(registry.clone())));
+                assert_eq!(ran.clean, clean, "{mode} on input {index}");
             }
         }
     }
@@ -454,27 +642,22 @@ mod tests {
     fn a_refused_registration_is_the_commands_error() {
         let args = Args::try_parse_from(["chronicle", "--query", "SELECT 1"]).unwrap();
         let refused = Registry::builtin().with(chronicle_dialects::ansi::dialect());
-        let error = command(&args, refused).unwrap_err();
-        assert_eq!(
-            error,
-            CliError::DuplicateDialect {
-                name: "ansi".to_owned()
-            }
-        );
-        assert_eq!(
-            error.to_string(),
-            "a dialect named `ansi` is already registered"
-        );
+        let ran = ran(|run| run.execute(&args, refused));
+        assert!(!ran.clean);
+        assert_eq!(ran.out, "");
+        assert_eq!(ran.err, "a dialect named `ansi` is already registered\n");
     }
 
     #[test]
     fn a_missing_path_is_an_error() {
         let path = Path::new("/nonexistent/chronicle/path");
+        let found = sql_files(&DiskSources::new(path), path);
+        assert_eq!(found.files, [] as [PathBuf; 0]);
         assert_eq!(
-            collect_sql_files(path),
-            Err(CliError::PathNotFound {
+            found.problems,
+            [CliError::PathNotFound {
                 path: path.to_owned()
-            })
+            }]
         );
     }
 
@@ -490,7 +673,7 @@ mod tests {
         .collect();
         let dialect = ansi::dialect();
 
-        let files = sql_files(&sources, Path::new("models")).unwrap();
+        let files = sql_files(&sources, Path::new("models")).files;
         assert_eq!(
             files,
             ["models/bad.sql", "models/good.sql"].map(PathBuf::from)
@@ -514,25 +697,36 @@ mod tests {
         let good = check_file(&sources, &files[1], &dialect, false).unwrap();
         assert_eq!((good.errors, good.report.as_str()), (0, ""));
 
-        assert!(!check(&sources, &files, &dialect, false));
-        assert!(check(&sources, &files[1..], &dialect, false));
-        // A source that cannot be read makes the run fail.
-        assert!(!check(
-            &sources,
-            &[PathBuf::from("gone.sql")],
-            &dialect,
-            false
-        ));
+        let check = |sources: &dyn SourceSet| {
+            ran(|mut run| {
+                let written = run.check(sources, Path::new("models"), &dialect, false);
+                run.finish(written)
+            })
+        };
+        let both = check(&sources);
+        assert!(!both.clean);
+        assert!(
+            both.err
+                .ends_with("checked 2 file(s): 2 error(s), 0 unreadable\n"),
+            "{}",
+            both.err
+        );
+        let good: InMemorySources = [("models/good.sql", "SELECT a FROM t;\n")]
+            .into_iter()
+            .collect();
+        let good = check(&good);
+        assert!(good.clean, "{}", good.err);
+        assert_eq!(good.out, "checked 1 file(s): no problems found\n");
     }
 
     #[test]
     fn sources_in_memory_without_sql_are_an_error() {
         let sources: InMemorySources = [("notes.txt", "not SQL")].into_iter().collect();
         assert_eq!(
-            sql_files(&sources, Path::new("models")),
-            Err(CliError::NoSqlFiles {
+            sql_files(&sources, Path::new("models")).problems,
+            [CliError::NoSqlFiles {
                 path: PathBuf::from("models")
-            })
+            }]
         );
     }
 
