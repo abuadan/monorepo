@@ -28,7 +28,7 @@
 mod mapped;
 mod set;
 
-pub use mapped::{Extent, MappedSpan, Piece};
+pub use mapped::{Extent, MappedSpan, Piece, on_characters};
 pub use set::{DiskSources, InMemorySources, SourceSet, SourceSetError};
 
 use chronicle_lexer::{SourceText, SourceTooLarge, TextRange, TextSize};

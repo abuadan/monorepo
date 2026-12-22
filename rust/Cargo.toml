@@ -156,6 +156,7 @@ tokio = "1.32"
 tokio-retry = "0.3"
 tokio-util = "0.7"
 # toml = "0.8"
+unicode-width = { version = "0.2.3", default-features = false }
 url = "2.5"
 
 # NB: If a change to these versions requires cache busting, bump the version of

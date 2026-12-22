@@ -72,8 +72,9 @@ impl Origin {
     }
 }
 
-/// `range` moved into `text` and out to character boundaries.
-fn on_characters(text: &str, range: TextRange) -> TextRange {
+/// `range` as text of `text`: what lies past the end is moved to the end, and a character that is
+/// split is taken whole. An empty range stays empty.
+pub fn on_characters(text: &str, range: TextRange) -> TextRange {
     let start = text.floor_char_boundary(usize::from(range.start()));
     let end = if range.is_empty() {
         start

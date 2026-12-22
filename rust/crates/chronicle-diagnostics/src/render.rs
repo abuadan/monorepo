@@ -1,8 +1,24 @@
 //! Printing diagnostics: a source excerpt with every label underlined, then notes and fixes.
+//!
+//! **Positions.** Every span is shown, whatever it holds. One past the end of the source is moved
+//! to the end, because a finding with a wrong span must still reach the reader. One that starts or
+//! ends inside a character is widened to all of it.
+//!
+//! **Columns.** The two answer different questions, so they count different things:
+//!
+//! - The column in `line:column` counts UTF-8 bytes from the start of the line, one-based, as
+//!   spans and `chronicle_source::LineCol` do. A tab is one, a combining accent its own bytes,
+//!   and the `\r` of a `\r\n` belongs to the line it ends.
+//! - The marker under an excerpt counts terminal cells (`unicode-width`), so that it stands under
+//!   the text: `日` is two cells and a combining accent none. A tab, like any other control
+//!   character, is drawn as one space. A marker is at least one cell wide: text with no width of
+//!   its own is marked at the character it is drawn on, and a line ending just after the line.
 
 use crate::{Diagnostic, Label, LabelRole, Suggestion};
-use chronicle_lexer::TextRange;
+use chronicle_lexer::{TextRange, TextSize};
+use chronicle_source::on_characters;
 use std::fmt::Write as _;
+use unicode_width::UnicodeWidthStr as _;
 
 /// The start of each line of `source`, as byte offsets.
 pub(crate) fn line_starts(source: &str) -> Vec<usize> {
@@ -22,6 +38,11 @@ fn line_text<'s>(source: &'s str, starts: &[usize], line: usize) -> &'s str {
     source[start..end].trim_end_matches(['\n', '\r'])
 }
 
+/// A line, or the start of one, as it is drawn: every control character is one space.
+fn drawn(text: &str) -> String {
+    text.replace(char::is_control, " ")
+}
+
 /// `line:column`, one-based, the column counting bytes as spans do.
 pub(crate) fn position(starts: &[usize], offset: usize) -> (usize, usize) {
     let line = line_of(starts, offset);
@@ -29,7 +50,7 @@ pub(crate) fn position(starts: &[usize], offset: usize) -> (usize, usize) {
 }
 
 pub(crate) fn clamp(span: TextRange, source: &str) -> usize {
-    usize::from(span.start()).min(source.len())
+    usize::from(on_characters(source, span).start())
 }
 
 /// One line per diagnostic, `file:line:column: severity[code]: message`, for scripts and
@@ -121,7 +142,7 @@ pub(crate) fn excerpt(
         if previous.is_some_and(|before| line > before + 1) {
             let _ = writeln!(out, "{pad}...");
         }
-        let text = line_text(source, starts, line).replace('\t', " ");
+        let text = drawn(line_text(source, starts, line));
         let _ = writeln!(out, "{:>gutter$} | {text}", line + 1);
         while index < by_line.len() && by_line[index].0 == line {
             underline(out, by_line[index].1, starts, source, line, &pad);
@@ -141,15 +162,17 @@ fn underline(
 ) {
     let line_start = starts[line];
     let text = line_text(source, starts, line);
-    let start = usize::from(label.span.start()).min(source.len());
-    let end = usize::from(label.span.end()).min(source.len());
-    // Columns are in characters so the marker lines up under the text above it.
-    let column = source[line_start..start.max(line_start)].chars().count();
-    let end_in_line = end.min(line_start + text.len()).max(start);
-    let width = source[start.min(source.len())..end_in_line]
-        .chars()
-        .count()
-        .max(1);
+    let span = on_characters(source, label.span);
+    let in_line = |offset: TextSize| (usize::from(offset) - line_start).min(text.len());
+    let (start, end) = (in_line(span.start()), in_line(span.end()));
+    // The cells the line takes up to a byte of it.
+    let cells = |end: usize| drawn(text.get(..end).unwrap_or(text)).width();
+    let (mut column, end_column) = (cells(start), cells(end));
+    if start < end {
+        // Text with no width is drawn on the character before it.
+        column = column.min(end_column.saturating_sub(1));
+    }
+    let width = end_column.saturating_sub(column).max(1);
     let marker = match label.role {
         LabelRole::Primary => '^',
         LabelRole::Secondary => '-',
@@ -194,7 +217,7 @@ pub(crate) fn render_suggestion(
     };
     #[cfg(test)]
     BYTES_FIXED.set(BYTES_FIXED.get() + fixed.len());
-    let text = line_text(&fixed, &line_starts(&fixed), 0).replace('\t', " ");
+    let text = drawn(line_text(&fixed, &line_starts(&fixed), 0));
     let _ = writeln!(out, "{pad}   {text}");
 }
 
@@ -251,6 +274,97 @@ mod tests {
         assert!(text.contains("^ missing `)`"), "{text}");
         assert!(text.contains("= help: close it"), "{text}");
         assert!(text.contains("SELECT (1)"), "{text}");
+    }
+
+    /// What `render` shows of a primary label with no other text: the position, then the excerpt.
+    fn pointed_at(source: &str, start: u32, end: u32) -> String {
+        let label = Label {
+            message: None,
+            ..Label::primary(range(start, end), "")
+        };
+        let found = [Diagnostic::error(Code::new("t::x"), "m").with_label(label)];
+        let text = render(&found, "q.sql", source);
+        let (_, after) = text.split_once("--> q.sql:").unwrap();
+        after.trim_end_matches('\n').to_owned()
+    }
+
+    #[test]
+    fn a_span_inside_a_character_marks_the_whole_character() {
+        assert_eq!(pointed_at("日本", 1, 2), "1:1\n  |\n1 | 日本\n  | ^^");
+        assert_eq!(pointed_at("日本", 2, 4), "1:1\n  |\n1 | 日本\n  | ^^^^");
+        assert_eq!(pointed_at("日本", 4, 4), "1:4\n  |\n1 | 日本\n  |   ^");
+    }
+
+    #[test]
+    fn a_marker_is_as_wide_as_the_text_is_drawn() {
+        // The number counts bytes, the marker cells: `日` is three bytes and two cells.
+        assert_eq!(
+            pointed_at("SELECT '日本', x", 17, 18),
+            "1:18\n  |\n1 | SELECT '日本', x\n  |                ^"
+        );
+        // `e` and a combining accent are drawn in one cell, whichever of the two is named.
+        for (start, end, column) in [(0, 3, 1), (0, 1, 1), (1, 3, 2)] {
+            assert_eq!(
+                pointed_at("e\u{301} x", start, end),
+                format!("1:{column}\n  |\n1 | e\u{301} x\n  | ^")
+            );
+        }
+        assert_eq!(
+            pointed_at("e\u{301} x", 4, 5),
+            "1:5\n  |\n1 | e\u{301} x\n  |   ^"
+        );
+    }
+
+    #[test]
+    fn a_tab_or_other_control_character_is_drawn_as_one_space() {
+        assert_eq!(
+            pointed_at("\tx\u{1b}[31m\ry", 9, 10),
+            "1:10\n  |\n1 |  x [31m y\n  |          ^"
+        );
+    }
+
+    #[test]
+    fn a_span_in_a_line_ending_is_marked_just_after_the_line() {
+        for at in 2..4 {
+            assert_eq!(
+                pointed_at("ab\r\ncd", at, at + 1),
+                format!("1:{}\n  |\n1 | ab\n  |   ^", at + 1)
+            );
+        }
+    }
+
+    #[test]
+    fn a_span_past_the_end_is_shown_at_the_end() {
+        for (start, end) in [(2, 2), (2, 9), (7, 9), (9, 9)] {
+            assert_eq!(pointed_at("ab", start, end), "1:3\n  |\n1 | ab\n  |   ^");
+        }
+        assert_eq!(pointed_at("ab", 1, 9), "1:2\n  |\n1 | ab\n  |  ^");
+    }
+
+    #[test]
+    fn every_span_over_any_characters_renders_with_its_marker_under_its_line() {
+        for source in [
+            "日本\r\n😀",
+            "\u{301}e\u{301}\u{302}\n\u{200b}x",
+            "👨\u{200d}👩\u{200d}👧 ❤\u{fe0f}❤",
+            "\ta\u{1b}\u{85}\rb\r\r\n\n",
+            "لا\u{202e}é",
+            "",
+        ] {
+            let length = u32::try_from(source.len()).unwrap();
+            for start in 0..=length + 2 {
+                for end in start..=length + 2 {
+                    let text = pointed_at(source, start, end);
+                    let mut rows = text.lines().skip(2);
+                    let line = rows.next().unwrap().strip_prefix(['1', '2', '3']).unwrap();
+                    let marker = rows.next().unwrap().strip_prefix("  | ").unwrap();
+                    // One cell past the line is where something missing at its end is marked.
+                    let widest = line.strip_prefix(" | ").unwrap().width() + 1;
+                    assert!(marker.ends_with('^'), "{source:?} {start}..{end}\n{text}");
+                    assert!(marker.len() <= widest, "{source:?} {start}..{end}\n{text}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -318,7 +432,7 @@ mod tests {
                                 .count();
                             let shown = diagnostic.suggestions[0].apply(source).map(|fixed| {
                                 let starts = line_starts(&fixed);
-                                format!("    {}\n", line_text(&fixed, &starts, line))
+                                format!("    {}\n", drawn(line_text(&fixed, &starts, line)))
                             });
                             let text = render(&[diagnostic], "q.sql", source);
                             let (_, after) = text.split_once("help: fix it\n").unwrap();

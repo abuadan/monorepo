@@ -18,6 +18,7 @@ rust_library(
     deps = [
         "//rust/crates/chronicle-lexer",
         "//rust/crates/chronicle-source",
+        "@crates//:unicode-width",
     ],
 )
 
