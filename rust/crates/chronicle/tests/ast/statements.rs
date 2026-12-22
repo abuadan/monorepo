@@ -10,16 +10,6 @@ fn lowered(sql: &str) -> Vec<Statement> {
     )
 }
 
-fn not_checked_reasons(sql: &str) -> Vec<NotCheckedReason> {
-    lowered(sql)
-        .into_iter()
-        .filter_map(|statement| match statement {
-            Statement::NotChecked(n) => Some(n.reason),
-            _ => None,
-        })
-        .collect()
-}
-
 fn only_query(sql: &str) -> Query {
     match lowered(sql).as_slice() {
         [Statement::Query(q)] => (**q).clone(),
@@ -298,20 +288,22 @@ fn qualified_names_keep_every_part() {
 }
 
 #[test]
-fn insert_lowers_to_not_checked() {
-    assert_eq!(
-        not_checked_reasons("INSERT INTO t VALUES (1)"),
-        [NotCheckedReason::StatementKind(StatementKind::Insert)]
-    );
+fn insert_lowers_to_its_node() {
+    let out = lowered("INSERT INTO t VALUES (1)");
+    assert!(matches!(out.as_slice(), [Statement::Insert(_)]), "{out:?}");
 }
 
 #[test]
-fn create_view_lowers_to_not_checked() {
+fn create_view_lowers_to_its_node() {
     for sql in [
         "CREATE VIEW v AS SELECT 1",
         "CREATE OR REPLACE TEMP VIEW s.v (a) AS SELECT 1",
     ] {
-        assert_eq!(not_checked_reasons(sql), [NotCheckedReason::View], "{sql}");
+        let out = lowered(sql);
+        assert!(
+            matches!(out.as_slice(), [Statement::CreateView(_)]),
+            "{sql}: {out:?}"
+        );
     }
 }
 
@@ -676,45 +668,61 @@ fn references_in_a_column_list_are_kept() {
     let types: Vec<&str> = create
         .columns
         .iter()
-        .map(|c| c.data_type.as_str())
+        .flat_map(|c| &c.data_type)
+        .map(|data_type| data_type.written.as_str())
         .collect();
-    assert_eq!(types, ["int", "int", "int"]);
+    assert_eq!(types, ["INT", "INT", "INT"]);
     let column_refs: Vec<Vec<String>> = create
         .columns
         .iter()
-        .map(|c| c.references.iter().map(dotted).collect())
+        .map(|column| {
+            let references = column.constraints.iter().filter_map(|c| match &c.kind {
+                ColumnConstraintKind::References(references) => Some(dotted(&references.table)),
+                _ => None,
+            });
+            references.collect()
+        })
         .collect();
     assert_eq!(column_refs, [vec![], vec!["cu".to_owned()], vec![]]);
-    let table_refs: Vec<Vec<String>> = create
+    let table_refs: Vec<Option<String>> = create
         .constraints
         .iter()
-        .map(|c| c.references.iter().map(dotted).collect())
+        .map(|constraint| match &constraint.kind {
+            TableConstraintKind::ForeignKey { references, .. } => Some(dotted(&references.table)),
+            _ => None,
+        })
         .collect();
-    assert_eq!(table_refs, [vec![], vec!["s.cu2".to_owned()], vec![]]);
+    assert_eq!(table_refs, [None, Some("s.cu2".to_owned()), None]);
+    assert!(create.not_checked.is_empty());
     assert!(create.columns.iter().all(|c| c.not_checked.is_empty()));
     assert!(create.constraints.iter().all(|c| c.not_checked.is_empty()));
 }
 
 #[test]
-fn column_expressions_are_kept_as_not_checked() {
+fn column_expressions_are_kept_as_expressions() {
     let sql = "CREATE TABLE t (a timestamp DEFAULT now(), b int CHECK (b > 0), CHECK (a > b))";
     let create = only_create(sql);
-    let spans = |parts: &[NotChecked]| -> Vec<(NotCheckedReason, String)> {
-        parts
-            .iter()
-            .map(|n| (n.reason.clone(), text(sql, &n.loc).to_owned()))
-            .collect()
+    let [a, b] = create.columns.as_slice() else {
+        panic!("{:?}", create.columns);
     };
-    assert_eq!(
-        spans(&create.columns[0].not_checked),
-        [(NotCheckedReason::ColumnExpression, "now()".to_owned())]
-    );
-    assert_eq!(
-        spans(&create.columns[1].not_checked),
-        [(NotCheckedReason::ColumnExpression, "b > 0".to_owned())]
-    );
-    assert_eq!(
-        spans(&create.constraints[0].not_checked),
-        [(NotCheckedReason::ColumnExpression, "a > b".to_owned())]
-    );
+    let ([default], [check], [table_check]) = (
+        a.constraints.as_slice(),
+        b.constraints.as_slice(),
+        create.constraints.as_slice(),
+    ) else {
+        panic!("not one constraint each: {create:?}");
+    };
+    let ColumnConstraintKind::Default(default) = &default.kind else {
+        panic!("{a:?}");
+    };
+    assert_eq!(text(sql, &default.loc), "now()");
+    assert!(matches!(default.value.kind, ExprKind::Call(_)));
+    let ColumnConstraintKind::Check(check) = &check.kind else {
+        panic!("{b:?}");
+    };
+    assert_eq!(text(sql, &check.loc), "b > 0");
+    let TableConstraintKind::Check(check) = &table_check.kind else {
+        panic!("{table_check:?}");
+    };
+    assert_eq!(text(sql, &check.loc), "a > b");
 }

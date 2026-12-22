@@ -1226,3 +1226,249 @@ fn a_dotted_schema_part_that_cannot_be_written_is_a_note_once() {
         ]
     );
 }
+
+/// Each statement binding does not analyse is one part, whatever lowering keeps of it.
+#[test]
+fn a_statement_beyond_queries_and_create_table_is_one_part() {
+    use StatementKind as Kind;
+    for (sql, reason) in [
+        (
+            "INSERT INTO t (a) SELECT (SELECT 1) FROM nope RETURNING a",
+            NotCheckedReason::StatementKind(Kind::Insert),
+        ),
+        (
+            "UPDATE t SET a = (SELECT 1) FROM nope",
+            NotCheckedReason::StatementKind(Kind::Update),
+        ),
+        (
+            "DELETE FROM t USING nope",
+            NotCheckedReason::StatementKind(Kind::Delete),
+        ),
+        (
+            "MERGE INTO t USING nope ON a WHEN MATCHED THEN DELETE",
+            NotCheckedReason::StatementKind(Kind::Merge),
+        ),
+        (
+            "ALTER TABLE t ADD a int REFERENCES nope",
+            NotCheckedReason::StatementKind(Kind::Alter),
+        ),
+        (
+            "DROP TABLE nope",
+            NotCheckedReason::StatementKind(Kind::Drop),
+        ),
+        (
+            "CREATE VIEW v AS SELECT * FROM nope",
+            NotCheckedReason::View,
+        ),
+    ] {
+        let model = bind_sql("", sql, &postgres());
+        assert_eq!(not_checked_parts(sql, &model), [(reason, sql)]);
+        assert!(model.references().is_empty(), "{sql}");
+        assert!(model.errors().is_empty(), "{sql}");
+    }
+}
+
+fn no_loc() -> chronicle_ast::Loc {
+    chronicle_ast::Loc(chronicle_source::Span {
+        file: FileId(0),
+        range: <_>::default(),
+    })
+}
+
+fn bind_built(statement: chronicle_ast::Statement) -> crate::Model {
+    let dialect = postgres();
+    crate::bind(
+        &[statement],
+        &InMemoryCatalog::new(Completeness::Complete),
+        dialect.name_rules(),
+        dialect.words(),
+        dialect.label(),
+    )
+}
+
+/// The query of `sql`, with `change` made to its `SELECT`.
+fn changed_select(
+    sql: &str,
+    change: impl FnOnce(&mut chronicle_ast::Select),
+) -> chronicle_ast::Statement {
+    let dialect = postgres();
+    let parsed = chronicle_authoring::parse(sql, &dialect);
+    let mut statement = lower(&parsed, dialect.name_rules(), FileId(0)).remove(0);
+    let chronicle_ast::Statement::Query(query) = &mut statement else {
+        panic!("{statement:?}");
+    };
+    let QueryBody::Select(select) = &mut query.body else {
+        panic!("{query:?}");
+    };
+    change(select);
+    statement
+}
+
+fn reasons(model: &crate::Model) -> Vec<NotCheckedReason> {
+    let parts = model.not_checked().iter();
+    parts.map(|part| part.reason.clone()).collect()
+}
+
+/// The places no grammar fills yet are counted as soon as a dialect lowers to them.
+#[test]
+fn the_places_only_a_dialect_fills_are_reported() {
+    use chronicle_ast::{Extension, Located, SelectItem, Statement, ValueOrDefault, Values};
+    let sql = "SELECT (SELECT 1) FROM t";
+    let subquery = |select: &chronicle_ast::Select| match &select.items.value[0] {
+        SelectItem::Expr { expr, .. } => expr.clone(),
+        SelectItem::Wildcard(_) => panic!("{select:?}"),
+    };
+    let base = [
+        NotCheckedReason::Clause(Clause::SelectList),
+        NotCheckedReason::SubqueryInExpression,
+    ];
+    let extension = NotCheckedReason::Extension {
+        construct: "connect by".to_owned(),
+    };
+    let cases: [(Statement, Vec<NotCheckedReason>); 3] = [
+        (
+            changed_select(sql, |select| {
+                select.qualify = Some(Located {
+                    value: subquery(select),
+                    loc: no_loc(),
+                });
+            }),
+            vec![
+                NotCheckedReason::Clause(Clause::Qualify),
+                NotCheckedReason::SubqueryInExpression,
+            ],
+        ),
+        (
+            changed_select(sql, |select| {
+                select.extensions.push(Extension {
+                    construct: "connect by".to_owned(),
+                    tokens: Vec::new(),
+                    parts: Vec::new(),
+                    loc: no_loc(),
+                });
+            }),
+            vec![extension],
+        ),
+        (
+            changed_select(sql, |select| select.from[0].table.lateral = true),
+            vec![NotCheckedReason::Clause(Clause::Lateral)],
+        ),
+    ];
+    for (statement, added) in cases {
+        let mut found = reasons(&bind_built(statement));
+        for reason in base.iter().chain(&added) {
+            let at = found.iter().position(|r| r == reason);
+            found.remove(at.unwrap_or_else(|| panic!("{reason:?} is not reported")));
+        }
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    let mut value = None;
+    let mut statement = changed_select(sql, |select| value = Some(subquery(select)));
+    let Statement::Query(query) = &mut statement else {
+        panic!("{statement:?}");
+    };
+    query.body = QueryBody::Values(Values {
+        rows: vec![value.into_iter().map(ValueOrDefault::Expr).collect()],
+        loc: no_loc(),
+    });
+    assert_eq!(
+        reasons(&bind_built(statement)),
+        [
+            NotCheckedReason::Values,
+            NotCheckedReason::SubqueryInExpression
+        ]
+    );
+}
+
+#[test]
+fn the_table_of_a_table_query_binds() {
+    use chronicle_ast::{Statement, TableSource as Source};
+    let mut name = None;
+    let mut statement = changed_select("SELECT * FROM nope", |select| {
+        if let Source::Name(table) = &select.from[0].table.source {
+            name = Some(table.clone());
+        }
+    });
+    let Statement::Query(query) = &mut statement else {
+        panic!("{statement:?}");
+    };
+    query.body = QueryBody::Table(name.unwrap());
+    let model = bind_built(statement);
+    assert_eq!(model.errors()[0].name(), "nope");
+    assert_eq!(
+        reasons(&model),
+        [NotCheckedReason::Clause(Clause::SelectList)]
+    );
+}
+
+/// A part a dialect could not place does not add a second report: the statement is already one.
+#[test]
+fn a_use_or_comment_with_a_part_not_checked_is_one_part() {
+    use chronicle_ast::{Comment, Ident, NotChecked, ObjectKind, ObjectRef, Statement, Use};
+    let name = chronicle_ast::ObjectName {
+        parts: vec![Ident {
+            value: "s".to_owned(),
+            quote: chronicle_ast::Quote::Unquoted,
+            loc: no_loc(),
+        }],
+        written: "s".to_owned(),
+        loc: no_loc(),
+    };
+    let left_over = || {
+        vec![NotChecked {
+            reason: NotCheckedReason::Other,
+            tokens: vec!["X".to_owned()],
+            loc: no_loc(),
+        }]
+    };
+    for (statement, kind) in [
+        (
+            Statement::Use(Use {
+                level: None,
+                name: name.clone(),
+                not_checked: left_over(),
+                loc: no_loc(),
+            }),
+            StatementKind::Use,
+        ),
+        (
+            Statement::Comment(Box::new(Comment {
+                object: ObjectRef::Named {
+                    kind: ObjectKind::Table,
+                    name: name.clone(),
+                },
+                text: None,
+                not_checked: left_over(),
+                loc: no_loc(),
+            })),
+            StatementKind::Comment,
+        ),
+    ] {
+        assert_eq!(
+            reasons(&bind_built(statement)),
+            [NotCheckedReason::StatementKind(kind)]
+        );
+    }
+}
+
+/// The index of the catalog's tables is built once for a `bind` call, whichever statements name the
+/// unknown tables. `INSERT` and `UPDATE` bind no table yet, so they read nothing (M22).
+#[test]
+fn every_kind_of_statement_shares_one_listing_of_the_catalog() {
+    let dialect = postgres();
+    let catalog = CountingCatalog {
+        inner: catalog_of(
+            "CREATE TABLE tab1 (a int); CREATE TABLE tab2 (a int)",
+            &dialect,
+            Completeness::Complete,
+        ),
+        handed_over: std::cell::Cell::new(0),
+    };
+    let sql = "INSERT INTO tbb1 VALUES (1); UPDATE tbb2 SET a = 1; SELECT 1 FROM tbb3; \
+               CREATE TABLE c (a int REFERENCES tbb4); CREATE TABLE d AS SELECT 1 FROM tbb5";
+    let model = bind_with(&catalog, sql, &dialect);
+    let names: Vec<_> = model.errors().iter().map(|error| error.name()).collect();
+    assert_eq!(names, ["tbb3", "tbb4", "tbb5"]);
+    assert_eq!(catalog.handed_over.get(), 2);
+}

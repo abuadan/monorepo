@@ -37,7 +37,30 @@ pub fn schema_changes(statements: &[Statement], rules: &NameRules) -> Vec<Schema
                         at: create.loc.0,
                     })
             }
-            Statement::Query(_) | Statement::NotChecked(_) | Statement::Error(_) => None,
+            // The catalog holds only the relations `CREATE TABLE` makes so far (M22, M24).
+            Statement::Query(_)
+            | Statement::Insert(_)
+            | Statement::Update(_)
+            | Statement::Delete(_)
+            | Statement::Merge(_)
+            | Statement::Truncate(_)
+            | Statement::CreateView(_)
+            | Statement::CreateSchema(_)
+            | Statement::CreateIndex(_)
+            | Statement::CreateSequence(_)
+            | Statement::CreateFunction(_)
+            | Statement::AlterTable(_)
+            | Statement::Drop(_)
+            | Statement::Set(_)
+            | Statement::Use(_)
+            | Statement::Transaction(_)
+            | Statement::Grant(_)
+            | Statement::Revoke(_)
+            | Statement::CreatePolicy(_)
+            | Statement::Comment(_)
+            | Statement::Extension(_)
+            | Statement::NotChecked(_)
+            | Statement::Error(_) => None,
         })
         .collect()
 }

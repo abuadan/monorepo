@@ -3,9 +3,10 @@
 use std::cell::OnceCell;
 
 use chronicle_ast::{
-    Clause, CreateTable, FromItem, Join, JoinCondition, Loc, Located, NotChecked, NotCheckedReason,
-    ObjectName, Query, QueryBody, Quote, Select, Statement, TableBody, TableRef, TableSource,
-    Visit,
+    Clause, ColumnConstraint, ColumnConstraintKind, ColumnDef, CreateTable, Extension, FromItem,
+    Join, JoinCondition, Loc, Located, NotChecked, NotCheckedReason, ObjectName, Query, QueryBody,
+    Quote, References, Select, Statement, StatementKind, TableBody, TableConstraint,
+    TableConstraintKind, TableRef, TableSource, Values, Visit,
 };
 use chronicle_catalog::{Catalog, Listing, Lookup, ObjectKey, Qualifier, TooManyNameParts};
 use chronicle_language::{DialectLabel, NameRules, Words};
@@ -40,14 +41,67 @@ pub fn bind(
     };
     let mut model = Model::new();
     for statement in statements {
-        match statement {
-            Statement::Query(query) => bind_query(&mut model, query, catalog, language),
-            Statement::CreateTable(create) => bind_create(&mut model, create, catalog, language),
-            Statement::NotChecked(part) => model.push_not_checked(part.into()),
-            Statement::Error(_) => {}
-        }
+        use StatementKind as Kind;
+        let (kind, loc) = match statement {
+            Statement::Query(query) => {
+                bind_query(&mut model, query, catalog, language);
+                continue;
+            }
+            Statement::CreateTable(create) => {
+                bind_create(&mut model, create, catalog, language);
+                continue;
+            }
+            Statement::CreateView(create) => {
+                model.push_not_checked(ReportedPart {
+                    reason: NotCheckedReason::View,
+                    span: create.loc.0,
+                });
+                continue;
+            }
+            Statement::Extension(statement) => {
+                model.push_not_checked(extension_part(&statement.extension));
+                continue;
+            }
+            Statement::NotChecked(part) => {
+                model.push_not_checked(part.into());
+                continue;
+            }
+            Statement::Error(_) => continue,
+            Statement::Insert(insert) => (Kind::Insert, &insert.loc),
+            Statement::Update(update) => (Kind::Update, &update.loc),
+            Statement::Delete(delete) => (Kind::Delete, &delete.loc),
+            Statement::Merge(merge) => (Kind::Merge, &merge.loc),
+            Statement::Truncate(truncate) => (Kind::Truncate, &truncate.loc),
+            Statement::CreateSchema(create) => (Kind::CreateSchema, &create.loc),
+            Statement::CreateIndex(create) => (Kind::CreateIndex, &create.loc),
+            Statement::CreateSequence(create) => (Kind::CreateSequence, &create.loc),
+            Statement::CreateFunction(create) => (Kind::CreateFunction, &create.loc),
+            Statement::AlterTable(alter) => (Kind::Alter, &alter.loc),
+            Statement::Drop(drop) => (Kind::Drop, &drop.loc),
+            Statement::Set(set) => (Kind::Set, &set.loc),
+            Statement::Use(node) => (Kind::Use, &node.loc),
+            Statement::Transaction(transaction) => (Kind::Transaction, &transaction.loc),
+            Statement::Grant(grant) => (Kind::Grant, &grant.loc),
+            Statement::Revoke(revoke) => (Kind::Revoke, &revoke.loc),
+            Statement::CreatePolicy(create) => (Kind::CreatePolicy, &create.loc),
+            Statement::Comment(comment) => (Kind::Comment, &comment.loc),
+        };
+        // Nothing in the statement is bound yet, so it is one part (M22).
+        model.push_not_checked(ReportedPart {
+            reason: NotCheckedReason::StatementKind(kind),
+            span: loc.0,
+        });
     }
     model
+}
+
+fn extension_part(extension: &Extension) -> ReportedPart {
+    ReportedPart {
+        reason: NotCheckedReason::Extension {
+            construct: extension.construct.clone(),
+        },
+        span: extension.loc.0,
+    }
 }
 
 /// The parts of the dialect binding reads.
@@ -77,27 +131,116 @@ impl<'c> Known<'c> {
 /// A `CREATE TABLE`: the tables its column list refers to bind like any table reference, and the
 /// parts of the column list not analysed yet are kept, all in source order.
 fn bind_create(model: &mut Model, create: &CreateTable, catalog: &Known<'_>, language: &Parts<'_>) {
-    let mut references: Vec<&ObjectName> = Vec::new();
-    let mut parts: Vec<ReportedPart> = Vec::new();
-    for column in &create.columns {
-        references.extend(&column.references);
-        parts.extend(column.not_checked.iter().map(ReportedPart::from));
+    let CreateTable {
+        or_replace: _,
+        temporary: _,
+        if_not_exists: _,
+        name: _,
+        body,
+        columns,
+        constraints,
+        not_checked,
+        loc: _,
+    } = create;
+    let mut list = ColumnList::default();
+    for column in columns {
+        list.column(column);
     }
-    for constraint in &create.constraints {
-        references.extend(&constraint.references);
-        parts.extend(constraint.not_checked.iter().map(ReportedPart::from));
+    for constraint in constraints {
+        list.table_constraint(constraint);
     }
+    list.parts(not_checked);
+    let ColumnList {
+        mut references,
+        mut parts,
+    } = list;
     references.sort_by_key(|name| name.loc.0.range.start());
     for name in references {
         bind_reference(model, name, catalog, language);
     }
-    match &create.body {
+    match body {
         TableBody::Query(query) => bind_query(model, query, catalog, language),
         TableBody::Columns => {}
     }
     parts.sort_by_key(|part| part.span.range.start());
     for part in parts {
         model.push_not_checked(part);
+    }
+}
+
+/// What a column list holds for binding: the tables its constraints refer to, and every part binding
+/// does not analyse yet. The plain constraints (`NOT NULL`, `PRIMARY KEY`, ...), the types and the
+/// names have nothing to check until M23.
+#[derive(Default)]
+struct ColumnList<'a> {
+    references: Vec<&'a ObjectName>,
+    parts: Vec<ReportedPart>,
+}
+
+impl<'a> ColumnList<'a> {
+    fn parts(&mut self, parts: &[NotChecked]) {
+        self.parts.extend(parts.iter().map(ReportedPart::from));
+    }
+
+    fn expression(&mut self, loc: &Loc) {
+        self.parts.push(ReportedPart {
+            reason: NotCheckedReason::ColumnExpression,
+            span: loc.0,
+        });
+    }
+
+    fn references(&mut self, references: &'a References) {
+        let References { table, columns: _ } = references;
+        self.references.push(table);
+    }
+
+    fn column(&mut self, column: &'a ColumnDef) {
+        let ColumnDef {
+            name: _,
+            data_type: _,
+            constraints,
+            not_checked,
+            loc: _,
+        } = column;
+        for constraint in constraints {
+            let ColumnConstraint {
+                name: _,
+                kind,
+                not_checked,
+                loc: _,
+            } = constraint;
+            match kind {
+                ColumnConstraintKind::NotNull
+                | ColumnConstraintKind::Null
+                | ColumnConstraintKind::PrimaryKey
+                | ColumnConstraintKind::Unique => {}
+                ColumnConstraintKind::Default(Located { value: _, loc })
+                | ColumnConstraintKind::Check(Located { value: _, loc }) => self.expression(loc),
+                ColumnConstraintKind::References(references) => self.references(references),
+                ColumnConstraintKind::NotChecked(part) => self.parts.push(part.into()),
+            }
+            self.parts(not_checked);
+        }
+        self.parts(not_checked);
+    }
+
+    fn table_constraint(&mut self, constraint: &'a TableConstraint) {
+        let TableConstraint {
+            name: _,
+            kind,
+            not_checked,
+            loc: _,
+        } = constraint;
+        match kind {
+            TableConstraintKind::PrimaryKey(_) | TableConstraintKind::Unique(_) => {}
+            TableConstraintKind::ForeignKey {
+                columns: _,
+                references,
+            } => self.references(references),
+            TableConstraintKind::Check(Located { value: _, loc }) => self.expression(loc),
+            TableConstraintKind::NotChecked(part) => self.parts.push(part.into()),
+        }
+        self.parts(not_checked);
     }
 }
 
@@ -157,6 +300,12 @@ impl<'a> Found<'a> {
         match body {
             QueryBody::Select(select) => self.select(select),
             QueryBody::Query(inner) => self.query(inner),
+            QueryBody::Values(values) => self.values(values),
+            // `TABLE t` is `SELECT * FROM t`: the table binds, and its columns are not listed yet.
+            QueryBody::Table(name) => {
+                self.not_checked(NotCheckedReason::Clause(Clause::SelectList), &name.loc);
+                self.tables.push(name);
+            }
             QueryBody::NotChecked(part) => self.parts.push(part.into()),
             QueryBody::SetOperation(_) => {
                 return self.not_checked(NotCheckedReason::SetOperation, loc);
@@ -174,6 +323,11 @@ impl<'a> Found<'a> {
         }
     }
 
+    fn values(&mut self, values: &Values) {
+        self.not_checked(NotCheckedReason::Values, &values.loc);
+        Inside(&mut self.parts).visit_values(values);
+    }
+
     fn select(&mut self, select: &'a Select) {
         let Select {
             quantifier,
@@ -183,6 +337,8 @@ impl<'a> Found<'a> {
             group_by,
             having,
             windows,
+            qualify,
+            extensions,
             not_checked,
             loc: _,
         } = select;
@@ -201,7 +357,11 @@ impl<'a> Found<'a> {
                 self.join(join);
             }
         }
-        for (clause, condition) in [(Clause::Where, where_clause), (Clause::Having, having)] {
+        for (clause, condition) in [
+            (Clause::Where, where_clause),
+            (Clause::Having, having),
+            (Clause::Qualify, qualify),
+        ] {
             if let Some(Located { value, loc }) = condition {
                 self.clause(clause, loc, |inside| inside.visit_expr(value));
             }
@@ -218,6 +378,7 @@ impl<'a> Found<'a> {
                     .for_each(|window| inside.visit_named_window(window));
             });
         }
+        self.parts.extend(extensions.iter().map(extension_part));
         self.parts
             .extend(not_checked.iter().map(ReportedPart::from));
     }
@@ -239,10 +400,14 @@ impl<'a> Found<'a> {
 
     fn table(&mut self, table: &'a TableRef, report: AliasReport) {
         let TableRef {
+            lateral,
             source,
             alias,
-            loc: _,
+            loc,
         } = table;
+        if *lateral {
+            self.not_checked(NotCheckedReason::Clause(Clause::Lateral), loc);
+        }
         match source {
             TableSource::Name(name) => self.tables.push(name),
             TableSource::Subquery(query) => {

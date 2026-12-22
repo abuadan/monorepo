@@ -1,6 +1,6 @@
 //! Queries: `SELECT`, set operations, `WITH`, and everything in a `SELECT`'s clauses.
 
-use crate::{Chain, Expr, Ident, Loc, NotChecked, ObjectName};
+use crate::{Chain, Expr, Extension, Ident, Loc, NotChecked, ObjectName, Values};
 
 pub use chronicle_views::{NullsPlacement, SortDirection};
 
@@ -42,6 +42,10 @@ pub enum QueryBody {
     /// A bracketed query with a `WITH`, `ORDER BY` or `LIMIT` of its own. Brackets around anything
     /// else change nothing and are dropped.
     Query(Box<Query>),
+    /// `VALUES (1), (2)`.
+    Values(Values),
+    /// `TABLE t`: every column and row of a table.
+    Table(ObjectName),
     /// A body of a shape not lowered yet.
     NotChecked(NotChecked),
 }
@@ -129,6 +133,11 @@ pub struct Select {
     pub having: Option<Located<Expr>>,
     /// The windows `WINDOW` names.
     pub windows: Option<Located<Vec<NamedWindow>>>,
+    /// The condition of `QUALIFY`, which filters on a window's result. No core grammar produces it;
+    /// a dialect lowers to it (M20-07).
+    pub qualify: Option<Located<Expr>>,
+    /// Clauses only the dialect has, lowered to extensions, in source order (M20-07).
+    pub extensions: Vec<Extension>,
     /// Clauses and joins the dialect added, which have no place of their own until the dialect
     /// lowers them (M20-07), and any part of a shape not lowered yet, in source order.
     pub not_checked: Vec<NotChecked>,
@@ -195,6 +204,9 @@ pub struct FromItem {
 /// A table in `FROM` or after `JOIN`, with its alias.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TableRef {
+    /// Whether `LATERAL` is written: the table can read the ones before it in `FROM`. No core
+    /// grammar produces it; a dialect lowers to it.
+    pub lateral: bool,
     /// The table.
     pub source: TableSource,
     /// Its alias; the location includes `AS`.

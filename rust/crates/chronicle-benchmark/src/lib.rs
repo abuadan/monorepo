@@ -534,9 +534,10 @@ mod tests {
         }
     }
 
-    /// Every case lowers without a panic, the ones the dialect rejects included, and a visitor walks the result. In
-    /// a case the dialect accepts, lowering knows the shape of every part of a query: only what a
-    /// dialect added may be kept as not checked.
+    /// Every case lowers without a panic, the ones the dialect rejects included, and a visitor walks
+    /// the result. In a case the dialect accepts, lowering knows the shape of every statement and of
+    /// every part of one: no statement is kept whole as not checked for its kind or as a view, and no
+    /// part is of an unknown shape. Only what a dialect added may be kept as not checked.
     #[test]
     fn every_corpus_case_lowers() {
         use chronicle::FileId;
@@ -544,7 +545,12 @@ mod tests {
         struct UnknownShapes(Vec<NotChecked>);
         impl Visit for UnknownShapes {
             fn visit_not_checked(&mut self, part: &NotChecked) {
-                if part.reason == NotCheckedReason::Other {
+                if matches!(
+                    part.reason,
+                    NotCheckedReason::Other
+                        | NotCheckedReason::StatementKind(_)
+                        | NotCheckedReason::View
+                ) {
                     self.0.push(part.clone());
                 }
             }

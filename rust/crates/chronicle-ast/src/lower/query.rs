@@ -261,13 +261,19 @@ impl Lowerer<'_> {
 
     /// `(a, b)`, to the end of `cursor`.
     fn names_in_brackets(&self, cursor: &mut Cursor) -> Option<Vec<Ident>> {
+        let names = self.bracketed_names(cursor)?;
+        cursor.is_empty().then_some(names)
+    }
+
+    /// `(a, b)`.
+    pub(super) fn bracketed_names(&self, cursor: &mut Cursor) -> Option<Vec<Ident>> {
         cursor.expect("(")?;
         let mut names = vec![self.name(cursor)?];
         while cursor.eat(",") {
             names.push(self.name(cursor)?);
         }
         cursor.expect(")")?;
-        cursor.is_empty().then_some(names)
+        Some(names)
     }
 
     /// A `SELECT`, with the `ORDER BY` and `LIMIT` the grammar puts in it. The walk is over the
@@ -285,6 +291,8 @@ impl Lowerer<'_> {
             group_by: None,
             having: None,
             windows: None,
+            qualify: None,
+            extensions: Vec::new(),
             not_checked: Vec::new(),
             loc: self.loc(node),
         });
@@ -385,7 +393,7 @@ impl Lowerer<'_> {
         Some(self.located(node, windows))
     }
 
-    fn located<T>(&self, node: &SyntaxNode, value: T) -> Located<T> {
+    pub(super) fn located<T>(&self, node: &SyntaxNode, value: T) -> Located<T> {
         Located {
             value,
             loc: self.loc(node),
@@ -393,7 +401,7 @@ impl Lowerer<'_> {
     }
 
     /// `word condition`.
-    fn condition(&self, node: &SyntaxNode, word: &str) -> Option<Located<Expr>> {
+    pub(super) fn condition(&self, node: &SyntaxNode, word: &str) -> Option<Located<Expr>> {
         let mut cursor = Cursor::over(node);
         cursor.expect(word)?;
         let condition = self.operand(&mut cursor)?;
@@ -401,7 +409,7 @@ impl Lowerer<'_> {
         Some(self.located(node, condition))
     }
 
-    fn expr_list(&self, cursor: &mut Cursor) -> Option<Vec<Expr>> {
+    pub(super) fn expr_list(&self, cursor: &mut Cursor) -> Option<Vec<Expr>> {
         let mut items = vec![self.operand(cursor)?];
         while cursor.eat(",") {
             items.push(self.operand(cursor)?);
@@ -546,10 +554,11 @@ impl Lowerer<'_> {
     }
 
     /// A table with its alias. A part this does not expect makes the whole reference not checked.
-    fn table_ref(&self, node: &SyntaxNode) -> TableRef {
+    pub(super) fn table_ref(&self, node: &SyntaxNode) -> TableRef {
         let loc = self.loc(node);
         self.table_ref_parts(node, loc.clone())
             .unwrap_or_else(|| TableRef {
+                lateral: false,
                 source: self.table_not_checked(node),
                 alias: None,
                 loc,
@@ -574,7 +583,12 @@ impl Lowerer<'_> {
             None => None,
         };
         cursor.finish()?;
-        Some(TableRef { source, alias, loc })
+        Some(TableRef {
+            lateral: false,
+            source,
+            alias,
+            loc,
+        })
     }
 
     /// A source of no known shape, reported whole. If it holds dialect syntax, that is the reason.

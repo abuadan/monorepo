@@ -136,7 +136,7 @@ _Avoid_: role, private kind
 An AST node for dialect syntax with no building block behind it; what Chronicle needs to bind it is a dialect declaration.
 
 **Statement effect**:
-What a statement does: read, write, schema change, session change or none.
+What a statement does: read, write, schema change (access statements included), session change or none. A statement not lowered or not declared, and a query with a part not checked, has an unknown effect, which is not none.
 
 **Binding**:
 Connecting each name in a statement to what it refers to, and each expression to its type; the step that produces the semantic model.

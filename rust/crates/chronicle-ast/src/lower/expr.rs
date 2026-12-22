@@ -11,7 +11,7 @@ use super::cursor::Cursor;
 use super::{Lowerer, lower_ident, lower_path, significant_tokens, with_parentheses, written};
 use crate::{
     Arg, BinaryOp, Call, CallPart, CastStyle, Chain, Expr, ExprKind, Ident, InSet, IsTest, Link,
-    Literal, LiteralKind, Loc, NotCheckedReason, ObjectName, Over, Quantifier, Query,
+    Literal, LiteralKind, Loc, Located, NotCheckedReason, ObjectName, Over, Quantifier, Query,
     SetQuantifier, StructField, TypeName, UnaryOp, WhenBranch, Wildcard,
 };
 
@@ -58,6 +58,16 @@ impl Lowerer<'_> {
             kind: ExprKind::Literal(literal),
             loc,
         })
+    }
+
+    /// The next operand at its location as written, with the brackets around it.
+    pub(super) fn operand_as_written(&self, cursor: &mut Cursor) -> Option<Located<Expr>> {
+        if let Some(node) = cursor.expr_node() {
+            return Some(self.located(&node, self.expr(&node)));
+        }
+        let value = self.operand(cursor)?;
+        let loc = value.loc.clone();
+        Some(Located { value, loc })
     }
 
     pub(super) fn boxed_operand(&self, cursor: &mut Cursor) -> Option<Box<Expr>> {
@@ -230,7 +240,7 @@ impl Lowerer<'_> {
     }
 
     /// The items of a comma-separated list, up to and with the token `close`; possibly none.
-    fn list_until<T>(
+    pub(super) fn list_until<T>(
         &self,
         cursor: &mut Cursor,
         close: &str,
@@ -260,18 +270,23 @@ impl Lowerer<'_> {
 
     /// A column's name. Each segment is one part, whatever its quote.
     fn column(&self, cursor: &mut Cursor) -> Option<ExprKind> {
-        let node = cursor.node(SyntaxKind::Path)?;
-        let parts = chronicle_views::children::<chronicle_views::NameRef>(&node)
+        let name = self.column_path(&cursor.node(SyntaxKind::Path)?)?;
+        Some(ExprKind::Column(name))
+    }
+
+    /// The name of a column, in a `Path` node.
+    pub(super) fn column_path(&self, node: &SyntaxNode) -> Option<ObjectName> {
+        let parts = chronicle_views::children::<chronicle_views::NameRef>(node)
             .map(|name| self.ident(chronicle_views::AstNode::syntax(&name)))
             .collect::<Option<Vec<_>>>()?;
         if parts.is_empty() {
             return None;
         }
-        Some(ExprKind::Column(ObjectName {
+        Some(ObjectName {
             parts,
-            written: super::written_text(&node),
-            loc: self.loc(&node),
-        }))
+            written: super::written_text(node),
+            loc: self.loc(node),
+        })
     }
 
     /// The next name, one that refers to something or one that defines it.
@@ -542,7 +557,7 @@ impl Lowerer<'_> {
         })
     }
 
-    fn type_name(&self, node: &SyntaxNode) -> TypeName {
+    pub(super) fn type_name(&self, node: &SyntaxNode) -> TypeName {
         TypeName {
             written: spaced_text(node),
             loc: self.loc(node),

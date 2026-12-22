@@ -14,7 +14,11 @@ use chronicle::{
 use chronicle_dialects::ansi;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+mod built;
+mod equality;
+mod nodes;
 mod queries;
+
 mod statements;
 
 /// A dialect over ANSI, with `lexical` as its lexing.

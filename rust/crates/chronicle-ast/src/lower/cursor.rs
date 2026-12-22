@@ -46,15 +46,30 @@ impl Cursor {
         self.is_empty().then_some(())
     }
 
-    /// Takes the next token if it is the word or symbol `text`; a literal never is one.
-    pub(super) fn eat(&mut self, text: &str) -> bool {
+    /// Takes the next child, whatever it is.
+    pub(super) fn any(&mut self) -> Option<SyntaxElement> {
+        self.rest.next()
+    }
+
+    /// Whether the next child is the word or symbol `text`; a literal never is one.
+    pub(super) fn at(&mut self, text: &str) -> bool {
         self.rest
-            .next_if(|element| {
-                element
-                    .as_token()
-                    .is_some_and(|token| is_word_or_symbol(token, text))
-            })
-            .is_some()
+            .peek()
+            .and_then(SyntaxElement::as_token)
+            .is_some_and(|token| is_word_or_symbol(token, text))
+    }
+
+    /// Takes the next token if it is the word or symbol `text`, giving where it is.
+    pub(super) fn take(&mut self, text: &str) -> Option<TextRange> {
+        self.at(text)
+            .then(|| self.rest.next())
+            .flatten()
+            .map(|element| element.text_range())
+    }
+
+    /// Takes the next token if it is the word or symbol `text`.
+    pub(super) fn eat(&mut self, text: &str) -> bool {
+        self.take(text).is_some()
     }
 
     /// Takes the word or symbol `text`, or gives up.
@@ -97,12 +112,16 @@ impl Cursor {
             .map(|star| star.text_range())
     }
 
-    /// Takes the next child if it is a word or a symbol, upper-cased.
-    pub(super) fn word(&mut self) -> Option<String> {
+    /// Takes the next child if it is a word or a symbol.
+    pub(super) fn token(&mut self) -> Option<SyntaxToken> {
         self.rest
             .next_if(|element| element.as_token().is_some() && !is_literal(element.kind()))
             .and_then(SyntaxElement::into_token)
-            .map(|token| token.text().to_ascii_uppercase())
+    }
+
+    /// Takes the next child if it is a word or a symbol, upper-cased.
+    pub(super) fn word(&mut self) -> Option<String> {
+        self.token().map(|token| token.text().to_ascii_uppercase())
     }
 
     /// Takes every word and symbol up to the next node or literal, upper-cased and joined by one

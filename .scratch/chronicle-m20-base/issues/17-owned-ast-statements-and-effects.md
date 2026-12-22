@@ -53,3 +53,41 @@ Tests first (conventions.md).
 ## Docs
 
 - design.md, the structures (owned AST); `chronicle-ast` `//!` docs
+
+## Answer
+
+Built on 22 December 2026.
+
+**The shape.** `Statement` (`chronicle-ast/src/statement.rs`) has a node for every statement in Touches, `Extension` and `NotChecked` included. `Statement::effect()` (`effect.rs`) derives the effect from the node, so a rewrite with `VisitMut` cannot leave it out of date; only an `ExtensionStatement` stores one, the effect its dialect declares. A statement that is not lowered, has a syntax error or declares no effect is `Effect::Unknown`, which is not `Effect::None`. So is a query with a `NotChecked` part or an `Extension` at any depth, because that part could write; only a query read whole is `Read`. A `Write` says what the read parts say: the statement's `not_checked` parts must be read with it, as an `INSERT` with an unread `ON CONFLICT DO UPDATE` also changes rows. `QueryBody` has `Values` and `Table`, `Select` has `qualify` and `extensions`, and `TableRef` has `lateral`. Column and table constraints, the `CREATE TABLE` options and `ColumnDef::data_type: Option<TypeName>` are kept. `Visit` and `VisitMut` reach the new nodes.
+
+**Lowering** (`lower/statement.rs`) builds what `ansi`'s grammar parses. A statement, `ALTER` action or constraint missing a part it needs is kept whole as not checked; words and nodes left over go into its `not_checked`. The other nodes are shapes only.
+
+**Binder.** A query and `CREATE TABLE` are bound as before. A `VALUES` body, `TABLE t`, `QUALIFY`, `LATERAL` and extensions are reported as not checked (the table of `TABLE t` binds). A view and every other statement are one not-checked part each.
+
+**Corpus.** `every_corpus_case_lowers` in `chronicle-benchmark` now also fails on an accepted case whose statement is kept whole as not checked for its kind or as a view. It passes over every corpus, the frozen Postgres one included. Breaking the lowering of `INSERT`, `UPDATE`, `DELETE`, `ALTER` or `DROP` makes it fail; breaking `MERGE` does not, so no accepted case covers it.
+
+**Effects.** `GRANT`, `REVOKE`, `CREATE POLICY` and `COMMENT ON` are schema changes; nothing about access is stored or computed (D15). `CREATE TABLE ... AS` is a schema change, not a write. Transaction control has the effect none.
+
+**Deviations.**
+
+- A `CREATE TABLE` node missing a needed part is now `NotChecked(StatementKind(CreateTable))`, which the binder reports. It was `Statement::Error`, which the binder skips silently. `StatementKind::CreateTable` exists only for this case.
+- `MERGE INTO` a subquery, and a view with no query or with table constraints, are kept whole as not checked.
+
+**Left out, for 20 and 21.** These have no place in the AST yet:
+
+- `ON CONFLICT`; until it has one, an `INSERT` carries it in `not_checked`, and its `Write` says only `Insert`
+- `WITH` before `INSERT`, `UPDATE`, `DELETE` or `MERGE`
+- data-modifying CTEs: one that reached a `Query` as a `NotChecked` part makes the effect unknown; its place must give the statement the write's effect, not `Read`
+- table functions in `FROM`
+- `SELECT ... INTO` and `FOR UPDATE`; as parts not checked they make the query's effect unknown
+- `ALTER ... OWNER TO`
+- `ALTER TABLE`: `ADD COLUMN IF NOT EXISTS`, `SET` and `DROP DEFAULT`, `SET` and `DROP NOT NULL`, `DROP`, `RENAME` and `VALIDATE CONSTRAINT`, `ENABLE ROW LEVEL SECURITY`. An action lowering does not know stays `AlterAction::NotChecked`, and the statement's effect is still `SchemaChange`
+- `ALTER` of an index, sequence, schema or function
+- `MERGE ... DO NOTHING`
+- `SET (a, b) = (...)`
+- generated and identity columns
+- `RELEASE SAVEPOINT`
+
+**For M28.** `COMMIT` has the effect none, so D65's guard, as worded, lets it through.
+
+**Not measured.** Lowering speed.

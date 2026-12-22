@@ -677,3 +677,60 @@ fn a_second_clause_of_one_kind_does_not_replace_the_first() {
         assert_eq!(reported, [second], "{sql}");
     }
 }
+
+/// `INTOX t`: a clause only a dialect has, which for all core analysis knows writes to `t`.
+#[derive(Debug)]
+struct IntoX;
+
+impl SyntaxHook for IntoX {
+    fn first_words(&self) -> FirstWords {
+        FirstWords::word(Word::other("INTOX"))
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        p.wrap(p.node_self(), |p| {
+            p.expect(&Terminal::Word(Word::other("INTOX")))?;
+            p.name_path(chronicle::spec::NamePosition::Table)
+        })
+    }
+}
+
+/// A part that is not read can write (D23), so a query holding one at any depth does not only read.
+#[test]
+fn a_query_with_a_part_that_is_not_checked_has_no_known_effect() {
+    let syntax = over_ansi("unread", ansi::dialect().lexical().clone())
+        .reserve(["SERIES", "INTOX"].map(Word::other))
+        .query_term(Series)
+        .clause::<ansi::Select>(IntoX, After(ansi::Having))
+        .build()
+        .unwrap();
+    let effect = |sql: &str| {
+        let parsed = parse(sql, &syntax);
+        assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
+        let statements = lower(&parsed, ansi::dialect().name_rules(), FileId(0));
+        let [statement @ Statement::Query(_)] = statements.as_slice() else {
+            panic!("{sql}: {statements:?}");
+        };
+        format!("{:?}", statement.effect())
+    };
+    for sql in [
+        // A clause.
+        "SELECT a FROM t INTOX u",
+        // A query term.
+        "(SERIES 3)",
+        "SELECT a UNION SERIES 3",
+        // Nested.
+        "SELECT (SELECT a INTOX u)",
+        "SELECT a FROM (SERIES 3) AS s",
+        "WITH s AS (SERIES 3) SELECT a FROM s",
+        "SELECT a UNION SELECT b WHERE c IN (SELECT d INTOX u)",
+    ] {
+        assert_eq!(effect(sql), "Unknown(NotChecked)", "{sql}");
+    }
+    for sql in [
+        "SELECT a FROM t",
+        "WITH s AS (SELECT 1) SELECT (SELECT a FROM s) FROM t UNION SELECT b ORDER BY 1",
+    ] {
+        assert_eq!(effect(sql), "Read", "{sql}");
+    }
+}

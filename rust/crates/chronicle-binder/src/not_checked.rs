@@ -44,12 +44,17 @@ fn message(reason: &NotCheckedReason) -> String {
         NotCheckedReason::SubqueryInExpression => {
             "subqueries outside `FROM` are not checked yet".to_owned()
         }
+        NotCheckedReason::Values => "`VALUES` queries are not checked yet".to_owned(),
         NotCheckedReason::StatementKind(kind) => {
             format!("{} statements are not checked yet", statement_word(*kind))
         }
         NotCheckedReason::View => "views are not checked yet".to_owned(),
         NotCheckedReason::ColumnExpression => {
             "expressions in a column list are not checked yet".to_owned()
+        }
+        NotCheckedReason::FunctionBody => "function bodies are not checked yet".to_owned(),
+        NotCheckedReason::Extension { construct } => {
+            format!("the dialect's `{construct}` is not checked yet")
         }
         NotCheckedReason::DialectSyntax {
             dialect,
@@ -66,10 +71,12 @@ fn clause_message(clause: Clause) -> &'static str {
         Clause::SelectList => "the select list is not checked yet",
         Clause::TableAlias => "table aliases are not checked yet",
         Clause::Join => "join kinds and conditions are not checked yet",
+        Clause::Lateral => "`LATERAL` is not checked yet",
         Clause::Where => "the `WHERE` clause is not checked yet",
         Clause::GroupBy => "the `GROUP BY` clause is not checked yet",
         Clause::Having => "the `HAVING` clause is not checked yet",
         Clause::Window => "the `WINDOW` clause is not checked yet",
+        Clause::Qualify => "the `QUALIFY` clause is not checked yet",
         Clause::OrderBy => "the `ORDER BY` clause is not checked yet",
         Clause::Limit => "the `LIMIT` clause is not checked yet",
     }
@@ -98,6 +105,19 @@ fn statement_word(kind: StatementKind) -> &'static str {
         StatementKind::Merge => "`MERGE`",
         StatementKind::Alter => "`ALTER`",
         StatementKind::Drop => "`DROP`",
+        StatementKind::Truncate => "`TRUNCATE`",
+        StatementKind::CreateTable => "`CREATE TABLE`",
+        StatementKind::CreateSchema => "`CREATE SCHEMA`",
+        StatementKind::CreateIndex => "`CREATE INDEX`",
+        StatementKind::CreateSequence => "`CREATE SEQUENCE`",
+        StatementKind::CreateFunction => "`CREATE FUNCTION`",
+        StatementKind::Set => "`SET`",
+        StatementKind::Use => "`USE`",
+        StatementKind::Transaction => "transaction control",
+        StatementKind::Grant => "`GRANT`",
+        StatementKind::Revoke => "`REVOKE`",
+        StatementKind::CreatePolicy => "`CREATE POLICY`",
+        StatementKind::Comment => "`COMMENT ON`",
         StatementKind::Other => "this kind of",
     }
 }

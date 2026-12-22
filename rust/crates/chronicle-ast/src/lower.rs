@@ -6,18 +6,15 @@ use chronicle_source::{FileId, Span};
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 use chronicle_views::{self as views, AstNode};
 
-use crate::{
-    ColumnDef, CreateTable, Ident, Loc, NotChecked, NotCheckedReason, ObjectName, Quote, Statement,
-    StatementKind, TableBody, TableConstraint,
-};
+use crate::{Ident, Loc, NotChecked, NotCheckedReason, ObjectName, Quote, Statement};
 
 mod cursor;
 mod expr;
 mod ownership;
 mod query;
+mod statement;
 
-/// What lowering queries and expressions needs: how to read the dialect's nodes and names, and the
-/// file locations point into.
+/// What lowering needs: how to read the dialect's nodes and names, and the file locations point into.
 struct Lowerer<'a> {
     dialect: &'a DialectNodes<'a>,
     file: FileId,
@@ -36,7 +33,11 @@ impl Lowerer<'_> {
     }
 
     fn not_checked(&self, reason: NotCheckedReason, node: &SyntaxNode) -> NotChecked {
-        not_checked(reason, node, self.file)
+        NotChecked {
+            reason,
+            tokens: significant_tokens(node).map(|t| written(&t)).collect(),
+            loc: self.loc(node),
+        }
     }
 }
 
@@ -44,12 +45,16 @@ impl Lowerer<'_> {
 /// fails: a broken statement becomes
 /// [`Statement::Error`] and the statements around it still lower.
 ///
-/// A statement is broken when a parse error is attributed to it, when its subtree holds an error
-/// node, or when a part it needs is missing. A parse error belongs to a statement when it starts
+/// A statement is broken when a parse error is attributed to it or when its subtree holds an error
+/// node. A parse error belongs to a statement when it starts
 /// inside it, or after it with only whitespace and comments in between; an error with anything
 /// else in between (a `;`, say) belongs to no statement and marks none as broken.
 pub fn lower(parse: &Parse, name_rules: &NameRules, file: FileId) -> Vec<Statement> {
     let dialect = DialectNodes::of(parse, name_rules);
+    let lowerer = Lowerer {
+        dialect: &dialect,
+        file,
+    };
     let root = parse.syntax();
     let Some(root) = views::Root::cast(root) else {
         return Vec::new();
@@ -64,8 +69,7 @@ pub fn lower(parse: &Parse, name_rules: &NameRules, file: FileId) -> Vec<Stateme
         if broken || has_error_node(statement.syntax()) {
             return Statement::Error(loc);
         }
-        lower_statement(statement, &dialect, file)
-            .unwrap_or(Statement::Error(loc_of(statement.syntax(), file)))
+        lowerer.statement(statement)
     });
     let mut out = Vec::with_capacity(nodes.len());
     let mut stray: Option<TextRange> = None;
@@ -146,132 +150,6 @@ fn has_error_node(node: &SyntaxNode) -> bool {
     node.descendants().any(|n| n.kind() == SyntaxKind::Error)
 }
 
-/// `None` when the statement lacks a part it needs.
-fn lower_statement(
-    statement: &views::Statement,
-    dialect: &DialectNodes<'_>,
-    file: FileId,
-) -> Option<Statement> {
-    let not_checked = |reason: NotCheckedReason| {
-        Some(Statement::NotChecked(not_checked(
-            reason,
-            statement.syntax(),
-            file,
-        )))
-    };
-    match statement {
-        views::Statement::Create(create) => match create.kind()? {
-            views::CreateKind::View => not_checked(NotCheckedReason::View),
-            views::CreateKind::Table => {
-                let name = lower_path(&create.path()?, dialect, file)?;
-                let body = match create.query() {
-                    None => TableBody::Columns,
-                    Some(query) => TableBody::Query(Box::new(lower_query(&query, dialect, file))),
-                };
-                let columns = create
-                    .columns()
-                    .map(|column| lower_column(&column, dialect, file))
-                    .collect::<Option<Vec<_>>>()?;
-                let constraints = create
-                    .constraints()
-                    .map(|constraint| lower_table_constraint(&constraint, dialect, file))
-                    .collect();
-                Some(Statement::CreateTable(CreateTable {
-                    name,
-                    body,
-                    columns,
-                    constraints,
-                    loc: loc_of(create.syntax(), file),
-                }))
-            }
-        },
-        views::Statement::Query(query) => Some(Statement::Query(Box::new(lower_query(
-            query, dialect, file,
-        )))),
-        views::Statement::Insert(_) => not_checked(kind(StatementKind::Insert)),
-        views::Statement::Update(_) => not_checked(kind(StatementKind::Update)),
-        views::Statement::Delete(_) => not_checked(kind(StatementKind::Delete)),
-        views::Statement::Merge(_) => not_checked(kind(StatementKind::Merge)),
-        views::Statement::Alter(_) => not_checked(kind(StatementKind::Alter)),
-        views::Statement::Drop(_) => not_checked(kind(StatementKind::Drop)),
-        views::Statement::Other(_) => not_checked(
-            dialect
-                .reason(statement.syntax().kind())
-                .unwrap_or(kind(StatementKind::Other)),
-        ),
-    }
-}
-
-fn lower_column(
-    column: &views::ColumnDef,
-    dialect: &DialectNodes<'_>,
-    file: FileId,
-) -> Option<ColumnDef> {
-    let name = column.name()?;
-    let name = lower_ident(name.text()?, name.syntax(), dialect, file);
-    let data_type = column
-        .data_type()
-        .map(|data_type| data_type.syntax().text().to_string().trim().to_owned())
-        .unwrap_or_default();
-    let mut references = Vec::new();
-    let mut not_checked = Vec::new();
-    for constraint in column.constraints() {
-        let parts = lower_constraint(&constraint, dialect, file)?;
-        references.extend(parts.references);
-        not_checked.extend(parts.not_checked);
-    }
-    // Anything in the definition that is not its name, type or a constraint is kept, not skipped.
-    for node in column.syntax().children() {
-        if !matches!(
-            node.kind(),
-            SyntaxKind::Name | SyntaxKind::DataType | SyntaxKind::Constraint
-        ) {
-            not_checked.push(other_part(&node, file));
-        }
-    }
-    not_checked.sort_by_key(|part| part.loc.0.range.start());
-    Some(ColumnDef {
-        name,
-        data_type,
-        references,
-        not_checked,
-        loc: loc_of(column.syntax(), file),
-    })
-}
-
-fn lower_table_constraint(
-    constraint: &views::Constraint,
-    dialect: &DialectNodes<'_>,
-    file: FileId,
-) -> TableConstraint {
-    let loc = loc_of(constraint.syntax(), file);
-    match lower_constraint(constraint, dialect, file) {
-        Some(parts) => TableConstraint {
-            references: parts.references,
-            not_checked: parts.not_checked,
-            loc,
-        },
-        // A reference target that cannot be read is kept as a part not checked.
-        None => TableConstraint {
-            references: Vec::new(),
-            not_checked: vec![other_part(constraint.syntax(), file)],
-            loc,
-        },
-    }
-}
-
-fn not_checked(reason: NotCheckedReason, node: &SyntaxNode, file: FileId) -> NotChecked {
-    NotChecked {
-        reason,
-        tokens: significant_tokens(node).map(|t| written(&t)).collect(),
-        loc: loc_of(node, file),
-    }
-}
-
-fn other_part(node: &SyntaxNode, file: FileId) -> NotChecked {
-    not_checked(NotCheckedReason::Other, node, file)
-}
-
 /// The tokens of `node` in source order, whitespace and comments left out.
 fn significant_tokens(node: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
     node.descendants_with_tokens()
@@ -285,109 +163,6 @@ fn written(token: &SyntaxToken) -> String {
         SyntaxKind::Keyword => token.text().to_ascii_uppercase(),
         _ => token.text().to_owned(),
     }
-}
-
-/// What a constraint refers to and what is not analysed in it.
-struct ConstraintParts {
-    references: Vec<ObjectName>,
-    not_checked: Vec<NotChecked>,
-}
-
-/// Lower one constraint of a column list. The tables it names go to `references` (a `REFERENCES`
-/// target is the constraint's own path); a `DEFAULT` or `CHECK` expression is kept as
-/// [`NotCheckedReason::ColumnExpression`] at the expression's exact span; names, types and the
-/// plain constraints (`PRIMARY KEY`, `UNIQUE`, `NOT NULL`, `NULL`) have nothing to check until M23.
-/// A constraint of any other shape is kept whole as [`NotCheckedReason::Other`]. `None` when a
-/// reference target cannot be read.
-fn lower_constraint(
-    constraint: &views::Constraint,
-    dialect: &DialectNodes<'_>,
-    file: FileId,
-) -> Option<ConstraintParts> {
-    let node = constraint.syntax();
-    let references = node
-        .children()
-        .filter_map(views::Path::cast)
-        .map(|path| lower_path(&path, dialect, file))
-        .collect::<Option<Vec<_>>>()?;
-    let significant: Vec<SyntaxElement> = node
-        .children_with_tokens()
-        .filter(|element| {
-            !matches!(
-                element.kind(),
-                SyntaxKind::Whitespace | SyntaxKind::LineComment | SyntaxKind::BlockComment
-            )
-        })
-        .collect();
-    let word = |element: &SyntaxElement| match element {
-        SyntaxElement::Token(token) if token.kind() == SyntaxKind::Keyword => {
-            Some(token.text().to_ascii_uppercase())
-        }
-        _ => None,
-    };
-    // `CONSTRAINT name` may come first; what follows says which constraint it is.
-    let body_at = match significant.first().and_then(word).as_deref() {
-        Some("CONSTRAINT") => 2,
-        _ => 0,
-    };
-    let Some(first) = significant.get(body_at) else {
-        return Some(ConstraintParts {
-            references,
-            not_checked: vec![other_part(node, file)],
-        });
-    };
-    // The expression that `elements` make up; none is a shape this does not expect.
-    let expression = |elements: &[SyntaxElement]| match (elements.first(), elements.last()) {
-        (Some(first), Some(last)) => NotChecked {
-            reason: NotCheckedReason::ColumnExpression,
-            tokens: elements
-                .iter()
-                .flat_map(|element| match element {
-                    SyntaxElement::Node(node) => {
-                        significant_tokens(node).map(|t| written(&t)).collect()
-                    }
-                    SyntaxElement::Token(token) => vec![written(token)],
-                })
-                .collect(),
-            loc: Loc(Span {
-                file,
-                range: first.text_range().cover(last.text_range()),
-            }),
-        },
-        _ => other_part(node, file),
-    };
-    let rest = significant.get(body_at + 1..).unwrap_or_default();
-    let not_checked = match word(first).as_deref() {
-        Some("DEFAULT") => vec![expression(rest)],
-        Some("CHECK") => {
-            let inner = match (rest.first(), rest.last()) {
-                (Some(open), Some(close))
-                    if rest.len() >= 3
-                        && open.kind() == SyntaxKind::LParen
-                        && close.kind() == SyntaxKind::RParen =>
-                {
-                    rest.get(1..rest.len() - 1)
-                }
-                _ => None,
-            };
-            vec![expression(inner.unwrap_or_default())]
-        }
-        Some("PRIMARY" | "UNIQUE" | "NOT" | "NULL" | "REFERENCES" | "FOREIGN") => Vec::new(),
-        _ => vec![other_part(node, file)],
-    };
-    Some(ConstraintParts {
-        references,
-        not_checked,
-    })
-}
-
-fn kind(kind: StatementKind) -> NotCheckedReason {
-    NotCheckedReason::StatementKind(kind)
-}
-
-fn lower_query(query: &views::Query, dialect: &DialectNodes<'_>, file: FileId) -> crate::Query {
-    let node = query.syntax();
-    Lowerer { dialect, file }.query(node, loc_of(node, file))
 }
 
 /// The range of a subquery including its parentheses. A bare query node sits between `(` and `)`

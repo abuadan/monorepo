@@ -1,9 +1,15 @@
 //! The owned AST: what the catalog and the binder read, instead of the syntax tree.
 //!
-//! [`lower`] turns a parse into [`Statement`]s. Every type here owns its data. Every core query
-//! construct has a place: a [`Query`] holds its `WITH`, its body and its `ORDER BY` and `LIMIT`; a
-//! [`Select`] holds the other clauses; an [`Expr`] holds one expression. [`Visit`] reads all of it
-//! and [`VisitMut`] rewrites it.
+//! [`lower`] turns a parse into [`Statement`]s. Every type here owns its data. Every core construct
+//! has a place: each kind of statement is a type of its own, and [`Statement::effect`] says what it
+//! does to the database; a [`Query`] holds its `WITH`, its body and its `ORDER BY` and `LIMIT`; a
+//! [`Select`] holds the other clauses; an [`Expr`] holds one expression. An [`Extension`] holds
+//! dialect syntax with no core construct. [`Visit`] reads all of it and [`VisitMut`] rewrites it.
+//!
+//! `lower` builds the statements `ansi`'s grammar parses: queries, `INSERT`, `UPDATE`, `DELETE`,
+//! `MERGE`, `CREATE TABLE`, `CREATE VIEW`, `ALTER TABLE` and `DROP`. The other nodes, among them
+//! [`QueryBody::Values`], [`Select::qualify`] and [`Extension`], are shapes for a dialect's lowering
+//! to build (M20-07).
 //!
 //! # Written equality
 //!
@@ -14,9 +20,9 @@
 //! differently; whether two names mean the same table is the binder's question. The case of a keyword
 //! does not count; the case of a name does, a type's name and the field of `EXTRACT` included.
 //!
-//! Two exceptions. In a [`NotChecked`] part brackets count, because lowering does not know which are
-//! redundant. And until M20-17, statements that differ only in something lowering does not keep, such
-//! as a column's `NOT NULL` ([`ColumnDef`]), are equal.
+//! Words that add nothing do not count either: `TEMP` is `TEMPORARY`, and `ADD a int` is
+//! `ADD COLUMN a int`. One exception: in a [`NotChecked`] part, and an [`Extension`]'s tokens,
+//! brackets count, because lowering does not know which are redundant.
 //!
 //! # Lowering rules
 //!
@@ -24,6 +30,8 @@
 //!   `Error` node in the tree.
 //! - Queries and expressions always lower. A node of a shape lowering does not expect, down to one
 //!   extra word, is kept as [`NotChecked`] at its own location, never dropped (conventions.md R15).
+//!   A statement or a constraint keeps the parts it knows, and what is left over goes into its
+//!   `not_checked`.
 //! - Whether a part is analysed is not lowering's question. A clause that has a place is lowered
 //!   into it, and the binder reports it as not checked until it binds it.
 //! - A chain of same-level, left-associative operators is one flat [`Chain`], like its syntax node,
@@ -39,15 +47,19 @@
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+mod effect;
 mod expr;
 mod lower;
 mod query;
+mod statement;
 pub mod visit;
 
 pub use chronicle_parser::DialectForm;
+pub use effect::*;
 pub use expr::*;
 pub use lower::lower;
 pub use query::*;
+pub use statement::*;
 pub use visit::{Visit, VisitMut};
 
 use std::hash::{Hash, Hasher};
@@ -119,72 +131,6 @@ impl Hash for ObjectName {
     }
 }
 
-/// One statement of a file.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum Statement {
-    /// `CREATE TABLE`, in any of its forms. Views are [`Statement::NotChecked`].
-    CreateTable(CreateTable),
-    /// A query.
-    Query(Box<Query>),
-    /// A statement Chronicle does not analyse yet; the whole statement is kept here.
-    NotChecked(NotChecked),
-    /// A statement with a syntax error, or one missing a part it needs.
-    Error(Loc),
-}
-
-/// A `CREATE TABLE` statement.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct CreateTable {
-    /// The table being created.
-    pub name: ObjectName,
-    /// What defines the table's contents.
-    pub body: TableBody,
-    /// The columns of a column list, in source order; empty for `AS <query>`.
-    pub columns: Vec<ColumnDef>,
-    /// The table-level constraints of a column list (`PRIMARY KEY (..)`, `FOREIGN KEY (..)
-    /// REFERENCES ..`, `CHECK (..)`, `UNIQUE (..)`), in source order; empty for `AS <query>`.
-    pub constraints: Vec<TableConstraint>,
-    /// The whole statement.
-    pub loc: Loc,
-}
-
-/// One column of a `CREATE TABLE` column list. Its name and type are kept, every table it refers to
-/// is in `references`, and every expression is in `not_checked`. Constraints without either, such as
-/// `NOT NULL` and `PRIMARY KEY`, are not kept yet, so two columns that differ only in them are equal.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ColumnDef {
-    /// The column's name.
-    pub name: Ident,
-    /// The data type as written (types are analysed in M23).
-    pub data_type: String,
-    /// The targets of `REFERENCES other (..)` on this column.
-    pub references: Vec<ObjectName>,
-    /// Expressions (`DEFAULT`, `CHECK`) and anything else not analysed yet.
-    pub not_checked: Vec<NotChecked>,
-    /// The whole column definition.
-    pub loc: Loc,
-}
-
-/// A table-level constraint of a `CREATE TABLE` column list.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct TableConstraint {
-    /// The targets of `FOREIGN KEY (..) REFERENCES other (..)`.
-    pub references: Vec<ObjectName>,
-    /// Expressions (`CHECK`) and anything else not analysed yet.
-    pub not_checked: Vec<NotChecked>,
-    /// The whole constraint.
-    pub loc: Loc,
-}
-
-/// What a `CREATE TABLE` defines its table from.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum TableBody {
-    /// A column list (or nothing), as in `CREATE TABLE t (id int)`.
-    Columns,
-    /// `AS <query>`, lowered exactly like a top-level query.
-    Query(Box<Query>),
-}
-
 /// A part of the SQL that Chronicle does not analyse yet. It is kept, with its exact location, so
 /// that nothing is silently dropped; a tool reports it as "not checked", which is not an error.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -202,8 +148,10 @@ pub struct NotChecked {
 
 /// Why a part is [`NotChecked`]. Each reason goes away when the part it stands for is analysed.
 ///
-/// The first five stand for parts that have a place in the AST: the binder reports them until it
-/// binds them, and lowering never makes them. Lowering makes the others.
+/// Most stand for parts that have a place in the AST: the binder reports them until it binds them.
+/// Lowering makes only [`StatementKind`](Self::StatementKind) and [`View`](Self::View), for a whole
+/// statement of a shape it does not know, [`Other`](Self::Other) and
+/// [`DialectSyntax`](Self::DialectSyntax).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum NotCheckedReason {
     /// A clause of a `SELECT` that is not analysed yet. A subquery or a dialect's syntax inside
@@ -218,13 +166,22 @@ pub enum NotCheckedReason {
     /// A subquery anywhere else in a `SELECT`: its list, `WHERE`, `ON`, `HAVING`, `GROUP BY`,
     /// `ORDER BY` or any expression.
     SubqueryInExpression,
-    /// A statement of this kind, which is not lowered yet.
+    /// The rows of `VALUES`, where a query stands.
+    Values,
+    /// A statement of this kind.
     StatementKind(StatementKind),
     /// `CREATE VIEW`.
     View,
     /// An expression in a `CREATE TABLE` column list (`DEFAULT`, `CHECK`, a generated column),
     /// which can hold functions or subqueries.
     ColumnExpression,
+    /// The body of a function.
+    FunctionBody,
+    /// Dialect syntax that is lowered to an [`Extension`].
+    Extension {
+        /// The dialect's name for the construct ([`Extension::construct`]).
+        construct: String,
+    },
     /// A part of a shape not lowered yet.
     Other,
     /// Syntax the dialect added to the grammar (such as Snowflake's `QUALIFY` or `@stage`). The
@@ -251,6 +208,8 @@ pub enum Clause {
     /// A join: its kind, its condition and its table's alias. The table itself is a part of its
     /// own.
     Join,
+    /// `LATERAL`, before a table in `FROM`.
+    Lateral,
     /// `WHERE`.
     Where,
     /// `GROUP BY`.
@@ -259,13 +218,15 @@ pub enum Clause {
     Having,
     /// `WINDOW`.
     Window,
+    /// `QUALIFY`.
+    Qualify,
     /// `ORDER BY`.
     OrderBy,
     /// `LIMIT`, with its `OFFSET`.
     Limit,
 }
 
-/// The kinds of statement that are lowered as [`NotChecked`].
+/// The kinds of statement that are not analysed yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StatementKind {
     /// `INSERT`.
@@ -280,6 +241,32 @@ pub enum StatementKind {
     Alter,
     /// `DROP`.
     Drop,
+    /// `TRUNCATE`.
+    Truncate,
+    /// `CREATE TABLE`, only when its shape is not known; one that lowers is bound in part.
+    CreateTable,
+    /// `CREATE SCHEMA`.
+    CreateSchema,
+    /// `CREATE INDEX`.
+    CreateIndex,
+    /// `CREATE SEQUENCE`.
+    CreateSequence,
+    /// `CREATE FUNCTION`.
+    CreateFunction,
+    /// `SET`.
+    Set,
+    /// `USE`.
+    Use,
+    /// Transaction control, such as `COMMIT`.
+    Transaction,
+    /// `GRANT`.
+    Grant,
+    /// `REVOKE`.
+    Revoke,
+    /// `CREATE POLICY`.
+    CreatePolicy,
+    /// `COMMENT ON`.
+    Comment,
     /// Any other statement, such as a dialect's own.
     Other,
 }
