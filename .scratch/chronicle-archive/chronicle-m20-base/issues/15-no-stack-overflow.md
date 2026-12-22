@@ -1,7 +1,7 @@
 # M20-15 No stack overflow on long input
 
 Type: task
-Status: open
+Status: resolved
 
 ## Goal
 

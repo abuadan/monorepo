@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m20-base/15
+Blocked by: chronicle-m20-base/15 (15 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/15-no-stack-overflow.md`)
 
 ## Goal
 

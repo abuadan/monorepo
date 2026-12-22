@@ -1,7 +1,7 @@
 # M20-16 Harden the hook API: end of input, no hangs, no silent kinds, nesting depth
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: none (10 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/10-dialect-layer-split.md`)
 
 ## Goal
