@@ -87,14 +87,6 @@ impl fmt::Display for UnknownDialect {
 
 impl Error for UnknownDialect {}
 
-/// So that `chronicle_cli::run` takes `Registry::builtin()` and the outcome of [`Registry::with`]
-/// alike, and a binary with its own dialect needs no error handling of its own.
-impl From<Registry> for Result<Registry, DuplicateDialect> {
-    fn from(registry: Registry) -> Self {
-        Ok(registry)
-    }
-}
-
 /// A dialect was registered under a name the registry already holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use]

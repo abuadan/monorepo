@@ -39,7 +39,7 @@ Everyday Postgres such as `ON CONFLICT`, `DISTINCT ON`, `ILIKE` and `RETURNING *
 
 Name checking has started: an owned AST, a catalog and a binder report unknown tables. Columns, types, project descriptions, lineage and everything on top are not built yet; [roadmap.md](roadmap.md) says where things stand and what comes next.
 
-The `chronicle-cli` package builds the `chronicle` binary. To use a dialect of your own, build your own binary: a three-line `main` that calls `chronicle_cli::run(Registry::builtin().with(acme::dialect()))` accepts `--dialect acme` and otherwise behaves as `chronicle` ([design.md](design.md#your-own-dialect-without-a-release); the `acme-dialect` crate is an example).
+The `chronicle-cli` package builds the `chronicle` binary. To use a dialect of your own, build your own binary: a `main` that adds the dialect to the built-in ones, `Registry::builtin().with(acme::dialect())?`, and passes the registry to `chronicle_cli::run` accepts `--dialect acme` and otherwise behaves as `chronicle` ([design.md](design.md#your-own-dialect-without-a-release); the `acme-dialect` crate is an example).
 
 From `rust/`:
 

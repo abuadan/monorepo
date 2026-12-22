@@ -1,7 +1,7 @@
 //! The command line's failures (conventions.md R1, R2, R12).
 
-use chronicle_source::SourceSetError;
-use std::{fmt, io, path::PathBuf};
+use chronicle_source::{IoCause, SourceSetError};
+use std::{error::Error, fmt, path::PathBuf};
 
 /// Why a command could not do its job.
 ///
@@ -17,28 +17,15 @@ pub enum CliError {
     /// The path holds no `.sql` file.
     NoSqlFiles { path: PathBuf },
     /// A directory could not be listed.
-    ReadDirectory {
-        path: PathBuf,
-        kind: io::ErrorKind,
-        reason: String,
-    },
+    ReadDirectory { path: PathBuf, source: IoCause },
     /// A SQL file could not be read.
-    ReadFile {
-        path: PathBuf,
-        kind: io::ErrorKind,
-        reason: String,
-    },
+    ReadFile { path: PathBuf, source: IoCause },
     /// Standard output or standard error could not be written, for a reason other than its reader
     /// having closed it (a full disk).
-    WriteOutput { kind: io::ErrorKind, reason: String },
+    WriteOutput { source: IoCause },
     /// `--dialect` names no registered dialect. `known` lists the registered names, in order.
     UnknownDialect { name: String, known: Vec<String> },
-    /// The binary registered a dialect under a name its registry already held.
-    DuplicateDialect { name: String },
 }
-
-/// Where to start when the dialect you need is not built in.
-const EXAMPLE_DIALECT: &str = "rust/crates/chronicle-dialects/src/sqlite.rs";
 
 impl From<chronicle_dialects::UnknownDialect> for CliError {
     fn from(error: chronicle_dialects::UnknownDialect) -> Self {
@@ -49,62 +36,37 @@ impl From<chronicle_dialects::UnknownDialect> for CliError {
     }
 }
 
-impl From<chronicle_dialects::DuplicateDialect> for CliError {
-    fn from(error: chronicle_dialects::DuplicateDialect) -> Self {
-        Self::DuplicateDialect {
-            name: error.name().to_owned(),
-        }
-    }
-}
-
 impl From<SourceSetError> for CliError {
     fn from(error: SourceSetError) -> Self {
         match error {
             SourceSetError::NotFound { path } => Self::PathNotFound { path },
-            SourceSetError::List { path, kind, reason } => {
-                Self::ReadDirectory { path, kind, reason }
-            }
-            SourceSetError::Read { path, kind, reason } => Self::ReadFile { path, kind, reason },
+            SourceSetError::List { path, source } => Self::ReadDirectory { path, source },
+            SourceSetError::Read { path, source } => Self::ReadFile { path, source },
         }
     }
 }
 
 impl CliError {
-    /// The operating system's explanation, when there is one. `Display` does not include it
-    /// (conventions.md R7); the binary appends it when printing.
-    #[must_use]
-    pub fn reason(&self) -> Option<&str> {
-        match self {
-            Self::ReadDirectory { reason, .. }
-            | Self::ReadFile { reason, .. }
-            | Self::WriteOutput { reason, .. } => Some(reason),
-            Self::PathNotFound { .. }
-            | Self::NoSqlFiles { .. }
-            | Self::ProjectDirectory { .. }
-            | Self::UnknownDialect { .. }
-            | Self::DuplicateDialect { .. } => None,
-        }
-    }
-
     /// What to do next, when there is something to suggest. The binary prints it on its own
     /// `help:` line.
     #[must_use]
-    pub fn help(&self) -> Option<String> {
+    pub fn help(&self) -> Option<&'static str> {
         match self {
-            Self::UnknownDialect { .. } => Some(format!(
-                "to define your own dialect, start from the example in {EXAMPLE_DIALECT}"
-            )),
+            Self::UnknownDialect { .. } => Some(
+                "to use a dialect of your own, build a binary that adds it with `Registry::with` \
+                 and passes the registry to `chronicle_cli::run`",
+            ),
             Self::PathNotFound { .. }
             | Self::NoSqlFiles { .. }
             | Self::ProjectDirectory { .. }
             | Self::ReadDirectory { .. }
             | Self::ReadFile { .. }
-            | Self::WriteOutput { .. }
-            | Self::DuplicateDialect { .. } => None,
+            | Self::WriteOutput { .. } => None,
         }
     }
 }
 
+/// Leaves the cause to [`Error::source`] (conventions.md R7); the binary prints both.
 impl fmt::Display for CliError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -129,35 +91,46 @@ impl fmt::Display for CliError {
                 "unknown dialect `{name}`; expected one of: {}",
                 known.join(", ")
             ),
-            Self::DuplicateDialect { name } => {
-                write!(f, "a dialect named `{name}` is already registered")
-            }
         }
     }
 }
 
-impl std::error::Error for CliError {}
+impl Error for CliError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::ReadDirectory { source, .. }
+            | Self::ReadFile { source, .. }
+            | Self::WriteOutput { source } => Some(&**source),
+            Self::PathNotFound { .. }
+            | Self::NoSqlFiles { .. }
+            | Self::ProjectDirectory { .. }
+            | Self::UnknownDialect { .. } => None,
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::{CliError, SourceSetError};
-    use std::{io, path::PathBuf};
+    use std::{error::Error, io, path::PathBuf};
 
     #[test]
     fn display_names_the_path_and_leaves_the_cause_to_the_caller() {
         let error = CliError::from(SourceSetError::Read {
             path: PathBuf::from("q.sql"),
-            kind: io::ErrorKind::PermissionDenied,
-            reason: "permission denied".to_owned(),
+            source: io::Error::new(io::ErrorKind::PermissionDenied, "denied").into(),
         });
         assert_eq!(error.to_string(), "q.sql: could not read SQL file");
-        assert!(error.reason().is_some());
+        assert_eq!(error.source().unwrap().to_string(), "denied");
         assert!(matches!(
             error,
-            CliError::ReadFile {
-                kind: io::ErrorKind::PermissionDenied,
-                ..
-            }
+            CliError::ReadFile { source, .. } if source.kind() == io::ErrorKind::PermissionDenied
         ));
+    }
+
+    #[test]
+    fn the_error_is_plain_data_that_crosses_threads() {
+        fn assert_plain<T: Clone + Eq + Send + Sync + 'static>() {}
+        assert_plain::<CliError>();
     }
 }

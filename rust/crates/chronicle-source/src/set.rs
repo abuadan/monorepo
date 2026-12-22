@@ -1,5 +1,6 @@
 //! Where text is read from (decisions.md D38).
 
+use crate::IoCause;
 use std::{
     collections::BTreeMap,
     error::Error,
@@ -39,17 +40,9 @@ pub enum SourceSetError {
     /// The set's root is neither a file nor a directory.
     NotFound { path: PathBuf },
     /// A directory could not be listed.
-    List {
-        path: PathBuf,
-        kind: io::ErrorKind,
-        reason: String,
-    },
+    List { path: PathBuf, source: IoCause },
     /// A source could not be read, or is not UTF-8 ([`io::ErrorKind::InvalidData`]).
-    Read {
-        path: PathBuf,
-        kind: io::ErrorKind,
-        reason: String,
-    },
+    Read { path: PathBuf, source: IoCause },
 }
 
 impl SourceSetError {
@@ -57,8 +50,7 @@ impl SourceSetError {
     fn not_held(path: &Path) -> Self {
         Self::Read {
             path: path.to_owned(),
-            kind: io::ErrorKind::NotFound,
-            reason: "no source has this path".to_owned(),
+            source: io::Error::new(io::ErrorKind::NotFound, "no source has this path").into(),
         }
     }
 }
@@ -75,7 +67,14 @@ impl fmt::Display for SourceSetError {
     }
 }
 
-impl Error for SourceSetError {}
+impl Error for SourceSetError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::NotFound { .. } => None,
+            Self::List { source, .. } | Self::Read { source, .. } => Some(&**source),
+        }
+    }
+}
 
 /// The files on disk at a root: one file, or every file under a directory.
 ///
@@ -124,8 +123,7 @@ impl SourceSet for DiskSources {
             if let Err(error) = list_directory(&directory, &mut listing.paths, &mut pending) {
                 listing.problems.push(SourceSetError::List {
                     path: directory,
-                    kind: error.kind(),
-                    reason: error.to_string(),
+                    source: error.into(),
                 });
             }
         }
@@ -139,8 +137,7 @@ impl SourceSet for DiskSources {
         }
         fs::read_to_string(path).map_err(|error| SourceSetError::Read {
             path: path.to_owned(),
-            kind: error.kind(),
-            reason: error.to_string(),
+            source: error.into(),
         })
     }
 }
@@ -199,8 +196,9 @@ impl SourceSet for InMemorySources {
 
 #[cfg(test)]
 mod tests {
-    use crate::{InMemorySources, Listing, SourceSet, SourceSetError};
+    use crate::{InMemorySources, IoCause, Listing, SourceSet, SourceSetError};
     use std::{
+        error::Error,
         io,
         path::{Path, PathBuf},
     };
@@ -231,8 +229,8 @@ mod tests {
         assert!(
             matches!(
                 &error,
-                SourceSetError::Read { path, kind: io::ErrorKind::NotFound, .. }
-                    if path == Path::new("a.sql")
+                SourceSetError::Read { path, source }
+                    if path == Path::new("a.sql") && source.kind() == io::ErrorKind::NotFound
             ),
             "{error:?}"
         );
@@ -249,20 +247,29 @@ mod tests {
     }
 
     #[test]
-    fn display_names_the_path_and_leaves_out_the_reason() {
+    fn display_names_the_path_and_leaves_the_cause_to_source() {
         let path = PathBuf::from("a.sql");
-        let (kind, reason) = (io::ErrorKind::PermissionDenied, "denied".to_owned());
-        for error in [
-            SourceSetError::NotFound { path: path.clone() },
-            SourceSetError::List {
-                path: path.clone(),
-                kind,
-                reason: reason.clone(),
-            },
-            SourceSetError::Read { path, kind, reason },
+        let denied = IoCause::from(io::Error::new(io::ErrorKind::PermissionDenied, "denied"));
+        for (error, cause) in [
+            (SourceSetError::NotFound { path: path.clone() }, None),
+            (
+                SourceSetError::List {
+                    path: path.clone(),
+                    source: denied.clone(),
+                },
+                Some("denied"),
+            ),
+            (
+                SourceSetError::Read {
+                    path,
+                    source: denied,
+                },
+                Some("denied"),
+            ),
         ] {
             let (path, problem) = named(&error);
             assert_eq!(error.to_string(), format!("{}: {problem}", path.display()));
+            assert_eq!(error.source().map(ToString::to_string).as_deref(), cause);
         }
     }
 

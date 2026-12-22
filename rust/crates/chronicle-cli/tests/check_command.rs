@@ -125,15 +125,15 @@ fn check_with_the_postgres_dialect_accepts_the_models() {
 }
 
 #[test]
-fn an_unknown_dialect_lists_the_built_ins_and_points_at_the_example() {
+fn an_unknown_dialect_lists_the_built_ins_and_says_how_to_add_one() {
     let output = run(&["parse", "--sql", "SELECT 1", "--dialect", "oracle"]);
 
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
         "unknown dialect `oracle`; expected one of: ansi, postgres, snowflake, sqlite\n\
-         help: to define your own dialect, start from the example in \
-         rust/crates/chronicle-dialects/src/sqlite.rs\n"
+         help: to use a dialect of your own, build a binary that adds it with `Registry::with` \
+         and passes the registry to `chronicle_cli::run`\n"
     );
     assert!(output.stdout.is_empty());
 }

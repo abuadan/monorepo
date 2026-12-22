@@ -25,9 +25,11 @@
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+mod cause;
 mod mapped;
 mod set;
 
+pub use cause::IoCause;
 pub use mapped::{Extent, MappedSpan, Piece, on_characters};
 pub use set::{DiskSources, InMemorySources, Listing, SourceSet, SourceSetError};
 

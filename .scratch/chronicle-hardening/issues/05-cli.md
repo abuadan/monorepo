@@ -1,7 +1,7 @@
 # Hardening-05 The command line: subcommands, exit codes, closed pipes
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: none
 
 ## Goal
@@ -44,3 +44,17 @@ Tests first (conventions.md), run against the real binary.
 ## Docs
 
 - README.md ("Today"), roadmap.md; D74 where it describes `chronicle_cli::run`
+
+## Answer
+
+**Part 1.** One `Console` holds both locked streams. A closed pipe ends the run quietly, with the exit code of the worst problem met so far; any other write failure is `CliError::WriteOutput`. The `.sql` extension is compared without case. `SourceSet::list` returns a `Listing` of what it found and what it could not read, so one unreadable directory no longer hides the rest.
+
+**Part 2.** `chronicle check PATH..`, `chronicle parse` and `chronicle project`, each with `--sql TEXT` in place of a path. `Outcome` is 0, 1 or 2 as ruled, and the worst one met wins. The bare command is a usage error (exit 2), free for M21.
+
+**Part 3.** `io::Error` is neither `Clone` nor `Eq`, so R2 and R3 meet in `chronicle_source::IoCause`, which shares the error and compares its kind and text; it is the `source` of `CliError` and `SourceSetError`. `run` takes a `Registry`; a refused registration is returned by the binary's own `main` (D74), and `impl From<Registry> for Result<..>` is gone. The unknown-dialect help names no source file.
+
+**Not real.** `FileId(0)` in `check_project`: M20-05 had replaced it.
+
+**Known.** `--sql` accepts text that starts with `-`, because SQL often starts with a comment, so `--sql --short` reads `--short` as SQL. A path whose parent folder cannot be entered is still reported as not being a file or directory.
+
+**Checks**, with 04 on top of `2524c0d`: 887 Cargo tests, clippy, docs and formatting clean, 41 of 41 Bazel targets. Parts 1 and 2 also pass alone.

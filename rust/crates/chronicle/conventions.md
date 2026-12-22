@@ -38,7 +38,7 @@ These are not rules but fallbacks, used to check that a change stays consistent 
 
 **R2. Describe the SQL problem, not the tool.** Variants are named `UnterminatedString`, `UnknownColumn`, never after the component that noticed. No public error wraps a dependency's error; `std::io::Error` only, with operation and path. Rowan's `TextRange`, `TextSize` and `SyntaxNode` are public API on purpose (the tree is the product); bumping Rowan is a breaking change.
 
-**R3. Embed, do not wrap.** Flatten what callers match on (`ParseError: From<LexError>`). Errors hold plain data and are `Clone + PartialEq + Eq + Send + Sync + 'static`.
+**R3. Embed, do not wrap.** Flatten what callers match on (`ParseError: From<LexError>`). Errors hold plain data and are `Clone + PartialEq + Eq + Send + Sync + 'static`. An `io::Error` (R2) is held as `chronicle_source::IoCause`, which has those traits.
 
 **R4. Panics only for our own bugs.** Caller data (source, files, configuration) never reaches `unwrap`, `expect` or an unchecked slice. Library crates carry `#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]` with a reasoned `#[allow]` at each documented invariant.
 

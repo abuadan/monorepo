@@ -39,4 +39,6 @@ Tests first (conventions.md).
 
 **Part 3, proposal, not built.** Each of the four places that build a `Diagnostic` already adds a primary label. First, `Diagnostic::new` takes the primary label, so none can be missing. Later, before `chronicle-m22-binding/03` ("defined twice", labels in two files), `Label` and `Edit` hold a `chronicle_source::Span`, which names its file. M21 does not need that: it checks one file at a time.
 
+**Checks**, with 05 on top of `2524c0d`: 887 Cargo tests, clippy, docs and formatting clean, 41 of 41 Bazel targets.
+
 **Known limit.** Some terminals draw joined emoji wider than `unicode-width` counts them.

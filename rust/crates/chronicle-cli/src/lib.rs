@@ -8,8 +8,7 @@
 //! read. A run that meets both exits 2, because its check is incomplete.
 //!
 //! Dialect names are looked up in `chronicle_dialects::Registry`. An unknown name is
-//! `CliError::UnknownDialect`, with a `help:` line pointing at `sqlite.rs` as the example for
-//! writing a dialect.
+//! `CliError::UnknownDialect`, with a `help:` line saying how to add a dialect.
 
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
@@ -28,11 +27,12 @@ use chronicle_ast::lower;
 use chronicle_binder::bind;
 use chronicle_catalog::{Completeness, InMemoryCatalog, schema_changes};
 use chronicle_diagnostics::{render_mapped, render_mapped_short};
-use chronicle_dialects::{DuplicateDialect, Registry};
+use chronicle_dialects::Registry;
 use chronicle_source::{DiskSources, SourceMap, SourceSet};
 use clap::Parser;
 use console::Console;
 use std::{
+    error::Error,
     io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
@@ -44,21 +44,21 @@ const SQL_TEXT: &str = "<sql>";
 /// Parses the process arguments, runs the chosen command and returns the exit code.
 ///
 /// `registry` holds the dialects `--dialect` can name: `Registry::builtin()` for `chronicle`
-/// itself, or what [`Registry::with`] returns for a binary that adds its own (decisions.md D74):
+/// itself, or one a binary added its own dialects to (decisions.md D74):
 ///
 /// ```text
-/// fn main() -> std::process::ExitCode {
-///     chronicle_cli::run(Registry::builtin().with(acme::dialect()))
+/// fn main() -> Result<ExitCode, DuplicateDialect> {
+///     let registry = Registry::builtin().with(acme::dialect())?;
+///     Ok(chronicle_cli::run(registry))
 /// }
 /// ```
 ///
-/// Add a second dialect with `and_then`:
-/// `Registry::builtin().with(a).and_then(|registry| registry.with(b))`. A refused registration is
-/// reported like any other [`CliError`], and nothing else runs.
-pub fn run(registry: impl Into<Result<Registry, DuplicateDialect>>) -> ExitCode {
+/// A refused registration is a mistake in that binary, whatever its arguments, so its `main`
+/// reports it.
+pub fn run(registry: Registry) -> ExitCode {
     let command = CommandLine::parse().command;
     let console = Console::new(io::stdout().lock(), io::stderr().lock());
-    Run::new(console).execute(&command, registry.into()).into()
+    Run::new(console).execute(&command, &registry).into()
 }
 
 /// How a run ended, from best to worst: a run that did not do its whole job is `Failed`, whatever
@@ -110,14 +110,10 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn execute(
-        mut self,
-        command: &Command,
-        registry: Result<Registry, DuplicateDialect>,
-    ) -> Outcome {
-        let written = match dialect(command, registry) {
+    fn execute(mut self, command: &Command, registry: &Registry) -> Outcome {
+        let written = match registry.get(command.dialect()) {
             Ok(dialect) => self.dispatch(command, &dialect),
-            Err(error) => self.fail(&error),
+            Err(error) => self.fail(&error.into()),
         };
         self.finish(written)
     }
@@ -129,8 +125,7 @@ impl<'a> Run<'a> {
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => self.outcome,
             Err(error) => {
                 let error = CliError::WriteOutput {
-                    kind: error.kind(),
-                    reason: error.to_string(),
+                    source: error.into(),
                 };
                 // Nothing is left to tell if standard error fails too.
                 let _ = report(self.console.err_only(), &error);
@@ -323,24 +318,16 @@ enum Detail {
     Short,
 }
 
-/// Prints an error: its `Display` text, then the operating system's reason if there is one.
+/// Prints an error: its `Display` text, then the system's reason if there is one.
 fn report(out: &mut dyn Write, error: &CliError) -> io::Result<()> {
-    match error.reason() {
-        Some(reason) => writeln!(out, "{error}: {reason}")?,
+    match error.source() {
+        Some(cause) => writeln!(out, "{error}: {cause}")?,
         None => writeln!(out, "{error}")?,
     }
     match error.help() {
         Some(help) => writeln!(out, "help: {help}"),
         None => Ok(()),
     }
-}
-
-/// The dialect the command names, or the reason there is none.
-fn dialect(
-    command: &Command,
-    registry: Result<Registry, DuplicateDialect>,
-) -> Result<Dialect, CliError> {
-    Ok(registry?.get(command.dialect())?)
 }
 
 /// What checking one source found.
@@ -392,8 +379,7 @@ fn register(map: &mut SourceMap, path: &Path, text: String) -> Result<FileId, Cl
     map.add(&path.display().to_string(), text)
         .map_err(|error| CliError::ReadFile {
             path: path.to_owned(),
-            kind: io::ErrorKind::FileTooLarge,
-            reason: error.to_string(),
+            source: io::Error::new(io::ErrorKind::FileTooLarge, error).into(),
         })
 }
 
@@ -524,6 +510,7 @@ mod tests {
     };
     use clap::Parser;
     use std::{
+        error::Error,
         fs,
         io::{self, Write},
         path::{Path, PathBuf},
@@ -581,7 +568,7 @@ mod tests {
         ] {
             let mut err = Vec::new();
             let run = Run::new(Console::new(Refuses(kind), &mut err));
-            assert_eq!(run.execute(&args, Ok(Registry::builtin())), outcome);
+            assert_eq!(run.execute(&args, &Registry::builtin()), outcome);
             let err = String::from_utf8(err).unwrap();
             assert!(err.starts_with(message), "{err}");
             assert_eq!(err.is_empty(), message.is_empty(), "{err}");
@@ -666,22 +653,10 @@ mod tests {
             let file = file.display().to_string();
             for mode in ["parse", "check", "project"] {
                 let args = command(&[mode, &file]);
-                let ran = ran(|run| run.execute(&args, Ok(registry.clone())));
+                let ran = ran(|run| run.execute(&args, &registry));
                 assert_eq!(ran.outcome, outcome, "{mode} on input {index}");
             }
         }
-    }
-
-    /// M20-04: a binary whose dialect clashes with a registered name fails, naming the clash,
-    /// whatever it was asked to do.
-    #[test]
-    fn a_refused_registration_is_the_commands_error() {
-        let args = command(&["parse", "--sql", "SELECT 1"]);
-        let refused = Registry::builtin().with(chronicle_dialects::ansi::dialect());
-        let ran = ran(|run| run.execute(&args, refused));
-        assert_eq!(ran.outcome, Outcome::Failed);
-        assert_eq!(ran.out, "");
-        assert_eq!(ran.err, "a dialect named `ansi` is already registered\n");
     }
 
     #[test]
@@ -842,12 +817,30 @@ mod tests {
             assert!(
                 matches!(
                     &error,
-                    SourceSetError::Read { path, kind: std::io::ErrorKind::NotFound, .. }
-                        if *path == outside
+                    SourceSetError::Read { path, source }
+                        if *path == outside && source.kind() == io::ErrorKind::NotFound
                 ),
                 "{error:?}"
             );
         }
+    }
+
+    /// Hardening-05: the cause is an `io::Error` a caller can look at, not only its text.
+    #[test]
+    fn a_file_that_cannot_be_read_keeps_the_systems_error_as_its_source() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("latin1.sql");
+        fs::write(&file, b"SELECT '\xe9'").unwrap();
+        let sources = DiskSources::new(temp.path());
+        let error = check_file(&sources, &file, &ansi::dialect(), Detail::Full)
+            .err()
+            .unwrap();
+        let cause = error.source().and_then(|cause| cause.downcast_ref());
+        assert_eq!(
+            cause.map(io::Error::kind),
+            Some(io::ErrorKind::InvalidData),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -860,8 +853,8 @@ mod tests {
         assert!(
             matches!(
                 &error,
-                Some(CliError::ReadFile { path, kind: std::io::ErrorKind::InvalidData, .. })
-                    if *path == file
+                Some(CliError::ReadFile { path, source })
+                    if *path == file && source.kind() == io::ErrorKind::InvalidData
             ),
             "{error:?}"
         );

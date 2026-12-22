@@ -299,12 +299,12 @@ A built-in and a user's dialect are written against the same API: built-ins impo
 
 | Option | How | Cost |
 |---|---|---|
-| **B. Custom binary (first)** | a three-line `main` calling `chronicle_cli::run(Registry::builtin().with(acme::dialect()))`; the binary takes `--dialect acme` and otherwise behaves as `chronicle` | the user manages the build |
+| **B. Custom binary (first)** | a `main` that passes `Registry::builtin().with(acme::dialect())?` to `chronicle_cli::run`; the binary takes `--dialect acme` and otherwise behaves as `chronicle` | the user manages the build |
 | C. Library | the user's program depends on `chronicle` and passes the dialect directly | for tools, not the CLI |
 | A. Build on demand (later) | `chronicle --custom ./acme.rs` generates a cached cargo project with Chronicle at the CLI's exact version for a single-file dialect, builds it once and runs it; it also accepts a binary built by option B from a dialect crate | needs a Rust toolchain and Chronicle's crates; a full first compile; if anything is missing it says which and points at B |
 | D. Dynamic loading or WebAssembly | load compiled dialects at run time | rejected for now: Rust has no stable ABI, and WebAssembly makes every hook cross a sandbox |
 
-`Registry::with` refuses a name that is already registered, ignoring ASCII case, and `run` takes what it returns: the binary then fails with a `CliError::DuplicateDialect` naming the clash. The crate `acme-dialect`, a test-only crate that is not part of Chronicle, is a working example: it depends only on `chronicle` and `chronicle-cli`.
+`Registry::with` refuses a name that is already registered, ignoring ASCII case, with a `DuplicateDialect` naming the clash. `run` takes a finished `Registry`, so the binary's own `main` returns that error. The crate `acme-dialect`, a test-only crate that is not part of Chronicle, is a working example: it depends only on `chronicle` and `chronicle-cli`.
 
 B and C come first; A after several built-in dialects exist and the authoring workflow has been used. A dialect with several files, dependencies or tests, which most will have, is a crate building its own binary through option B; Chronicle never builds a user's crate. A dialect can be upstreamed later as a module of `chronicle-dialects` or kept as its own crate.
 

@@ -54,7 +54,7 @@ Between statements (decisions.md D78): stray punctuation before a statement give
 
 ## Limits
 
-Nesting deeper than `MAX_DEPTH` (256) is the error `NestingTooDeep`; dispatch looks two tokens ahead (`LOOKAHEAD`; a hook may look further); modules aim at about 300 lines. These were chosen, not derived. A left-associative chain is one flat node (M20-15), so its cost is linear in its length: `chronicle --compile` parses and prints a chain of 128,000 operators in about 0.5 s and one of 200,000 in about 0.8 s (release build, measured 22 December 2026).
+Nesting deeper than `MAX_DEPTH` (256) is the error `NestingTooDeep`; dispatch looks two tokens ahead (`LOOKAHEAD`; a hook may look further); modules aim at about 300 lines. These were chosen, not derived. A left-associative chain is one flat node (M20-15), so its cost is linear in its length: `chronicle parse` parses and prints a chain of 128,000 operators in about 0.5 s and one of 200,000 in about 0.8 s (release build, measured 22 December 2026).
 
 ## Layout
 
