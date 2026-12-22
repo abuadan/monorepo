@@ -1,4 +1,11 @@
-//! Source files, `FileId`s and line/column positions for Chronicle diagnostics.
+//! Where text comes from: source sets, source files, `FileId`s, line/column positions, and the
+//! way back from produced text to the original.
+//!
+//! - [`SourceSet`] is how the base reads text (decisions.md D38): [`DiskSources`] for files,
+//!   [`InMemorySources`] for fixtures and generated files.
+//! - [`SourceMap`] numbers the files of one analysis and indexes their lines.
+//! - [`SourceMap::produce`] registers text made from other files (ordered migrations, SQL inside a
+//!   string), and [`SourceMap::resolve`] maps a span of it back to the original (D72).
 //!
 //! Everything here is total: no function panics on any text or offset. `LineIndex::new` takes a
 //! `SourceText`, which already proves the text fits `u32` offsets, so it cannot fail.
@@ -18,7 +25,14 @@
 // Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+mod mapped;
+mod set;
+
+pub use mapped::{Extent, MappedSpan, Piece};
+pub use set::{DiskSources, InMemorySources, SourceSet, SourceSetError};
+
 use chronicle_lexer::{SourceText, SourceTooLarge, TextRange, TextSize};
+use mapped::Origin;
 use std::{collections::BTreeMap, error::Error, fmt};
 
 /// Identifies one file in a [`SourceMap`].
@@ -189,6 +203,7 @@ pub struct SourceFile {
     name: Box<str>,
     text: Box<str>,
     line_index: LineIndex,
+    origin: Origin,
 }
 
 impl SourceFile {
@@ -203,14 +218,23 @@ impl SourceFile {
     pub fn line_index(&self) -> &LineIndex {
         &self.line_index
     }
+
+    /// Whether [`SourceMap::produce`] made this file, rather than [`SourceMap::add`].
+    pub fn is_produced(&self) -> bool {
+        matches!(self.origin, Origin::Produced(_))
+    }
 }
 
-/// Why a file could not be added to a [`SourceMap`].
+/// Why a file could not be added to a [`SourceMap`], or produced from others in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceMapError {
     /// More files than `FileId` can number.
     TooManyFiles,
     SourceTooLarge(SourceTooLarge),
+    /// A [`Piece::Original`] names a file the map does not hold.
+    UnknownFile(FileId),
+    /// A [`Piece::Original`] goes past the end of its file or splits a character.
+    PieceOutsideFile(Span),
 }
 
 impl fmt::Display for SourceMapError {
@@ -218,6 +242,18 @@ impl fmt::Display for SourceMapError {
         match self {
             Self::TooManyFiles => f.write_str("too many source files"),
             Self::SourceTooLarge(error) => error.fmt(f),
+            Self::UnknownFile(file) => write!(
+                f,
+                "a piece names a source that is not registered (number {})",
+                file.0
+            ),
+            Self::PieceOutsideFile(span) => write!(
+                f,
+                "a piece (bytes {}..{} of source number {}) is not text of its source",
+                u32::from(span.range.start()),
+                u32::from(span.range.end()),
+                span.file.0
+            ),
         }
     }
 }
@@ -236,13 +272,24 @@ impl SourceMap {
     }
 
     /// Register a file and index its lines.
-    pub fn add(&mut self, name: &str, text: &str) -> Result<FileId, SourceMapError> {
+    pub fn add(&mut self, name: &str, text: impl Into<Box<str>>) -> Result<FileId, SourceMapError> {
+        self.register(name, text.into(), Origin::Added)
+    }
+
+    fn register(
+        &mut self,
+        name: &str,
+        text: Box<str>,
+        origin: Origin,
+    ) -> Result<FileId, SourceMapError> {
         let id = FileId(u32::try_from(self.files.len()).map_err(|_| SourceMapError::TooManyFiles)?);
-        let source = SourceText::try_from(text).map_err(SourceMapError::SourceTooLarge)?;
+        let source = SourceText::try_from(&*text).map_err(SourceMapError::SourceTooLarge)?;
+        let line_index = LineIndex::new(source);
         self.files.push(SourceFile {
             name: name.into(),
-            text: text.into(),
-            line_index: LineIndex::new(source),
+            text,
+            line_index,
+            origin,
         });
         Ok(id)
     }

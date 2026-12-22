@@ -15,7 +15,10 @@ rust_library(
     srcs = glob(["src/**/*.rs"]),
     edition = "2024",
     lint_config = ":lints",
-    deps = ["//rust/crates/chronicle-lexer"],
+    deps = [
+        "//rust/crates/chronicle-lexer",
+        "//rust/crates/chronicle-source",
+    ],
 )
 
 rust_test(

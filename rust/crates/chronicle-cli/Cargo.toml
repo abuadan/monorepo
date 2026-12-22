@@ -20,6 +20,7 @@ chronicle-binder = { path = "../chronicle-binder" }
 chronicle-catalog = { path = "../chronicle-catalog" }
 chronicle-diagnostics = { path = "../chronicle-diagnostics" }
 chronicle-dialects = { path = "../chronicle-dialects" }
+chronicle-source = { path = "../chronicle-source" }
 clap = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]

@@ -22,7 +22,7 @@ The base reads text through one source-set interface, never straight from disk, 
 ## Notes
 
 - No git anywhere (D38): a commit is a plain string supplied by whoever produced a file.
-- A span that crosses a piece boundary maps to the start of its first piece plus a note; it never panics (R4).
+- A span that crosses a piece boundary maps to the part of the span inside its first piece, plus a note; it never panics (R4).
 
 ## Done when
 
@@ -41,3 +41,20 @@ Tests first (conventions.md).
 ## Docs
 
 - design.md crate map (`chronicle-source` status), `chronicle-source` `//!` docs
+
+## Answer
+
+**Source set** (`chronicle-source`, `set.rs`). `SourceSet` has `list` (every path, sorted) and `read` (one text). `DiskSources` reads a file or a directory, `InMemorySources` holds texts given to it. Failures are `SourceSetError`. The set lists every file and does not know which are SQL (its crate-map row): the CLI's `sql_files` chooses. It can be shared between threads, so M21-01 can read and parse in parallel. `DiskSources` reads only its root and what is written below it: `chronicle.toml` is read through a set rooted at the folder that holds it, as that root joined with the name. `list` names it too, and the CLI's choice of `.sql` files leaves it out.
+
+**Mapped spans** (`chronicle-source`, `mapped.rs`). `SourceMap::produce` registers a source made of `Piece`s, `Original` or `Generated`; the map copies the original text itself, so a piece cannot disagree with where it came from. A piece of a produced source is stored as the pieces that source was made of, cut to size, so `SourceMap::resolve` maps a span back in one look and never leaves the piece. Text that was generated keeps its place in the produced source it was generated for. An empty span between two pieces belongs to the original that ends there, because a missing token sits at the end of the last one (R8). A span past the end or inside a character is moved, never a panic.
+
+**Rendering** (`chronicle-diagnostics`, `mapped.rs`). `render_mapped` and `render_mapped_short` show each label in its original file, the primary label's file first and others under `:::`. A cut label adds a note. A fix shows its resulting line only when every edit fits the source and one copy of an original file takes them all. For a file that was not produced, the output is that of `render` and `render_short`, except for a label that starts or ends inside a character: it is widened to the whole character, where `render` panics or `render_short` gives the column inside it.
+
+**CLI.** `--check`, `--project` and `--compile` read through `DiskSources`; `--check` and `--project` render through the `SourceMap`.
+
+**Deviations**
+
+- A file over 4 GiB cannot enter a `SourceMap`, so `--check` and `--project` report it as unreadable, with the reason, instead of as a `chronicle::source::too_large` diagnostic. Not tested: it needs a 4 GiB file.
+- One line of an existing unit test changed, `display_names_the_path_and_leaves_the_cause_to_the_caller` in `error.rs`: it builds its error from a `SourceSetError`, because `CliError::read_file` is gone. Its assertions are unchanged, and so are `tests/check_command.rs` and `tests/project_command.rs`.
+- The Notes line on a span that crosses pieces was reworded by ruling (22 December 2026): the start of the first piece would point away from the error (R8).
+- `chronicle-diagnostics` and `chronicle-cli` now depend on `chronicle-source` (approved the same day).

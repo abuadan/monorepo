@@ -26,10 +26,10 @@ The only place crate responsibilities are fixed (D27). A row comes before a crat
 
 | Crate | Category | Aim | Owns | Must not | Core aim served | Status |
 |---|---|---|---|---|---|---|
-| `chronicle-source` | core (base) | give every byte of input a file and a position | `FileId`, `SourceText`, line index, spans, mapped spans (D72, D57); the source-set interface (D38) | read git; know about SQL | understand | exists; source set and mapped spans planned |
+| `chronicle-source` | core (base) | give every byte of input a file and a position | `FileId`, `SourceText`, line index, spans, mapped spans (D72, D57); the source-set interface (D38) | read git; know about SQL | understand | exists; editor buffers over disk planned (M30) |
 | `chronicle-lexer` | core (base) | cut text into tokens | scanner, `Token`, `TokenKind`, `Shape` (the form each token matched, D91), lexical errors, `LexicalConfig` (with each declared prefix's content kind and escape rule) and its validation (`LexicalConfig::check`, `LexicalConfigError`), the common lexical set (D91) | decide keywords (the dialect does); hold symbols, tables or defaults beyond the common lexical set; know a specific token form such as a stage (it runs declared token shapes only); pass unclassified tokens on (D91) | understand | exists |
 | `chronicle-syntax` | core (base) | name the shapes of the CST | `SyntaxKind`, the Rowan language | hold grammar | understand | exists |
-| `chronicle-diagnostics` | core (base) | one way to describe and render a problem | `Diagnostic`, labels, help, rendering (D85) | decide what is a problem | expose | exists |
+| `chronicle-diagnostics` | core (base) | one way to describe and render a problem | `Diagnostic`, labels, help, rendering (D85), in the original file for text produced from other text (D72) | decide what is a problem | expose | exists |
 | `chronicle-language` | core (base) | the words and rules of a SQL language that every layer reads | language data as separate validated types (`Words`, `NameRules`, `TypeSpellings`, `BindingOptions`), the SQL vocabulary (`Word`, `Keyword`, `Name`; `Symbol` stays in the lexer) and `DialectLabel`, a dialect's name that can be shown but not compared (D21, D75, D90) | hold grammar; name a dialect | understand | exists (M20-10); `BindingOptions` planned (M21-03) |
 | `chronicle-types` | core (base) | the open type mechanism | type capability traits, casts, SQL-defined type kinds (D4 to D6); the signature type shared by built-in declarations and catalog entries, and computed return types (D90) | hold a closed list of types | bind and type | exists as a closed `DataType`; to be rewritten (D4) |
 | `chronicle-parser` | core (base) | turn tokens into a lossless CST with a dialect's grammar | the parser engine: events, recovery, dispatch, clause slots, the Pratt loop (D71, D78); `Syntax` (holding the `Words`, `LexicalConfig`, `TypeSpellings` and `DialectLabel` it was built from) and `SyntaxError`, `SyntaxHook`, `ParserApi`, `Expectation` (D90); `Parse::dialect`, the label of the dialect that produced a tree; what a Unicode literal's escapes mean (`unicode`), read where a token's shape says its prefix declared `UnicodeEscapes`, since that depends on grammar; `Parse::shape`, which asks the lexer for a syntax token's shape | hold SQL words; name a dialect; lower or bind | understand | exists |
@@ -83,7 +83,7 @@ Declarations from ingestion, schema dumps and upstream projects are SQL, so they
 
 ### Crate dependencies
 
-An arrow means "depends on". Solid boxes exist today (each crate's `Cargo.toml`, 21 December 2026); dashed boxes are planned. One arrow is wrong today and is marked: the binder depends on the catalog, which D29 and D30 reverse.
+An arrow means "depends on". Solid boxes exist today (each crate's `Cargo.toml`, 22 December 2026); dashed boxes are planned. One arrow is wrong today and is marked: the binder depends on the catalog, which D29 and D30 reverse.
 
 ```mermaid
 flowchart BT
@@ -91,7 +91,7 @@ flowchart BT
     syntax[chronicle-syntax]
     types[chronicle-types]
     source[chronicle-source] --> lexer
-    diagnostics[chronicle-diagnostics] --> lexer
+    diagnostics[chronicle-diagnostics] --> lexer & source
     language[chronicle-language] --> lexer & types
     parser[chronicle-parser] --> language & lexer & syntax & types & diagnostics
     views[chronicle-views] --> language & syntax & types
@@ -103,7 +103,7 @@ flowchart BT
     authoring[chronicle-authoring] --> parser & views & language & lexer & source & syntax & diagnostics
     dialects[chronicle-dialects] --> authoring
     facade[chronicle] --> authoring & ast & catalog & binder & dialects
-    cli[chronicle-cli] --> facade & ast & binder & catalog & dialects & diagnostics
+    cli[chronicle-cli] --> facade & ast & binder & catalog & dialects & diagnostics & source
     testing[chronicle-dialect-testing] --> authoring & diagnostics
     benchmark[chronicle-benchmark] --> facade & dialects
 

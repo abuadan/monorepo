@@ -25,6 +25,7 @@ rust_library(
         "//rust/crates/chronicle-catalog",
         "//rust/crates/chronicle-diagnostics",
         "//rust/crates/chronicle-dialects",
+        "//rust/crates/chronicle-source",
         "@crates//:clap",
     ],
 )

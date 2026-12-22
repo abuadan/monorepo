@@ -5,14 +5,14 @@ use chronicle_lexer::TextRange;
 use std::fmt::Write as _;
 
 /// The start of each line of `source`, as byte offsets.
-fn line_starts(source: &str) -> Vec<usize> {
+pub(crate) fn line_starts(source: &str) -> Vec<usize> {
     std::iter::once(0)
         .chain(source.match_indices('\n').map(|(index, _)| index + 1))
         .collect()
 }
 
 /// Zero-based line of a byte offset.
-fn line_of(starts: &[usize], offset: usize) -> usize {
+pub(crate) fn line_of(starts: &[usize], offset: usize) -> usize {
     starts.partition_point(|&start| start <= offset) - 1
 }
 
@@ -23,12 +23,12 @@ fn line_text<'s>(source: &'s str, starts: &[usize], line: usize) -> &'s str {
 }
 
 /// `line:column`, one-based, the column counting bytes as spans do.
-fn position(starts: &[usize], offset: usize) -> (usize, usize) {
+pub(crate) fn position(starts: &[usize], offset: usize) -> (usize, usize) {
     let line = line_of(starts, offset);
     (line + 1, offset - starts[line] + 1)
 }
 
-fn clamp(span: TextRange, source: &str) -> usize {
+pub(crate) fn clamp(span: TextRange, source: &str) -> usize {
     usize::from(span.start()).min(source.len())
 }
 
@@ -89,34 +89,45 @@ fn render_one(
         let _ = writeln!(out, "{pad}--> {name}:{line}:{column}");
     }
     if !diagnostic.labels.is_empty() {
-        let mut by_line: Vec<(usize, &Label)> = diagnostic
-            .labels
-            .iter()
-            .map(|label| (line_of(starts, clamp(label.span, source)), label))
-            .collect();
-        by_line.sort_by_key(|(line, label)| (*line, label.span.start()));
-        let _ = writeln!(out, "{pad} |");
-        let mut previous: Option<usize> = None;
-        let mut index = 0;
-        while index < by_line.len() {
-            let line = by_line[index].0;
-            if previous.is_some_and(|before| line > before + 1) {
-                let _ = writeln!(out, "{pad}...");
-            }
-            let text = line_text(source, starts, line).replace('\t', " ");
-            let _ = writeln!(out, "{:>gutter$} | {text}", line + 1);
-            while index < by_line.len() && by_line[index].0 == line {
-                underline(out, by_line[index].1, starts, source, line, &pad);
-                index += 1;
-            }
-            previous = Some(line);
-        }
+        excerpt(out, &diagnostic.labels, source, starts, gutter);
     }
     for note in &diagnostic.notes {
         let _ = writeln!(out, "{pad} = note: {note}");
     }
     for suggestion in &diagnostic.suggestions {
         render_suggestion(out, suggestion, source, starts, &pad);
+    }
+}
+
+/// The lines of `source` that `labels` are on, each label underlined below its line.
+pub(crate) fn excerpt(
+    out: &mut String,
+    labels: &[Label],
+    source: &str,
+    starts: &[usize],
+    gutter: usize,
+) {
+    let pad = " ".repeat(gutter);
+    let mut by_line: Vec<(usize, &Label)> = labels
+        .iter()
+        .map(|label| (line_of(starts, clamp(label.span, source)), label))
+        .collect();
+    by_line.sort_by_key(|(line, label)| (*line, label.span.start()));
+    let _ = writeln!(out, "{pad} |");
+    let mut previous: Option<usize> = None;
+    let mut index = 0;
+    while index < by_line.len() {
+        let line = by_line[index].0;
+        if previous.is_some_and(|before| line > before + 1) {
+            let _ = writeln!(out, "{pad}...");
+        }
+        let text = line_text(source, starts, line).replace('\t', " ");
+        let _ = writeln!(out, "{:>gutter$} | {text}", line + 1);
+        while index < by_line.len() && by_line[index].0 == line {
+            underline(out, by_line[index].1, starts, source, line, &pad);
+            index += 1;
+        }
+        previous = Some(line);
     }
 }
 
@@ -156,7 +167,7 @@ fn underline(
     out.push('\n');
 }
 
-fn render_suggestion(
+pub(crate) fn render_suggestion(
     out: &mut String,
     suggestion: &Suggestion,
     source: &str,

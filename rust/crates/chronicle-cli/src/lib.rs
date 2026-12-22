@@ -16,15 +16,16 @@ pub use error::CliError;
 
 use chronicle::{
     Dialect, FileId, SyntaxElement, SyntaxNode, diagnostics, parse, render_parse_errors,
-    render_short,
 };
 use chronicle_ast::lower;
 use chronicle_binder::bind;
 use chronicle_catalog::{Completeness, InMemoryCatalog, schema_changes};
+use chronicle_diagnostics::{render_mapped, render_mapped_short};
 use chronicle_dialects::{DuplicateDialect, Registry};
+use chronicle_source::{DiskSources, SourceMap, SourceSet};
 use clap::Parser;
 use std::{
-    fs,
+    io,
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -114,16 +115,18 @@ fn dispatch(args: &Args, registry: &Registry) -> Result<bool, CliError> {
         return check_project(project, &dialect);
     }
     if let Some(path) = &args.check {
-        return check(path, &dialect, args.short);
+        let files = collect_sql_files(path)?;
+        return Ok(check(&DiskSources::new(path), &files, &dialect, args.short));
     }
     match (&args.compile, &args.query) {
         (Some(path), None) => {
+            let sources = DiskSources::new(path);
             let mut clean = true;
             for file in collect_sql_files(path)? {
-                clean &= match read_source(&file) {
+                clean &= match sources.read(&file) {
                     Ok(source) => compile_source(&file.display().to_string(), &source, &dialect),
                     Err(error) => {
-                        report(&error);
+                        report(&error.into());
                         false
                     }
                 };
@@ -135,39 +138,85 @@ fn dispatch(args: &Args, registry: &Registry) -> Result<bool, CliError> {
     }
 }
 
-/// `chronicle --check`: every diagnostic in every file, and a one-line summary.
-fn check(path: &Path, dialect: &Dialect, short: bool) -> Result<bool, CliError> {
-    let files = collect_sql_files(path)?;
+/// `chronicle --check`: every diagnostic in every one of `files`, and a one-line summary. True
+/// means no problems were found.
+fn check(sources: &dyn SourceSet, files: &[PathBuf], dialect: &Dialect, short: bool) -> bool {
     let (mut errors, mut unreadable) = (0_usize, 0_usize);
-    for file in &files {
-        let name = file.display().to_string();
-        let source = match read_source(file) {
-            Ok(source) => source,
+    for file in files {
+        match check_file(sources, file, dialect, short) {
+            Ok(checked) => {
+                errors += checked.errors;
+                eprint!("{}", checked.report);
+            }
             Err(error) => {
                 report(&error);
                 unreadable += 1;
-                continue;
-            }
-        };
-        if let Err(found) = parse(&source, dialect).into_result() {
-            errors += found.iter().count();
-            if short {
-                eprint!("{}", render_short(&found, &name, &source));
-            } else {
-                eprint!("{}", render_parse_errors(&found, &name, &source));
             }
         }
     }
     if errors == 0 && unreadable == 0 {
         println!("checked {} file(s): no problems found", files.len());
-        Ok(true)
+        true
     } else {
         eprintln!(
             "checked {} file(s): {errors} error(s), {unreadable} unreadable",
             files.len()
         );
-        Ok(false)
+        false
     }
+}
+
+/// What checking one source found.
+struct Checked {
+    errors: usize,
+    /// Every diagnostic, rendered; empty when there is none.
+    report: String,
+}
+
+/// Reads one file of `sources` and checks it.
+fn check_file(
+    sources: &dyn SourceSet,
+    path: &Path,
+    dialect: &Dialect,
+    short: bool,
+) -> Result<Checked, CliError> {
+    let mut map = SourceMap::new();
+    let file = register(&mut map, path, sources.read(path)?)?;
+    Ok(check_source(&map, file, dialect, short))
+}
+
+/// Checks one source in `map`. An error in text produced from other files is reported in the file
+/// it came from.
+fn check_source(map: &SourceMap, file: FileId, dialect: &Dialect, short: bool) -> Checked {
+    let source = text_of(map, file);
+    let found = diagnostics(parse(source, dialect).errors(), source);
+    let render = if short {
+        render_mapped_short
+    } else {
+        render_mapped
+    };
+    Checked {
+        errors: found.len(),
+        report: render(&found, map, file),
+    }
+}
+
+/// Adds the text read from `path` to `map`. Text too large to index counts as unreadable.
+fn register(map: &mut SourceMap, path: &Path, text: String) -> Result<FileId, CliError> {
+    map.add(&path.display().to_string(), text)
+        .map_err(|error| CliError::ReadFile {
+            path: path.to_owned(),
+            kind: io::ErrorKind::FileTooLarge,
+            reason: error.to_string(),
+        })
+}
+
+/// The text of `file`, which the caller got from this `map`.
+#[allow(clippy::expect_used)] // conventions.md R4: a file id comes from the map that is read.
+fn text_of(map: &SourceMap, file: FileId) -> &str {
+    map.file(file)
+        .expect("the id was given out by this map")
+        .text()
 }
 
 /// `chronicle --project`: parse, then bind every table name against the tables the SQL creates.
@@ -177,24 +226,26 @@ fn check(path: &Path, dialect: &Dialect, short: bool) -> Result<bool, CliError> 
 /// SCAFFOLD(M21-01): remove when M21-01 makes a project span the files under its folder rules.
 fn check_project(project: &str, dialect: &Dialect) -> Result<bool, CliError> {
     let path = Path::new(project);
-    let (name, source) = if path.is_dir() {
+    let mut map = SourceMap::new();
+    let file = if path.is_dir() {
         // SCAFFOLD(M21-01): remove when M21-01 makes a project span files
         return Err(CliError::ProjectDirectory {
             path: path.to_owned(),
         });
     } else if path.is_file() {
-        (project.to_owned(), read_source(path)?)
+        register(&mut map, path, DiskSources::new(path).read(path)?)?
     } else if project.contains(char::is_whitespace) {
-        ("<project>".to_owned(), project.to_owned())
+        register(&mut map, Path::new("<project>"), project.to_owned())?
     } else {
         return Err(CliError::PathNotFound {
             path: path.to_owned(),
         });
     };
 
-    let parsed = parse(&source, dialect);
-    let mut problems = diagnostics(parsed.errors(), &source);
-    let statements = lower(&parsed, dialect.name_rules(), FileId(0));
+    let source = text_of(&map, file);
+    let parsed = parse(source, dialect);
+    let mut problems = diagnostics(parsed.errors(), source);
+    let statements = lower(&parsed, dialect.name_rules(), file);
     let mut catalog = InMemoryCatalog::new(Completeness::Complete);
     for change in schema_changes(&statements, dialect.name_rules()) {
         catalog.apply(&change);
@@ -223,10 +274,7 @@ fn check_project(project: &str, dialect: &Dialect) -> Result<bool, CliError> {
     let not_checked = model.not_checked().len();
 
     if !problems.is_empty() {
-        eprint!(
-            "{}",
-            chronicle_diagnostics::render(&problems, &name, &source)
-        );
+        eprint!("{}", render_mapped(&problems, &map, file));
     }
     let summary = project_summary(errors, not_checked);
     if errors == 0 {
@@ -241,10 +289,6 @@ fn check_project(project: &str, dialect: &Dialect) -> Result<bool, CliError> {
 /// The one-line result of `--project`: always every count.
 fn project_summary(errors: usize, not_checked: usize) -> String {
     format!("checked 1 file(s): {errors} error(s), {not_checked} part(s) not checked")
-}
-
-fn read_source(path: &Path) -> Result<String, CliError> {
-    fs::read_to_string(path).map_err(|error| CliError::read_file(path.to_owned(), &error))
 }
 
 fn compile_source(source_name: &str, source: &str, dialect: &Dialect) -> bool {
@@ -278,57 +322,38 @@ fn print_tree(node: &SyntaxNode, depth: usize) {
     }
 }
 
-/// The `.sql` files at `path` (the file itself, or every one under a directory), sorted.
+/// The SQL files on disk at `path`: the file itself, or every `.sql` file under a directory.
 fn collect_sql_files(path: &Path) -> Result<Vec<PathBuf>, CliError> {
-    let files = if path.is_file() {
-        vec![path.to_owned()]
-    } else if path.is_dir() {
-        let mut files = list_sql_files(path)?;
-        files.sort();
-        files
-    } else {
-        return Err(CliError::PathNotFound {
-            path: path.to_owned(),
-        });
-    };
-    if files.is_empty() {
-        return Err(CliError::NoSqlFiles {
-            path: path.to_owned(),
-        });
-    }
-    Ok(files)
+    sql_files(&DiskSources::new(path), path)
 }
 
-fn list_sql_files(root: &Path) -> Result<Vec<PathBuf>, CliError> {
-    let read_error = |directory: &Path, error: &std::io::Error| {
-        CliError::read_directory(directory.to_owned(), error)
-    };
-    let mut pending = vec![root.to_owned()];
-    let mut files = Vec::new();
-    while let Some(directory) = pending.pop() {
-        for entry in fs::read_dir(&directory).map_err(|e| read_error(&directory, &e))? {
-            let entry = entry.map_err(|e| read_error(&directory, &e))?;
-            let entry_path = entry.path();
-            if entry
-                .file_type()
-                .map_err(|e| read_error(&directory, &e))?
-                .is_dir()
-            {
-                pending.push(entry_path);
-            } else if entry_path.extension().is_some_and(|ext| ext == "sql") {
-                files.push(entry_path);
-            }
-        }
+/// The SQL files of `sources`, sorted: every `.sql` file, and `named` whatever its extension.
+fn sql_files(sources: &dyn SourceSet, named: &Path) -> Result<Vec<PathBuf>, CliError> {
+    let mut files = sources.list()?;
+    files.retain(|file| file == named || file.extension().is_some_and(|ext| ext == "sql"));
+    if files.is_empty() {
+        return Err(CliError::NoSqlFiles {
+            path: named.to_owned(),
+        });
     }
     Ok(files)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, CliError, collect_sql_files, command, dispatch};
-    use chronicle_dialects::Registry;
+    use super::{
+        Args, CliError, check, check_file, check_source, collect_sql_files, command, dispatch,
+        sql_files,
+    };
+    use chronicle_dialects::{Registry, ansi};
+    use chronicle_source::{
+        DiskSources, InMemorySources, Piece, SourceMap, SourceSet, SourceSetError, Span,
+    };
     use clap::Parser;
-    use std::{fs, path::Path};
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+    };
 
     #[test]
     fn accepts_query_and_dialect_options() {
@@ -450,6 +475,161 @@ mod tests {
             Err(CliError::PathNotFound {
                 path: path.to_owned()
             })
+        );
+    }
+
+    /// M20-05: what `--check` does, with no file system.
+    #[test]
+    fn the_same_check_runs_over_sources_in_memory() {
+        let sources: InMemorySources = [
+            ("models/good.sql", "SELECT a FROM t;\n"),
+            ("models/bad.sql", "SELECT a FROM t;\nSELECT (1 +;\n"),
+            ("models/notes.txt", "not SQL"),
+        ]
+        .into_iter()
+        .collect();
+        let dialect = ansi::dialect();
+
+        let files = sql_files(&sources, Path::new("models")).unwrap();
+        assert_eq!(
+            files,
+            ["models/bad.sql", "models/good.sql"].map(PathBuf::from)
+        );
+
+        let bad = check_file(&sources, &files[0], &dialect, true).unwrap();
+        assert_eq!(bad.errors, 2);
+        assert!(
+            bad.report.starts_with("models/bad.sql:2:12: error["),
+            "{}",
+            bad.report
+        );
+        let bad = check_file(&sources, &files[0], &dialect, false).unwrap();
+        assert!(
+            bad.report.contains("--> models/bad.sql:2:12\n"),
+            "{}",
+            bad.report
+        );
+        assert!(bad.report.contains("2 | SELECT (1 +;\n"), "{}", bad.report);
+
+        let good = check_file(&sources, &files[1], &dialect, false).unwrap();
+        assert_eq!((good.errors, good.report.as_str()), (0, ""));
+
+        assert!(!check(&sources, &files, &dialect, false));
+        assert!(check(&sources, &files[1..], &dialect, false));
+        // A source that cannot be read makes the run fail.
+        assert!(!check(
+            &sources,
+            &[PathBuf::from("gone.sql")],
+            &dialect,
+            false
+        ));
+    }
+
+    #[test]
+    fn sources_in_memory_without_sql_are_an_error() {
+        let sources: InMemorySources = [("notes.txt", "not SQL")].into_iter().collect();
+        assert_eq!(
+            sql_files(&sources, Path::new("models")),
+            Err(CliError::NoSqlFiles {
+                path: PathBuf::from("models")
+            })
+        );
+    }
+
+    /// M20-05: an error in text produced from two files is reported in the file it came from.
+    #[test]
+    fn a_syntax_error_in_a_joined_source_points_into_its_own_file() {
+        let mut map = SourceMap::new();
+        let mut pieces = Vec::new();
+        for (name, text) in [
+            ("a.sql", "SELECT a\nFROM t;\n"),
+            ("b.sql", "SELECT b FROM u;\nSELECT (1 +;\n"),
+        ] {
+            let file = map.add(name, text).unwrap();
+            let range = chronicle::TextRange::up_to(chronicle::TextSize::of(text));
+            pieces.push(Piece::Original(Span { file, range }));
+        }
+        let joined = map.produce("joined", pieces).unwrap();
+
+        let short = check_source(&map, joined, &ansi::dialect(), true);
+        assert_eq!(short.errors, 2);
+        for line in short.report.lines() {
+            assert!(line.starts_with("b.sql:2:12: error["), "{line}");
+        }
+        let full = check_source(&map, joined, &ansi::dialect(), false);
+        assert!(full.report.contains("--> b.sql:2:12\n"), "{}", full.report);
+        assert!(
+            full.report.contains("2 | SELECT (1 +;\n"),
+            "{}",
+            full.report
+        );
+        assert!(!full.report.contains("joined"), "{}", full.report);
+    }
+
+    /// M20-05: a disk set reads what is written as its root or below it, and nothing else.
+    #[test]
+    fn a_disk_set_refuses_a_path_outside_its_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("shop");
+        fs::create_dir_all(root.join("models")).unwrap();
+        fs::create_dir(temp.path().join("shop2")).unwrap();
+        for file in [
+            "shop/chronicle.toml",
+            "shop/models/a.sql",
+            "shop2/b.sql",
+            "c.sql",
+        ] {
+            fs::write(temp.path().join(file), file).unwrap();
+        }
+
+        let sources = DiskSources::new(&root);
+        for inside in ["chronicle.toml", "models/a.sql"] {
+            assert_eq!(
+                sources.read(&root.join(inside)),
+                Ok(format!("shop/{inside}"))
+            );
+        }
+        let one_file = root.join("models/a.sql");
+        assert_eq!(
+            DiskSources::new(&one_file).read(&one_file),
+            Ok("shop/models/a.sql".to_owned())
+        );
+
+        for outside in [
+            temp.path().join("c.sql"),
+            // The root's name is only the start of this one.
+            temp.path().join("shop2/b.sql"),
+            root.join("../c.sql"),
+            root.join("models/../../c.sql"),
+        ] {
+            // Refused by the set, not by the file system.
+            assert!(outside.is_file(), "{outside:?}");
+            let error = sources.read(&outside).unwrap_err();
+            assert!(
+                matches!(
+                    &error,
+                    SourceSetError::Read { path, kind: std::io::ErrorKind::NotFound, .. }
+                        if *path == outside
+                ),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_disk_file_that_is_not_utf8_is_unreadable_and_named() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("latin1.sql");
+        fs::write(&file, b"SELECT '\xe9'").unwrap();
+        let sources = DiskSources::new(temp.path());
+        let error = check_file(&sources, &file, &ansi::dialect(), false).err();
+        assert!(
+            matches!(
+                &error,
+                Some(CliError::ReadFile { path, kind: std::io::ErrorKind::InvalidData, .. })
+                    if *path == file
+            ),
+            "{error:?}"
         );
     }
 }

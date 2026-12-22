@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 chronicle-lexer = { path = "../chronicle-lexer" }
+chronicle-source = { path = "../chronicle-source" }
 
 [lints]
 workspace = true

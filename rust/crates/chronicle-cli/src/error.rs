@@ -1,5 +1,6 @@
 //! The command line's failures (conventions.md R1, R2, R12).
 
+use chronicle_source::SourceSetError;
 use std::{fmt, io, path::PathBuf};
 
 /// Why a command could not do its job.
@@ -55,23 +56,19 @@ impl From<chronicle_dialects::DuplicateDialect> for CliError {
     }
 }
 
+impl From<SourceSetError> for CliError {
+    fn from(error: SourceSetError) -> Self {
+        match error {
+            SourceSetError::NotFound { path } => Self::PathNotFound { path },
+            SourceSetError::List { path, kind, reason } => {
+                Self::ReadDirectory { path, kind, reason }
+            }
+            SourceSetError::Read { path, kind, reason } => Self::ReadFile { path, kind, reason },
+        }
+    }
+}
+
 impl CliError {
-    pub(crate) fn read_directory(path: PathBuf, error: &io::Error) -> Self {
-        Self::ReadDirectory {
-            path,
-            kind: error.kind(),
-            reason: error.to_string(),
-        }
-    }
-
-    pub(crate) fn read_file(path: PathBuf, error: &io::Error) -> Self {
-        Self::ReadFile {
-            path,
-            kind: error.kind(),
-            reason: error.to_string(),
-        }
-    }
-
     /// The operating system's explanation, when there is one. `Display` does not include it
     /// (conventions.md R7); the binary appends it when printing.
     #[must_use]
@@ -143,15 +140,16 @@ impl std::error::Error for CliError {}
 
 #[cfg(test)]
 mod tests {
-    use super::CliError;
+    use super::{CliError, SourceSetError};
     use std::{io, path::PathBuf};
 
     #[test]
     fn display_names_the_path_and_leaves_the_cause_to_the_caller() {
-        let error = CliError::read_file(
-            PathBuf::from("q.sql"),
-            &io::Error::from(io::ErrorKind::PermissionDenied),
-        );
+        let error = CliError::from(SourceSetError::Read {
+            path: PathBuf::from("q.sql"),
+            kind: io::ErrorKind::PermissionDenied,
+            reason: "permission denied".to_owned(),
+        });
         assert_eq!(error.to_string(), "q.sql: could not read SQL file");
         assert!(error.reason().is_some());
         assert!(matches!(
