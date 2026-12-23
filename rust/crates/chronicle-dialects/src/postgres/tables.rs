@@ -73,7 +73,7 @@ impl SyntaxHook for Analyze {
             } else {
                 p.eat(word!("VERBOSE"))?;
             }
-            if !p.at_name_nth(0)? {
+            if !p.at_name_nth(0, NamePosition::Table)? {
                 return Ok(());
             }
             list(p, |p| {

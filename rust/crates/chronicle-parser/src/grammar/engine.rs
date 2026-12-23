@@ -38,6 +38,8 @@ pub(super) fn parse_clauses(parser: &mut Parser<'_>, slots: &[ClauseSlot]) {
     let syntax = parser.syntax();
     // Slots seen so far in this construct, with how and where each began.
     let mut seen: Vec<(Choice, TextRange)> = Vec::new();
+    // Where the clause before this one failed, if it did.
+    let mut failed_at = None;
     let boundary = |parser: &Parser<'_>| {
         query::at_clause_boundary(parser) || clause_at(parser, slots).is_some()
     };
@@ -47,6 +49,16 @@ pub(super) fn parse_clauses(parser: &mut Parser<'_>, slots: &[ClauseSlot]) {
             break;
         };
         let index = choice.index;
+        if failed_at.take() == Some(parser.position())
+            && let Some((begun, _)) = seen.last()
+            && begun.index == index
+            && is_later_part(&slots[index], begun.way, choice.way)
+        {
+            // `OFFSET 2 FETCH FIRST 5 ROWS ONLY`, with no `ROWS`: the error is reported, and the
+            // rest belongs to the clause that failed.
+            parser.skip(Recover::Clause, boundary);
+            continue;
+        }
         parser.guard(Recover::Clause, boundary, |parser| {
             let Some(token) = parser.peek() else {
                 return Ok(());
@@ -63,16 +75,28 @@ pub(super) fn parse_clauses(parser: &mut Parser<'_>, slots: &[ClauseSlot]) {
                 ));
             }
             seen.push((choice, token.span));
-            match &slots[index].clause {
+            let parsed = match &slots[index].clause {
                 SlotClause::Rule(spec) => parse_construct(parser, syntax, &spec.node, &spec.rule),
                 SlotClause::Hook(clause) => match syntax.hook(clause.hook()) {
                     Some(hook) => hooks::run_hook(parser, hook, Entry::Start),
                     // The builder registers a clause's hook with its slot.
                     None => Err(parser.error(Expectation::Named(clause.words().into()))),
                 },
+            };
+            if parsed.is_err() {
+                failed_at = Some(parser.position());
             }
+            parsed
         });
     }
+}
+
+/// Whether what begins `slot` in its way `next` can be a later part of the clause that began in its
+/// way `begun`: the `FETCH` of `OFFSET .. FETCH ..`. A clause's hook lists its ways in the order it is
+/// written in, and one that begins with the same word is the clause again.
+fn is_later_part(slot: &ClauseSlot, begun: usize, next: usize) -> bool {
+    let first = |way: usize| slot.dispatch.get(way).and_then(|words| words.first());
+    next > begun && first(next) != first(begun)
 }
 
 /// The slot whose clause begins at the next tokens, and how.
@@ -282,11 +306,12 @@ pub(crate) fn hook_at_nth(parser: &Parser<'_>, offset: usize, terminal: &Termina
     matches_terminal(parser, parser.syntax(), offset, terminal)
 }
 
-/// Whether the next token is an unquoted word the dialect does not reserve, for
+/// Whether the next token is an unquoted word that is a name somewhere in the dialect, for
 /// [`ParserApi::at_bare_word`](crate::hook::ParserApi::at_bare_word).
 pub(crate) fn hook_at_bare_word(parser: &Parser<'_>) -> bool {
-    clean_token(parser, 0)
-        .is_some_and(|token| token.kind() == TokenKind::Word && parser.is_name(token))
+    clean_token(parser, 0).is_some_and(|token| {
+        token.kind() == TokenKind::Word && !parser.syntax().words().is_reserved_as_name(token.text)
+    })
 }
 
 /// Whether the next token is a clean number literal, for
@@ -569,7 +594,7 @@ fn starts(parser: &Parser<'_>, syntax: &Syntax, rule: &Rule) -> bool {
         Rule::Word(word) => at_word(parser, 0, word.text()),
         Rule::Symbol(symbol) => at_symbol(parser, 0, symbol.text()),
         Rule::Token(name) => at_token_form(parser, syntax, 0, name.as_str()),
-        Rule::Name(_) => parser.peek().is_some_and(|token| parser.is_name(token)),
+        Rule::Name(spec) => parser.at_name(0, spec.position),
         Rule::Core(primitive) => parser.peek().is_some_and(|token| match primitive {
             Primitive::Expr => expr::at_expr_start(parser),
             Primitive::DataType => name::at_data_type(parser),
@@ -585,9 +610,9 @@ fn starts(parser: &Parser<'_>, syntax: &Syntax, rule: &Rule) -> bool {
                     // symbol is followed by a required name, the token after it must be one too.
                     if matches!(rule, Rule::Symbol(_))
                         && let Some(Rule::List { item, .. }) = rules.get(index + 1)
-                        && matches!(**item, Rule::Name(_))
+                        && let Rule::Name(spec) = &**item
                     {
-                        return parser.nth(1).is_some_and(|token| parser.is_name(token));
+                        return parser.at_name(1, spec.position);
                     }
                     return true;
                 }

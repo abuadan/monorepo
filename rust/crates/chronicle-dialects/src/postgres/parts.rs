@@ -119,7 +119,7 @@ impl Called {
             Self::Position(position) => (position, Expectation::Name(position)),
             Self::Words(words) => (NamePosition::Table, Expectation::Named(words.into())),
         };
-        if p.at_name_nth(0)? {
+        if p.at_name_nth(0, position)? {
             return Ok(position);
         }
         Err(p.expected(expected))
@@ -196,7 +196,7 @@ pub(super) fn value(p: &mut ParserApi<'_>) -> Parsed {
     if eat_any(p, words!["TRUE", "FALSE", "ON", "OFF"])? || p.eat(&Terminal::Literal)? {
         return Ok(());
     }
-    if p.at_name_nth(0)? {
+    if p.at_name_nth(0, NamePosition::Column)? {
         return p.name(NamePosition::Column);
     }
     Err(p.expected(Expectation::LiteralOrWord))
@@ -205,7 +205,7 @@ pub(super) fn value(p: &mut ParserApi<'_>) -> Parsed {
 /// The value of an option of `EXPLAIN`, `ANALYZE` or `COPY`: a number, a string or a word, which
 /// names nothing (`FORMAT json`).
 pub(super) fn option_value(p: &mut ParserApi<'_>) -> Parsed {
-    if p.at_name_nth(0)? && !at_number(p)? {
+    if p.at_name_nth(0, NamePosition::Setting)? && !at_number(p)? {
         return label(p);
     }
     value(p)
@@ -213,7 +213,7 @@ pub(super) fn option_value(p: &mut ParserApi<'_>) -> Parsed {
 
 /// The name of an option: any word, which is a keyword here, or a quoted name.
 fn label(p: &mut ParserApi<'_>) -> Parsed {
-    if p.at_name_nth(0)? && !p.at_bare_word()? {
+    if p.at_name_nth(0, NamePosition::Setting)? && !p.at_bare_word()? {
         return p.bump_name();
     }
     p.bump_keyword()

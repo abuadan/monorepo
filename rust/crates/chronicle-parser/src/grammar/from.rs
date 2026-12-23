@@ -52,7 +52,7 @@ fn at_next_table(parser: &Parser<'_>) -> bool {
 
 /// Whether a table can begin at the next tokens.
 pub(super) fn at_table_reference(parser: &Parser<'_>) -> bool {
-    parser.peek().is_some_and(|token| parser.is_name(token)) || engine::at_table_source(parser)
+    parser.at_name(0, NamePosition::Table) || engine::at_table_source(parser)
 }
 
 /// One table in `FROM`, with its alias: a name, or a form of the dialect such as a subquery.
@@ -60,7 +60,7 @@ pub(super) fn parse_table_reference(parser: &mut Parser<'_>) -> Result<(), Parse
     parser.start(SyntaxKind::TableReference);
     // A form the dialect declares wins over a name, but only if it matches in full.
     if !engine::parse_table_source(parser)? {
-        if !parser.peek().is_some_and(|token| parser.is_name(token)) {
+        if !parser.at_name(0, NamePosition::Table) {
             return Err(parser.error(Expectation::TableReference));
         }
         name::parse_path(parser, NamePosition::Table)?;

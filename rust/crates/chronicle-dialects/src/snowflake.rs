@@ -23,8 +23,8 @@ use chronicle_authoring::operator_form::{Symbol, Word};
 use chronicle_authoring::operators::Operator;
 use chronicle_authoring::spec::{self, Anchor, ClauseSpec, NodeRef, Role, SourceSpec};
 use chronicle_authoring::{
-    AsName, Dialect, DollarQuotes, Expectation, IdentifierQuote, Keyword, KeywordClass,
-    LexicalConfig, ParameterStyles, StringPrefix, SyntaxKind, name, node_name,
+    Dialect, DollarQuotes, Expectation, IdentifierQuote, Keyword, KeywordClass, LexicalConfig,
+    NamePlaces, ParameterStyles, StringPrefix, SyntaxKind, name, node_name,
 };
 use std::sync::LazyLock;
 
@@ -120,7 +120,7 @@ fn build() -> Dialect {
         .word(
             Word::other("LIMIT"),
             KeywordClass::NonReserved,
-            AsName::Reserved,
+            NamePlaces::NOWHERE,
         )
         // `CURRENT_ROLE()` and `CURRENT_SCHEMA()` need their brackets (Snowflake's documentation of
         // each); it documents no function by the other four names.

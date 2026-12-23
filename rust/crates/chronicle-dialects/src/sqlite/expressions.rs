@@ -4,7 +4,7 @@
 //! exists  = "EXISTS" "(" query ")"
 //! raise   = "RAISE" "(" ( "IGNORE" | ( "ROLLBACK" | "ABORT" | "FAIL" ) "," expr ) ")"
 //! in      = operand [ "NOT" ] "IN" "(" ( query | expr { "," expr } ) ")"
-//! in_table = operand [ "NOT" ] "IN" [ name "." ] name
+//! in_table = operand [ "NOT" ] "IN" path
 //! now     = "CURRENT_DATE" | "CURRENT_TIME" | "CURRENT_TIMESTAMP"
 //! is_test = operand "IS" [ "NOT" ] ( "NULL" | "TRUE" | "FALSE" )
 //! over    = call "OVER" ( name | window_spec )
@@ -55,7 +55,9 @@ impl SyntaxHook for Exists {
 }
 
 /// `CAST(x AS type)`. `cast` can be a name (`t.cast`, `AS cast`), but no expression begins with it
-/// as one, so the word alone chooses this form.
+/// as one, which the dialect's words say. The word alone chooses this form, unlike
+/// [`ansi::Cast`](crate::ansi::Cast), so that the error of `SELECT cast` says that a bracket is
+/// missing.
 #[derive(Debug, Clone, Copy)]
 pub struct Cast;
 
@@ -74,7 +76,8 @@ impl SyntaxHook for Cast {
 }
 
 /// `CURRENT_DATE`, `CURRENT_TIME` and `CURRENT_TIMESTAMP`. Like `cast`, each can be a name, but not
-/// one an expression begins with: `current_date.a` and `current_date(1)` are errors.
+/// one an expression begins with, so `current_date.a` and `current_date(1)` are errors, and each is at
+/// what follows the word.
 #[derive(Debug, Clone, Copy)]
 pub struct CurrentTime;
 
@@ -102,7 +105,7 @@ impl SyntaxHook for CurrentTime {
 }
 
 /// `RAISE(IGNORE)` or `RAISE(ABORT, 'message')`, which a trigger stops with. It is no function, and
-/// like `cast` its word begins no other expression.
+/// like `cast` its word begins no other expression, and alone chooses this form.
 #[derive(Debug, Clone, Copy)]
 pub struct Raise;
 
@@ -176,13 +179,7 @@ impl SyntaxHook for InTable {
         p.wrap(p.node_self(), |p| {
             eat(p, Keyword::Not)?;
             expect(p, Keyword::In)?;
-            p.wrap(SyntaxKind::Path, |p| {
-                p.name(NamePosition::Table)?;
-                if p.eat(&Symbol::Dot.into())? {
-                    p.name(NamePosition::Table)?;
-                }
-                Ok(())
-            })
+            p.name_path(NamePosition::Table)
         })
     }
 }

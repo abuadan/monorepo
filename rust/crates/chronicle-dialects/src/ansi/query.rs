@@ -149,7 +149,7 @@ fn select_item(p: &mut ParserApi<'_>, starred: fn(&mut ParserApi<'_>) -> Parsed)
         if !starts_expression && p.eat(&STAR)? {
             return Ok(());
         }
-        if p.at_path_then(&[DOT, STAR])? {
+        if p.at_path_then(NamePosition::Table, &[DOT, STAR])? {
             return p.wrap(SyntaxKind::QualifiedStar, |p| {
                 starred(p)?;
                 p.expect(&DOT)?;

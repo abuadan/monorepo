@@ -273,7 +273,7 @@ fn described(p: &mut ParserApi<'_>) -> Parsed {
             refer(p, NamePosition::Constraint)?;
             p.expect(word!("ON"))?;
             // A table can be named `domain`.
-            if p.at_name_nth(1)? && !p.at_nth(1, word!("IS"))? {
+            if p.at_name_nth(1, NamePosition::Table)? && !p.at_nth(1, word!("IS"))? {
                 p.eat(word!("DOMAIN"))?;
             }
             p.name_path(NamePosition::Table)
@@ -302,7 +302,7 @@ fn on_a_table(p: &mut ParserApi<'_>, what: &'static str) -> Parsed {
 
 /// An aggregate, whose parameters can be `*`.
 fn aggregate(p: &mut ParserApi<'_>) -> Parsed {
-    if p.at_path_then(&[LPAREN, STAR])? {
+    if p.at_path_then(NamePosition::Function, &[LPAREN, STAR])? {
         p.name_path(NamePosition::Function)?;
         return p.brackets(|p| p.expect(&STAR));
     }

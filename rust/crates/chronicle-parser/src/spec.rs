@@ -10,6 +10,8 @@ use crate::hook::HookClause;
 use crate::names::{ClauseKey, Name, NodeName};
 use crate::operator_form::{Symbol, Word};
 use chronicle_language::Keyword;
+/// The place a name stands in, which a [`NameSpec`] states.
+pub use chronicle_language::NamePosition;
 use std::collections::BTreeSet;
 
 /// Declares a fieldless enum whose variants each have a dialect-file name, and derives from one
@@ -238,38 +240,6 @@ pub enum Primitive {
     TableReference => "table_reference",
     DataType => "data_type",
 }
-}
-
-/// The role a name plays, so messages and lints can say more than "a name".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum NamePosition {
-    Column,
-    Table,
-    Alias,
-    CteName,
-    Function,
-    Schema,
-    Index,
-    Window,
-    Constraint,
-    DataType,
-}
-
-impl std::fmt::Display for NamePosition {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Column => "a column name",
-            Self::Table => "a table name",
-            Self::Alias => "an alias",
-            Self::CteName => "a common table expression name",
-            Self::Function => "a function name",
-            Self::Schema => "a schema name",
-            Self::Index => "an index name",
-            Self::Window => "a window name",
-            Self::Constraint => "a constraint name",
-            Self::DataType => "a data type",
-        })
-    }
 }
 
 /// One name, or names joined by dots.

@@ -18,10 +18,14 @@ Each of the two starts from the common lexical set (D91) and registers its const
 
 Part 1, Postgres:
 
-- words from Postgres's published keyword list, each with the places where it may be a name (D73, D82); its own operator levels, set operators, literal words and types, so that a type of the shared catalog it lacks (`BLOB`) is not one of its own
+- words from Postgres's published keyword list, each with the places where it may be a name (D73, D82). `NamePlaces` states the four classes of Postgres's keywords, and three places are missing from `NamePosition`: an alias without `AS`, now decided by the keyword's class (`SELECT 1 year` is an error, `SELECT 1 left` is valid), a label (`t.select`, `SELECT 1 AS select`) and a parameter name (`CREATE FUNCTION f(left int)`). Also its own operator levels, set operators, literal words and types, so that a type of the shared catalog it lacks (`BLOB`) is not one of its own
 - its constructs, listed; hooks of its own where `ansi`'s accept a form Postgres lacks: at least `JOIN` (needs `ON` or `USING`), `CREATE TABLE` (a column needs a type) and `IN`
 - the two lists of D86, with a test that reads them, for Postgres and SQLite; the check against each database becomes a tool in the repository that no test or build runs
 - a dialect that lists its hooks and registers its own `FETCH` keeps it after a bracketed query: today `ansi::Query` asks for `ansi::Fetch` by type, and the clause is lost silently
+
+- what 28 left for a dialect to state: `NameDepth`, where `NameRules::most_parts` gives a setting a table's depth and a schema one less, which fits SQLite alone (`SET a.b.c.d = 1` is valid in Postgres, and `DROP SCHEMA a.b` is not); `TypeNames`, `TypeArguments`, `HexStrings`. The doc comments that say "state theirs in M20-30" go
+- `SET x = 1` and `SET x FROM CURRENT` look ahead for a setting and then read a table's name (`settings.rs`, `routines.rs`): both read a setting, which changes a message
+- `VARCHAR(-5)` is reported as a size that is not a whole number; it is one, below zero
 
 Part 2, Snowflake:
 

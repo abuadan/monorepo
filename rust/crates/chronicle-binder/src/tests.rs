@@ -1136,6 +1136,13 @@ fn a_name_with_too_many_parts_says_nothing_about_tables_of_the_same_name() {
 /// A name that cannot be keyed adds nothing to the catalog, so it must not pass in silence.
 #[test]
 fn a_created_table_with_too_many_name_parts_is_an_error_at_the_name() {
+    // SQLite's own grammar refuses such a name, so the dialect is one that states no depth.
+    let ansi = chronicle_dialects::ansi::dialect();
+    let two = Dialect::builder("two", ansi.lexical().clone())
+        .extends(&ansi)
+        .name_parts(2)
+        .build()
+        .unwrap();
     for (sql, dialect, name) in [
         (
             "CREATE TABLE /* c */ a.b.c.d.e (id int)",
@@ -1143,11 +1150,7 @@ fn a_created_table_with_too_many_name_parts_is_an_error_at_the_name() {
             "a.b.c.d.e",
         ),
         ("CREATE TABLE a.b.c.d AS SELECT 1", postgres(), "a.b.c.d"),
-        (
-            "CREATE TABLE a.b.c (id int)",
-            chronicle_dialects::sqlite::dialect(),
-            "a.b.c",
-        ),
+        ("CREATE TABLE a.b.c (id int)", two, "a.b.c"),
     ] {
         let model = bind_sql("", sql, &dialect);
         let [error] = model.errors() else {

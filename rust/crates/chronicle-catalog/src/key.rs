@@ -279,8 +279,14 @@ mod tests {
             error.to_string(),
             "a relation name has at most 3 parts, found 4"
         );
-        let sqlite = chronicle_dialects::sqlite::dialect();
-        assert_eq!(key("a.b.c", &sqlite).unwrap_err().allowed(), 2);
+        // SQLite's own grammar refuses such a name, so the dialect is one that states no depth.
+        let ansi = chronicle_dialects::ansi::dialect();
+        let two = Dialect::builder("two", ansi.lexical().clone())
+            .extends(&ansi)
+            .name_parts(2)
+            .build()
+            .unwrap();
+        assert_eq!(key("a.b.c", &two).unwrap_err().allowed(), 2);
     }
 
     #[test]

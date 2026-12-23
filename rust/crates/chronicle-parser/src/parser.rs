@@ -238,14 +238,14 @@ impl<'a> Parser<'a> {
 
     // Cursor and event helpers
 
-    /// The error for a name that was needed and is not here. A clean reserved word where a name
-    /// was needed gets its own error and a quoting hint.
+    /// The error for a name that was needed at `position` and is not here. A clean word that may be
+    /// no name there gets its own error and a quoting hint.
     pub(crate) fn name_error(&self, position: NamePosition) -> ParseError {
         match self.peek() {
             Some(token)
                 if token.error().is_none()
                     && self.input.is_identifier(token)
-                    && self.input.is_reserved_as_name(token.text) =>
+                    && !self.input.may_be_name(token.text, position) =>
             {
                 ParseError::reserved_word_as_name(
                     token,
@@ -429,24 +429,28 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Whether `token` can stand as a name. A token carrying a lexical error never can.
-    pub(crate) fn is_name(&self, token: Token<'a>) -> bool {
+    /// Whether `token` can stand as a name at `position`: a quoted name anywhere, a word where the
+    /// dialect's words say. A token carrying a lexical error never can.
+    pub(crate) fn is_name(&self, token: Token<'a>, position: NamePosition) -> bool {
         token.error().is_none()
-            && ((self.input.is_identifier(token) && !self.input.is_reserved_as_name(token.text))
+            && ((self.input.is_identifier(token) && self.input.may_be_name(token.text, position))
                 || token.kind() == TokenKind::QuotedIdentifier)
     }
 
-    /// Whether `token` can be an alias written without `AS`. That is stricter than a name: a word
-    /// the dialect reserves (`LEFT`, `WINDOW`, `UNION`) is more likely the next clause than an alias.
-    pub(crate) fn is_bare_alias(&self, token: Token<'a>) -> bool {
-        self.is_name(token)
+    /// Whether the token `offset` places after the next one can stand as a name at `position`.
+    pub(crate) fn at_name(&self, offset: usize, position: NamePosition) -> bool {
+        self.nth(offset)
+            .is_some_and(|token| self.is_name(token, position))
+    }
+
+    /// Whether `token` can be a name at `position` where none has to stand: an alias without `AS`,
+    /// or a column's type. That is stricter than a name: a word the dialect reserves (`LEFT`,
+    /// `WINDOW`, `UNION`) is more likely what follows, such as the next clause.
+    pub(crate) fn is_optional_name(&self, token: Token<'a>, position: NamePosition) -> bool {
+        self.is_name(token, position)
             && (token.kind() == TokenKind::QuotedIdentifier
                 || self.input.syntax().words().keyword_class(token.text)
                     != Some(KeywordClass::Reserved))
-    }
-
-    pub(crate) fn is_name_or_literal(&self, token: Token<'a>) -> bool {
-        self.is_name(token) || is_literal(token)
     }
 
     /// An "expected X" error at the next token, or at the end of input.
@@ -570,6 +574,12 @@ impl<'a> Parser<'a> {
         if let Err(error) = inner(self) {
             self.recover(&mark, error, mode, next_item, stop);
         }
+    }
+
+    /// Skip the next token, and then up to a token `stop` accepts, with no error: what is skipped
+    /// belongs to a construct whose error is reported.
+    pub(crate) fn skip(&mut self, mode: Recover, stop: impl Fn(&Self) -> bool) {
+        self.recover_to(mode, |_| false, stop, self.pos);
     }
 
     /// Where a construct that may fail begins, for [`recover`](Self::recover).

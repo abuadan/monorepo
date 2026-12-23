@@ -4,7 +4,7 @@
 //! listed as accepted, and has a syntax error in those listed as rejected. Nothing here runs SQLite.
 
 use chronicle_authoring::operators::OpKind;
-use chronicle_authoring::{SyntaxElement, SyntaxKind, SyntaxNode, parse};
+use chronicle_authoring::{Dialect, SyntaxElement, SyntaxKind, SyntaxNode, parse};
 use chronicle_dialects::sqlite;
 
 fn errors(source: &str) -> Vec<String> {
@@ -520,6 +520,266 @@ fn a_word_with_a_form_of_its_own_begins_only_that_form() {
         "CREATE TABLE x (a, UNIQUE (a, raise))",
         "CREATE TABLE x (a, CONSTRAINT k PRIMARY KEY (cast))",
     ]);
+}
+
+/// A type is one name. The eight words that are a name and no bare alias are no type either.
+#[test]
+fn a_type_is_one_name_with_one_or_two_plain_numbers() {
+    for ty in [
+        "foo",
+        "foo(1)",
+        "foo(1, 2)",
+        "foo(+1, -2.5)",
+        "int(-1)",
+        "int(- 1)",
+        "int(0x1F)",
+        "int(1e3)",
+        "double precision(-1)",
+        "\"left\"",
+        "\"a.b\"(1)",
+        "cast",
+        "raise",
+        "current_date",
+        "over(1)",
+    ] {
+        assert_accepted(&[
+            &format!("SELECT CAST(1 AS {ty})"),
+            &format!("CREATE TABLE x (a {ty})"),
+        ]);
+    }
+    for (ty, error) in [
+        (
+            "foo.bar",
+            "17..24 too_many_name_parts: a data type cannot be qualified",
+        ),
+        (
+            "foo.bar(1)",
+            "17..24 too_many_name_parts: a data type cannot be qualified",
+        ),
+        (
+            "foo(1, 2, 3)",
+            "25..26 unexpected_token: expected `)`, found `,`",
+        ),
+        (
+            "foo()",
+            "21..22 unexpected_token: expected a size, found `)`",
+        ),
+        (
+            "foo('a')",
+            "21..24 unexpected_token: expected a size, found a string literal",
+        ),
+        (
+            "foo(?)",
+            "21..22 unexpected_token: expected a size, found a parameter",
+        ),
+        (
+            "foo(1_0)",
+            "21..24 unexpected_token: expected a size, found a number",
+        ),
+        (
+            "int(1_0)",
+            "21..24 unexpected_token: expected a size, found a number",
+        ),
+        (
+            "int(-1_0)",
+            "22..25 unexpected_token: expected a size, found a number",
+        ),
+        (
+            "int(0x1_F)",
+            "21..26 unexpected_token: expected a size, found a number",
+        ),
+        (
+            "int(- -1)",
+            "23..24 unexpected_token: expected a size, found `-`",
+        ),
+        (
+            "int(-)",
+            "22..23 unexpected_token: expected a size, found `)`",
+        ),
+        (
+            "left",
+            "17..21 reserved_word_as_name: `LEFT` is a reserved word and cannot be used as a name",
+        ),
+        (
+            "natural(1)",
+            "17..24 reserved_word_as_name: `NATURAL` is a reserved word and cannot be used as a name",
+        ),
+        (
+            "indexed",
+            "17..24 reserved_word_as_name: `INDEXED` is a reserved word and cannot be used as a name",
+        ),
+    ] {
+        let source = format!("SELECT CAST(1 AS {ty})");
+        assert_eq!(spans_and_codes(&source), [error], "{source}");
+    }
+    for word in [
+        "cross", "full", "indexed", "inner", "left", "natural", "outer", "right",
+    ] {
+        assert_rejected(&[
+            &format!("SELECT CAST(1 AS {word})"),
+            &format!("CREATE TABLE x (a {word})"),
+        ]);
+        assert_accepted(&[&format!(
+            "SELECT {word}, t.{word}, {word}(1) AS {word} FROM t"
+        )]);
+    }
+    assert_rejected(&[
+        "CREATE TABLE x (a foo.bar)",
+        "CREATE TABLE x (a natural(1))",
+        "CREATE TABLE x (a geometry('POINT'))",
+        "CREATE TABLE x (a int(1_0))",
+    ]);
+}
+
+/// A table's name has at most two parts, in each place a table can be named, and a longer one is
+/// one error over the whole name.
+#[test]
+fn a_table_name_has_two_parts_wherever_it_stands() {
+    for template in [
+        "SELECT 1 FROM {}",
+        "SELECT 1 FROM t, {}",
+        "SELECT 1 FROM t JOIN {} ON 1",
+        "SELECT 1 FROM (SELECT 1 FROM {})",
+        "SELECT a IN {} FROM t",
+        "SELECT a NOT IN {} FROM t",
+        "CREATE TABLE {} (a)",
+        "CREATE TABLE {} AS SELECT 1",
+        "CREATE VIEW {} AS SELECT 1",
+        "DROP TABLE {}",
+        "DROP TABLE IF EXISTS {}",
+        "DROP VIEW {}",
+        "ALTER TABLE {} RENAME TO u",
+        "INSERT INTO {} VALUES (1)",
+        "INSERT INTO {} DEFAULT VALUES",
+        "INSERT INTO t SELECT 1 FROM {}",
+        "UPDATE {} SET a = 1",
+        "UPDATE t SET a = 1 FROM {}",
+        "DELETE FROM {}",
+    ] {
+        assert_accepted(&[
+            &template.replace("{}", "t"),
+            &template.replace("{}", "main.t"),
+        ]);
+        for name in ["x.main.t", "a.b.c.d", "\"a\".[b].`c`", "a . b . c"] {
+            let start = template.find("{}").unwrap();
+            let end = start + name.len();
+            assert_eq!(
+                spans_and_codes(&template.replace("{}", name)),
+                [format!(
+                    "{start}..{end} too_many_name_parts: a table name has at most 2 parts"
+                )],
+                "{template} with {name}"
+            );
+        }
+    }
+    // A foreign key names a table of its own schema.
+    assert_rejected(&[
+        "CREATE TABLE x (a REFERENCES a.b)",
+        "CREATE TABLE x (a REFERENCES a.b.c)",
+        "CREATE TABLE x (a, FOREIGN KEY (a) REFERENCES a.b.c)",
+        "SELECT a.b.c.* FROM t",
+    ]);
+}
+
+#[test]
+fn other_names_have_as_many_parts_as_sqlite_gives_them() {
+    assert_accepted(&[
+        "SELECT main.t.a, t.a, a FROM t",
+        "SELECT main.t.a + abs(1) FROM t WHERE main.t.a ORDER BY main.t.a",
+        "SELECT \"abs\"(1), \"a.b\"(1)",
+        "DROP INDEX main.i",
+        "PRAGMA main.user_version",
+    ]);
+    for (source, error) in [
+        (
+            "SELECT a.b.c.d FROM t",
+            "7..14 too_many_name_parts: a column name has at most 3 parts",
+        ),
+        (
+            "SELECT 1 FROM t WHERE x.main.t.a = 1",
+            "22..32 too_many_name_parts: a column name has at most 3 parts",
+        ),
+        (
+            "SELECT main.f(1) FROM t",
+            "7..13 too_many_name_parts: a function name cannot be qualified",
+        ),
+        (
+            "SELECT a.b.c.d.f(1, 2) FROM t",
+            "7..16 too_many_name_parts: a function name cannot be qualified",
+        ),
+        (
+            "SELECT t.cast(1) FROM t",
+            "7..13 too_many_name_parts: a function name cannot be qualified",
+        ),
+        (
+            "SELECT main.sum(a) OVER () FROM t",
+            "7..15 too_many_name_parts: a function name cannot be qualified",
+        ),
+        (
+            "DROP INDEX a.b.c",
+            "11..16 too_many_name_parts: an index name has at most 2 parts",
+        ),
+        (
+            "PRAGMA a.b.c",
+            "7..12 too_many_name_parts: a setting name has at most 2 parts",
+        ),
+        (
+            "PRAGMA a.b.c = 1",
+            "7..12 too_many_name_parts: a setting name has at most 2 parts",
+        ),
+        (
+            "PRAGMA a.b.c(1)",
+            "7..12 too_many_name_parts: a setting name has at most 2 parts",
+        ),
+    ] {
+        assert_eq!(spans_and_codes(source), [error], "{source}");
+    }
+}
+
+/// A blob is whole bytes, two digits each.
+#[test]
+fn a_blob_has_an_even_number_of_digits() {
+    assert_accepted(&["SELECT X'', x'00', X'0fA9'"]);
+    let odd = "odd_hex_digits: a hex string holds two digits for each byte";
+    for (source, errors) in [
+        ("SELECT X'0'", vec![format!("7..11 {odd}")]),
+        (
+            "SELECT a FROM t WHERE b = x'000'",
+            vec![format!("26..32 {odd}")],
+        ),
+        (
+            "SELECT X'0G0'",
+            vec!["7..13 invalid_string_content: a hex string holds only hex digits".to_owned()],
+        ),
+    ] {
+        assert_eq!(spans_and_codes(source), errors, "{source}");
+    }
+}
+
+/// What SQLite states of its names, types and blobs holds in a dialect over it.
+#[test]
+fn a_dialect_over_sqlite_inherits_its_limits() {
+    let over = Dialect::builder("over-sqlite", sqlite::lexical())
+        .extends(&sqlite::dialect())
+        .build()
+        .unwrap();
+    for source in [
+        "SELECT CAST(1 AS left)",
+        "SELECT CAST(1 AS foo.bar)",
+        "SELECT CAST(1 AS foo('a'))",
+        "SELECT a FROM x.main.t",
+        "SELECT main.f(1)",
+        "SELECT X'0'",
+    ] {
+        assert_eq!(parse(source, &over).errors().len(), 1, "{source}");
+    }
+}
+
+/// SQLite has no `FETCH FIRST`, and says so once.
+#[test]
+fn offset_and_fetch_first_are_one_error() {
+    let source = "SELECT a FROM t OFFSET 2 FETCH FIRST 5 ROWS ONLY";
+    assert_eq!(spans_and_codes(source).len(), 1, "{:?}", errors(source));
 }
 
 /// `PRAGMA x = value` takes a number, a string, a name and three keywords (`nmnum` in `parse.y`).

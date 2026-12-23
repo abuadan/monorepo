@@ -244,7 +244,7 @@ fn merge_action(p: &mut ParserApi<'_>) -> Parsed {
 
 /// `[AS] name` after the table a statement changes.
 fn target_alias(p: &mut ParserApi<'_>) -> Parsed {
-    if eat(p, Keyword::As)? || p.at_name_nth(0)? {
+    if eat(p, Keyword::As)? || p.at_name_nth(0, NamePosition::Alias)? {
         p.define_name(NamePosition::Alias)?;
     }
     Ok(())

@@ -94,7 +94,7 @@ fn argument(p: &mut ParserApi<'_>) -> Parsed {
 /// Whether a parameter's name comes next, and not its type: another word follows it that is
 /// neither part of a type of several words nor what comes after one.
 fn at_argument_name(p: &mut ParserApi<'_>) -> Result<bool, Reported> {
-    if !(p.at_name_nth(0)? && p.at_name_nth(1)?) {
+    if !(p.at_name_nth(0, NamePosition::Column)? && p.at_name_nth(1, NamePosition::DataType)?) {
         return Ok(false);
     }
     for word in words!["DEFAULT", "PRECISION", "VARYING", "WITHOUT"] {
@@ -159,7 +159,7 @@ fn option(p: &mut ParserApi<'_>) -> Result<bool, Reported> {
             (word!("ROWS"), |p| p.expect_number()),
             (word!("SUPPORT"), |p| p.name_path(NamePosition::Function)),
             (word!("SET"), |p| {
-                if p.at_path_then(words!["FROM"])? {
+                if p.at_path_then(NamePosition::Setting, words!["FROM"])? {
                     p.name_path(NamePosition::Table)?;
                     return expect_phrase(p, words!["FROM", "CURRENT"]);
                 }
@@ -247,7 +247,10 @@ impl SyntaxHook for Call {
             p.expect(word!("CALL"))?;
             p.name_path(NamePosition::Function)?;
             bracketed_list(p, |p| {
-                if !p.eat(word!("VARIADIC"))? && p.at_name_nth(0)? && p.at_nth(1, &NAMES)? {
+                if !p.eat(word!("VARIADIC"))?
+                    && p.at_name_nth(0, NamePosition::Column)?
+                    && p.at_nth(1, &NAMES)?
+                {
                     p.name(NamePosition::Column)?;
                     p.expect(&NAMES)?;
                 }

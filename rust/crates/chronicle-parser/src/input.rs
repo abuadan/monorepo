@@ -5,7 +5,7 @@
 //! single place instead of a call in every production.
 
 use crate::Syntax;
-use crate::spec::Separator;
+use crate::spec::{NamePosition, Separator};
 use chronicle_language::KeywordClass;
 use chronicle_lexer::{LexErrorKind, Lexer, SourceText, TextRange, TextSize, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
@@ -118,9 +118,9 @@ impl<'src> Input<'src> {
             && self.syntax.words().keyword_class(token.text) == Some(KeywordClass::Reserved)
     }
 
-    /// Whether the unquoted `word` may not be a name in this input's dialect.
-    pub fn is_reserved_as_name(&self, word: &str) -> bool {
-        self.syntax.words().is_reserved_as_name(word)
+    /// Whether the unquoted `word` may be a name at `position` in this input's dialect.
+    pub fn may_be_name(&self, word: &str, position: NamePosition) -> bool {
+        self.syntax.words().may_be_name(word, position)
     }
 
     /// Whether `token` is a word the lexer found to be a name under the dialect's repertoire. The
@@ -142,7 +142,7 @@ impl<'src> Input<'src> {
     /// The tree kind `token` has wherever it is consumed, or [`TreeKind::Word`] for a clean
     /// word, whose kind (keyword or name) only the grammar decides where it consumes it (D91).
     /// The input reports facts about a word ([`Input::is_keyword`],
-    /// [`Input::is_reserved_as_name`]) but never guesses its kind.
+    /// [`Input::may_be_name`]) but never guesses its kind.
     pub fn tree_kind(&self, token: Token<'src>) -> TreeKind {
         if token.error().is_some() {
             return TreeKind::Fixed(SyntaxKind::Error);

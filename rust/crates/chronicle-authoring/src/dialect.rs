@@ -34,8 +34,9 @@
 //! `build` validates, so a typo fails when the dialect is constructed, not in the middle of a parse.
 
 use chronicle_language::{
-    AsName, DialectLabel, Fold, KeywordClass, NameRules, NameRulesBuilder, NameRulesError,
-    TypeSpellings, TypeSpellingsBuilder, TypeSpellingsError, Words, WordsBuilder, WordsError,
+    DialectLabel, Fold, KeywordClass, NameDepth, NamePlaces, NameRules, NameRulesBuilder,
+    NameRulesError, TypeArguments, TypeNames, TypeSpellings, TypeSpellingsBuilder,
+    TypeSpellingsError, Words, WordsBuilder, WordsError,
 };
 use chronicle_lexer::IdentifierQuote;
 use chronicle_parser::extension::ParserExtension;
@@ -44,7 +45,7 @@ use chronicle_parser::names::{ClauseKey, Name};
 use chronicle_parser::operator_form::{Form, Symbol, Word};
 use chronicle_parser::operators::{Level, LevelPlacement, Operator, SetPlacement};
 use chronicle_parser::spec::{ClauseSpec, FormSpec, Role, Separator, SourceSpec};
-use chronicle_parser::{LiteralMeaning, Parse, Syntax, SyntaxBuilder, SyntaxError};
+use chronicle_parser::{HexStrings, LiteralMeaning, Parse, Syntax, SyntaxBuilder, SyntaxError};
 use std::{error::Error, fmt, sync::Arc};
 
 pub use chronicle_parser::Construct;
@@ -52,8 +53,7 @@ pub use chronicle_parser::Construct;
 #[derive(Debug, PartialEq, Eq)]
 struct DialectConfig {
     name: Box<str>,
-    name_rules: NameRules,
-    /// The grammar with the words, lexing, type spellings and label it is read with.
+    /// The grammar with the words, name rules, lexing, type spellings and label it is read with.
     syntax: Syntax,
 }
 
@@ -102,7 +102,7 @@ impl Dialect {
 
     /// How this dialect reads and writes names.
     pub fn name_rules(&self) -> &NameRules {
-        &self.0.name_rules
+        self.0.syntax.name_rules()
     }
 
     /// This dialect's name, for messages: it can be shown but not compared (D21).
@@ -450,16 +450,17 @@ impl DialectBuilder {
         self
     }
 
-    /// Declare one word with its class and whether it may be a name. [`reserve`](Self::reserve),
-    /// [`non_reserved`](Self::non_reserved) and [`unreserve`](Self::unreserve) cover the usual
-    /// cases; this states a word whose two facts differ from them, such as a non-reserved keyword
-    /// that still cannot be a bare name.
-    pub fn word(mut self, word: impl Into<Word>, class: KeywordClass, as_name: AsName) -> Self {
+    /// Declare one word with its class and the places where it may be a name.
+    /// [`reserve`](Self::reserve), [`non_reserved`](Self::non_reserved) and
+    /// [`unreserve`](Self::unreserve) cover a word that is a name nowhere or anywhere; this states
+    /// one whose two facts differ from them, such as a non-reserved keyword that still cannot be a
+    /// bare name, or a word that names anything but a type.
+    pub fn word(mut self, word: impl Into<Word>, class: KeywordClass, as_name: NamePlaces) -> Self {
         self.words = self.words.word(word, class, as_name);
         self
     }
 
-    /// Words that are reserved keywords in this dialect and cannot be names.
+    /// Words that are reserved keywords in this dialect and cannot be names anywhere.
     pub fn reserve<I, W>(mut self, words: I) -> Self
     where
         I: IntoIterator<Item = W>,
@@ -469,7 +470,7 @@ impl DialectBuilder {
         self
     }
 
-    /// Words that are keywords in this dialect but may still be names.
+    /// Words that are keywords in this dialect but may still be names, anywhere.
     pub fn non_reserved<I, W>(mut self, words: I) -> Self
     where
         I: IntoIterator<Item = W>,
@@ -479,7 +480,7 @@ impl DialectBuilder {
         self
     }
 
-    /// Base words this dialect allows as names; they keep their keyword class.
+    /// Base words this dialect allows as names anywhere; they keep their keyword class.
     pub fn unreserve<I, W>(mut self, words: I) -> Self
     where
         I: IntoIterator<Item = W>,
@@ -517,6 +518,14 @@ impl DialectBuilder {
         quantifiers: impl IntoIterator<Item = W>,
     ) -> Self {
         self.syntax = self.syntax.operator_quantifiers(operator, quantifiers);
+        self
+    }
+
+    /// State what a string with a hex prefix holds (inherited when not set, and
+    /// [`HexStrings::AnyDigits`] when no base sets it: Postgres and Snowflake state theirs in
+    /// M20-30).
+    pub fn hex_strings(mut self, holds: HexStrings) -> Self {
+        self.syntax = self.syntax.hex_strings(holds);
         self
     }
 
@@ -591,6 +600,21 @@ impl DialectBuilder {
         self
     }
 
+    /// How a type that no spelling names may be written (inherited when not set, and
+    /// [`TypeNames::Qualified`] when no base sets it: Postgres and Snowflake state theirs in M20-30).
+    pub fn type_names(mut self, names: TypeNames) -> Self {
+        self.types = self.types.names(names);
+        self
+    }
+
+    /// What the brackets after a type hold (inherited when not set, and
+    /// [`TypeArguments::BySpelling`] when no base sets it: Postgres and Snowflake state theirs in
+    /// M20-30).
+    pub fn type_arguments(mut self, arguments: TypeArguments) -> Self {
+        self.types = self.types.arguments(arguments);
+        self
+    }
+
     /// How unquoted names fold (inherited when not set).
     pub fn fold(mut self, fold: Fold) -> Self {
         self.name_rules = self.name_rules.fold(fold);
@@ -607,6 +631,13 @@ impl DialectBuilder {
     /// How many parts a relation name may have, 1 to 3.
     pub fn name_parts(mut self, parts: u8) -> Self {
         self.name_rules = self.name_rules.name_parts(parts);
+        self
+    }
+
+    /// Whether the grammar holds names to the most parts they may have (inherited when not set, and
+    /// [`NameDepth::Any`] when no base sets it: Postgres and Snowflake state theirs in M20-30).
+    pub fn name_depth(mut self, depth: NameDepth) -> Self {
+        self.name_rules = self.name_rules.name_depth(depth);
         self
     }
 
@@ -765,7 +796,7 @@ impl DialectBuilder {
         let name_rules = name_rules
             .identifier_quotes(self.identifier_quotes.iter().copied())
             .build()?;
-        let syntax = syntax.build(words.build()?, types.build()?)?;
+        let syntax = syntax.build(words.build()?, name_rules, types.build()?)?;
         if !syntax.has_statements() {
             return Err(DialectError::NoStatements);
         }
@@ -778,7 +809,6 @@ impl DialectBuilder {
         }
         Ok(Dialect(Arc::new(DialectConfig {
             name: self.name.into_boxed_str(),
-            name_rules,
             syntax,
         })))
     }

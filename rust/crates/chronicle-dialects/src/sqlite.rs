@@ -49,10 +49,11 @@ use chronicle_authoring::operator_form::{Form, Symbol, Word};
 use chronicle_authoring::operators::{Assoc, Level, LevelPlacement, Operator, SetPlacement};
 use chronicle_authoring::spec::{NamePosition, Separator, Terminal};
 use chronicle_authoring::{
-    AsName, DataType, Dialect, DialectBuilder, DollarQuotes, Expectation, FloatWidth,
-    IdentifierQuote, IntWidth, Keyword, KeywordClass, LexicalConfig, LiteralMeaning,
-    ParameterStyles, StringPrefix, TypeForm, TypeSpec, name,
+    DataType, Dialect, DialectBuilder, DollarQuotes, Expectation, FloatWidth, HexStrings,
+    IdentifierQuote, IntWidth, Keyword, KeywordClass, LexicalConfig, LiteralMeaning, NameDepth,
+    NamePlaces, ParameterStyles, StringPrefix, TypeArguments, TypeForm, TypeNames, TypeSpec, name,
 };
+use std::num::NonZeroU8;
 use std::sync::LazyLock;
 
 /// The SQLite dialect. Cheap to call: it is built once.
@@ -129,6 +130,12 @@ fn build() -> Dialect {
         // `main` is the default database; there is no catalog level above schema.
         .default_schema("main")
         .name_parts(2)
+        // `nm "." nm "." nm` is the longest name of an expression, and a function's is one `idj`.
+        .name_depth(NameDepth::Limited {
+            function: NonZeroU8::MIN,
+        })
+        // `tokenize.c` counts a blob's digits.
+        .hex_strings(HexStrings::WholeBytes)
         .alias_word(Keyword::As)
         .set_quantifiers([Keyword::All, Keyword::Distinct]);
     set_operators(operators(types(words(builder))))
@@ -227,8 +234,9 @@ const RESERVED: [&str; 58] = [
     "WHERE",
 ];
 
-/// The keywords that can be names anywhere: `%fallback ID`, and `FILTER`, `OVER` and `WINDOW`, which
-/// `tokenize.c` reads as names unless their construct follows.
+/// The keywords that can be names: `%fallback ID`, and `FILTER`, `OVER` and `WINDOW`, which
+/// `tokenize.c` reads as names unless their construct follows. All but [`BEGINS_ITS_OWN_FORM`] can
+/// be anywhere.
 const NAMES: [&str; 81] = [
     "ABORT",
     "ACTION",
@@ -313,8 +321,19 @@ const NAMES: [&str; 81] = [
     "WITHOUT",
 ];
 
-/// The keywords that can be names but not a bare alias (`SELECT 1 left`): the token classes `idj`
-/// and `id` of `parse.y` have them, and `ids`, which an alias without `AS` is, does not.
+/// Those of [`NAMES`] that begin no expression as a name, a function's included: `parse.y` reads its
+/// own form there (`CAST(`, `RAISE(`, `CTIME_KW`), and a `%fallback` is only for where none fits.
+const BEGINS_ITS_OWN_FORM: [&str; 5] = [
+    "CAST",
+    "CURRENT_DATE",
+    "CURRENT_TIME",
+    "CURRENT_TIMESTAMP",
+    "RAISE",
+];
+
+/// The keywords that can be names but neither a bare alias (`SELECT 1 left`) nor a type: the token
+/// classes `idj` and `nm` of `parse.y` have them, and `ids`, which an alias without `AS` and a word
+/// of a type are, does not. That they are reserved keeps them from being such an alias.
 const NAMES_BUT_NO_BARE_ALIAS: [&str; 8] = [
     "CROSS", "FULL", "INDEXED", "INNER", "LEFT", "NATURAL", "OUTER", "RIGHT",
 ];
@@ -325,11 +344,19 @@ fn words(builder: DialectBuilder) -> DialectBuilder {
     let builder = NAMES_BUT_NO_BARE_ALIAS
         .iter()
         .fold(builder, |builder, word| {
-            builder.word(Word::other(word), KeywordClass::Reserved, AsName::Allowed)
+            let places = NamePlaces::except(&[NamePosition::DataType]);
+            builder.word(Word::other(word), KeywordClass::Reserved, places)
         });
+    let builder = NAMES.iter().fold(builder, |builder, word| {
+        let places = if BEGINS_ITS_OWN_FORM.contains(word) {
+            NamePlaces::except(&[NamePosition::Operand, NamePosition::Function])
+        } else {
+            NamePlaces::ANYWHERE
+        };
+        builder.word(Word::other(word), KeywordClass::NonReserved, places)
+    });
     builder
         .reserve(RESERVED.map(Word::other))
-        .non_reserved(NAMES.map(Word::other))
         .non_reserved([Keyword::True, Keyword::False])
         // `SELECT with FROM t` reads a column; `(with)` begins a query.
         .query_words_as_names([Keyword::With])
@@ -483,9 +510,10 @@ fn set_operators(builder: DialectBuilder) -> DialectBuilder {
         .operator_quantifiers(Keyword::Intersect, [Keyword::All; 0])
 }
 
-/// The type names whose meaning is known. SQLite takes any name for a type and any type for a
-/// column (datatype3.html); these are the ones its documentation gives an affinity by example, and
-/// the common ones beside them.
+/// The type names whose meaning is known: the ones SQLite's documentation gives an affinity by
+/// example (datatype3.html), and the common ones beside them. Any other name is a type too, with
+/// one or two signed numbers after it (`typetoken` in `parse.y`). SQLite takes several names in a
+/// row there; one is read here.
 fn types(builder: DialectBuilder) -> DialectBuilder {
     use TypeForm::{Decimal, Fixed, Text};
     let timestamp = |with_time_zone| Fixed(DataType::Timestamp { with_time_zone });
@@ -512,6 +540,9 @@ fn types(builder: DialectBuilder) -> DialectBuilder {
         ("TIMESTAMP WITH TIME ZONE", timestamp(true)),
         ("JSON", Fixed(DataType::Json)),
     ];
+    let builder = builder
+        .type_names(TypeNames::Unqualified)
+        .type_arguments(TypeArguments::SignedNumbers);
     specs
         .into_iter()
         .fold(builder, |builder, (spelling, form)| {
@@ -538,7 +569,7 @@ impl SyntaxHook for PragmaStatement {
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
         p.wrap(p.node_self(), |p| {
             p.expect(&Terminal::Word(Word::other("PRAGMA")))?;
-            p.name_path(NamePosition::Function)?;
+            p.name_path(NamePosition::Setting)?;
             if p.eat(&Terminal::Symbol(Symbol::Eq))? {
                 return pragma_value(p);
             }

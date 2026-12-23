@@ -13,6 +13,7 @@ use super::words::{word, words};
 use crate::ansi::parts::{LPAREN, Parsed, eat_any, expected_any};
 use crate::ansi::{Create, Delete, Insert, Merge, Update};
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
+use chronicle_authoring::spec::NamePosition;
 
 /// `EXPLAIN`.
 #[derive(Debug, Clone, Copy)]
@@ -27,7 +28,7 @@ impl SyntaxHook for Explain {
         p.wrap(p.node_self(), |p| {
             p.expect(word!("EXPLAIN"))?;
             // `EXPLAIN (SELECT 1)` is about a query in brackets: `SELECT` is no name.
-            if p.at(&LPAREN)? && p.at_name_nth(1)? {
+            if p.at(&LPAREN)? && p.at_name_nth(1, NamePosition::Setting)? {
                 options(p, option_value)?;
             } else {
                 p.eat(word!("ANALYZE"))?;

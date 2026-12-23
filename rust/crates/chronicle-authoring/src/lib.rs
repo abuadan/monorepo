@@ -72,8 +72,9 @@ pub use chronicle_diagnostics::{
 mod dialect;
 
 pub use chronicle_language::{
-    AsName, DataType, DialectLabel, FloatWidth, Fold, IntWidth, NameRules, QuotedName, TypeForm,
-    TypeSpec, TypeSpellings, TypeSpellingsError, Words, keywords,
+    DataType, DialectLabel, FloatWidth, Fold, IntWidth, NameDepth, NamePlaces, NameRules,
+    QuotedName, TypeArguments, TypeForm, TypeNames, TypeSpec, TypeSpellings, TypeSpellingsError,
+    Words, keywords,
 };
 /// The lexical choices a dialect declares, all of them, with no defaults (D91).
 pub use chronicle_lexer::config as lexical;
@@ -85,9 +86,9 @@ pub use chronicle_lexer::{
 };
 pub use chronicle_parser::{
     AddedConstruct, CheckedContent, Code, Construct, Delimiter, Diagnostic, DialectForm,
-    EmptyErrorList, Expectation, FoundToken, Help, KeywordClass, LiteralMeaning, MAX_DEPTH,
-    NamePosition, NoProgress, Parse, ParseError, ParseErrorKind, ParseErrors, RelatedKind,
-    added_constructs,
+    EmptyErrorList, Expectation, FoundToken, Help, HexStrings, KeywordClass, LiteralMeaning,
+    MAX_DEPTH, NamePosition, NoProgress, Parse, ParseError, ParseErrorKind, ParseErrors,
+    RelatedKind, added_constructs,
 };
 pub use chronicle_parser::{Syntax, SyntaxError};
 pub use dialect::{Dialect, DialectBuilder, DialectError, parse};

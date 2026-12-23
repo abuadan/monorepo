@@ -4,7 +4,8 @@
 //! with a [`TypeForm`], which says how the logical type is built from what follows: nothing, a size
 //! in parentheses, or a type or fields in angle brackets. The parser matches the longest spelling
 //! first; a type no spelling names is still read as a (possibly qualified) name, so a user-defined
-//! type parses. Views read the same spellings to give a written type its logical type.
+//! type parses. Whether such a name may be qualified ([`TypeNames`]) and what the brackets after a
+//! type hold ([`TypeArguments`]) the dialect states too. Views read the same spellings to give a written type its logical type.
 //!
 //! ```
 //! use chronicle_language::{TypeForm, TypeSpec, TypeSpellings, Word};
@@ -68,10 +69,38 @@ impl TypeSpec {
     }
 }
 
-/// A dialect's type spellings, validated once, in declaration order (a base's first). Cheap to
-/// clone (it is reference counted).
+/// How a type that no spelling names may be written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TypeNames {
+    /// A name, or names joined by dots: `public.mood`. This is what a dialect that states nothing
+    /// has; Postgres and Snowflake state theirs in M20-30.
+    Qualified,
+    /// One name.
+    Unqualified,
+}
+
+/// What the brackets after a type hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TypeArguments {
+    /// One or two numbers, with no sign, after a type the dialect spells. After any other, which only
+    /// its database knows, any literals: `geometry('POINT', 4326)`. This is what a dialect that
+    /// states nothing has; Postgres and Snowflake state theirs in M20-30.
+    BySpelling,
+    /// One or two numbers after any type, each with an optional sign and no digit separator.
+    SignedNumbers,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Types {
+    specs: Vec<TypeSpec>,
+    names: TypeNames,
+    arguments: TypeArguments,
+}
+
+/// A dialect's type spellings, validated once, in declaration order (a base's first), and what a
+/// type's name and brackets may hold. Cheap to clone (it is reference counted).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TypeSpellings(Arc<[TypeSpec]>);
+pub struct TypeSpellings(Arc<Types>);
 
 impl TypeSpellings {
     /// Start with no spellings.
@@ -81,7 +110,17 @@ impl TypeSpellings {
 
     /// Every spelling, in declaration order.
     pub fn iter(&self) -> std::slice::Iter<'_, TypeSpec> {
-        self.0.iter()
+        self.0.specs.iter()
+    }
+
+    /// How a type that no spelling names may be written.
+    pub fn names(&self) -> TypeNames {
+        self.0.names
+    }
+
+    /// What the brackets after a type hold.
+    pub fn arguments(&self) -> TypeArguments {
+        self.0.arguments
     }
 }
 
@@ -100,10 +139,12 @@ impl<'a> IntoIterator for &'a TypeSpellings {
 pub struct TypeSpellingsBuilder {
     base: Option<TypeSpellings>,
     spellings: Vec<TypeSpec>,
+    names: Option<TypeNames>,
+    arguments: Option<TypeArguments>,
 }
 
 impl TypeSpellingsBuilder {
-    /// Start from `base`'s spellings.
+    /// Start from `base`'s spellings, and what it states of names and brackets.
     pub fn extends(mut self, base: &TypeSpellings) -> Self {
         self.base = Some(base.clone());
         self
@@ -115,13 +156,27 @@ impl TypeSpellingsBuilder {
         self
     }
 
+    /// How a type that no spelling names may be written ([`TypeNames::Qualified`] if neither this
+    /// nor a base states it).
+    pub fn names(mut self, names: TypeNames) -> Self {
+        self.names = Some(names);
+        self
+    }
+
+    /// What the brackets after a type hold ([`TypeArguments::BySpelling`] if neither this nor a
+    /// base states it).
+    pub fn arguments(mut self, arguments: TypeArguments) -> Self {
+        self.arguments = Some(arguments);
+        self
+    }
+
     /// Validate the spellings: each has 1 to [`MAX_SPELLING_WORDS`] words, and each is declared
     /// once.
     pub fn build(self) -> Result<TypeSpellings, TypeSpellingsError> {
         let mut specs: Vec<TypeSpec> = self
             .base
             .iter()
-            .flat_map(|base| base.0.iter().cloned())
+            .flat_map(|base| base.iter().cloned())
             .collect();
         for spec in self.spellings {
             let valid = !spec.words.is_empty()
@@ -144,7 +199,18 @@ impl TypeSpellingsBuilder {
             }
             specs.push(spec);
         }
-        Ok(TypeSpellings(specs.into()))
+        let base = self.base.as_ref();
+        Ok(TypeSpellings(Arc::new(Types {
+            specs,
+            names: self
+                .names
+                .or(base.map(TypeSpellings::names))
+                .unwrap_or(TypeNames::Qualified),
+            arguments: self
+                .arguments
+                .or(base.map(TypeSpellings::arguments))
+                .unwrap_or(TypeArguments::BySpelling),
+        })))
     }
 }
 

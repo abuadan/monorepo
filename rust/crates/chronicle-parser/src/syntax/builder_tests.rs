@@ -18,7 +18,7 @@ fn syntaxes_that_parse_alike_are_equal_whatever_their_label() {
     let named = |label| {
         Syntax::builder(DialectLabel::new(label), sql::lexical())
             .extends(&base)
-            .build(sql::words(), sql::type_spellings())
+            .build(sql::words(), sql::name_rules(), sql::type_spellings())
             .unwrap()
     };
     assert_eq!(named("one"), named("other"));
@@ -66,7 +66,7 @@ fn over(
     add: impl FnOnce(SyntaxBuilder) -> SyntaxBuilder,
 ) -> Result<Syntax, SyntaxError> {
     let builder = Syntax::builder(DialectLabel::new("x"), sql::lexical()).extends(base);
-    add(builder).build(sql::words(), sql::type_spellings())
+    add(builder).build(sql::words(), sql::name_rules(), sql::type_spellings())
 }
 
 /// The test grammar with two literal words.
@@ -220,7 +220,11 @@ fn an_inherited_literal_word_the_dialect_does_not_declare_fails_the_build() {
     let base = Syntax::builder(DialectLabel::new("base"), sql::lexical())
         .extends(&sql::syntax())
         .literal_words(LiteralMeaning::Null, [nothing()])
-        .build(words.build().unwrap(), sql::type_spellings())
+        .build(
+            words.build().unwrap(),
+            sql::name_rules(),
+            sql::type_spellings(),
+        )
         .unwrap();
     assert_eq!(
         over(&base, |builder| builder),

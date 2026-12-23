@@ -42,7 +42,7 @@ pub(crate) fn over(p: &mut ParserApi<'_>, own: &WindowForms) -> Parsed {
         expect(p, Keyword::Over)?;
         if p.at(&LPAREN)? {
             window_spec(p, own)
-        } else if p.at_name_nth(0)? && !at_no_window(p, own)? {
+        } else if p.at_name_nth(0, NamePosition::Window)? && !at_no_window(p, own)? {
             p.name(NamePosition::Window)
         } else {
             let window = Expectation::Name(NamePosition::Window);

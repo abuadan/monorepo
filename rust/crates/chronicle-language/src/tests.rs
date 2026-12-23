@@ -3,8 +3,9 @@
 
 use crate::keywords::{Keyword, KeywordClass};
 use crate::{
-    AsName, DialectLabel, Fold, NameRules, NameRulesError, QuotedName, TypeForm, TypeSpec,
-    TypeSpellings, TypeSpellingsError, Word, Words, WordsError,
+    DialectLabel, Fold, NameDepth, NamePlaces, NamePosition, NameRules, NameRulesError, QuotedName,
+    TypeArguments, TypeForm, TypeNames, TypeSpec, TypeSpellings, TypeSpellingsError, Word, Words,
+    WordsError,
 };
 use chronicle_lexer::IdentifierQuote;
 use chronicle_types::DataType;
@@ -83,9 +84,9 @@ fn a_word_states_its_class_and_whether_it_may_be_a_name_independently() {
         .word(
             Word::other("LIMIT"),
             KeywordClass::NonReserved,
-            AsName::Reserved,
+            NamePlaces::NOWHERE,
         )
-        .word(Keyword::Date, KeywordClass::Reserved, AsName::Allowed)
+        .word(Keyword::Date, KeywordClass::Reserved, NamePlaces::ANYWHERE)
         .build()
         .unwrap();
     assert_eq!(
@@ -95,6 +96,50 @@ fn a_word_states_its_class_and_whether_it_may_be_a_name_independently() {
     assert!(words.is_reserved_as_name("limit"));
     assert_eq!(words.keyword_class("date"), Some(KeywordClass::Reserved));
     assert!(!words.is_reserved_as_name("date"));
+}
+
+#[test]
+fn a_word_states_the_places_where_it_may_be_a_name() {
+    let words = Words::builder()
+        .word(
+            Word::other("LEFT"),
+            KeywordClass::Reserved,
+            NamePlaces::except(&[NamePosition::DataType]),
+        )
+        .word(
+            Word::other("ILIKE"),
+            KeywordClass::Reserved,
+            NamePlaces::only(&[NamePosition::Function, NamePosition::DataType]),
+        )
+        .reserve([Word::other("FROM")])
+        .non_reserved([Word::other("GLOB")])
+        .build()
+        .unwrap();
+    let may = |word: &str| {
+        [
+            NamePosition::Column,
+            NamePosition::Function,
+            NamePosition::DataType,
+        ]
+        .map(|position| words.may_be_name(word, position))
+    };
+    assert_eq!(may("left"), [true, true, false]);
+    assert_eq!(may("ILike"), [false, true, true]);
+    assert_eq!(may("from"), [false; 3]);
+    assert_eq!(may("glob"), [true; 3]);
+    // Nobody declared it, so nothing keeps it from being a name.
+    assert_eq!(may("orders"), [true; 3]);
+    // Only a word that is a name nowhere is reserved as one.
+    let reserved = |word| words.is_reserved_as_name(word);
+    assert!(reserved("from") && !reserved("left") && !reserved("ilike"));
+    // `unreserve` makes a word a name anywhere.
+    let freed = Words::builder()
+        .extends(&words)
+        .unreserve([Word::other("ILIKE")])
+        .build()
+        .unwrap();
+    assert!(freed.may_be_name("ilike", NamePosition::Column));
+    assert!(!freed.may_be_name("left", NamePosition::DataType));
 }
 
 #[test]
@@ -327,4 +372,59 @@ fn language_data_and_errors_cross_threads() {
     assert_error::<WordsError>();
     assert_error::<NameRulesError>();
     assert_error::<TypeSpellingsError>();
+}
+
+#[test]
+fn a_name_has_a_most_number_of_parts_only_where_it_is_stated() {
+    const PLACES: [NamePosition; 7] = [
+        NamePosition::Table,
+        NamePosition::Setting,
+        NamePosition::Column,
+        NamePosition::Operand,
+        NamePosition::Function,
+        NamePosition::Schema,
+        NamePosition::Alias,
+    ];
+    let most = |rules: &NameRules| {
+        PLACES.map(|place| rules.most_parts(place).map(std::num::NonZeroU8::get))
+    };
+    let unstated = NameRules::builder().name_parts(2).build().unwrap();
+    assert_eq!(most(&unstated), [None; 7]);
+    let stated = NameRules::builder()
+        .extends(&unstated)
+        .name_depth(NameDepth::Limited {
+            function: std::num::NonZeroU8::MIN,
+        })
+        .build()
+        .unwrap();
+    assert_eq!(most(&stated), [2, 2, 3, 3, 1, 1, 1].map(Some));
+    // A type's name is the type spellings' to limit.
+    assert_eq!(stated.most_parts(NamePosition::DataType), None);
+    let child = NameRules::builder()
+        .extends(&stated)
+        .name_parts(1)
+        .build()
+        .unwrap();
+    assert_eq!(most(&child), [1, 1, 2, 2, 1, 1, 1].map(Some));
+}
+
+#[test]
+fn what_a_type_is_written_with_is_stated_and_inherited() {
+    let unstated = TypeSpellings::builder().build().unwrap();
+    assert_eq!(unstated.names(), TypeNames::Qualified);
+    assert_eq!(unstated.arguments(), TypeArguments::BySpelling);
+    let stated = TypeSpellings::builder()
+        .names(TypeNames::Unqualified)
+        .arguments(TypeArguments::SignedNumbers)
+        .build()
+        .unwrap();
+    let child = TypeSpellings::builder().extends(&stated).build().unwrap();
+    assert_eq!(child, stated);
+    let other = TypeSpellings::builder()
+        .extends(&stated)
+        .names(TypeNames::Qualified)
+        .build()
+        .unwrap();
+    assert_eq!(other.names(), TypeNames::Qualified);
+    assert_eq!(other.arguments(), TypeArguments::SignedNumbers);
 }

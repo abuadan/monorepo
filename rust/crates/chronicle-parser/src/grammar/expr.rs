@@ -51,7 +51,8 @@ pub(super) fn parse_operand(parser: &mut Parser<'_>, power: u8) -> Result<(), Pa
 /// or a hook of the dialect.
 pub(super) fn at_expr_start(parser: &Parser<'_>) -> bool {
     let token = parser.peek();
-    token.is_some_and(|token| parser.is_name_or_literal(token))
+    parser.at_name(0, first_name(parser))
+        || token.is_some_and(is_literal)
         || literal_word_at(parser).is_some()
         || operator_at(parser, parser.syntax(), OpKind::Prefix).is_some()
         || engine::expression_form_at(parser).is_some()
@@ -364,10 +365,19 @@ fn prefix_or_atom(
         return Ok(());
     }
     match parser.peek() {
-        Some(token) if parser.is_name(token) => {
+        Some(token) if parser.is_name(token, first_name(parser)) => {
             // A name is a column, or the name of a function if arguments follow.
-            name::parse_path(parser, NamePosition::Column)?;
-            if parser.at_kind(SyntaxKind::LParen) {
+            let path = name::parse_names(parser, SyntaxKind::NameRef, first_name(parser))?;
+            let called = parser.at_kind(SyntaxKind::LParen);
+            path.check_depth(
+                parser,
+                if called {
+                    NamePosition::Function
+                } else {
+                    NamePosition::Column
+                },
+            );
+            if called {
                 parse_arg_list(parser, syntax)?;
                 parser.start_at(start, SyntaxKind::CallExpr);
             } else {
@@ -380,6 +390,15 @@ fn prefix_or_atom(
             Ok(())
         }
         _ => Err(parser.error(Expectation::Expression)),
+    }
+}
+
+/// What the name that an expression begins with is, as far as the token after it tells: a
+/// function's with `(` there, else a column's or the first of a path.
+fn first_name(parser: &Parser<'_>) -> NamePosition {
+    match parser.nth(1).map(|token| token.kind()) {
+        Some(TokenKind::LParen) => NamePosition::Function,
+        _ => NamePosition::Operand,
     }
 }
 

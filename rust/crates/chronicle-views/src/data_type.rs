@@ -18,7 +18,8 @@ pub struct DataTypeError {
 /// What is wrong with a data type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DataTypeErrorKind {
-    /// A size is not a whole number: `NUMERIC(1.5)`, `VARCHAR(10K)`.
+    /// A size is not a whole number, or is below zero: `NUMERIC(1.5)`, `VARCHAR(10K)`,
+    /// `VARCHAR(-1)`.
     SizeNotWhole,
     /// A size is larger than Chronicle holds for this type.
     SizeTooLarge { max: u64 },
@@ -140,26 +141,35 @@ impl DataType {
     /// has at most `N`: each in its place, `None` where fewer are written.
     fn sizes<T: Size, const N: usize>(&self) -> Result<[Option<T>; N], DataTypeError> {
         let mut sizes = [None; N];
-        let literals = self.tokens().filter(|token| {
-            matches!(
-                token.kind(),
-                SyntaxKind::Number | SyntaxKind::String | SyntaxKind::Parameter
-            )
-        });
-        for (index, literal) in literals.enumerate() {
+        let mut index = 0;
+        let mut minus = None;
+        for token in self.tokens() {
+            match token.kind() {
+                SyntaxKind::Number | SyntaxKind::String | SyntaxKind::Parameter => {}
+                SyntaxKind::Operator if token.text() == "-" => {
+                    minus = Some(token.text_range());
+                    continue;
+                }
+                _ => continue,
+            }
+            let sign = minus.take();
             let error = |kind| DataTypeError {
                 kind,
-                span: literal.text_range(),
+                span: sign.map_or(token.text_range(), |sign| sign.cover(token.text_range())),
             };
             let too_large = || error(DataTypeErrorKind::SizeTooLarge { max: T::MAX });
             let size = sizes
                 .get_mut(index)
                 .ok_or_else(|| error(DataTypeErrorKind::TooManySizes { max: N }))?;
-            let value = whole_number(literal.text()).map_err(|reason| match reason {
+            if sign.is_some() {
+                return Err(error(DataTypeErrorKind::SizeNotWhole));
+            }
+            let value = whole_number(token.text()).map_err(|reason| match reason {
                 WholeNumberError::NotWhole => error(DataTypeErrorKind::SizeNotWhole),
                 WholeNumberError::TooLarge => too_large(),
             })?;
             *size = Some(T::try_from(value).map_err(|_| too_large())?);
+            index += 1;
         }
         Ok(sizes)
     }

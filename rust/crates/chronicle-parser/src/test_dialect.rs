@@ -7,11 +7,12 @@ use crate::names::Name;
 use crate::operator_form::{Symbol, Word};
 use crate::spec::{ClauseSpec, FormSpec, Separator, SourceSpec};
 use crate::{Syntax, SyntaxBuilder, SyntaxError};
-use chronicle_language::{DialectLabel, TypeSpellingsBuilder, WordsBuilder};
+use chronicle_language::{DialectLabel, NameRulesBuilder, TypeSpellingsBuilder, WordsBuilder};
 use chronicle_lexer::LexicalConfig;
 
 pub(crate) struct TestDialect {
     words: WordsBuilder,
+    name_rules: NameRulesBuilder,
     types: TypeSpellingsBuilder,
     syntax: SyntaxBuilder,
 }
@@ -21,6 +22,7 @@ impl TestDialect {
     pub(crate) fn builder(name: &str, lexical: LexicalConfig) -> Self {
         Self {
             words: WordsBuilder::default(),
+            name_rules: NameRulesBuilder::default(),
             types: TypeSpellingsBuilder::default(),
             syntax: Syntax::builder(DialectLabel::new(name), lexical),
         }
@@ -29,6 +31,7 @@ impl TestDialect {
 
     pub(crate) fn extends(mut self, base: Syntax) -> Self {
         self.words = WordsBuilder::default().extends(base.words());
+        self.name_rules = NameRulesBuilder::default().extends(base.name_rules());
         self.types = TypeSpellingsBuilder::default().extends(base.type_spellings());
         self.syntax = self.syntax.extends(&base);
         self
@@ -161,6 +164,10 @@ impl TestDialect {
             .types
             .build()
             .expect("a test's type spellings are valid");
-        self.syntax.build(words, types)
+        let name_rules = self
+            .name_rules
+            .build()
+            .expect("a test's name rules are valid");
+        self.syntax.build(words, name_rules, types)
     }
 }

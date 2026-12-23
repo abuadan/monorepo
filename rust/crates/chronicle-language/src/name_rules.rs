@@ -11,7 +11,9 @@
 //! # Ok::<(), chronicle_language::NameRulesError>(())
 //! ```
 
+use crate::name_places::NamePosition;
 use chronicle_lexer::IdentifierQuote;
+use std::num::NonZeroU8;
 use std::sync::Arc;
 use std::{error::Error, fmt};
 
@@ -36,11 +38,23 @@ pub enum QuotedName {
     Path,
 }
 
+/// Whether the grammar holds a name to the most parts it may have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NameDepth {
+    /// It does not: a name of any number of parts parses. This is what a dialect that states
+    /// nothing has; Postgres and Snowflake state theirs in M20-30.
+    Any,
+    /// It does. A table's name has at most [`NameRules::name_parts`], a column's one more, and a
+    /// function's as many as given here.
+    Limited { function: NonZeroU8 },
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Rules {
     fold: Fold,
     default_schema: Option<Box<str>>,
     name_parts: u8,
+    name_depth: NameDepth,
     identifier_quotes: Vec<IdentifierQuote>,
     quoted_paths: Vec<IdentifierQuote>,
 }
@@ -73,6 +87,32 @@ impl NameRules {
         self.0.name_parts
     }
 
+    /// The most parts a name may have at `position`, or `None` if the grammar takes any number
+    /// ([`NameDepth::Any`]). A type's name is not a matter of these rules but of
+    /// [`TypeSpellings`](crate::TypeSpellings), so it has no limit here.
+    pub fn most_parts(&self, position: NamePosition) -> Option<NonZeroU8> {
+        let NameDepth::Limited { function } = self.0.name_depth else {
+            return None;
+        };
+        // `build` refuses 0 parts.
+        let relation = NonZeroU8::new(self.0.name_parts)?;
+        match position {
+            NamePosition::Table
+            | NamePosition::Index
+            | NamePosition::Constraint
+            | NamePosition::Setting => Some(relation),
+            NamePosition::Column | NamePosition::Operand => Some(relation.saturating_add(1)),
+            NamePosition::Schema => {
+                Some(NonZeroU8::new(relation.get() - 1).unwrap_or(NonZeroU8::MIN))
+            }
+            NamePosition::Function => Some(function),
+            NamePosition::Alias | NamePosition::CteName | NamePosition::Window => {
+                Some(NonZeroU8::MIN)
+            }
+            NamePosition::DataType => None,
+        }
+    }
+
     /// The identifier quotes names are written with, in the dialect's order: the first that reads
     /// as one part is the one a suggestion writes.
     pub fn identifier_quotes(&self) -> &[IdentifierQuote] {
@@ -98,6 +138,7 @@ pub struct NameRulesBuilder {
     fold: Option<Fold>,
     default_schema: Option<String>,
     name_parts: Option<u8>,
+    name_depth: Option<NameDepth>,
     identifier_quotes: Option<Vec<IdentifierQuote>>,
     quoted_paths: Vec<IdentifierQuote>,
 }
@@ -127,6 +168,14 @@ impl NameRulesBuilder {
     /// [`NameRulesError::InvalidNameParts`].
     pub fn name_parts(mut self, parts: u8) -> Self {
         self.name_parts = Some(parts);
+        self
+    }
+
+    /// Whether the grammar holds names to the most parts they may have, and how many a function's
+    /// has. A dialect that states nothing, and extends none that does, takes any number
+    /// ([`NameDepth::Any`]).
+    pub fn name_depth(mut self, depth: NameDepth) -> Self {
+        self.name_depth = Some(depth);
         self
     }
 
@@ -182,6 +231,10 @@ impl NameRulesBuilder {
                 .name_parts
                 .or(base.map(|base| base.name_parts))
                 .unwrap_or(3),
+            name_depth: self
+                .name_depth
+                .or(base.map(|base| base.name_depth))
+                .unwrap_or(NameDepth::Any),
             identifier_quotes,
             quoted_paths,
         })))

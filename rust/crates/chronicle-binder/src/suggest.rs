@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 
 use chronicle_catalog::{Name, ObjectKey, Qualifier, RelationInfo};
 use chronicle_diagnostics::Spellings;
-use chronicle_language::{NameRules, QuotedName, Words};
+use chronicle_language::{NamePosition, NameRules, QuotedName, Words};
 
 /// What writing a name the way a dialect reads it back needs: its name rules (folding, name parts,
-/// quoting) and its words (whether a bare word is reserved). Never the dialect itself (D21).
+/// quoting) and its words (where a bare word may be a name). Never the dialect itself (D21).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Writing<'a> {
     pub(crate) names: &'a NameRules,
@@ -308,12 +308,14 @@ struct Part {
     text: String,
 }
 
-/// The part that reads back as `key_text`: `spelling` bare if it is a plain, non-reserved
-/// identifier that the dialect folds to `key_text`, otherwise `key_text` quoted. `None` when it
-/// must be quoted and the dialect has no quote that can hold it (see [`quoted`]).
+/// The part that reads back as `key_text`: `spelling` bare if it is a plain identifier that may
+/// begin an expression and name a table, and that the dialect folds to `key_text`, otherwise
+/// `key_text` quoted. `None` when it must be quoted and the dialect has no quote that can hold it
+/// (see [`quoted`]).
 fn part(spelling: &str, key_text: &str, writing: Writing<'_>) -> Option<Part> {
     let bare = is_plain(spelling)
-        && !writing.words.is_reserved_as_name(spelling)
+        && writing.words.may_be_name(spelling, NamePosition::Operand)
+        && writing.words.may_be_name(spelling, NamePosition::Table)
         && Name::fold_unquoted(spelling, writing.names.fold()).as_str() == key_text;
     let text = if bare {
         spelling.to_owned()
@@ -548,6 +550,15 @@ mod tests {
             form(&info("", "public", "order"), 1, w(&postgres)).as_deref(),
             Some("\"order\"")
         );
+    }
+
+    /// SQLite's `cast` is a table's name, but `cast.a` is no column.
+    #[test]
+    fn a_word_that_begins_no_expression_as_a_name_is_quoted() {
+        let sqlite = chronicle_dialects::sqlite::dialect();
+        let written = |name| form(&info("", "MAIN", name), 1, w(&sqlite));
+        assert_eq!(written("CAST").as_deref(), Some("\"CAST\""));
+        assert_eq!(written("LEFT").as_deref(), Some("LEFT"));
     }
 
     #[test]

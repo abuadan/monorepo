@@ -276,7 +276,11 @@ mod data_types {
             decimal(Some(10), Some(2))
         );
         assert_eq!(
-            logical_in("NUMERIC(0x10, 0X_f)", &sqlite::dialect()),
+            logical_of("NUMERIC(0x10, 0X_f)"),
+            decimal(Some(16), Some(15))
+        );
+        assert_eq!(
+            logical_in("NUMERIC(0x10, 0Xf)", &sqlite::dialect()),
             decimal(Some(16), Some(15))
         );
         assert_eq!(
@@ -454,6 +458,45 @@ mod array_suffixes {
         assert_eq!(
             ty.logical(dialect.type_spellings()),
             Ok(Logical::array_of(once))
+        );
+    }
+}
+
+/// SQLite's types take signed sizes, which no logical type holds below zero.
+mod signed_sizes {
+    use chronicle::DataType as Logical;
+    use chronicle::parse;
+    use chronicle::views::*;
+    use chronicle::{TextRange, TextSize};
+    use chronicle_dialects::sqlite;
+
+    fn logical(ty: &str) -> Result<Logical, (DataTypeErrorKind, TextRange)> {
+        let dialect = sqlite::dialect();
+        let source = format!("SELECT CAST(a AS {ty})");
+        let tree = parse(&source, &dialect).into_result().unwrap().syntax();
+        let ty = tree.descendants().find_map(DataType::cast).unwrap();
+        ty.logical(dialect.type_spellings())
+            .map_err(|error| (error.kind(), error.span()))
+    }
+
+    #[test]
+    fn a_size_below_zero_is_no_size() {
+        let not_whole = |start: u32, end: u32| {
+            let span = TextRange::new(TextSize::from(start), TextSize::from(end));
+            Err((DataTypeErrorKind::SizeNotWhole, span))
+        };
+        assert_eq!(logical("varchar(-5)"), not_whole(25, 27));
+        assert_eq!(logical("decimal(10, - 2)"), not_whole(29, 32));
+        assert_eq!(
+            logical("varchar(+5)"),
+            Ok(Logical::String { max_len: Some(5) })
+        );
+        assert_eq!(
+            logical("decimal(+10, 2)"),
+            Ok(Logical::Decimal {
+                precision: Some(10),
+                scale: Some(2)
+            })
         );
     }
 }

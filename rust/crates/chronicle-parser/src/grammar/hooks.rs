@@ -17,7 +17,7 @@ use crate::names::Name;
 use crate::operator_form::{Form, Part};
 use crate::operators::{Binding, OpKind};
 use crate::parser::{Mark, Parser, Recover};
-use crate::spec::{NameSpec, Terminal};
+use crate::spec::{NamePosition, NameSpec, Terminal};
 use crate::{NoProgress, ParseError};
 use chronicle_lexer::{TextRange, TokenKind};
 use chronicle_syntax::SyntaxKind;
@@ -144,9 +144,14 @@ pub(crate) fn hook_at_data_type(parser: &Parser<'_>) -> bool {
 }
 
 /// For [`ParserApi::at_path_then`].
-pub(crate) fn hook_at_path_then(parser: &Parser<'_>, after: &[Terminal]) -> bool {
+pub(crate) fn hook_at_path_then(
+    parser: &Parser<'_>,
+    mut position: NamePosition,
+    after: &[Terminal],
+) -> bool {
     let mut end = 0;
-    while parser.nth(end).is_some_and(|token| parser.is_name(token)) {
+    while parser.at_name(end, position) {
+        position = position.after_dot();
         end += 1;
         let follows = |(place, terminal)| engine::hook_at_nth(parser, end + place, terminal);
         if after.iter().enumerate().all(follows) {

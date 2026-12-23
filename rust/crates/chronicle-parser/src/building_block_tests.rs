@@ -315,7 +315,7 @@ fn a_list_reports_each_bad_item_and_goes_on_with_the_next() {
 fn a_hook_looks_as_far_ahead_as_it_needs() {
     // `( name` is a list of columns; `( SELECT` is a query.
     let syntax = doing!(|p| {
-        if p.at(&Terminal::Symbol(Symbol::LParen))? && p.at_name_nth(1)? {
+        if p.at(&Terminal::Symbol(Symbol::LParen))? && p.at_name_nth(1, NamePosition::Column)? {
             return p.brackets(|p| p.name(NamePosition::Column));
         }
         if p.at_query_nth(1)? {
@@ -335,7 +335,10 @@ fn a_hook_looks_as_far_ahead_as_it_needs() {
 #[test]
 fn a_hook_sees_past_a_dotted_name_of_any_length() {
     let syntax = doing!(|p| {
-        if p.at_path_then(&[Symbol::Dot.into(), Symbol::Star.into()])? {
+        if p.at_path_then(
+            NamePosition::Table,
+            &[Symbol::Dot.into(), Symbol::Star.into()],
+        )? {
             p.name_path(NamePosition::Table)?;
             p.bump()?;
             return p.bump();
@@ -491,7 +494,11 @@ fn an_infix_hook_can_need_a_call_on_its_left() {
 // The words the parser reads around a dialect's constructs are the dialect's.
 
 fn bare(change: impl FnOnce(SyntaxBuilder) -> SyntaxBuilder) -> Result<Syntax, SyntaxError> {
-    change(sql::without_structure_words()).build(sql::words(), sql::type_spellings())
+    change(sql::without_structure_words()).build(
+        sql::words(),
+        sql::name_rules(),
+        sql::type_spellings(),
+    )
 }
 
 /// What `source` is rejected with, as text; empty if it is accepted.
@@ -643,6 +650,7 @@ fn a_missing_statement_names_what_the_dialect_can_begin_one_with() {
                 .reserve([Word::other("DO")])
                 .build()
                 .unwrap(),
+            sql::name_rules(),
             sql::type_spellings(),
         )
         .unwrap();

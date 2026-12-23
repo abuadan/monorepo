@@ -201,7 +201,7 @@ pub(crate) fn rename_action(p: &mut ParserApi<'_>) -> Parsed {
     if eat(p, Keyword::To)? {
         return p.define_name(NamePosition::Table);
     }
-    if !eat(p, Keyword::Column)? && !p.at_name_nth(0)? {
+    if !eat(p, Keyword::Column)? && !p.at_name_nth(0, NamePosition::Column)? {
         return Err(expected_either(
             p,
             Expectation::Name(NamePosition::Column),
@@ -266,7 +266,7 @@ fn table_element(p: &mut ParserApi<'_>, own: &Definitions) -> Parsed {
     if at_table_constraint(p)? {
         return table_constraint(p, own);
     }
-    if !p.at_name_nth(0)? {
+    if !p.at_name_nth(0, NamePosition::Column)? {
         let column = Expectation::Name(NamePosition::Column);
         return Err(expected_either(p, column, &table_constraint_words()));
     }

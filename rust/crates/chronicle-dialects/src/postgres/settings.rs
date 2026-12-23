@@ -65,7 +65,8 @@ impl SyntaxHook for Set {
 /// Whether a setting's name and then its value come next, so that a word such as `ROLE` is that
 /// name.
 fn assigns(p: &mut ParserApi<'_>) -> Result<bool, Reported> {
-    Ok(p.at_path_then(&[EQ])? || p.at_path_then(words!["TO"])?)
+    let name = NamePosition::Setting;
+    Ok(p.at_path_then(name, &[EQ])? || p.at_path_then(name, words!["TO"])?)
 }
 
 /// A setting and its value, after `SET`: also in the options of a function.

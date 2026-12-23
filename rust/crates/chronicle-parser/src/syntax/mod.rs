@@ -35,12 +35,23 @@ use crate::spec::{
     ClauseSlot, ClauseSpec, FormSlot, FormSpec, Role, Separator, SourceSlot, SourceSpec, Terminal,
     TokenForm,
 };
-use chronicle_language::{DialectLabel, TypeSpellings, Words};
+use chronicle_language::{DialectLabel, NameRules, TypeSpellings, Words};
 use chronicle_lexer::{
     LexicalConfig, LexicalConfigError, StringPrefix, StringPrefixConflict, WordPrefixConflict,
 };
 use chronicle_syntax::SyntaxKind;
 use std::{error::Error, fmt, sync::Arc};
+
+/// What a string whose prefix declares hex content (`X'0F'`) holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum HexStrings {
+    /// Any number of digits. This is what a dialect that states nothing has; Postgres and Snowflake
+    /// state theirs in M20-30.
+    #[default]
+    AnyDigits,
+    /// Whole bytes, of two digits each: SQLite's blobs.
+    WholeBytes,
+}
 
 /// What the parser reads to parse one dialect. Cheap to clone (it is reference counted) and
 /// `Send + Sync`.
@@ -51,17 +62,20 @@ pub struct Syntax(Arc<Parts>);
 struct Parts {
     label: DialectLabel,
     words: Words,
+    name_rules: NameRules,
     lexical: LexicalConfig,
     types: TypeSpellings,
     grammar: Grammar,
 }
 
-/// Two syntaxes are equal when they parse alike. The label is not compared: it is for showing,
+/// Two syntaxes are equal when they hold the same data, the name rules a parse does not read
+/// included (how names fold, the default schema). The label is not compared: it is for showing,
 /// not for telling dialects apart (D21).
 impl PartialEq for Syntax {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
             || (self.0.words == other.0.words
+                && self.0.name_rules == other.0.name_rules
                 && self.0.lexical == other.0.lexical
                 && self.0.types == other.0.types
                 && self.0.grammar == other.0.grammar)
@@ -96,6 +110,12 @@ impl Syntax {
     /// The words the dialect declares.
     pub fn words(&self) -> &Words {
         &self.0.words
+    }
+
+    /// How the dialect reads and writes names. The grammar reads one thing of them, how many parts a
+    /// name may have.
+    pub fn name_rules(&self) -> &NameRules {
+        &self.0.name_rules
     }
 
     /// The lexical choices the dialect makes (what `[` means, ...).
@@ -345,6 +365,13 @@ impl SyntaxBuilder {
         self
     }
 
+    /// State what a string whose prefix declares hex content holds, if not any number of digits
+    /// ([`HexStrings::AnyDigits`]).
+    pub fn hex_strings(mut self, holds: HexStrings) -> Self {
+        self.input.hex_strings = Some(holds);
+        self
+    }
+
     /// Let any call take one query in place of its arguments, with no brackets of its own:
     /// `f(SELECT 1)`. A dialect where only some words do, such as `EXISTS`, has a hook for those.
     pub fn query_arguments(mut self) -> Self {
@@ -556,9 +583,14 @@ impl SyntaxBuilder {
         self
     }
 
-    /// Validate the grammar against `words` and the lexing, and build the syntax. `words` and
-    /// `types` are the dialect's whole word and type data, its base's included.
-    pub fn build(self, words: Words, types: TypeSpellings) -> Result<Syntax, SyntaxError> {
+    /// Validate the grammar against `words` and the lexing, and build the syntax. `words`,
+    /// `name_rules` and `types` are the dialect's whole data of each kind, its base's included.
+    pub fn build(
+        self,
+        words: Words,
+        name_rules: NameRules,
+        types: TypeSpellings,
+    ) -> Result<Syntax, SyntaxError> {
         let base = match self.base {
             Base::Nothing => Grammar::empty(),
             Base::Syntax(syntax) => syntax.0.grammar.clone(),
@@ -567,6 +599,7 @@ impl SyntaxBuilder {
         Ok(Syntax(Arc::new(Parts {
             label: self.label,
             words,
+            name_rules,
             lexical: self.lexical,
             types,
             grammar,

@@ -1685,7 +1685,7 @@ fn a_dialect_separates_statements_only_with_what_it_enables() {
             .iter()
             .cloned()
             .fold(builder, crate::SyntaxBuilder::separator)
-            .build(words, types)
+            .build(words, sql::name_rules(), types)
             .unwrap()
     };
     let source = "PROBE 1; PROBE 2";

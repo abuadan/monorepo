@@ -406,3 +406,40 @@ fn errors_of_snowflake_say_what_was_needed() {
         );
     }
 }
+
+/// `OFFSET 2` needs its `ROWS`. The `FETCH FIRST` after it belongs to the same clause, so it is no
+/// second one.
+#[test]
+fn an_offset_without_rows_is_one_error() {
+    for dialect in [ansi::dialect(), postgres::dialect()] {
+        for source in [
+            "SELECT a FROM t OFFSET 2 FETCH FIRST 5 ROWS ONLY",
+            "SELECT a FROM t OFFSET 2 FETCH NEXT ROW ONLY",
+        ] {
+            assert_eq!(
+                errors(source, &dialect),
+                ["25..30 unexpected_token: expected one of `ROW`, `ROWS`, found keyword `FETCH`"],
+                "{source}"
+            );
+        }
+        // One that does appear twice is still called so.
+        for (source, twice) in [
+            (
+                "SELECT a FROM t OFFSET 2 FETCH FIRST 5 ROWS ONLY FETCH NEXT ROW ONLY",
+                "49..54 duplicate_clause: the `FETCH NEXT` clause appears more than once",
+            ),
+            (
+                "SELECT a FROM t OFFSET 2 OFFSET 3 ROWS",
+                "25..31 duplicate_clause: the `OFFSET` clause appears more than once",
+            ),
+            (
+                "SELECT a FROM t FETCH FIRST 1 FETCH NEXT 1 ROW ONLY",
+                "30..35 duplicate_clause: the `FETCH NEXT` clause appears more than once",
+            ),
+        ] {
+            let errors = errors(source, &dialect);
+            assert_eq!(errors.len(), 2, "{source}: {errors:?}");
+            assert_eq!(errors[1], twice, "{source}");
+        }
+    }
+}

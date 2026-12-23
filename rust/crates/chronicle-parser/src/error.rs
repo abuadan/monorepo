@@ -24,6 +24,7 @@ use chronicle_lexer::{
     TextRange, TextSize, Token,
 };
 use chronicle_syntax::SyntaxKind;
+use std::num::NonZeroU8;
 use std::{error::Error, fmt};
 
 /// What went wrong, without the location (that is [`ParseError::span`]).
@@ -44,11 +45,19 @@ pub enum ParseErrorKind {
     UnclosedDelimiter {
         delimiter: Delimiter,
     },
-    /// A reserved word where a name was needed. `word` is the keyword spelling in upper case.
+    /// A reserved word where a name was needed: one that is a name nowhere, or not in this place
+    /// (SQLite's `LEFT` for a type). `word` is the keyword spelling in upper case.
     ReservedWordAsName {
         word: Box<str>,
         /// How the dialect quotes identifiers (its first declared form), if it has any.
         quote: Option<IdentifierQuote>,
+    },
+    /// A name has more parts than the dialect gives what it names: `a.b.c` for a table where there is
+    /// no catalog. The span is the whole name.
+    TooManyNameParts {
+        position: NamePosition,
+        /// The most parts it may have.
+        most: NonZeroU8,
     },
     /// A clause that may appear once appeared again. The first one is the related span.
     DuplicateClause {
@@ -118,6 +127,9 @@ pub enum ParseErrorKind {
     InvalidStringContent {
         content: CheckedContent,
     },
+    /// A hex string with an odd number of digits, in a dialect where two stand for each byte. The
+    /// span is the whole string.
+    OddHexDigits,
 }
 
 /// The content kinds the parser checks character by character: `Text` takes any character, and
@@ -437,6 +449,24 @@ impl ParseError {
         .into()
     }
 
+    /// The name at `span` has more than the `most` parts of what stands at `position`.
+    pub(crate) fn too_many_name_parts(
+        position: NamePosition,
+        most: NonZeroU8,
+        span: TextRange,
+    ) -> Self {
+        Details {
+            kind: ParseErrorKind::TooManyNameParts { position, most },
+            span,
+            help: Some(Help::Static(
+                "leave out parts at its start, or quote the name if a dot belongs to it",
+            )),
+            related: None,
+            misread: None,
+        }
+        .into()
+    }
+
     /// Add `help`, which is about the construct being parsed. A lexical error does not take it:
     /// what is wrong is the token, whatever construct it stands in.
     pub(crate) fn with_help(mut self, help: &'static str) -> Self {
@@ -549,6 +579,18 @@ impl ParseError {
                 }
                 CheckedContent::Bits => "write only the digits 0 and 1 between the quotes",
             })),
+            related: None,
+            misread: None,
+        }
+        .into()
+    }
+
+    /// The hex string at `span` has an odd number of digits.
+    pub(crate) fn odd_hex_digits(span: TextRange) -> Self {
+        Details {
+            kind: ParseErrorKind::OddHexDigits,
+            span,
+            help: Some(Help::Static("write a `0` before a digit that stands alone")),
             related: None,
             misread: None,
         }
@@ -725,6 +767,7 @@ impl ParseError {
             ParseErrorKind::UnexpectedEof { .. } => "chronicle::parse::unexpected_eof",
             ParseErrorKind::UnclosedDelimiter { .. } => "chronicle::parse::unclosed_delimiter",
             ParseErrorKind::ReservedWordAsName { .. } => "chronicle::parse::reserved_word_as_name",
+            ParseErrorKind::TooManyNameParts { .. } => "chronicle::parse::too_many_name_parts",
             ParseErrorKind::DuplicateClause { .. } => "chronicle::parse::duplicate_clause",
             ParseErrorKind::ClauseOutOfOrder { .. } => "chronicle::parse::clause_out_of_order",
             ParseErrorKind::NonAssociativeOperator { .. } => {
@@ -747,6 +790,7 @@ impl ParseError {
             ParseErrorKind::InvalidStringContent { .. } => {
                 "chronicle::parse::invalid_string_content"
             }
+            ParseErrorKind::OddHexDigits => "chronicle::parse::odd_hex_digits",
         })
     }
 
@@ -777,6 +821,7 @@ impl ParseError {
                 format!("missing `{}`", delimiter.close())
             }
             ParseErrorKind::ReservedWordAsName { .. } => "reserved word".to_owned(),
+            ParseErrorKind::TooManyNameParts { .. } => "too many parts".to_owned(),
             ParseErrorKind::DuplicateClause { .. } => {
                 "this clause appears more than once".to_owned()
             }
@@ -816,6 +861,7 @@ impl ParseError {
                 CheckedContent::Bits => "not a bit string",
             }
             .to_owned(),
+            ParseErrorKind::OddHexDigits => "an odd number of digits".to_owned(),
         }
     }
 }
@@ -864,6 +910,10 @@ impl fmt::Display for ParseError {
                     "`{word}` is a reserved word and cannot be used as a name"
                 )
             }
+            ParseErrorKind::TooManyNameParts { position, most } => match most.get() {
+                1 => write!(f, "{position} cannot be qualified"),
+                most => write!(f, "{position} has at most {most} parts"),
+            },
             ParseErrorKind::DuplicateClause { clause } => {
                 write!(f, "the `{clause}` clause appears more than once")
             }
@@ -917,6 +967,9 @@ impl fmt::Display for ParseError {
                 CheckedContent::Hex => f.write_str("a hex string holds only hex digits"),
                 CheckedContent::Bits => f.write_str("a bit string holds only the digits 0 and 1"),
             },
+            ParseErrorKind::OddHexDigits => {
+                f.write_str("a hex string holds two digits for each byte")
+            }
         }
     }
 }
@@ -1016,9 +1069,10 @@ mod wording_tests {
     //! The words these errors show a person, pinned: M20-10 moved the code and promised the text
     //! stays as it was.
 
-    use super::{Help, NoProgress, ParseError, ParseErrorKind};
+    use super::{Help, NamePosition, NoProgress, ParseError, ParseErrorKind};
     use crate::test_sql as sql;
     use chronicle_lexer::{LexErrorKind, Lexer, SourceText, TextRange, Token};
+    use std::num::NonZeroU8;
 
     fn token(source: &str) -> Token<'_> {
         let source = SourceText::try_from(source).expect("small source");
@@ -1105,6 +1159,39 @@ mod wording_tests {
         assert_eq!(
             error.help().map(Help::to_string).as_deref(),
             Some("this dialect has no way to quote an identifier, so choose another name")
+        );
+    }
+
+    #[test]
+    fn a_name_with_too_many_parts_says_how_many_it_may_have() {
+        let error = |most| {
+            ParseError::too_many_name_parts(
+                NamePosition::Table,
+                NonZeroU8::new(most).expect("not zero"),
+                token("a").span,
+            )
+        };
+        assert_eq!(error(2).to_string(), "a table name has at most 2 parts");
+        assert_eq!(error(1).to_string(), "a table name cannot be qualified");
+        assert_eq!(
+            error(2).code().as_str(),
+            "chronicle::parse::too_many_name_parts"
+        );
+        assert_eq!(error(2).label(), "too many parts");
+        assert_eq!(
+            error(2).help().map(Help::to_string).as_deref(),
+            Some("leave out parts at its start, or quote the name if a dot belongs to it")
+        );
+    }
+
+    #[test]
+    fn a_hex_string_with_an_odd_digit_says_what_to_write() {
+        let error = ParseError::odd_hex_digits(token("a").span);
+        assert_eq!(error.code().as_str(), "chronicle::parse::odd_hex_digits");
+        assert_eq!(error.label(), "an odd number of digits");
+        assert_eq!(
+            error.help().map(Help::to_string).as_deref(),
+            Some("write a `0` before a digit that stands alone")
         );
     }
 

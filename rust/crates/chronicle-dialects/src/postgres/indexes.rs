@@ -75,7 +75,7 @@ fn key(p: &mut ParserApi<'_>) -> Parsed {
     p.expr()?;
     collation(p)?;
     // An operator class. `ASC`, `DESC` and `NULLS` can be names, but here they are the key's order.
-    if p.at_name_nth(0)? && !at_any(p, words!["ASC", "DESC", "NULLS"])? {
+    if p.at_name_nth(0, NamePosition::Table)? && !at_any(p, words!["ASC", "DESC", "NULLS"])? {
         refer_path(p, "an operator class")?;
         if p.at(&LPAREN)? {
             parameters(p)?;

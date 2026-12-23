@@ -3,7 +3,7 @@
 //! against the dialect's words and lexing as it goes.
 
 use super::literal_words::LiteralWords;
-use super::{Construct, LiteralMeaning, SyntaxError};
+use super::{Construct, HexStrings, LiteralMeaning, SyntaxError};
 use crate::extension::ExtensionSlot;
 use crate::hook::{HookKind, HookPlace, HookSlot, HookType, SlotPlace, SyntaxHook};
 use crate::names::{ClauseKey, Name, NodeName};
@@ -104,6 +104,8 @@ pub(crate) struct Structure {
     pub(crate) operator_quantifiers: Vec<(Word, Vec<Word>)>,
     /// Whether a call may take a query in place of its arguments.
     pub(crate) query_arguments: bool,
+    /// What a string with a hex prefix holds.
+    pub(crate) hex_strings: HexStrings,
     /// The words a query begins with that are names where no query can begin.
     pub(crate) query_words_as_names: Vec<Word>,
     /// What names the escape character of a Unicode string or name: `UESCAPE`.
@@ -241,6 +243,7 @@ pub(crate) struct GrammarInput {
     pub(crate) set_quantifiers: Option<Vec<Word>>,
     pub(crate) operator_quantifiers: Vec<(Word, Vec<Word>)>,
     pub(crate) query_arguments: bool,
+    pub(crate) hex_strings: Option<HexStrings>,
     pub(crate) query_words_as_names: Vec<Word>,
     pub(crate) unicode_escape_word: Option<Word>,
     pub(crate) clause_words: Option<Vec<Word>>,
@@ -399,6 +402,9 @@ pub(crate) fn compile(
         .change(input.dropped_literal_words, input.literal_words, words)?;
 
     config.structure.query_arguments |= input.query_arguments;
+    if let Some(holds) = input.hex_strings {
+        config.structure.hex_strings = holds;
+    }
     let as_names = input.query_words_as_names;
     config.structure.query_words_as_names.extend(as_names);
     // First of the hooks: only an inherited one can be replaced, and what is added below is placed

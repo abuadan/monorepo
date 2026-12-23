@@ -47,7 +47,7 @@ Tests first (conventions.md).
 
 ## Answer
 
-Part 1 is done. The ticket stays open for part 2.
+Parts 1 and 2 are done.
 
 SQLite extends nothing. It registers 11 of `ansi`'s hooks and 17 of its own, listed in `it_registers_each_of_its_constructs_by_name` (`chronicle-dialects/tests/sqlite.rs`), which also holds every form below. Each was run in sqlite3 3.54.0 during development; nothing in the repository runs it.
 
@@ -64,10 +64,21 @@ Read differently: `a IS b` compares, so `a IS UNKNOWN` names a column; `POSITION
 
 Postgres and Snowflake replace it with a hook of their own (`replace`): Postgres has no `PERCENT` and takes a number, a literal or brackets as the count; Snowflake takes digits or `NULL` alone, has neither `PERCENT` nor `WITH TIES`, and lets every word but `FETCH` be left out.
 
-SQLite still accepts these wrongly, until part 2:
+### Part 2
 
-- types: `foo.bar`, `geometry('POINT', 4326, 1)`, `int(1_0)`, and in `CAST` the eight names that are no type: `CAST(1 AS left)`, `CAST(1 AS indexed)`, `CAST(1 AS natural(1))`
-- names with too many parts, in any statement: `x.main.t`, `a.b.c.d`, `main.f(1)`, `PRAGMA a.b.c`, `DROP TABLE a.b.c`
+SQLite now also rejects, as sqlite3 does, each with one error at the name, size or literal that is wrong:
+
+- types: `foo.bar`, `geometry('POINT', 4326, 1)`, `int(1_0)`, `int(?)`, and in `CAST` the eight names that are no type: `CAST(1 AS left)`, `CAST(1 AS indexed)`, `CAST(1 AS natural(1))`. A size may have a sign, which it could not before: `int(-1)`
+- names with too many parts, wherever a name stands: `x.main.t` for a table, in every statement that names one; `a.b.c.d` for a column; `main.f(1)` for a function; `PRAGMA a.b.c`
 - `X'0'`: a blob with an odd number of digits
 
-Left for part 2, a message: `SELECT a FROM t OFFSET 2 FETCH FIRST 5 ROWS ONLY` gives the right error and then a false one, that the `FETCH FIRST` clause appears more than once.
+What decides it is the dialect's data; the parser knows no dialect:
+
+- a word states the places where it may be a name: `NamePlaces`, a set of `NamePosition`s, in place of `AsName`. `NamePosition` moved to `chronicle-language`, and gained `Operand` (the first name of an expression) and `Setting`. The eight words name anything but a type; `CAST`, `RAISE` and the three `CURRENT_` words begin no expression
+- `NameDepth` says whether the grammar holds names to their most parts, `TypeNames` and `TypeArguments` how a type is written, `HexStrings` what a hex string holds. A dialect that states nothing keeps the rule it had, so `ansi`, Postgres and Snowflake parse as before. Postgres and Snowflake state theirs in M20-30
+
+`Cast`, `CurrentTime` and `Raise` stay: the data refuses the same SQL, but these hooks say what is missing after the word (``expected `(` ``), which tests pin. `query_words_as_names` stays too: `WITH` is a name depending on whether a query can begin there, which is no place of a name.
+
+`SELECT a FROM t OFFSET 2 FETCH FIRST 5 ROWS ONLY` gives one error, in every dialect. This is the one change in `ansi`, Postgres and Snowflake: a `FETCH` after an `OFFSET` that failed belongs to that clause.
+
+Compared with sqlite3 3.54.0 over 121,017 inputs, SQLite accepts none that sqlite3 is seen to reject, and rejects nothing it accepted before that sqlite3 accepts.

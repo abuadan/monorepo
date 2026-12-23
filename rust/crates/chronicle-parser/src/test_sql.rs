@@ -11,8 +11,8 @@ use crate::operators::{Assoc, Level as Operators, LevelPlacement, Operator, SetP
 use crate::spec::{NamePosition, Primitive, Separator};
 use crate::{Expectation, Keyword, Syntax, SyntaxBuilder, SyntaxError};
 use chronicle_language::{
-    AsName, DataType, DialectLabel, IntWidth, KeywordClass, TypeForm, TypeSpec, TypeSpellings,
-    TypeSpellingsBuilder, Words, WordsBuilder,
+    DataType, DialectLabel, IntWidth, KeywordClass, NamePlaces, NameRules, TypeForm, TypeSpec,
+    TypeSpellings, TypeSpellingsBuilder, Words, WordsBuilder,
 };
 use chronicle_lexer::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarQuotes, DollarSign,
@@ -329,14 +329,18 @@ pub(crate) fn words() -> Words {
     Keyword::iter()
         .fold(WordsBuilder::default(), |words, keyword| {
             let as_name = if NAME_RESERVED.contains(&keyword) {
-                AsName::Reserved
+                NamePlaces::NOWHERE
             } else {
-                AsName::Allowed
+                NamePlaces::ANYWHERE
             };
             words.word(keyword, KeywordClass::Reserved, as_name)
         })
         .build()
         .expect("each word is declared once")
+}
+
+pub(crate) fn name_rules() -> NameRules {
+    NameRules::builder().build().expect("the standard's rules")
 }
 
 pub(crate) fn type_spellings() -> TypeSpellings {
@@ -400,13 +404,13 @@ pub(crate) fn syntax() -> Syntax {
 /// The same grammar under another label, over other lexing.
 pub(crate) fn named(label: &str, lexical: LexicalConfig) -> Result<Syntax, SyntaxError> {
     let builder = structured(terms(label, lexical)).query(Query);
-    builder.build(words(), type_spellings())
+    builder.build(words(), name_rules(), type_spellings())
 }
 
 /// The grammar with no query hook, for a test that adds its own: a dialect has at most one.
 pub(crate) fn without_query_hook() -> Syntax {
     let builder = structured(terms("test-sql-terms", lexical()));
-    let built = builder.build(words(), type_spellings());
+    let built = builder.build(words(), name_rules(), type_spellings());
     built.expect("the test grammar is valid")
 }
 

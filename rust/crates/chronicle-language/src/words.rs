@@ -1,4 +1,4 @@
-//! A dialect's words: which words are keywords, of which class, and which cannot be bare names.
+//! A dialect's words: which words are keywords, of which class, and where each may be a bare name.
 //!
 //! Words have no common set and no built-in fallback (D82): [`Words`] holds exactly the words it
 //! is given, so a dialect that declares none has none. A dialect that extends another starts from
@@ -21,25 +21,17 @@
 //! ```
 
 use crate::keywords::KeywordClass;
+use crate::name_places::{NamePlaces, NamePosition};
 use crate::word::Word;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::{error::Error, fmt};
 
-/// Whether a word, written unquoted, may be used as a name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum AsName {
-    /// The word cannot be a bare name: a clause or statement begins with it.
-    Reserved,
-    /// The word may be a bare name wherever a name is expected.
-    Allowed,
-}
-
 /// How a dialect treats one word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Entry {
     class: KeywordClass,
-    as_name: AsName,
+    as_name: NamePlaces,
 }
 
 /// A dialect's words, validated once. Cheap to clone (it is reference counted).
@@ -69,10 +61,17 @@ impl Words {
         self.entry(word).map(|entry| entry.class)
     }
 
-    /// Whether `word`, written unquoted, cannot be used as a name.
+    /// Whether `word`, written unquoted, may be a name at `position`. A word nobody declared may be
+    /// one anywhere.
+    pub fn may_be_name(&self, word: &str, position: NamePosition) -> bool {
+        self.entry(word)
+            .is_none_or(|entry| entry.as_name.allows(position))
+    }
+
+    /// Whether `word`, written unquoted, cannot be a name anywhere.
     pub fn is_reserved_as_name(&self, word: &str) -> bool {
         self.entry(word)
-            .is_some_and(|entry| entry.as_name == AsName::Reserved)
+            .is_some_and(|entry| entry.as_name == NamePlaces::NOWHERE)
     }
 
     /// Whether `word` is one of these words, reserved or not.
@@ -110,35 +109,38 @@ impl WordsBuilder {
         self
     }
 
-    /// Declare `word` with its class and whether it may be a name. [`reserve`](Self::reserve),
-    /// [`non_reserved`](Self::non_reserved) and [`unreserve`](Self::unreserve) cover the usual
-    /// cases; this states a word whose two facts differ from them, such as Snowflake's `LIMIT`,
-    /// a non-reserved keyword that still cannot be a bare name.
-    pub fn word(mut self, word: impl Into<Word>, class: KeywordClass, as_name: AsName) -> Self {
+    /// Declare `word` with its class and the places where it may be a name.
+    /// [`reserve`](Self::reserve), [`non_reserved`](Self::non_reserved) and
+    /// [`unreserve`](Self::unreserve) cover a word that is a name nowhere or anywhere; this states
+    /// one whose two facts differ from them: Snowflake's `LIMIT`, a non-reserved keyword that still
+    /// cannot be a bare name, or SQLite's `LEFT`, which names anything but a type. Postgres and
+    /// Snowflake state the places of their words in M20-30; until then each word there is a name
+    /// anywhere or nowhere.
+    pub fn word(mut self, word: impl Into<Word>, class: KeywordClass, as_name: NamePlaces) -> Self {
         self.changes
             .push((word.into(), Change::Declare(Entry { class, as_name })));
         self
     }
 
-    /// Words that are reserved keywords and cannot be names.
+    /// Words that are reserved keywords and cannot be names anywhere.
     pub fn reserve<I, W>(self, words: I) -> Self
     where
         I: IntoIterator<Item = W>,
         W: Into<Word>,
     {
-        self.declare(words, KeywordClass::Reserved, AsName::Reserved)
+        self.declare(words, KeywordClass::Reserved, NamePlaces::NOWHERE)
     }
 
-    /// Words that are keywords but can still be used as names.
+    /// Words that are keywords but can still be names, anywhere.
     pub fn non_reserved<I, W>(self, words: I) -> Self
     where
         I: IntoIterator<Item = W>,
         W: Into<Word>,
     {
-        self.declare(words, KeywordClass::NonReserved, AsName::Allowed)
+        self.declare(words, KeywordClass::NonReserved, NamePlaces::ANYWHERE)
     }
 
-    /// Words of the base that may be names here. Each keeps the class the base gave it; a word
+    /// Words of the base that may be names anywhere here. Each keeps the class the base gave it; a word
     /// the base does not have stays undeclared.
     pub fn unreserve<I, W>(mut self, words: I) -> Self
     where
@@ -153,7 +155,7 @@ impl WordsBuilder {
         self
     }
 
-    fn declare<I, W>(mut self, words: I, class: KeywordClass, as_name: AsName) -> Self
+    fn declare<I, W>(mut self, words: I, class: KeywordClass, as_name: NamePlaces) -> Self
     where
         I: IntoIterator<Item = W>,
         W: Into<Word>,
@@ -187,7 +189,7 @@ impl WordsBuilder {
                 }
                 Change::Unreserve => {
                     if let Some(entry) = words.get_mut(&upper) {
-                        entry.as_name = AsName::Allowed;
+                        entry.as_name = NamePlaces::ANYWHERE;
                     }
                 }
             }

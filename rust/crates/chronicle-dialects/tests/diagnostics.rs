@@ -330,8 +330,9 @@ fn a_bracket_never_closed_is_reported_beside_the_mistake_in_it() {
     }
 }
 
-/// What a catalogued type takes in its brackets, whichever type it is: one or two numbers. A type
-/// the dialect does not know may take anything (`geometry('POINT', 4326)`).
+/// What a catalogued type takes in its brackets, whichever type it is: one or two numbers. What a
+/// type the dialect does not know takes is the dialect's to say: in SQLite the same, in Postgres
+/// anything (`geometry('POINT', 4326)`).
 #[test]
 fn a_known_type_takes_one_or_two_numbers() {
     let no_size = |sql: &str, found: FoundToken, start: usize, end: usize| {
@@ -361,6 +362,12 @@ fn a_known_type_takes_one_or_two_numbers() {
         31,
     );
     no_size("SELECT CAST(a AS INTEGER('q'))", FoundToken::String, 25, 28);
+    no_size(
+        "SELECT CAST(a AS geometry('POINT', 4326, 1))",
+        FoundToken::String,
+        26,
+        33,
+    );
 
     let source = "SELECT CAST(a AS DECIMAL(1,2,3,4))";
     assert_eq!(
@@ -382,8 +389,10 @@ fn a_known_type_takes_one_or_two_numbers() {
         // SQLite takes two sizes for any type.
         "SELECT CAST(a AS VARCHAR(10, 2))",
         "SELECT CAST(a AS TIMESTAMP(3))",
-        "SELECT CAST(a AS geometry('POINT', 4326, 1))",
+        "SELECT CAST(a AS geometry(4326, 1))",
     ] {
         assert_eq!(errors(valid, &sqlite::dialect()), [], "{valid}");
     }
+    let valid = "SELECT CAST(a AS geometry('POINT', 4326, 1))";
+    assert_eq!(errors(valid, &postgres::dialect()), [], "{valid}");
 }

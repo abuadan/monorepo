@@ -5,7 +5,7 @@
 //! name_ref = identifier                       a name that refers to something (a column, a table)
 //! name     = identifier                       a name that defines something (an alias, a CTE)
 //! alias    = [ alias_word ] name                the word is the dialect's
-//! data_type = path [ "(" literal { "," literal } ")" ]
+//! data_type = path [ "(" size { "," size } ")" ]
 //! ```
 //!
 //! The two node kinds for a name keep semantic code simple: every `NameRef` is a use to resolve and
@@ -15,21 +15,24 @@
 use super::engine;
 use crate::CheckedContent;
 use crate::error::Delimiter;
+use crate::hook::LiteralForm;
 use crate::operator_form::Symbol;
 use crate::parser::{Parser, is_length, is_literal, is_number, is_string};
 use crate::spec::{NameRole, NameShape, NameSpec};
 use crate::unicode::{DEFAULT_ESCAPE, UnicodeLiteral, unicode_escape_character};
-use crate::{Expectation, NamePosition, ParseError, ParseErrorKind};
-use chronicle_language::TypeForm;
+use crate::{Expectation, HexStrings, NamePosition, ParseError, ParseErrorKind};
+use chronicle_language::{TypeArguments, TypeForm, TypeNames};
 use chronicle_lexer::{Shape, StringQuoting, TextRange, Token, TokenKind, string_parts};
 use chronicle_syntax::SyntaxKind;
+use std::num::NonZeroU8;
 
 /// One or more names joined by dots, each a `NameRef`, inside a `Path`.
 pub(super) fn parse_path(
     parser: &mut Parser<'_>,
     position: NamePosition,
 ) -> Result<(), ParseError> {
-    parse_names(parser, SyntaxKind::NameRef, position)
+    parse_names(parser, SyntaxKind::NameRef, position)?.check_depth(parser, position);
+    Ok(())
 }
 
 /// Like [`parse_path`], but each segment defines something: a `Path` of `Name`s, as in the table a
@@ -38,27 +41,71 @@ pub(super) fn parse_defined_path(
     parser: &mut Parser<'_>,
     position: NamePosition,
 ) -> Result<(), ParseError> {
-    parse_names(parser, SyntaxKind::Name, position)
+    parse_names(parser, SyntaxKind::Name, position)?.check_depth(parser, position);
+    Ok(())
 }
 
-fn parse_names(
+/// A path that was parsed: how many names it has, and where it stands.
+#[must_use]
+pub(super) struct ParsedPath {
+    parts: usize,
+    span: TextRange,
+}
+
+impl ParsedPath {
+    /// Report the path if the dialect gives what it names, at `position`, fewer parts. The path stays
+    /// in the tree and the parse goes on after it.
+    pub(super) fn check_depth(&self, parser: &mut Parser<'_>, position: NamePosition) {
+        let Some(most) = most_parts(parser, position) else {
+            return;
+        };
+        if self.parts > usize::from(most.get()) {
+            parser.report(ParseError::too_many_name_parts(position, most, self.span));
+        }
+    }
+}
+
+/// The most parts a name at `position` may have, if the dialect limits it. A type's name is its type
+/// spellings' to say, any other its name rules'.
+fn most_parts(parser: &Parser<'_>, position: NamePosition) -> Option<NonZeroU8> {
+    let syntax = parser.syntax();
+    match position {
+        NamePosition::DataType => match syntax.type_spellings().names() {
+            TypeNames::Qualified => None,
+            TypeNames::Unqualified => Some(NonZeroU8::MIN),
+        },
+        position => syntax.name_rules().most_parts(position),
+    }
+}
+
+/// Names joined by dots in a `Path`, each of the node kind `kind`; the first stands at `position`.
+/// The caller, which knows what the whole path names, checks its depth.
+pub(super) fn parse_names(
     parser: &mut Parser<'_>,
     kind: SyntaxKind,
-    position: NamePosition,
-) -> Result<(), ParseError> {
+    mut position: NamePosition,
+) -> Result<ParsedPath, ParseError> {
+    let start = parser.next_span().start();
+    let mut parts = 1;
     parser.start(SyntaxKind::Path);
     parse_name_node(parser, kind, position)?;
+    position = position.after_dot();
     // The dot of `t.*` is the caller's.
     while parser.at_kind(SyntaxKind::Dot) && !at_dot_star(parser) {
         let dot = parser.next_span();
         parser.eat_kind(SyntaxKind::Dot);
-        if !parser.peek().is_some_and(|token| parser.is_name(token)) {
+        if !parser.at_name(0, position) {
             return Err(name_after_dot_error(parser, dot, position));
         }
         parse_name_node(parser, kind, position)?;
+        parts += 1;
     }
     parser.finish();
-    Ok(())
+    let end = parser.last_consumed().map_or(start, |token| token.end());
+    Ok(ParsedPath {
+        parts,
+        span: TextRange::new(start, end),
+    })
 }
 
 fn at_dot_star(parser: &Parser<'_>) -> bool {
@@ -99,7 +146,7 @@ fn parse_name_node(
     position: NamePosition,
 ) -> Result<(), ParseError> {
     // Checked before the node starts, so a missing name leaves no empty node in the tree.
-    if !parser.peek().is_some_and(|token| parser.is_name(token)) {
+    if !parser.at_name(0, position) {
         return Err(parser.name_error(position));
     }
     let token = parser.peek();
@@ -124,7 +171,8 @@ pub(super) fn bump_literal(parser: &mut Parser<'_>) {
 }
 
 /// A string whose prefix declared hex or bit content (`X'0F'`) holds only those digits, in every
-/// part and with no quote written twice. The check reads the content kind from the token's shape,
+/// part and with no quote written twice, and an even number of hex digits in a dialect that says so
+/// ([`HexStrings`]). The check reads the content kind from the token's shape,
 /// never the prefix's spelling, and reports one error over the whole string.
 fn check_content(parser: &mut Parser<'_>, literal: Token<'_>) {
     let Shape::String(shape) = literal.shape() else {
@@ -143,13 +191,20 @@ fn check_content(parser: &mut Parser<'_>, literal: Token<'_>) {
     let Some(parts) = string_parts(literal.text, shape, parser.syntax().lexical()) else {
         return;
     };
+    let mut digits = 0;
     let valid = parts.into_iter().all(|part| {
         // A part is quoted: drop the quotes on each side.
         let body = &literal.text[usize::from(part.start()) + 1..usize::from(part.end()) - 1];
+        digits += body.len();
         body.chars().all(is_digit)
     });
     if !valid {
         parser.report(ParseError::invalid_string_content(content, literal.span));
+    } else if content == CheckedContent::Hex
+        && parser.syntax().structure().hex_strings == HexStrings::WholeBytes
+        && digits % 2 == 1
+    {
+        parser.report(ParseError::odd_hex_digits(literal.span));
     }
 }
 
@@ -210,7 +265,7 @@ pub(super) fn parse_opt_alias(parser: &mut Parser<'_>) -> Result<(), ParseError>
     let has_word = word.is_some_and(|word| parser.nth_is_word(0, word.text()));
     if !has_word
         && !parser.peek().is_some_and(|token| {
-            parser.is_bare_alias(token)
+            parser.is_optional_name(token, NamePosition::Alias)
                 && !engine::at_query_clause(parser)
                 && !engine::at_join(parser)
         })
@@ -231,12 +286,16 @@ pub(super) fn parse_opt_alias(parser: &mut Parser<'_>) -> Result<(), ParseError>
 /// first; their words are `Keyword` tokens, since a known type is not a reference to resolve.
 ///
 /// ```text
-/// data_type = catalog_type | path [ "(" literal {"," literal} ")" ]
-/// catalog_type = words [ "(" number ["," number] ")" ]         Fixed, Decimal, Text
+/// data_type = catalog_type | path [ sizes ]
+/// catalog_type = words [ sizes ]                               Fixed, Decimal, Text
 ///              | "ARRAY" [ "<" data_type ">" ]                 Array
 ///              | "STRUCT" [ "<" field {"," field} ">" ]        Struct
 /// field = [ name ] data_type
+/// sizes = "(" size { "," size } ")"
 /// ```
+///
+/// Whether the path may have dots and what a size is are the dialect's ([`TypeNames`],
+/// [`TypeArguments`]).
 pub(super) fn parse_data_type(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     let start = parser.checkpoint();
     parse_base_type(parser)?;
@@ -270,6 +329,7 @@ fn array_brackets(
 fn parse_base_type(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     parser.nested(|parser| {
         parser.start(SyntaxKind::DataType);
+        let arguments = parser.syntax().type_spellings().arguments();
         match longest_type_at(parser, 0) {
             Some((form, len)) => {
                 for _ in 0..len {
@@ -277,7 +337,7 @@ fn parse_base_type(parser: &mut Parser<'_>) -> Result<(), ParseError> {
                 }
                 match form {
                     TypeForm::Fixed(_) | TypeForm::Decimal | TypeForm::Text => {
-                        parse_size_args(parser, SizeArgs::OneOrTwoNumbers)?;
+                        parse_size_args(parser, SizeArgs::of_known(arguments))?;
                     }
                     TypeForm::Array => {
                         if at_symbol_text(parser, 0, "<") {
@@ -293,7 +353,7 @@ fn parse_base_type(parser: &mut Parser<'_>) -> Result<(), ParseError> {
             }
             None => {
                 parse_path(parser, NamePosition::DataType)?;
-                parse_size_args(parser, SizeArgs::AnyLiterals)?;
+                parse_size_args(parser, SizeArgs::of_unknown(arguments))?;
             }
         }
         parser.finish();
@@ -307,7 +367,7 @@ pub(super) fn at_data_type(parser: &Parser<'_>) -> bool {
     longest_type_at(parser, 0).is_some()
         || parser
             .peek()
-            .is_some_and(|token| parser.is_bare_alias(token))
+            .is_some_and(|token| parser.is_optional_name(token, NamePosition::DataType))
 }
 
 /// The form and word count of the longest catalog spelling at token `offset`.
@@ -342,22 +402,56 @@ enum SizeArgs {
     OneOrTwoNumbers,
     /// A type only its database knows: `geometry('POINT', 4326)`.
     AnyLiterals,
+    /// Any type of a dialect whose sizes have a sign: `foo(-1, 2)`.
+    OneOrTwoSignedNumbers,
 }
 
 impl SizeArgs {
-    fn accepts(self, token: Token<'_>) -> bool {
-        // A number, or a large-object length (`BLOB(10K)`).
-        is_number(token)
-            || is_length(token)
-            || match self {
-                Self::OneOrTwoNumbers => false,
-                Self::AnyLiterals => is_literal(token),
+    /// What a type the dialect spells takes.
+    fn of_known(arguments: TypeArguments) -> Self {
+        match arguments {
+            TypeArguments::BySpelling => Self::OneOrTwoNumbers,
+            TypeArguments::SignedNumbers => Self::OneOrTwoSignedNumbers,
+        }
+    }
+
+    /// What a type only its database knows takes.
+    fn of_unknown(arguments: TypeArguments) -> Self {
+        match arguments {
+            TypeArguments::BySpelling => Self::AnyLiterals,
+            TypeArguments::SignedNumbers => Self::OneOrTwoSignedNumbers,
+        }
+    }
+
+    /// Consume the sign that may stand before a size.
+    fn eat_sign(self, parser: &mut Parser<'_>) {
+        match self {
+            Self::OneOrTwoNumbers | Self::AnyLiterals => {}
+            Self::OneOrTwoSignedNumbers => {
+                let _signed = engine::eat_symbol(parser, Symbol::Minus.text())
+                    || engine::eat_symbol(parser, Symbol::Plus.text());
             }
+        }
+    }
+
+    /// Whether a size comes next, after its sign.
+    fn at_size(self, parser: &Parser<'_>) -> bool {
+        // A number, or a large-object length (`BLOB(10K)`).
+        let number = |token| is_number(token) || is_length(token);
+        match self {
+            Self::OneOrTwoNumbers => parser.peek().is_some_and(number),
+            Self::AnyLiterals => parser
+                .peek()
+                .is_some_and(|token| number(token) || is_literal(token)),
+            Self::OneOrTwoSignedNumbers => {
+                engine::hook_at_literal(parser, LiteralForm::PlainNumber)
+            }
+        }
     }
 
     fn max(self) -> usize {
         match self {
-            Self::OneOrTwoNumbers => 2,
+            Self::OneOrTwoNumbers | Self::OneOrTwoSignedNumbers => 2,
             Self::AnyLiterals => usize::MAX,
         }
     }
@@ -370,7 +464,8 @@ fn parse_size_args(parser: &mut Parser<'_>, args: SizeArgs) -> Result<(), ParseE
     }
     parser.delimited(Delimiter::Parenthesis, |parser| {
         for after in (0..args.max()).rev() {
-            if !parser.peek().is_some_and(|token| args.accepts(token)) {
+            args.eat_sign(parser);
+            if !args.at_size(parser) {
                 return Err(parser.error(Expectation::TypeSize));
             }
             bump_literal(parser);
@@ -402,8 +497,8 @@ fn parse_struct_fields(parser: &mut Parser<'_>) -> Result<(), ParseError> {
     loop {
         let multi_word = longest_type_at(parser, 0).is_some_and(|(_, len)| len > 1);
         let named = !multi_word
-            && parser.nth(0).is_some_and(|token| parser.is_name(token))
-            && parser.nth(1).is_some_and(|token| parser.is_name(token));
+            && parser.at_name(0, NamePosition::Column)
+            && parser.at_name(1, NamePosition::DataType);
         if named {
             parse_name(parser, NamePosition::Column)?;
         }

@@ -4,7 +4,7 @@
 
 use super::non_reserved::NON_RESERVED;
 use super::word;
-use chronicle_authoring::AsName;
+use chronicle_authoring::NamePlaces;
 use chronicle_authoring::operator_form::Word;
 use chronicle_authoring::{DialectBuilder, Keyword, KeywordClass, LiteralMeaning};
 
@@ -114,9 +114,9 @@ pub(super) fn declare(builder: DialectBuilder) -> DialectBuilder {
     let builder = builder.non_reserved(other.map(|word| Word::other(word)));
     Keyword::iter().fold(builder, |builder, keyword| {
         let as_name = if NAME_RESERVED.contains(&keyword) {
-            AsName::Reserved
+            NamePlaces::NOWHERE
         } else {
-            AsName::Allowed
+            NamePlaces::ANYWHERE
         };
         builder.word(keyword, KeywordClass::Reserved, as_name)
     })

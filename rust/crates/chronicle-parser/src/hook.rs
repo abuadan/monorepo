@@ -163,7 +163,9 @@ impl FirstWords {
         self
     }
 
-    /// Another way to begin.
+    /// Another way to begin. Where the hook is a clause, list its ways in the order they are written
+    /// in: after a mistake in one, a later way (`FETCH` after `OFFSET`) is read as the rest of the
+    /// same clause and not as a second one.
     pub fn or(mut self, other: Self) -> Self {
         self.0.extend(other.0);
         self
@@ -368,19 +370,26 @@ impl ParserApi<'_> {
         Ok(crate::grammar::hook_at_nth(&self.parser, n, terminal))
     }
 
-    /// Whether the token `n` places after the next one (0 is the next) can stand as a name: a word
-    /// the dialect does not reserve, or a quoted name.
-    pub fn at_name_nth(&mut self, n: usize) -> Result<bool, Reported> {
+    /// Whether the token `n` places after the next one (0 is the next) can stand as a name at
+    /// `position`: a word the dialect lets be a name there, or a quoted name.
+    pub fn at_name_nth(&mut self, n: usize, position: NamePosition) -> Result<bool, Reported> {
         self.spend()?;
-        let token = self.parser.nth(n);
-        Ok(token.is_some_and(|token| self.parser.is_name(token)))
+        Ok(self.parser.at_name(n, position))
     }
 
-    /// Whether a name, or names joined by dots, and then `after` come next: `t.*` is a path and
-    /// then `.` and `*`. The path may be of any length.
-    pub fn at_path_then(&mut self, after: &[Terminal]) -> Result<bool, Reported> {
+    /// Whether a name, or names joined by dots, that begins at `position`, and then `after` come
+    /// next: `t.*` is a path and then `.` and `*`. The path may be of any length.
+    pub fn at_path_then(
+        &mut self,
+        position: NamePosition,
+        after: &[Terminal],
+    ) -> Result<bool, Reported> {
         self.spend()?;
-        Ok(crate::grammar::hook_at_path_then(&self.parser, after))
+        Ok(crate::grammar::hook_at_path_then(
+            &self.parser,
+            position,
+            after,
+        ))
     }
 
     /// Whether the next tokens can begin an expression.
@@ -390,7 +399,7 @@ impl ParserApi<'_> {
     }
 
     /// Whether the next tokens can begin a data type where one is optional: a type the dialect
-    /// spells, or a name that is no reserved word.
+    /// spells, or a name that is no reserved word and may name a type.
     pub fn at_data_type(&mut self) -> Result<bool, Reported> {
         self.spend()?;
         Ok(crate::grammar::hook_at_data_type(&self.parser))
@@ -415,7 +424,8 @@ impl ParserApi<'_> {
         Ok(crate::grammar::hook_at_literal(&self.parser, form))
     }
 
-    /// Whether the next token is an unquoted word this dialect does not reserve, such as `WAL`.
+    /// Whether the next token is an unquoted word that can be a name somewhere in this dialect, such
+    /// as `WAL`.
     pub fn at_bare_word(&mut self) -> Result<bool, Reported> {
         self.spend()?;
         Ok(crate::grammar::hook_at_bare_word(&self.parser))
@@ -455,7 +465,7 @@ impl ParserApi<'_> {
         Err(self.expected(what))
     }
 
-    /// Consume an unquoted word this dialect does not reserve, as a `Keyword` token of the
+    /// Consume an unquoted word that can be a name somewhere in this dialect, as a `Keyword` token of the
     /// construct, if one is next; say whether it was.
     pub fn eat_bare_word(&mut self) -> Result<bool, Reported> {
         if !self.at_bare_word()? {

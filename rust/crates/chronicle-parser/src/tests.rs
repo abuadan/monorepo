@@ -385,7 +385,7 @@ fn literal_words_in(words: Words) -> Syntax {
         .literal_words(LiteralMeaning::True, [Keyword::True])
         .literal_words(LiteralMeaning::False, [Keyword::False])
         .literal_words(LiteralMeaning::Call, [Keyword::CurrentDate])
-        .build(words, sql::type_spellings())
+        .build(words, sql::name_rules(), sql::type_spellings())
         .unwrap()
 }
 
