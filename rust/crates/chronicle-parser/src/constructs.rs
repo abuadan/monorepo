@@ -2,7 +2,7 @@
 
 use crate::Syntax;
 use crate::hook::HookPlace;
-use crate::spec::{NodeRef, Role};
+use crate::spec::{ClauseSpec, NodeRef, Role, Terminal};
 use chronicle_syntax::SyntaxKind;
 
 use crate::grammar;
@@ -30,7 +30,8 @@ pub enum DialectForm {
 /// produces.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AddedConstruct {
-    /// The name the dialect declared for the construct, such as `qualify`.
+    /// What to call the construct: a clause by the words it begins with, such as `QUALIFY`, any
+    /// other by the name the dialect declared, such as `stage_reference`.
     pub name: String,
     /// Which kind of grammar position the dialect added the construct to.
     pub form: DialectForm,
@@ -76,6 +77,15 @@ fn form_at(place: &HookPlace) -> DialectForm {
     }
 }
 
+/// The words the clause begins with, as a hook's clause is named too: the first way, if there are
+/// several.
+fn clause_words(spec: &ClauseSpec) -> String {
+    let ways = spec.rule.dispatch_keys();
+    let first = ways.first().map_or(&[][..], Vec::as_slice);
+    let texts: Vec<&str> = first.iter().map(Terminal::text).collect();
+    texts.join(" ")
+}
+
 /// Whether only dialects have constructs of `role`, so that one is worth naming.
 fn is_dialects_own(role: Role) -> bool {
     matches!(
@@ -101,7 +111,7 @@ fn declared(syntax: &Syntax) -> Vec<AddedConstruct> {
     };
     for slot in syntax.query_clauses() {
         if let Some(spec) = slot.spec() {
-            add(&spec.node, spec.name.as_str(), DialectForm::Clause);
+            add(&spec.node, &clause_words(spec), DialectForm::Clause);
         }
     }
     for slot in syntax.table_sources() {

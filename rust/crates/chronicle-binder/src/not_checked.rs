@@ -84,19 +84,21 @@ fn clause_message(clause: Clause) -> &'static str {
     }
 }
 
-/// "snowflake `QUALIFY` clause is not checked: the dialect declares no lowering for it". A clause
-/// is named as written in SQL (`GROUP BY`); other constructs by the name the dialect declared.
+/// "snowflake `QUALIFY` clause is not checked: the dialect declares no lowering for it". The
+/// construct is called what the dialect calls it.
 fn dialect_message(dialect: &str, construct: &str, form: DialectForm) -> String {
-    let (name, noun) = match form {
-        DialectForm::Clause => (construct.replace('_', " ").to_uppercase(), "clause"),
-        DialectForm::TableSource => (construct.to_owned(), "table source"),
-        DialectForm::Statement => (construct.to_owned(), "statement"),
-        DialectForm::Join => (construct.to_owned(), "join"),
-        DialectForm::Expression => (construct.to_owned(), "expression"),
-        DialectForm::QueryTerm => (construct.to_owned(), "query term"),
-        DialectForm::Query => (construct.to_owned(), "query"),
+    let noun = match form {
+        DialectForm::Clause => "clause",
+        DialectForm::TableSource => "table source",
+        DialectForm::Statement => "statement",
+        DialectForm::Join => "join",
+        DialectForm::Expression => "expression",
+        DialectForm::QueryTerm => "query term",
+        DialectForm::Query => "query",
     };
-    format!("{dialect} `{name}` {noun} is not checked: the dialect declares no lowering for it")
+    format!(
+        "{dialect} `{construct}` {noun} is not checked: the dialect declares no lowering for it"
+    )
 }
 
 /// "this part of the SQL is not checked: Chronicle does not know this form of `InsertStatement` (it
@@ -179,6 +181,28 @@ mod tests {
         assert_eq!(diagnostic.severity, Severity::Note);
         assert_eq!(diagnostic.code.as_str(), "chronicle::bind::not_checked");
         assert_eq!(diagnostic.message, "`WITH` queries are not checked yet");
+    }
+
+    /// `MATCH_RECOGNIZE` is one word, so its name cannot be made from its spelling here.
+    #[test]
+    fn a_dialects_construct_is_named_as_the_dialect_names_it() {
+        for (form, noun) in [
+            (DialectForm::Clause, "clause"),
+            (DialectForm::TableSource, "table source"),
+        ] {
+            let reason = NotCheckedReason::DialectSyntax {
+                dialect: "acme".to_owned(),
+                construct: "MATCH_RECOGNIZE".to_owned(),
+                form,
+            };
+            assert_eq!(
+                message(&reason),
+                format!(
+                    "acme `MATCH_RECOGNIZE` {noun} is not checked: the dialect declares no \
+                     lowering for it"
+                )
+            );
+        }
     }
 
     /// It says what Chronicle lacks, never that the SQL is wrong.

@@ -258,7 +258,6 @@ dependencies = [
  "chronicle-diagnostics",
  "chronicle-dialects",
  "chronicle-language",
- "chronicle-lexer",
  "chronicle-source",
 ]
 

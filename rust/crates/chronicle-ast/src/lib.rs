@@ -194,7 +194,7 @@ pub enum NotCheckedReason {
     DialectSyntax {
         /// The dialect's name, as `Parse::dialect` shows it.
         dialect: String,
-        /// The name the dialect declared for the construct, such as `qualify`.
+        /// What the dialect calls the construct (`AddedConstruct::name`), such as `QUALIFY`.
         construct: String,
         /// Which kind of grammar position the dialect added the construct to.
         form: DialectForm,

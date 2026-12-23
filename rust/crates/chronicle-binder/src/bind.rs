@@ -128,20 +128,24 @@ impl<'c> Known<'c> {
     }
 }
 
-/// A `CREATE TABLE`: the tables its column list refers to bind like any table reference, and the
-/// parts of the column list not analysed yet are kept, all in source order.
+/// A `CREATE TABLE`: its own name is checked, the tables its column list refers to bind like any
+/// table reference, and the parts of the column list not analysed yet are kept, all in source order.
 fn bind_create(model: &mut Model, create: &CreateTable, catalog: &Known<'_>, language: &Parts<'_>) {
     let CreateTable {
         or_replace: _,
         temporary: _,
         if_not_exists: _,
-        name: _,
+        name,
         body,
         columns,
         constraints,
         not_checked,
         loc: _,
     } = create;
+    // The catalog skips a name it cannot key, so it is reported here.
+    if let Err(too_many) = ObjectKey::relation(name, language.writing.names) {
+        model.push_error(too_many_error(name, &too_many, language));
+    }
     let mut list = ColumnList::default();
     for column in columns {
         list.column(column);
@@ -452,7 +456,7 @@ fn bind_reference(model: &mut Model, name: &ObjectName, catalog: &Known<'_>, lan
     let key = match ObjectKey::relation(name, language.writing.names) {
         Ok(key) => key,
         Err(too_many) => {
-            model.push_error(too_many_error(span, written, &too_many, language));
+            model.push_error(too_many_error(name, &too_many, language));
             model.push_reference(name.clone(), span, Resolution::Invalid);
             return;
         }
@@ -472,14 +476,13 @@ fn bind_reference(model: &mut Model, name: &ObjectName, catalog: &Known<'_>, lan
 }
 
 fn too_many_error(
-    span: Span,
-    written: String,
+    name: &ObjectName,
     too_many: &TooManyNameParts,
     language: &Parts<'_>,
 ) -> BindError {
     BindError::too_many_name_parts(
-        span,
-        written,
+        name_span(name),
+        name.written.clone(),
         too_many.parts(),
         too_many.allowed(),
         language.label,

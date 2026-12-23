@@ -8,7 +8,6 @@ chronicle-ast = { path = "../chronicle-ast" }
 chronicle-catalog = { path = "../chronicle-catalog" }
 chronicle-diagnostics = { path = "../chronicle-diagnostics" }
 chronicle-language = { path = "../chronicle-language" }
-chronicle-lexer = { path = "../chronicle-lexer" }
 chronicle-source = { path = "../chronicle-source" }
 
 [dev-dependencies]

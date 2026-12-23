@@ -565,7 +565,7 @@ fn a_dialect_clause_is_kept_as_not_checked() {
         dialect_syntax(sql, &snowflake_like()),
         [(
             "snowflake".to_owned(),
-            "qualify".to_owned(),
+            "QUALIFY".to_owned(),
             "QUALIFY row_number() OVER (ORDER BY x) = 1".to_owned()
         )]
     );

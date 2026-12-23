@@ -20,7 +20,6 @@ rust_library(
         "//rust/crates/chronicle-catalog",
         "//rust/crates/chronicle-diagnostics",
         "//rust/crates/chronicle-language",
-        "//rust/crates/chronicle-lexer",
         "//rust/crates/chronicle-source",
     ],
 )

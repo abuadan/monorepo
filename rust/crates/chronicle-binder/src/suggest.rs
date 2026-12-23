@@ -3,12 +3,9 @@
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
 
-use chronicle_ast::{Ident, Loc, ObjectName, Quote};
 use chronicle_catalog::{Name, ObjectKey, Qualifier, RelationInfo};
 use chronicle_diagnostics::Spellings;
 use chronicle_language::{NameRules, QuotedName, Words};
-use chronicle_lexer::IdentifierQuote;
-use chronicle_source::{FileId, Span};
 
 /// What writing a name the way a dialect reads it back needs: its name rules (folding, name parts,
 /// quoting) and its words (whether a bare word is reserved). Never the dialect itself (D21).
@@ -254,7 +251,7 @@ fn can_be_written(key: &ObjectKey, writing: Writing<'_>) -> bool {
     [named(catalog), named(schema), Some(name.as_str())]
         .into_iter()
         .flatten()
-        .all(|level| render_part(&part(level, level, writing), writing).is_some())
+        .all(|level| part(level, level, writing).is_some())
 }
 
 /// How `info` would be written so that it keys back, under `dialect`, to exactly its own key: as
@@ -270,17 +267,14 @@ fn written_form(info: &RelationInfo, written: usize, writing: Writing<'_>) -> Op
         name,
     } = levels(key);
     let definition = &info.written().parts;
-    let spelled = |from_end: usize, level: Option<&str>| -> Option<Ident> {
+    let spelled = |from_end: usize, level: Option<&str>| -> Option<Part> {
         let key_text = level?;
         let ident = definition
             .len()
             .checked_sub(from_end)
             .and_then(|index| definition.get(index));
-        Some(part(
-            ident.map_or(key_text, |ident| ident.value.as_str()),
-            key_text,
-            writing,
-        ))
+        let spelling = ident.map_or(key_text, |ident| ident.value.as_str());
+        part(spelling, key_text, writing)
     };
     let parts = [
         spelled(3, named(catalog)),
@@ -289,93 +283,65 @@ fn written_form(info: &RelationInfo, written: usize, writing: Writing<'_>) -> Op
     ];
     let most = usize::from(writing.names.name_parts()).min(parts.len());
     for count in written.clamp(1, 3)..=most {
-        let Some(tail) = parts.get(parts.len() - count..) else {
-            continue;
-        };
-        let Some(idents) = tail.iter().cloned().collect::<Option<Vec<Ident>>>() else {
-            // A session-decided level is in the way, and every longer form includes it.
-            return None;
-        };
-        let Some(candidate) = object_name(idents, writing) else {
-            continue;
-        };
-        if ObjectKey::relation(&candidate, writing.names).as_ref() == Ok(key) {
-            return Some(candidate.written);
+        // A level that the session decides or that cannot be written is in the way, and every
+        // longer form includes it.
+        let tail: Vec<&Part> = parts
+            .get(parts.len() - count..)?
+            .iter()
+            .map(Option::as_ref)
+            .collect::<Option<_>>()?;
+        let names = tail.iter().map(|part| part.name.clone()).collect();
+        if ObjectKey::of_names(names, writing.names).as_ref() == Ok(key) {
+            let texts: Vec<&str> = tail.iter().map(|part| part.text.as_str()).collect();
+            return Some(texts.join("."));
         }
     }
     None
 }
 
-fn no_loc() -> Loc {
-    Loc(Span {
-        file: FileId(0),
-        range: <_>::default(),
-    })
+/// One part of a name, as the dialect writes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Part {
+    /// What the text reads back as.
+    name: Name,
+    /// The source text, with its quotes.
+    text: String,
 }
 
-/// `spelling` bare if it is a plain, non-reserved identifier that the dialect folds to
-/// `key_text`; otherwise `key_text` quoted, which always keys back to itself.
-fn part(spelling: &str, key_text: &str, writing: Writing<'_>) -> Ident {
+/// The part that reads back as `key_text`: `spelling` bare if it is a plain, non-reserved
+/// identifier that the dialect folds to `key_text`, otherwise `key_text` quoted. `None` when it
+/// must be quoted and the dialect has no quote that can hold it (see [`quoted`]).
+fn part(spelling: &str, key_text: &str, writing: Writing<'_>) -> Option<Part> {
     let bare = is_plain(spelling)
         && !writing.words.is_reserved_as_name(spelling)
-        && Name::fold(&ident(spelling, Quote::Unquoted), writing.names.fold()).as_str() == key_text;
-    if bare {
-        ident(spelling, Quote::Unquoted)
+        && Name::fold_unquoted(spelling, writing.names.fold()).as_str() == key_text;
+    let text = if bare {
+        spelling.to_owned()
     } else {
-        ident(key_text, Quote::Delimited(writing_quote(writing)))
-    }
-}
-
-fn ident(value: &str, quote: Quote) -> Ident {
-    Ident {
-        value: value.to_owned(),
-        quote,
-        loc: no_loc(),
-    }
-}
-
-/// The quote the dialect writes a name part with: its first identifier quote that reads the
-/// quoted text as one part, else its first quote of any kind.
-fn writing_quote(writing: Writing<'_>) -> IdentifierQuote {
-    let quotes = writing.names.identifier_quotes();
-    quotes
-        .iter()
-        .copied()
-        .find(|quote| writing.names.quoted_name(*quote) == QuotedName::OnePart)
-        .or_else(|| quotes.first().copied())
-        .unwrap_or(IdentifierQuote::DoubleQuote)
-}
-
-/// A part of a key written as the dialect would read back to that part: bare when it is a plain,
-/// non-reserved identifier that folds to itself, otherwise quoted.
-pub(crate) fn written_part(key_text: &str, writing: Writing<'_>) -> String {
-    render_part(&part(key_text, key_text, writing), writing).unwrap_or_else(|| key_text.to_owned())
-}
-
-/// `part` as source text. `None` when its quote reads the text as a dotted path and the text has a
-/// dot, so no spelling in that quote means this one part.
-fn render_part(part: &Ident, writing: Writing<'_>) -> Option<String> {
-    match part.quote {
-        Quote::Unquoted => Some(part.value.clone()),
-        Quote::Delimited(quote) => {
-            let one_part = writing.names.quoted_name(quote) == QuotedName::OnePart;
-            (one_part || !part.value.contains('.')).then(|| quote.quote(&part.value))
-        }
-    }
-}
-
-/// The name made of `parts`, with `written` the parts as the dialect writes them. `None` when a
-/// part has no written form (see [`render_part`]).
-fn object_name(parts: Vec<Ident>, writing: Writing<'_>) -> Option<ObjectName> {
-    let texts: Option<Vec<String>> = parts
-        .iter()
-        .map(|part| render_part(part, writing))
-        .collect();
-    Some(ObjectName {
-        written: texts?.join("."),
-        parts,
-        loc: no_loc(),
+        quoted(key_text, writing)?
+    };
+    Some(Part {
+        name: Name::new(key_text),
+        text,
     })
+}
+
+/// `text` as one quoted part: in the dialect's first identifier quote that reads its text as one
+/// part, else in its first quote of any kind. `None` when that quote would read a dot in `text` as
+/// the end of a part, and when the dialect declares no identifier quote.
+fn quoted(text: &str, writing: Writing<'_>) -> Option<String> {
+    let quotes = writing.names.identifier_quotes();
+    let one_part = quotes
+        .iter()
+        .find(|quote| writing.names.quoted_name(**quote) == QuotedName::OnePart);
+    let path = || quotes.first().filter(|_| !text.contains('.'));
+    one_part.or_else(path).map(|quote| quote.quote(text))
+}
+
+/// A part of a key written as the dialect would read back to that part, or as stored when the
+/// dialect has no way to write it.
+pub(crate) fn written_part(key_text: &str, writing: Writing<'_>) -> String {
+    part(key_text, key_text, writing).map_or_else(|| key_text.to_owned(), |part| part.text)
 }
 
 fn is_plain(part: &str) -> bool {
@@ -389,7 +355,9 @@ fn is_plain(part: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chronicle_authoring::Dialect;
+    use chronicle_ast::{Ident, Loc, ObjectName, Quote};
+    use chronicle_authoring::{Dialect, IdentifierQuote};
+    use chronicle_source::{FileId, Span};
 
     /// The parts of `dialect` the binder writes names with.
     fn w(dialect: &Dialect) -> Writing<'_> {
@@ -418,20 +386,27 @@ mod tests {
 
     /// A relation whose definition wrote every named level, unquoted, spelled as its key.
     fn info(catalog: &str, schema: &str, name: &str) -> RelationInfo {
-        let parts = [catalog, schema, name]
+        let at = Span {
+            file: FileId(0),
+            range: <_>::default(),
+        };
+        let texts: Vec<&str> = [catalog, schema, name]
             .into_iter()
             .filter(|part| !part.is_empty())
-            .map(|part| ident(part, Quote::Unquoted))
             .collect();
-        RelationInfo::new(
-            key(catalog, schema, name),
-            object_name(parts, w(&chronicle_dialects::ansi::dialect()))
-                .expect("unquoted parts have a written form"),
-            Span {
-                file: FileId(0),
-                range: <_>::default(),
-            },
-        )
+        let written = ObjectName {
+            written: texts.join("."),
+            parts: texts
+                .iter()
+                .map(|&text| Ident {
+                    value: text.to_owned(),
+                    quote: Quote::Unquoted,
+                    loc: Loc(at),
+                })
+                .collect(),
+            loc: Loc(at),
+        };
+        RelationInfo::new(key(catalog, schema, name), written, at)
     }
 
     /// A relation with `key`, for tests that do not look at how it is written.
@@ -578,7 +553,7 @@ mod tests {
     fn a_part_is_bare_only_if_the_dialect_folds_it_back() {
         let postgres = chronicle_dialects::postgres::dialect();
         let bare = |spelling: &str, key_text: &str, dialect: Writing<'_>| {
-            part(spelling, key_text, dialect).quote == Quote::Unquoted
+            part(spelling, key_text, dialect).is_some_and(|part| part.text == spelling)
         };
         assert!(bare("orders", "orders", w(&postgres)));
         assert!(bare("Orders", "orders", w(&postgres)));
@@ -589,11 +564,7 @@ mod tests {
         assert!(bare("orders", "ORDERS", w(&ansi)));
         assert!(!bare("orders", "orders", w(&ansi)));
         // Quoting doubles an inner quote.
-        let quoted = part("a\"b", "a\"b", w(&postgres));
-        assert_eq!(
-            object_name(vec![quoted], w(&postgres)).map(|name| name.written),
-            Some("\"a\"\"b\"".to_owned())
-        );
+        assert_eq!(quoted("a\"b", w(&postgres)).as_deref(), Some("\"a\"\"b\""));
     }
 
     #[test]
@@ -622,8 +593,7 @@ mod tests {
         .build()
         .unwrap();
         // A dotted part cannot be written as one part in a path-only dialect.
-        let dotted = part("a.b", "a.b", w(&only_paths));
-        assert_eq!(render_part(&dotted, w(&only_paths)), None);
+        assert_eq!(part("a.b", "a.b", w(&only_paths)), None);
         assert_eq!(written_part("A B", w(&only_paths)), "`A B`");
     }
 
@@ -639,10 +609,6 @@ mod tests {
         .extends(&chronicle_dialects::ansi::dialect())
         .build()
         .unwrap();
-        let quoted = object_name(
-            vec![ident("a`b", Quote::Delimited(IdentifierQuote::Backtick))],
-            w(&backtick),
-        );
-        assert_eq!(quoted.map(|name| name.written), Some("`a``b`".to_owned()));
+        assert_eq!(quoted("a`b", w(&backtick)).as_deref(), Some("`a``b`"));
     }
 }

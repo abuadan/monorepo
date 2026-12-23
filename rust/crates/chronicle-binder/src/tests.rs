@@ -1022,7 +1022,8 @@ fn a_path_quote_dialect_shows_the_name_as_written_and_suggests_the_stored_table(
 
 fn same_name_of(ddl: &str, sql: &str) -> SameName {
     let model = bind_sql(ddl, sql, &postgres());
-    model.errors()[0].same_name()
+    let error = &model.errors()[0];
+    error.same_name().expect("an unknown table").clone()
 }
 
 #[test]
@@ -1087,7 +1088,7 @@ fn the_same_name_notes_read_as_the_brief_says() {
 fn a_catalog_that_does_not_list_says_so() {
     let model = bind_with(&UnlistedCatalog, "SELECT * FROM orders", &postgres());
     let error = &model.errors()[0];
-    assert_eq!(error.same_name(), SameName::NotListed);
+    assert_eq!(error.same_name(), Some(&SameName::NotListed));
     assert_eq!(
         error.to_diagnostic().notes.last().map(String::as_str),
         Some(
@@ -1098,9 +1099,65 @@ fn a_catalog_that_does_not_list_says_so() {
 }
 
 #[test]
-fn too_many_name_parts_has_nothing_listed() {
+fn a_name_with_too_many_parts_says_nothing_about_tables_of_the_same_name() {
     let model = bind_sql("", "SELECT * FROM a.b.c.d.e", &postgres());
-    assert_eq!(model.errors()[0].same_name(), SameName::Listed(Vec::new()));
+    assert_eq!(model.errors()[0].same_name(), None);
+}
+
+/// A name that cannot be keyed adds nothing to the catalog, so it must not pass in silence.
+#[test]
+fn a_created_table_with_too_many_name_parts_is_an_error_at_the_name() {
+    for (sql, dialect, name) in [
+        (
+            "CREATE TABLE /* c */ a.b.c.d.e (id int)",
+            postgres(),
+            "a.b.c.d.e",
+        ),
+        ("CREATE TABLE a.b.c.d AS SELECT 1", postgres(), "a.b.c.d"),
+        (
+            "CREATE TABLE a.b.c (id int)",
+            chronicle_dialects::sqlite::dialect(),
+            "a.b.c",
+        ),
+    ] {
+        let model = bind_sql("", sql, &dialect);
+        let [error] = model.errors() else {
+            panic!("{sql}: {:?}", model.errors());
+        };
+        assert_eq!(error.kind(), BindErrorKind::TooManyNameParts, "{sql}");
+        assert_eq!(text_of(sql, error), name);
+        assert_eq!(model.references(), [], "a definition is not a reference");
+    }
+    let sql = "CREATE TABLE a.b.c (id int)";
+    assert_eq!(bind_sql("", sql, &postgres()).errors(), []);
+}
+
+/// No quote is made up: a name that needs one is noted, not suggested (D77).
+#[test]
+fn a_dialect_without_identifier_quotes_is_offered_no_quoted_name() {
+    let ansi = chronicle_dialects::ansi::dialect();
+    let unquoted = Dialect::builder(
+        "unquoted",
+        chronicle_authoring::LexicalConfig {
+            identifier_quotes: Vec::new(),
+            ..ansi.lexical().clone()
+        },
+    )
+    .extends(&ansi)
+    .build()
+    .unwrap();
+    let catalog = catalog_of(
+        "CREATE TABLE \"MY ORDERS\" (id int)",
+        &ansi,
+        Completeness::Complete,
+    );
+    let model = bind_with(&catalog, "SELECT * FROM my_orders", &unquoted);
+    let error = &model.errors()[0];
+    assert_eq!(error.suggestion(), None);
+    assert_eq!(
+        error.to_diagnostic().notes,
+        ["a similar table `MY ORDERS` exists, but its name cannot be written in this dialect."]
+    );
 }
 
 /// A dialect whose only identifier quote reads its text as a dotted path, and a catalog holding a
@@ -1153,7 +1210,7 @@ fn a_similar_table_that_cannot_be_written_is_a_note_not_a_suggestion() {
     let model = bind_with(&catalog, "SELECT * FROM my_orders", &dialect);
     let error = &model.errors()[0];
     assert_eq!(error.suggestion(), None);
-    assert_eq!(error.same_name(), SameName::Listed(Vec::new()));
+    assert_eq!(error.same_name(), Some(&SameName::Listed(Vec::new())));
     let diagnostic = error.to_diagnostic();
     assert!(diagnostic.suggestions.is_empty());
     assert_eq!(
@@ -1218,7 +1275,7 @@ fn a_dotted_schema_part_that_cannot_be_written_is_a_note_once() {
     let model = bind_with(&catalog, "SELECT * FROM other.orders", &dialect);
     let error = &model.errors()[0];
     assert_eq!(error.suggestion(), None);
-    assert_eq!(error.same_name(), SameName::Listed(Vec::new()));
+    assert_eq!(error.same_name(), Some(&SameName::Listed(Vec::new())));
     assert_eq!(
         error.to_diagnostic().notes,
         [

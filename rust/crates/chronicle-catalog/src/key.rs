@@ -22,11 +22,12 @@ impl Name {
     pub fn fold(ident: &Ident, fold: Fold) -> Name {
         match ident.quote {
             Quote::Delimited(_) => Name(ident.value.clone()),
-            Quote::Unquoted => Name::fold_text(&ident.value, fold),
+            Quote::Unquoted => Name::fold_unquoted(&ident.value, fold),
         }
     }
 
-    fn fold_text(text: &str, fold: Fold) -> Name {
+    /// The canonical form of the unquoted spelling `text` under `fold`, as in [`Name::fold`].
+    pub fn fold_unquoted(text: &str, fold: Fold) -> Name {
         Name(match fold {
             Fold::Lower => text.to_ascii_lowercase(),
             Fold::Upper => text.to_ascii_uppercase(),
@@ -73,38 +74,44 @@ pub enum ObjectKey {
 }
 
 impl ObjectKey {
-    /// The key of the relation `name` names under a dialect's name rules. Levels fill from the
-    /// right. A missing schema is the rules' default schema (folded like an unquoted name) or
-    /// else [`Qualifier::SessionDefault`]; a missing catalog is always
-    /// [`Qualifier::SessionDefault`].
-    ///
-    /// A name with more parts than [`NameRules::name_parts`] is an error. A name with no parts
-    /// cannot come from lowering; it gets an empty [`Name`] rather than a panic.
+    /// The key of the relation `name` names under a dialect's name rules: each part folded by
+    /// [`Name::fold`], then read as [`ObjectKey::of_names`] does.
     pub fn relation(name: &ObjectName, rules: &NameRules) -> Result<ObjectKey, TooManyNameParts> {
-        let allowed = rules.name_parts();
-        let parts = name.parts.len();
-        if parts > usize::from(allowed) {
-            return Err(TooManyNameParts { parts, allowed });
-        }
         let fold = rules.fold();
-        let ident = |from_end: usize| {
-            parts
-                .checked_sub(from_end)
-                .and_then(|index| name.parts.get(index))
+        let names = name.parts.iter().map(|part| Name::fold(part, fold));
+        ObjectKey::of_names(names.collect(), rules)
+    }
+
+    /// The key of the relation whose name has the parts `names`, outermost first and already in
+    /// canonical form. Levels fill from the right. A missing schema is the rules' default schema
+    /// (folded like an unquoted name) or else [`Qualifier::SessionDefault`]; a missing catalog is
+    /// always [`Qualifier::SessionDefault`].
+    ///
+    /// More parts than [`NameRules::name_parts`] is an error. A name with no parts cannot come
+    /// from lowering; it gets an empty [`Name`] rather than a panic.
+    pub fn of_names(
+        mut names: Vec<Name>,
+        rules: &NameRules,
+    ) -> Result<ObjectKey, TooManyNameParts> {
+        let allowed = rules.name_parts();
+        if names.len() > usize::from(allowed) {
+            return Err(TooManyNameParts {
+                parts: names.len(),
+                allowed,
+            });
+        }
+        let name = names.pop().unwrap_or_else(|| Name::new(""));
+        let default_schema = || {
+            let schema = rules.default_schema()?;
+            Some(Name::fold_unquoted(schema, rules.fold()))
         };
-        let level = |from_end: usize| {
-            ident(from_end).map(|ident| Qualifier::Named(Name::fold(ident, fold)))
-        };
-        let own = ident(1).map_or_else(|| Name::new(""), |ident| Name::fold(ident, fold));
-        let schema = level(2).unwrap_or_else(|| match rules.default_schema() {
-            Some(schema) => Qualifier::Named(Name::fold_text(schema, fold)),
-            None => Qualifier::SessionDefault,
-        });
-        let catalog = level(3).unwrap_or(Qualifier::SessionDefault);
+        let level = |name: Option<Name>| name.map_or(Qualifier::SessionDefault, Qualifier::Named);
+        let schema = level(names.pop().or_else(default_schema));
+        let catalog = level(names.pop());
         Ok(ObjectKey::Relation {
             catalog,
             schema,
-            name: own,
+            name,
         })
     }
 }

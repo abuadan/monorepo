@@ -136,13 +136,13 @@ impl BindError {
         }
     }
 
-    /// Other tables with the written table's name, for an unknown table; any other error has
-    /// none. Tables that no spelling in the dialect can name are not here; they are reported in
+    /// Other tables with the written table's name, for an unknown table; `None` for any other
+    /// error. Tables that no spelling in the dialect can name are not here; they are reported in
     /// the diagnostic's notes.
-    pub fn same_name(&self) -> SameName {
+    pub fn same_name(&self) -> Option<&SameName> {
         match &self.detail {
-            Detail::UnknownTable { alternatives, .. } => alternatives.same_name.clone(),
-            Detail::TooManyNameParts { .. } => SameName::Listed(Vec::new()),
+            Detail::UnknownTable { alternatives, .. } => Some(&alternatives.same_name),
+            Detail::TooManyNameParts { .. } => None,
         }
     }
 

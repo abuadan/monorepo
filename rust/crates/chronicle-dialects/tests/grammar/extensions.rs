@@ -100,7 +100,7 @@ fn added_constructs_list_what_a_dialect_adds_with_the_kinds_parse_produces() {
     assert_eq!(
         summary,
         [
-            ("qualify", DialectForm::Clause),
+            ("QUALIFY", DialectForm::Clause),
             ("stage_reference", DialectForm::TableSource),
         ]
     );

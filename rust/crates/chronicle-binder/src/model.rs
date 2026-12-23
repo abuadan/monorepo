@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use chronicle_ast::ObjectName;
 use chronicle_catalog::{ObjectKey, RelationInfo, UnknownReason};
@@ -14,8 +14,8 @@ use crate::{BindError, ReportedPart};
 /// cannot be built outside this crate. Keep the [`ObjectKey`] to refer to a relation across runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RelationId {
-    model: u32,
-    index: u32,
+    model: u64,
+    index: usize,
 }
 
 /// A [`RelationId`] passed to a [`Model`] other than the one that made it.
@@ -113,15 +113,17 @@ pub enum KeyLookup {
 /// errors found.
 #[derive(Debug, Clone)]
 pub struct Model {
-    brand: u32,
+    brand: u64,
     definitions: Vec<RelationDef>,
     interned: HashMap<(ObjectKey, Span), RelationId>,
+    /// The definitions of each key, in the order first met.
+    by_key: HashMap<ObjectKey, Vec<RelationId>>,
     references: Vec<RelationRef>,
     errors: Vec<BindError>,
     not_checked: Vec<ReportedPart>,
 }
 
-static NEXT_BRAND: AtomicU32 = AtomicU32::new(0);
+static NEXT_BRAND: AtomicU64 = AtomicU64::new(0);
 
 impl Model {
     pub(crate) fn new() -> Self {
@@ -129,6 +131,7 @@ impl Model {
             brand: NEXT_BRAND.fetch_add(1, Ordering::Relaxed),
             definitions: Vec::new(),
             interned: HashMap::new(),
+            by_key: HashMap::new(),
             references: Vec::new(),
             errors: Vec::new(),
             not_checked: Vec::new(),
@@ -141,7 +144,7 @@ impl Model {
             (
                 RelationId {
                     model: self.brand,
-                    index: index_u32(index),
+                    index,
                 },
                 def,
             )
@@ -159,22 +162,17 @@ impl Model {
             return Err(ForeignId { id });
         }
         self.definitions
-            .get(id.index as usize)
+            .get(id.index)
             .map(|def| &def.key)
             .ok_or(ForeignId { id })
     }
 
     /// The definitions in this model that have `key`.
     pub fn lookup(&self, key: &ObjectKey) -> KeyLookup {
-        let mut ids: Vec<RelationId> = self
-            .definitions()
-            .filter(|(_, def)| &def.key == key)
-            .map(|(id, _)| id)
-            .collect();
-        match ids.len() {
-            0 => KeyLookup::NotFound,
-            1 => KeyLookup::Found(ids.remove(0)),
-            _ => KeyLookup::Ambiguous(ids),
+        match self.by_key.get(key).map(Vec::as_slice) {
+            None | Some([]) => KeyLookup::NotFound,
+            Some([only]) => KeyLookup::Found(*only),
+            Some(several) => KeyLookup::Ambiguous(several.to_vec()),
         }
     }
 
@@ -200,12 +198,13 @@ impl Model {
         }
         let id = RelationId {
             model: self.brand,
-            index: index_u32(self.definitions.len()),
+            index: self.definitions.len(),
         };
         self.definitions.push(RelationDef {
             key: slot.0.clone(),
             defined_at: slot.1,
         });
+        self.by_key.entry(slot.0.clone()).or_default().push(id);
         self.interned.insert(slot, id);
         id
     }
@@ -221,8 +220,4 @@ impl Model {
     pub(crate) fn push_error(&mut self, error: BindError) {
         self.errors.push(error);
     }
-}
-
-fn index_u32(index: usize) -> u32 {
-    u32::try_from(index).unwrap_or(u32::MAX)
 }
