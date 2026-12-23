@@ -3,7 +3,9 @@
 //! (possibly qualified) name, so a user-defined type parses.
 
 use chronicle_authoring::operator_form::Word;
-use chronicle_authoring::{DataType, DialectBuilder, FloatWidth, IntWidth, TypeForm, TypeSpec};
+use chronicle_authoring::{
+    DataType, DialectBuilder, FloatWidth, IntWidth, TimeZone, TypeForm, TypeSpec,
+};
 
 /// Add the types of ANSI SQL, plus the array and struct forms most dialects share.
 pub(super) fn declare(builder: DialectBuilder) -> DialectBuilder {
@@ -37,13 +39,13 @@ pub(super) fn declare(builder: DialectBuilder) -> DialectBuilder {
         fixed(
             w(&["TIMESTAMP"]),
             DataType::Timestamp {
-                with_time_zone: false,
+                time_zone: TimeZone::Without,
             },
         ),
         fixed(
             w(&["TIMESTAMP", "WITH", "TIME", "ZONE"]),
             DataType::Timestamp {
-                with_time_zone: true,
+                time_zone: TimeZone::With,
             },
         ),
         fixed(w(&["JSON"]), DataType::Json),

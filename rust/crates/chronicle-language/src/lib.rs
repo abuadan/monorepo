@@ -31,7 +31,7 @@ mod word;
 mod words;
 
 /// The logical types a type spelling stands for.
-pub use chronicle_types::{DataType, FloatWidth, IntWidth};
+pub use chronicle_types::{DataType, DecimalSize, FloatWidth, IntWidth, TimeZone};
 pub use keywords::{Keyword, KeywordClass};
 pub use label::DialectLabel;
 pub use name::{InvalidName, Name};

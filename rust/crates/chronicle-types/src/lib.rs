@@ -26,6 +26,21 @@ pub enum FloatWidth {
     W64,
 }
 
+/// The size of an exact numeric: how many digits, and how many of them follow the point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DecimalSize {
+    pub precision: u32,
+    /// `None` where only a precision is written.
+    pub scale: Option<u32>,
+}
+
+/// Whether a timestamp has a time zone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TimeZone {
+    With,
+    Without,
+}
+
 /// A named, typed member of a struct. A struct member may be unnamed (`STRUCT<INT64>`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Field {
@@ -39,11 +54,8 @@ pub enum DataType {
     Boolean,
     Int(IntWidth),
     Float(FloatWidth),
-    /// Exact numeric. `None` means the dialect's default.
-    Decimal {
-        precision: Option<u32>,
-        scale: Option<u32>,
-    },
+    /// Exact numeric. `None` means the dialect's default size.
+    Decimal(Option<DecimalSize>),
     /// Character data, with a maximum length if the type has one.
     String {
         max_len: Option<u64>,
@@ -52,7 +64,7 @@ pub enum DataType {
     Date,
     Time,
     Timestamp {
-        with_time_zone: bool,
+        time_zone: TimeZone,
     },
     Interval,
     Json,
@@ -75,21 +87,25 @@ impl fmt::Display for DataType {
             Self::Int(IntWidth::W64) => f.write_str("int64"),
             Self::Float(FloatWidth::W32) => f.write_str("float32"),
             Self::Float(FloatWidth::W64) => f.write_str("float64"),
-            Self::Decimal { precision, scale } => match (precision, scale) {
-                (Some(p), Some(s)) => write!(f, "decimal({p}, {s})"),
-                (Some(p), None) => write!(f, "decimal({p})"),
-                _ => f.write_str("decimal"),
-            },
+            Self::Decimal(None) => f.write_str("decimal"),
+            Self::Decimal(Some(DecimalSize {
+                precision,
+                scale: None,
+            })) => write!(f, "decimal({precision})"),
+            Self::Decimal(Some(DecimalSize {
+                precision,
+                scale: Some(scale),
+            })) => write!(f, "decimal({precision}, {scale})"),
             Self::String { max_len: Some(n) } => write!(f, "string({n})"),
             Self::String { max_len: None } => f.write_str("string"),
             Self::Bytes => f.write_str("bytes"),
             Self::Date => f.write_str("date"),
             Self::Time => f.write_str("time"),
             Self::Timestamp {
-                with_time_zone: true,
+                time_zone: TimeZone::With,
             } => f.write_str("timestamp with time zone"),
             Self::Timestamp {
-                with_time_zone: false,
+                time_zone: TimeZone::Without,
             } => f.write_str("timestamp"),
             Self::Interval => f.write_str("interval"),
             Self::Json => f.write_str("json"),
@@ -130,7 +146,7 @@ impl DataType {
 
     /// Whether this is a number.
     pub fn is_numeric(&self) -> bool {
-        matches!(self, Self::Int(_) | Self::Float(_) | Self::Decimal { .. })
+        matches!(self, Self::Int(_) | Self::Float(_) | Self::Decimal(_))
     }
 }
 
@@ -147,14 +163,30 @@ mod tests {
             },
             Field {
                 name: None,
-                data_type: DataType::Decimal {
-                    precision: Some(10),
+                data_type: DataType::Decimal(Some(DecimalSize {
+                    precision: 10,
                     scale: Some(2),
-                },
+                })),
             },
         ]));
         assert_eq!(ty.to_string(), "array<struct<id int64, decimal(10, 2)>>");
         assert_eq!(DataType::Other("GEOGRAPHY".into()).to_string(), "geography");
+    }
+
+    #[test]
+    fn display_says_every_part_of_a_decimal_and_a_timestamp() {
+        let sized = |precision, scale| DataType::Decimal(Some(DecimalSize { precision, scale }));
+        let timestamp = |time_zone| DataType::Timestamp { time_zone };
+        for (ty, text) in [
+            (DataType::Decimal(None), "decimal"),
+            (sized(10, None), "decimal(10)"),
+            (sized(10, Some(0)), "decimal(10, 0)"),
+            (sized(10, Some(2)), "decimal(10, 2)"),
+            (timestamp(TimeZone::Without), "timestamp"),
+            (timestamp(TimeZone::With), "timestamp with time zone"),
+        ] {
+            assert_eq!(ty.to_string(), text);
+        }
     }
 
     #[test]

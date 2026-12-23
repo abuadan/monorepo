@@ -72,9 +72,9 @@ pub use chronicle_diagnostics::{
 mod dialect;
 
 pub use chronicle_language::{
-    DataType, DialectLabel, FloatWidth, Fold, IntWidth, NameDepth, NamePlaces, NameRules,
-    QuotedName, TypeArguments, TypeForm, TypeNames, TypeSpec, TypeSpellings, TypeSpellingsError,
-    Words, keywords,
+    DataType, DecimalSize, DialectLabel, FloatWidth, Fold, IntWidth, NameDepth, NamePlaces,
+    NameRules, QuotedName, TimeZone, TypeArguments, TypeForm, TypeNames, TypeSpec, TypeSpellings,
+    TypeSpellingsError, Words, keywords,
 };
 /// The lexical choices a dialect declares, all of them, with no defaults (D91).
 pub use chronicle_lexer::config as lexical;

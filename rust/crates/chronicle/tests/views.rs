@@ -219,8 +219,14 @@ mod tree {
 mod data_types {
     use chronicle::parse;
     use chronicle::views::*;
-    use chronicle::{DataType as Logical, Dialect, FloatWidth, IntWidth, TextRange};
+    use chronicle::{
+        DataType as Logical, DecimalSize, Dialect, FloatWidth, IntWidth, TextRange, TimeZone,
+    };
     use chronicle_dialects::{ansi, sqlite};
+
+    fn decimal(precision: u32, scale: Option<u32>) -> Logical {
+        Logical::Decimal(Some(DecimalSize { precision, scale }))
+    }
 
     /// The logical type of the first `DataType` node in `CAST(a AS <ty>)`.
     fn logical_of(ty: &str) -> Logical {
@@ -248,13 +254,7 @@ mod data_types {
             logical_of("DOUBLE PRECISION"),
             Logical::Float(FloatWidth::W64)
         );
-        assert_eq!(
-            logical_of("numeric(10, 2)"),
-            Logical::Decimal {
-                precision: Some(10),
-                scale: Some(2)
-            }
-        );
+        assert_eq!(logical_of("numeric(10, 2)"), decimal(10, Some(2)));
         assert_eq!(
             logical_of("varchar(20)"),
             Logical::String { max_len: Some(20) }
@@ -262,26 +262,40 @@ mod data_types {
         assert_eq!(
             logical_of("timestamp with time zone"),
             Logical::Timestamp {
-                with_time_zone: true
+                time_zone: TimeZone::With
             }
         );
     }
 
     #[test]
+    fn a_decimal_holds_the_sizes_that_are_written() {
+        for dialect in [ansi::dialect(), sqlite::dialect()] {
+            assert_eq!(logical_in("NUMERIC", &dialect), Logical::Decimal(None));
+            assert_eq!(logical_in("NUMERIC(10)", &dialect), decimal(10, None));
+            assert_eq!(logical_in("NUMERIC(10, 0)", &dialect), decimal(10, Some(0)));
+        }
+    }
+
+    #[test]
+    fn a_timestamp_says_whether_it_has_a_time_zone() {
+        for dialect in [ansi::dialect(), sqlite::dialect()] {
+            for (ty, time_zone) in [
+                ("TIMESTAMP", TimeZone::Without),
+                ("TIMESTAMP WITH TIME ZONE", TimeZone::With),
+            ] {
+                assert_eq!(logical_in(ty, &dialect), Logical::Timestamp { time_zone });
+            }
+        }
+    }
+
+    #[test]
     fn sizes_are_read_in_every_form_a_dialect_writes_whole_numbers_in() {
-        let decimal = |precision, scale| Logical::Decimal { precision, scale };
-        assert_eq!(logical_of("NUMERIC(1_0,2)"), decimal(Some(10), Some(2)));
-        assert_eq!(
-            logical_of("NUMERIC(0b1010, 0o2)"),
-            decimal(Some(10), Some(2))
-        );
-        assert_eq!(
-            logical_of("NUMERIC(0x10, 0X_f)"),
-            decimal(Some(16), Some(15))
-        );
+        assert_eq!(logical_of("NUMERIC(1_0,2)"), decimal(10, Some(2)));
+        assert_eq!(logical_of("NUMERIC(0b1010, 0o2)"), decimal(10, Some(2)));
+        assert_eq!(logical_of("NUMERIC(0x10, 0X_f)"), decimal(16, Some(15)));
         assert_eq!(
             logical_in("NUMERIC(0x10, 0Xf)", &sqlite::dialect()),
-            decimal(Some(16), Some(15))
+            decimal(16, Some(15))
         );
         assert_eq!(
             logical_of("VARCHAR(2_0)"),
@@ -464,10 +478,9 @@ mod array_suffixes {
 
 /// SQLite's types take signed sizes, which no logical type holds below zero.
 mod signed_sizes {
-    use chronicle::DataType as Logical;
     use chronicle::parse;
     use chronicle::views::*;
-    use chronicle::{TextRange, TextSize};
+    use chronicle::{DataType as Logical, DecimalSize, TextRange, TextSize};
     use chronicle_dialects::sqlite;
 
     fn logical(ty: &str) -> Result<Logical, (DataTypeErrorKind, TextRange)> {
@@ -493,10 +506,10 @@ mod signed_sizes {
         );
         assert_eq!(
             logical("decimal(+10, 2)"),
-            Ok(Logical::Decimal {
-                precision: Some(10),
-                scale: Some(2)
-            })
+            Ok(Logical::Decimal(Some(DecimalSize {
+                precision: 10,
+                scale: Some(2),
+            })))
         );
     }
 }

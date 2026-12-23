@@ -21,5 +21,5 @@ A mistake in a built-in dialect fails at compile time, or in one reasoned place 
 
 ## Out of scope
 
-- SQLite inheriting all of ANSI (`chronicle-m20-base/28`)
+- SQLite inheriting all of ANSI (`chronicle-archive/chronicle-m20-base/issues/28-sqlite-stands-alone.md`)
 - the facts marked unverified in `snowflake.rs`: already in `.scratch/chronicle-later/spec.md`, which needs a Snowflake account because the documentation did not settle them

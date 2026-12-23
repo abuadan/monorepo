@@ -1,7 +1,7 @@
 # Hardening-13 Source ids, offsets and decimal types
 
 Type: task
-Status: in progress (parts 1 and 2 of 3 done)
+Status: resolved
 Blocked by: none
 
 ## Goal
@@ -34,7 +34,7 @@ Tests first (conventions.md).
 
 - design.md crate map and dependency diagram
 
-## Answer (parts 1 and 2; part 3 is open)
+## Answer
 
 Built on 23 December 2026.
 
@@ -48,3 +48,10 @@ Built on 23 December 2026.
 **Speed**, before and after, three alternating rounds over the benchmark's 34 cases: lexing and parsing both 0.2% faster, which is noise.
 
 **Part 2, `FileId`.** Its field is private, so only `SourceMap` makes one; a doc test that must not compile holds that. Nothing but tests made their own ids. They now take one from a map. An id still means nothing to another map, which may give the same number to a file of its own: the type does not record its map, and its documentation says so. Speed cannot have changed: the benchmark program's machine code is identical before and after.
+
+**Part 3, decimal and timestamp types** (`chronicle-types`).
+
+- **`DataType::Decimal(Option<DecimalSize>)`**: a `DecimalSize` always has a precision and may have a scale, so a scale cannot stand without one. Before, such a value printed as `decimal`, without its scale. `NUMERIC(10)` and `NUMERIC(10, 0)` stay different: the type says what is written.
+- **`DataType::Timestamp { time_zone: TimeZone }`**, `With` or `Without`, in place of a bool.
+- **`sizes`** (`chronicle-views/src/data_type.rs`) returns the sizes that are written, at most as many as the type takes, and no longer an array with empty places. Its errors are unchanged.
+- No command prints a logical type, and what SQL means is the same as before.

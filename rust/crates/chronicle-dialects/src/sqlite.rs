@@ -51,7 +51,8 @@ use chronicle_authoring::spec::{NamePosition, Separator, Terminal};
 use chronicle_authoring::{
     DataType, Dialect, DialectBuilder, DollarQuotes, Expectation, FloatWidth, HexStrings,
     IdentifierQuote, IntWidth, Keyword, KeywordClass, LexicalConfig, LiteralMeaning, NameDepth,
-    NamePlaces, ParameterStyles, StringPrefix, TypeArguments, TypeForm, TypeNames, TypeSpec, name,
+    NamePlaces, ParameterStyles, StringPrefix, TimeZone, TypeArguments, TypeForm, TypeNames,
+    TypeSpec, name,
 };
 use std::num::NonZeroU8;
 use std::sync::LazyLock;
@@ -516,7 +517,7 @@ fn set_operators(builder: DialectBuilder) -> DialectBuilder {
 /// row there; one is read here.
 fn types(builder: DialectBuilder) -> DialectBuilder {
     use TypeForm::{Decimal, Fixed, Text};
-    let timestamp = |with_time_zone| Fixed(DataType::Timestamp { with_time_zone });
+    let timestamp = |time_zone| Fixed(DataType::Timestamp { time_zone });
     let specs = [
         ("BOOLEAN", Fixed(DataType::Boolean)),
         ("BOOL", Fixed(DataType::Boolean)),
@@ -536,8 +537,8 @@ fn types(builder: DialectBuilder) -> DialectBuilder {
         ("BLOB", Fixed(DataType::Bytes)),
         ("DATE", Fixed(DataType::Date)),
         ("TIME", Fixed(DataType::Time)),
-        ("TIMESTAMP", timestamp(false)),
-        ("TIMESTAMP WITH TIME ZONE", timestamp(true)),
+        ("TIMESTAMP", timestamp(TimeZone::Without)),
+        ("TIMESTAMP WITH TIME ZONE", timestamp(TimeZone::With)),
         ("JSON", Fixed(DataType::Json)),
     ];
     let builder = builder

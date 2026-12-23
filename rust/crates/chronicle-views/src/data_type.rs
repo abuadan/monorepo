@@ -103,11 +103,16 @@ impl DataType {
         match &spec.form {
             TypeForm::Fixed(data_type) => Ok(data_type.clone()),
             TypeForm::Decimal => {
-                let [precision, scale] = self.sizes()?;
-                Ok(logical::DataType::Decimal { precision, scale })
+                let mut sizes = self.sizes(2)?.into_iter();
+                Ok(logical::DataType::Decimal(sizes.next().map(|precision| {
+                    logical::DecimalSize {
+                        precision,
+                        scale: sizes.next(),
+                    }
+                })))
             }
             TypeForm::Text => {
-                let [max_len] = self.sizes()?;
+                let max_len = self.sizes(1)?.into_iter().next();
                 Ok(logical::DataType::String { max_len })
             }
             TypeForm::Array => {
@@ -138,10 +143,9 @@ impl DataType {
     }
 
     /// The sizes written in parentheses, such as `10` and `2` in `NUMERIC(10, 2)`, for a type that
-    /// has at most `N`: each in its place, `None` where fewer are written.
-    fn sizes<T: Size, const N: usize>(&self) -> Result<[Option<T>; N], DataTypeError> {
-        let mut sizes = [None; N];
-        let mut index = 0;
+    /// has at most `max`.
+    fn sizes<T: Size>(&self, max: usize) -> Result<Vec<T>, DataTypeError> {
+        let mut sizes = Vec::new();
         let mut minus = None;
         for token in self.tokens() {
             match token.kind() {
@@ -158,9 +162,9 @@ impl DataType {
                 span: sign.map_or(token.text_range(), |sign| sign.cover(token.text_range())),
             };
             let too_large = || error(DataTypeErrorKind::SizeTooLarge { max: T::MAX });
-            let size = sizes
-                .get_mut(index)
-                .ok_or_else(|| error(DataTypeErrorKind::TooManySizes { max: N }))?;
+            if sizes.len() == max {
+                return Err(error(DataTypeErrorKind::TooManySizes { max }));
+            }
             if sign.is_some() {
                 return Err(error(DataTypeErrorKind::SizeNotWhole));
             }
@@ -168,8 +172,7 @@ impl DataType {
                 WholeNumberError::NotWhole => error(DataTypeErrorKind::SizeNotWhole),
                 WholeNumberError::TooLarge => too_large(),
             })?;
-            *size = Some(T::try_from(value).map_err(|_| too_large())?);
-            index += 1;
+            sizes.push(T::try_from(value).map_err(|_| too_large())?);
         }
         Ok(sizes)
     }
@@ -202,7 +205,7 @@ impl DataType {
 }
 
 /// An integer that holds a size.
-trait Size: Copy + TryFrom<u64> {
+trait Size: TryFrom<u64> {
     const MAX: u64;
 }
 
