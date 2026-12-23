@@ -260,17 +260,6 @@ use_repo(rules_ts_ext, "npm_typescript")
 # rules_rust
 ################################################################################
 
-# GAZELLE_RUST_COMMIT = "aef7695c4a9b6c3e32255ed48570e62199f52537"
-
-# GAZELLE_RUST_SHA256 = None
-
-# http_archive(
-#     name = "gazelle_rust",
-#     sha256 = GAZELLE_RUST_SHA256,
-#     strip_prefix = "gazelle_rust-{}".format(GAZELLE_RUST_COMMIT),
-#     url = "https://github.com/Calsign/gazelle_rust/archive/{}.zip".format(GAZELLE_RUST_COMMIT),
-# )
-
 rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
 
 # Keep in sync with rust/rust-toolchain.toml.
@@ -298,34 +287,6 @@ use_repo(
     crates = "monorepo_crates",
 )
 
-# # Example of using crate_universe. For gazelle_rust to work correctly with crate_universe
-# # dependencies, this must be paired with two gazelle directives; see BUILD.bazel.
-crates_repository = use_repo_rule("@rules_rust//crate_universe:defs.bzl", "crates_repository")
-
-crates_repository(
-    name = "crate_index",
-    cargo_lockfile = "//:rust/Cargo.lock",
-    lockfile = "//:rust/Cargo.Bazel.lock",
-    manifests = [
-        "//:rust/Cargo.toml",
-        "//:rust/sqlinguist/Cargo.toml",
-    ],
-    #  packages = {
-    #     "clap": crate.spec(
-    #         features = ["derive"],
-    #         version = "3.2",
-    #     ),
-    # },
-)
-
-# crate_universe_dependencies = use_extension("@rules_rust//crate_universe:repositories.bzl", "crate_universe_dependencies")
-# crate_universe_dependencies()
-# crate_repositories = use_repo_rule("@gazelle_rust//3rdparty/crates:crates.bzl", "crate_repositories")
-
-# crate_repositories()
-
-# crate_repositories = use_extension("@rules_rust//crate_universe:defs.bzl", "crate_repositories")
-# use_repo(crate_repositories, "crates_vendor__clap-4.4.18")
 ################################################################################
 # rules_kotlin
 ################################################################################

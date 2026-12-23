@@ -1,7 +1,7 @@
 # Hardening-09 The workspace holds only what Chronicle uses
 
 Type: task
-Status: in progress (part 1 of 3 done)
+Status: in progress (parts 1 and 2 of 3 done)
 Blocked by: none
 
 ## Goal
@@ -38,7 +38,7 @@ Blocked by: none
 
 - CLAUDE.md ("Repo layout" names `WORKSPACE` and `bindings/*`); R4 names the per-crate lint line
 
-## Answer (part 1; parts 2 and 3 are open)
+## Answer (parts 1 and 2; part 3 is open)
 
 Built on 23 December 2026.
 
@@ -46,3 +46,7 @@ Built on 23 December 2026.
 
 - `Cargo.lock` went from 255 packages to 125. No package that stays changed its version, source or checksum.
 - `cargo test --locked` in `rust/` now runs `chronicle-types` too.
+
+**Part 2, Bazel leftovers.** Deleted: the empty root `WORKSPACE` and `rust/Cargo.bazel.lock`, the `crate_index` repository, and the commented-out Rust blocks in `MODULE.bazel` and `rust/BUILD.bazel`, which keeps its `exports_files`. Nothing named `crate_index`. `bazel query //...` lists the same targets before and after; only the Rust ones were built.
+
+Seen and left, as the ticket does not name them: the `gazelle:rust_cargo_lockfile` line in the root `BUILD.bazel` (there is no root `Cargo.lock`), and a commented-out `":WORKSPACE"` in `go/BUILD`.
