@@ -5,7 +5,7 @@ use super::*;
 fn one(sql: &str) -> Statement {
     let parsed = parse(sql, &ansi::dialect());
     assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
-    let mut statements = lower(&parsed, ansi::dialect().name_rules(), FileId(0));
+    let mut statements = lower(&parsed, ansi::dialect().name_rules(), a_file());
     assert_eq!(statements.len(), 1, "{sql}");
     statements.remove(0)
 }
@@ -297,7 +297,7 @@ fn a_merge_into_a_subquery_is_kept_whole() {
 #[test]
 fn a_statement_with_a_syntax_error_has_no_known_effect() {
     let parsed = parse("DELETE FROM", &ansi::dialect());
-    let statements = lower(&parsed, ansi::dialect().name_rules(), FileId(0));
+    let statements = lower(&parsed, ansi::dialect().name_rules(), a_file());
     assert_eq!(
         statements[0].effect(),
         Effect::Unknown(UnknownEffect::SyntaxError)
@@ -576,7 +576,7 @@ fn what_a_dialect_adds_to_a_core_statement_is_kept_beside_it() {
     let sql = "CREATE FASTX TABLE t (a REFERENCES u SOMEHOWX) OPTIONX EXTRAX";
     let parsed = parse(sql, &dialect);
     assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
-    let statements = lower(&parsed, dialect.name_rules(), FileId(0));
+    let statements = lower(&parsed, dialect.name_rules(), a_file());
     let [Statement::CreateTable(create)] = statements.as_slice() else {
         panic!("{statements:?}");
     };
@@ -637,7 +637,7 @@ fn a_create_table_without_a_name_is_kept_whole_as_not_checked() {
     let sql = "CREATE NAMELESSX TABLE";
     let parsed = parse(sql, &dialect);
     assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
-    let statements = lower(&parsed, dialect.name_rules(), FileId(0));
+    let statements = lower(&parsed, dialect.name_rules(), a_file());
     let [Statement::NotChecked(part)] = statements.as_slice() else {
         panic!("{statements:?}");
     };
@@ -687,7 +687,7 @@ fn a_dialects_materialized_view_is_a_materialized_view() {
     let lowered = |sql: &str| {
         let parsed = parse(sql, &dialect);
         assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
-        lower(&parsed, dialect.name_rules(), FileId(0)).remove(0)
+        lower(&parsed, dialect.name_rules(), a_file()).remove(0)
     };
 
     let Statement::CreateView(view) = lowered("CREATE MATERIALIZED VIEW v AS SELECT a") else {

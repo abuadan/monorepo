@@ -9,7 +9,8 @@ use chronicle::spec::{
     self, Anchor, ClauseSpec, FormSpec, NodeRef, Role, Separator, SourceSpec, Terminal,
 };
 use chronicle::{
-    Dialect, DialectBuilder, FileId, IdentifierQuote, Keyword, SyntaxKind, name, node_name, parse,
+    Dialect, DialectBuilder, FileId, IdentifierQuote, Keyword, SourceMap, SyntaxKind, name,
+    node_name, parse,
 };
 use chronicle_dialects::ansi;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -25,4 +26,9 @@ mod statements;
 /// A dialect over ANSI, with `lexical` as its lexing.
 fn over_ansi(name: &str, lexical: LexicalConfig) -> DialectBuilder {
     Dialect::builder(name, lexical).extends(&ansi::dialect())
+}
+
+/// The id of a file. Which one does not matter: lowering only copies it into spans.
+fn a_file() -> FileId {
+    SourceMap::new().add("test.sql", "").unwrap()
 }

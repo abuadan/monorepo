@@ -129,7 +129,10 @@ fn every_layer(source: &str, dialect: &Dialect) {
     let diagnostics = chronicle::diagnostics(parsed.errors(), source);
     assert_eq!(diagnostics.len(), parsed.errors().len());
     assert_eq!(rendered.is_empty(), parsed.errors().is_empty());
-    let statements = chronicle::ast::lower(&parsed, dialect.name_rules(), chronicle::FileId(0));
+    let file = chronicle::SourceMap::new()
+        .add("chain.sql", source)
+        .unwrap();
+    let statements = chronicle::ast::lower(&parsed, dialect.name_rules(), file);
     let mut catalog =
         chronicle::catalog::InMemoryCatalog::new(chronicle::catalog::Completeness::Complete);
     for change in chronicle::catalog::schema_changes(&statements, dialect.name_rules()) {

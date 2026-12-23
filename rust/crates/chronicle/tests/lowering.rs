@@ -4,7 +4,9 @@ use chronicle::catalog::{Completeness, InMemoryCatalog};
 use chronicle::hook::{After, FirstWords, ParserApi, Reported, SyntaxHook};
 use chronicle::operator_form::Word;
 use chronicle::spec::Terminal;
-use chronicle::{Dialect, FileId, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, TextRange};
+use chronicle::{
+    Dialect, FileId, SourceMap, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, TextRange,
+};
 use chronicle_dialects::Registry;
 use chronicle_dialects::ansi::{self, OperatorLevel};
 
@@ -86,6 +88,11 @@ fn unaccounted(root: &SyntaxNode, accounted: &[TextRange]) -> Vec<String> {
         .collect()
 }
 
+/// The id of a file. Which one does not matter: lowering only copies it into spans.
+fn a_file() -> FileId {
+    SourceMap::new().add("test.sql", "").unwrap()
+}
+
 /// Checks `sql` in `dialect`; returns whether it held a query, or syntax of the dialect's own, that
 /// parses.
 fn check(sql: &str, dialect: &Dialect) -> bool {
@@ -93,7 +100,7 @@ fn check(sql: &str, dialect: &Dialect) -> bool {
     if !parsed.errors().is_empty() {
         return false;
     }
-    let statements = chronicle::ast::lower(&parsed, dialect.name_rules(), FileId(0));
+    let statements = chronicle::ast::lower(&parsed, dialect.name_rules(), a_file());
     let is_error = |statement: &chronicle::ast::Statement| {
         matches!(statement, chronicle::ast::Statement::Error(_))
     };
@@ -257,7 +264,7 @@ fn both_spellings_of_not_equal_are_one_operator() {
     let lowered = |sql: &str| {
         let parsed = chronicle::parse(sql, &sqlite);
         assert!(parsed.errors().is_empty(), "{sql}");
-        chronicle::ast::lower(&parsed, sqlite.name_rules(), FileId(0))
+        chronicle::ast::lower(&parsed, sqlite.name_rules(), a_file())
     };
     assert_eq!(lowered("SELECT a != b"), lowered("SELECT a <> b"));
     assert_ne!(lowered("SELECT a != b"), lowered("SELECT a = b"));

@@ -253,11 +253,11 @@ impl Catalog for InMemoryCatalog {
 mod tests {
     use super::*;
     use crate::{Name, ObjectKey, Qualifier, SchemaChange};
-    use chronicle_source::{FileId, Span};
+    use chronicle_source::{SourceMap, Span};
 
     fn span() -> Span {
         Span {
-            file: FileId(0),
+            file: SourceMap::new().add("test.sql", "").unwrap(),
             range: <_>::default(),
         }
     }

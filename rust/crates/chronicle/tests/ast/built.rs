@@ -6,7 +6,7 @@ use chronicle::Span;
 
 fn loc() -> Loc {
     Loc(Span {
-        file: FileId(0),
+        file: a_file(),
         range: <_>::default(),
     })
 }
@@ -635,7 +635,7 @@ fn visitors_reach_every_part_of_ansis_statements() {
     let one = |sql: &str| {
         let parsed = parse(sql, &ansi::dialect());
         assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
-        lower(&parsed, ansi::dialect().name_rules(), FileId(0)).remove(0)
+        lower(&parsed, ansi::dialect().name_rules(), a_file()).remove(0)
     };
     for (sql, leaves) in [
         (
@@ -721,7 +721,7 @@ fn visitors_reach_every_part_of_ansis_statements() {
 fn visitors_reach_what_a_dialect_adds_to_ansis_statements() {
     let one = |sql: &str| {
         let parsed = parse(sql, &ansi::dialect());
-        lower(&parsed, ansi::dialect().name_rules(), FileId(0)).remove(0)
+        lower(&parsed, ansi::dialect().name_rules(), a_file()).remove(0)
     };
     for sql in [
         "INSERT INTO t DEFAULT VALUES",

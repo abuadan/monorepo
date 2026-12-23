@@ -152,11 +152,12 @@ mod tests {
     use super::*;
     use chronicle_ast::{Statement, lower};
     use chronicle_authoring::Dialect;
-    use chronicle_source::FileId;
+    use chronicle_source::SourceMap;
 
     fn name_of(sql: &str, dialect: &Dialect) -> chronicle_ast::ObjectName {
         let parse = chronicle_authoring::parse(&format!("CREATE TABLE {sql} (id int)"), dialect);
-        match lower(&parse, dialect.name_rules(), FileId(0)).remove(0) {
+        let file = SourceMap::new().add("test.sql", "").unwrap();
+        match lower(&parse, dialect.name_rules(), file).remove(0) {
             Statement::CreateTable(create) => create.name,
             other => panic!("not a create table: {other:?}"),
         }

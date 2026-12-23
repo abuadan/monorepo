@@ -7,12 +7,21 @@ use chronicle_catalog::{
     Catalog, Completeness, InMemoryCatalog, Listing, Lookup, ObjectKey, RelationInfo,
     UnknownReason, schema_changes,
 };
-use chronicle_source::FileId;
+use chronicle_source::{FileId, SourceMap};
 
 use crate::{BindError, BindErrorKind, KeyLookup, Model, Resolution, SameName, bind};
 
+/// The id of the file a map numbers `index`, so that two indexes are two files.
+pub(crate) fn file(index: usize) -> FileId {
+    let mut map = SourceMap::new();
+    for _ in 0..index {
+        map.add("test.sql", "").unwrap();
+    }
+    map.add("test.sql", "").unwrap()
+}
+
 fn catalog_of(ddl: &str, dialect: &Dialect, completeness: Completeness) -> InMemoryCatalog {
-    let statements = lower(&parse(ddl, dialect), dialect.name_rules(), FileId(0));
+    let statements = lower(&parse(ddl, dialect), dialect.name_rules(), file(0));
     let mut catalog = InMemoryCatalog::new(completeness);
     for change in schema_changes(&statements, dialect.name_rules()) {
         catalog.apply(&change);
@@ -26,7 +35,7 @@ fn bind_sql(ddl: &str, sql: &str, dialect: &Dialect) -> Model {
 }
 
 fn bind_with(catalog: &dyn Catalog, sql: &str, dialect: &Dialect) -> Model {
-    let statements = lower(&parse(sql, dialect), dialect.name_rules(), FileId(1));
+    let statements = lower(&parse(sql, dialect), dialect.name_rules(), file(1));
     bind(
         &statements,
         catalog,
@@ -76,7 +85,7 @@ fn assert_keys_back_to_a_stored_table(written: &str, catalog: &InMemoryCatalog, 
     let statements = lower(
         &parse(&format!("SELECT * FROM {written}"), dialect),
         dialect.name_rules(),
-        FileId(2),
+        file(2),
     );
     let name = statements
         .into_iter()
@@ -237,7 +246,7 @@ fn folding_resolves_upper_case_references_under_postgres() {
         &lower(
             &parse("SELECT * FROM public.orders", &postgres),
             postgres.name_rules(),
-            FileId(0),
+            file(0),
         )
         .into_iter()
         .find_map(|s| match s {
@@ -542,7 +551,7 @@ fn a_table_no_written_form_reaches_gets_no_suggestion() {
     let statements = lower(
         &parse("CREATE TABLE orders (id int)", &session),
         session.name_rules(),
-        FileId(0),
+        file(0),
     );
     for change in schema_changes(&statements, session.name_rules()) {
         catalog.apply(&change);
@@ -1200,7 +1209,7 @@ fn dotted_catalog() -> (Dialect, InMemoryCatalog) {
     .build()
     .unwrap();
     let span = Span {
-        file: FileId(0),
+        file: file(0),
         range: <_>::default(),
     };
     let mut catalog = InMemoryCatalog::new(Completeness::Complete);
@@ -1267,7 +1276,7 @@ fn a_dotted_schema_part_that_cannot_be_written_is_a_note_once() {
     .build()
     .unwrap();
     let span = Span {
-        file: FileId(0),
+        file: file(0),
         range: <_>::default(),
     };
     let ident = |value: &str, quote| Ident {
@@ -1347,7 +1356,7 @@ fn a_statement_beyond_queries_and_create_table_is_one_part() {
 
 fn no_loc() -> chronicle_ast::Loc {
     chronicle_ast::Loc(chronicle_source::Span {
-        file: FileId(0),
+        file: file(0),
         range: <_>::default(),
     })
 }
@@ -1370,7 +1379,7 @@ fn changed_select(
 ) -> chronicle_ast::Statement {
     let dialect = postgres();
     let parsed = chronicle_authoring::parse(sql, &dialect);
-    let mut statement = lower(&parsed, dialect.name_rules(), FileId(0)).remove(0);
+    let mut statement = lower(&parsed, dialect.name_rules(), file(0)).remove(0);
     let chronicle_ast::Statement::Query(query) = &mut statement else {
         panic!("{statement:?}");
     };

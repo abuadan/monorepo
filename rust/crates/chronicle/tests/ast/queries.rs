@@ -5,7 +5,7 @@ use super::*;
 fn query_in(sql: &str, syntax: &Dialect) -> Query {
     let parsed = parse(sql, syntax);
     assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
-    match lower(&parsed, ansi::dialect().name_rules(), FileId(0)).as_slice() {
+    match lower(&parsed, ansi::dialect().name_rules(), a_file()).as_slice() {
         [Statement::Query(query)] => (**query).clone(),
         other => panic!("{sql}: {other:?}"),
     }
@@ -613,7 +613,7 @@ fn a_dialects_query_term_is_reported_wherever_a_query_stands() {
         let parsed = parse(sql, &syntax);
         assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
         let mut found = Reasons(Vec::new());
-        for statement in lower(&parsed, ansi::dialect().name_rules(), FileId(0)) {
+        for statement in lower(&parsed, ansi::dialect().name_rules(), a_file()) {
             match statement {
                 Statement::Query(query) => found.visit_query(&query),
                 Statement::NotChecked(part) => found.visit_not_checked(&part),
@@ -707,7 +707,7 @@ fn a_query_with_a_part_that_is_not_checked_has_no_known_effect() {
     let effect = |sql: &str| {
         let parsed = parse(sql, &syntax);
         assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
-        let statements = lower(&parsed, ansi::dialect().name_rules(), FileId(0));
+        let statements = lower(&parsed, ansi::dialect().name_rules(), a_file());
         let [statement @ Statement::Query(_)] = statements.as_slice() else {
             panic!("{sql}: {statements:?}");
         };
@@ -838,7 +838,7 @@ fn sqlites_statements_lower_as_ansis_do() {
         let lowered = |dialect: &Dialect| {
             let parsed = parse(sql, dialect);
             assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
-            lower(&parsed, ansi::dialect().name_rules(), FileId(0))
+            lower(&parsed, ansi::dialect().name_rules(), a_file())
         };
         let sqlite = lowered(&chronicle_dialects::sqlite::dialect());
         assert_eq!(sqlite, lowered(&ansi::dialect()), "{sql}");

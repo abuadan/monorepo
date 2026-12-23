@@ -440,11 +440,13 @@ mod tests {
     #[test]
     fn an_unknown_file_still_prints_the_finding() {
         let found = [error("lost").with_label(Label::primary(range(3, 4), "here"))];
+        // The map holds nothing, so an id from another one is unknown to it.
+        let (_, unknown) = joined();
         let map = SourceMap::new();
-        let text = render_mapped(&found, &map, FileId(7));
+        let text = render_mapped(&found, &map, unknown);
         assert!(text.starts_with("error[t::x]: lost\n"), "{text}");
         assert_eq!(
-            render_mapped_short(&found, &map, FileId(7)),
+            render_mapped_short(&found, &map, unknown),
             "<unknown source>:1:1: error[t::x]: lost\n"
         );
     }

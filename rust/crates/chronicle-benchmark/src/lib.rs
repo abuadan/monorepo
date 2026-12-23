@@ -540,7 +540,7 @@ mod tests {
     /// not checked.
     #[test]
     fn every_corpus_case_lowers() {
-        use chronicle::FileId;
+        use chronicle::SourceMap;
         use chronicle::ast::{NotChecked, NotCheckedReason, Statement, Visit, lower};
         struct UnknownShapes(Vec<NotChecked>);
         impl Visit for UnknownShapes {
@@ -566,10 +566,12 @@ mod tests {
         ];
         for (dialect, cases) in own.into_iter().chain(upstream) {
             let mut queries = 0_usize;
+            let mut map = SourceMap::new();
             for case in cases {
+                let file = map.add(&case.id, case.sql.as_str()).unwrap();
                 let parsed = parse(&case.sql, &dialect);
                 let mut unknown = UnknownShapes(Vec::new());
-                for statement in lower(&parsed, dialect.name_rules(), FileId(0)) {
+                for statement in lower(&parsed, dialect.name_rules(), file) {
                     if parsed.errors().is_empty() {
                         let is_error = matches!(statement, Statement::Error(_));
                         assert!(!is_error, "{}: {statement:?}", case.id);

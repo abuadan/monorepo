@@ -323,11 +323,11 @@ pub enum StatementKind {
 mod tests {
     use super::*;
     use chronicle_lexer::{TextRange, TextSize};
-    use chronicle_source::FileId;
+    use chronicle_source::SourceMap;
 
     fn loc(start: u32, end: u32) -> Loc {
         Loc(Span {
-            file: FileId(0),
+            file: SourceMap::new().add("test.sql", "").unwrap(),
             range: TextRange::new(TextSize::from(start), TextSize::from(end)),
         })
     }

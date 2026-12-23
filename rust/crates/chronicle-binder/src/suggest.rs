@@ -355,9 +355,10 @@ fn is_plain(part: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::file;
     use chronicle_ast::{Ident, Loc, ObjectName, Quote};
     use chronicle_authoring::{Dialect, IdentifierQuote};
-    use chronicle_source::{FileId, Span};
+    use chronicle_source::Span;
 
     /// The parts of `dialect` the binder writes names with.
     fn w(dialect: &Dialect) -> Writing<'_> {
@@ -387,7 +388,7 @@ mod tests {
     /// A relation whose definition wrote every named level, unquoted, spelled as its key.
     fn info(catalog: &str, schema: &str, name: &str) -> RelationInfo {
         let at = Span {
-            file: FileId(0),
+            file: file(0),
             range: <_>::default(),
         };
         let texts: Vec<&str> = [catalog, schema, name]

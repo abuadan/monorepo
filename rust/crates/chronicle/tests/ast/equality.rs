@@ -5,7 +5,7 @@ use super::*;
 fn lowered(sql: &str) -> Vec<Statement> {
     let parsed = parse(sql, &ansi::dialect());
     assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
-    lower(&parsed, ansi::dialect().name_rules(), FileId(0))
+    lower(&parsed, ansi::dialect().name_rules(), a_file())
 }
 
 #[test]

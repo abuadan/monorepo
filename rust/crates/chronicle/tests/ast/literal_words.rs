@@ -7,7 +7,7 @@ use chronicle_dialects::{postgres, snowflake, sqlite};
 fn lowered(sql: &str, dialect: &Dialect) -> Vec<Statement> {
     let parsed = parse(sql, dialect);
     assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
-    lower(&parsed, dialect.name_rules(), FileId(0))
+    lower(&parsed, dialect.name_rules(), a_file())
 }
 
 fn ansi_lowered(sql: &str) -> Vec<Statement> {

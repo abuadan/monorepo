@@ -40,8 +40,23 @@ use std::{collections::BTreeMap, error::Error, fmt};
 use text::{OwnedSourceText, to_u32};
 
 /// Identifies one file in a [`SourceMap`].
+///
+/// Only a map makes one, when a file is added to it:
+///
+/// ```
+/// let mut map = chronicle_source::SourceMap::new();
+/// let file = map.add("a.sql", "SELECT 1")?;
+/// assert_eq!(map.file(file).map(|file| file.name()), Some("a.sql"));
+/// # Ok::<(), chronicle_source::SourceMapError>(())
+/// ```
+///
+/// ```compile_fail
+/// let forged = chronicle_source::FileId(0);
+/// ```
+///
+/// It means nothing to another map, which may give the same number to a file of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FileId(pub u32);
+pub struct FileId(u32);
 
 /// A byte range in a particular file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

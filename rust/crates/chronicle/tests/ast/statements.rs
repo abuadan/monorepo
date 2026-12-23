@@ -6,7 +6,7 @@ fn lowered(sql: &str) -> Vec<Statement> {
     lower(
         &parse(sql, &ansi::dialect()),
         ansi::dialect().name_rules(),
-        FileId(0),
+        a_file(),
     )
 }
 
@@ -90,7 +90,7 @@ fn a_prefixed_name_lowers_by_the_content_its_prefix_declares_never_by_its_spelli
         (r#"SELECT a FROM U&"x""#, "x"),
         (r#"SELECT a FROM U&"d\0061""#, r"d\0061"),
     ] {
-        let statements = lower(&parse(sql, &dialect), dialect.name_rules(), FileId(0));
+        let statements = lower(&parse(sql, &dialect), dialect.name_rules(), a_file());
         let [Statement::Query(query)] = statements.as_slice() else {
             panic!("{sql}: {statements:?}");
         };
@@ -188,7 +188,7 @@ fn a_dialect_reads_quoted_text_as_a_path_and_each_spelling_has_equal_parts() {
     ];
     for sql in spellings {
         let source = format!("SELECT * FROM {sql}");
-        let statements = lower(&parse(&source, &dialect), dialect.name_rules(), FileId(0));
+        let statements = lower(&parse(&source, &dialect), dialect.name_rules(), a_file());
         let [Statement::Query(query)] = statements.as_slice() else {
             panic!("{source}: {statements:?}");
         };
@@ -205,7 +205,7 @@ fn a_path_quote_keeps_empty_segments_as_empty_parts() {
     let statements = lower(
         &parse("SELECT * FROM `a..b`", &dialect),
         dialect.name_rules(),
-        FileId(0),
+        a_file(),
     );
     let [Statement::Query(query)] = statements.as_slice() else {
         panic!("{statements:?}");
@@ -236,7 +236,7 @@ fn spellings_of_the_same_path_are_equal() {
     let dialect = bigquery_like();
     let name = |sql: &str| {
         let source = format!("SELECT * FROM {sql}");
-        let statements = lower(&parse(&source, &dialect), dialect.name_rules(), FileId(0));
+        let statements = lower(&parse(&source, &dialect), dialect.name_rules(), a_file());
         let [Statement::Query(query)] = statements.as_slice() else {
             panic!("{source}: {statements:?}");
         };
@@ -464,7 +464,7 @@ fn a_batch_separator_is_no_statement() {
         .unwrap();
     let parsed = parse("SELECT 1\nGO\nSELECT 2\nGO", &dialect);
     assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
-    let out = lower(&parsed, dialect.name_rules(), FileId(0));
+    let out = lower(&parsed, dialect.name_rules(), a_file());
     assert!(
         matches!(out.as_slice(), [Statement::Query(_), Statement::Query(_)]),
         "{out:?}"
@@ -527,7 +527,7 @@ fn snowflake_like() -> Dialect {
 }
 
 fn lowered_in(sql: &str, dialect: &Dialect) -> Vec<Statement> {
-    lower(&parse(sql, dialect), dialect.name_rules(), FileId(0))
+    lower(&parse(sql, dialect), dialect.name_rules(), a_file())
 }
 
 fn dialect_syntax(sql: &str, dialect: &Dialect) -> Vec<(String, String, String)> {

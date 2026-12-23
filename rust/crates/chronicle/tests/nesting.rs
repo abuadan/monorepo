@@ -9,7 +9,7 @@ use chronicle::dialects::{Registry, ansi};
 use chronicle::hook::{FirstWords, ParserApi, Reported, SyntaxHook, UNCOUNTED_NODES};
 use chronicle::operator_form::Word;
 use chronicle::views::{AstNode, DataType};
-use chronicle::{Dialect, FileId, MAX_DEPTH, Parse, ParseErrorKind};
+use chronicle::{Dialect, FileId, MAX_DEPTH, Parse, ParseErrorKind, SourceMap};
 use std::{
     fmt::{self, Write as _},
     hash::{DefaultHasher, Hash, Hasher},
@@ -302,10 +302,15 @@ fn hash_of(statements: &[ast::Statement]) -> u64 {
     hasher.finish()
 }
 
+/// The id of a file. Which one does not matter: lowering only copies it into spans.
+fn a_file() -> FileId {
+    SourceMap::new().add("test.sql", "").unwrap()
+}
+
 /// Takes `parsed` through every layer: lowering, the visitors, the derived traits, binding, and
 /// freeing it all.
 fn every_layer(parsed: &Parse, dialect: &Dialect) {
-    let mut statements = ast::lower(parsed, dialect.name_rules(), FileId(0));
+    let mut statements = ast::lower(parsed, dialect.name_rules(), a_file());
     let (mut read, mut changed) = (Names::default(), Names::default());
     for statement in &mut statements {
         Visit::visit_statement(&mut read, statement);

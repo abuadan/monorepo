@@ -70,13 +70,18 @@ mod tests {
     use super::*;
     use crate::{Name, ObjectKey, Qualifier};
     use chronicle_ast::lower;
-    use chronicle_source::FileId;
+    use chronicle_source::{FileId, SourceMap};
+
+    /// The id of a file. Which one does not matter: lowering only copies it into spans.
+    fn a_file() -> FileId {
+        SourceMap::new().add("test.sql", "").unwrap()
+    }
 
     #[test]
     fn schema_changes_turn_create_table_into_create() {
         let postgres = chronicle_dialects::postgres::dialect();
         let parse = chronicle_authoring::parse("CREATE TABLE orders (id int)", &postgres);
-        let statements = lower(&parse, postgres.name_rules(), FileId(0));
+        let statements = lower(&parse, postgres.name_rules(), a_file());
         let at = match &statements[0] {
             chronicle_ast::Statement::CreateTable(create) => create.loc.0,
             other => panic!("not a create table: {other:?}"),
@@ -105,7 +110,7 @@ mod tests {
         let statements = lower(
             &chronicle_authoring::parse(sql, &postgres),
             postgres.name_rules(),
-            FileId(0),
+            a_file(),
         );
         assert_eq!(schema_changes(&statements, postgres.name_rules()), []);
     }

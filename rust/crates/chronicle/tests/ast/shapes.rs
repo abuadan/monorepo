@@ -41,7 +41,7 @@ fn buildx() -> Terminal {
 /// The statements of `sql`, and what the binder says of them.
 fn lower_and_bind(sql: &str, dialect: &Dialect) -> (Vec<Statement>, Model) {
     let parsed = parse(sql, dialect);
-    let statements = lower(&parsed, dialect.name_rules(), FileId(0));
+    let statements = lower(&parsed, dialect.name_rules(), a_file());
     let model = bind(
         &statements,
         &InMemoryCatalog::new(Completeness::Complete),

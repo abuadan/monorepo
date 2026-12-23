@@ -158,8 +158,8 @@ fn statement_word(kind: StatementKind) -> &'static str {
 mod tests {
     use super::*;
     use crate::bind;
+    use crate::tests::file;
     use chronicle_catalog::{Completeness, InMemoryCatalog};
-    use chronicle_source::FileId;
 
     #[test]
     fn a_not_checked_part_is_a_note_that_names_the_part() {
@@ -168,7 +168,7 @@ mod tests {
         let statements = chronicle_ast::lower(
             &chronicle_authoring::parse(sql, &dialect),
             dialect.name_rules(),
-            FileId(0),
+            file(0),
         );
         let catalog = InMemoryCatalog::new(Completeness::Complete);
         let model = bind(
