@@ -503,3 +503,48 @@ mod sort_items {
         assert!(on[0].condition().is_some());
     }
 }
+
+mod operators {
+    use chronicle::parse;
+    use chronicle::views::*;
+    use chronicle_dialects::ansi;
+
+    /// The first node of kind `N` in `SELECT <expr>`, from the outside in.
+    fn first<N: AstNode>(expr: &str) -> N {
+        let parsed = parse(&format!("SELECT {expr}"), &ansi::dialect());
+        let root = parsed.into_result().expect(expr).syntax();
+        root.descendants().find_map(N::cast).expect(expr)
+    }
+
+    #[test]
+    fn a_postfix_expression_gives_its_whole_operator() {
+        for (expr, operator) in [
+            ("a IS NULL", "IS NULL"),
+            ("1 is not null", "is not null"),
+            ("a IS /* c */ NOT\n TRUE", "IS NOT TRUE"),
+            ("(a + 1) IS NULL", "IS NULL"),
+            // The outer of two.
+            ("a IS NULL IS NOT NULL", "IS NOT NULL"),
+        ] {
+            let postfix: PostfixExpr = first(expr);
+            let written = postfix.operator().expect(expr);
+            assert_eq!(written.text(), operator, "{expr}");
+            assert_eq!(written.tokens().len(), operator.split(' ').count());
+        }
+    }
+
+    #[test]
+    fn a_ternary_expression_gives_both_its_operators_in_order() {
+        for (expr, operators) in [
+            ("a BETWEEN 1 AND 2", ["BETWEEN", "AND"]),
+            ("a NOT BETWEEN b AND c + 1", ["NOT BETWEEN", "AND"]),
+            ("a LIKE 'x' ESCAPE '!'", ["LIKE", "ESCAPE"]),
+            ("a NOT LIKE b /* c */ ESCAPE '!'", ["NOT LIKE", "ESCAPE"]),
+        ] {
+            let ternary: TernaryExpr = first(expr);
+            let written: Vec<_> = ternary.operators().map(|o| o.text()).collect();
+            assert_eq!(written, operators, "{expr}");
+            assert_eq!(ternary.operands().count(), 3, "{expr}");
+        }
+    }
+}

@@ -342,8 +342,8 @@ impl SetOperation {
         children(&self.0)
     }
     /// The operators between the operands, in order, such as `UNION` and `EXCEPT ALL`.
-    pub fn operators(&self) -> impl Iterator<Item = InfixOperator> + use<> {
-        infix_operators(&self.0, |element| QueryBody::can_cast(element.kind()))
+    pub fn operators(&self) -> impl Iterator<Item = WrittenOperator> + use<> {
+        written_operators(&self.0, |element| QueryBody::can_cast(element.kind()))
     }
 }
 
@@ -552,16 +552,16 @@ impl BinaryExpr {
     /// The operators between the node's parts, in order, such as `+` or `IS DISTINCT FROM`. A
     /// data type is not an operand but keeps its operator: `x::int` has one operand and one
     /// operator.
-    pub fn operators(&self) -> impl Iterator<Item = InfixOperator> + use<> {
-        infix_operators(&self.0, |element| Operand::cast(element.clone()).is_some())
+    pub fn operators(&self) -> impl Iterator<Item = WrittenOperator> + use<> {
+        expression_operators(&self.0)
     }
 }
 
-/// One operator between two operands of a chain: its tokens, in order, one or more.
+/// One operator of an expression or a set operation: its tokens, in order, one or more.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct InfixOperator(Vec<SyntaxToken>);
+pub struct WrittenOperator(Vec<SyntaxToken>);
 
-impl InfixOperator {
+impl WrittenOperator {
     /// The operator's tokens, such as `IS`, `DISTINCT` and `FROM`.
     pub fn tokens(&self) -> &[SyntaxToken] {
         &self.0
@@ -583,20 +583,21 @@ fn is_trivia(kind: SyntaxKind) -> bool {
     )
 }
 
-/// The operators in `node`: each run of tokens between two of its parts, trivia left out. A part
+/// The operators in `node`: each run of tokens between two of its parts or after the last, trivia
+/// left out. A part
 /// is a child node or an operand token (`is_operand`), so a part that is not an operand, such as
 /// the data type of `x::int`, still ends an operator's run.
-fn infix_operators(
+fn written_operators(
     node: &SyntaxNode,
     is_operand: impl Fn(&SyntaxElement) -> bool,
-) -> std::vec::IntoIter<InfixOperator> {
+) -> std::vec::IntoIter<WrittenOperator> {
     let mut runs = Vec::new();
     let mut run = Vec::new();
     for element in node.children_with_tokens() {
         let is_part = element.as_node().is_some() || is_operand(&element);
         if is_part {
             if !run.is_empty() {
-                runs.push(InfixOperator(std::mem::take(&mut run)));
+                runs.push(WrittenOperator(std::mem::take(&mut run)));
             }
         } else if let SyntaxElement::Token(token) = element
             && !is_trivia(token.kind())
@@ -605,9 +606,14 @@ fn infix_operators(
         }
     }
     if !run.is_empty() {
-        runs.push(InfixOperator(run));
+        runs.push(WrittenOperator(run));
     }
     runs.into_iter()
+}
+
+/// The operators in an expression's `node`.
+fn expression_operators(node: &SyntaxNode) -> std::vec::IntoIter<WrittenOperator> {
+    written_operators(node, |element| Operand::cast(element.clone()).is_some())
 }
 
 impl PrefixExpr {
@@ -623,11 +629,20 @@ impl PostfixExpr {
     pub fn operand(&self) -> Option<Operand> {
         operands(&self.0).next()
     }
+    /// The operator after the operand, such as `IS NOT NULL`.
+    pub fn operator(&self) -> Option<WrittenOperator> {
+        expression_operators(&self.0).next()
+    }
 }
 
 impl TernaryExpr {
+    /// The three operands, in order.
     pub fn operands(&self) -> impl Iterator<Item = Operand> + use<> {
         operands(&self.0)
+    }
+    /// The two operators between them, in order, such as `NOT BETWEEN` and `AND`.
+    pub fn operators(&self) -> impl Iterator<Item = WrittenOperator> + use<> {
+        expression_operators(&self.0)
     }
 }
 

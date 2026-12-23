@@ -1,7 +1,7 @@
 # Hardening-07 Wrong type sizes and unclear errors
 
 Type: task
-Status: in progress (parts 1 and 2 of 3 done)
+Status: resolved
 Blocked by: none
 
 ## Goal
@@ -50,3 +50,7 @@ Tests first (conventions.md), by kind and span (R11).
 - `alternatives` lists each first terminal once, in the order written.
 - Postgres: `COMMENT ON` and `GRANT` call each kind of object by its own name, not a table (user's decision, 23 December 2026). The words of a kind are a table's name only before `,`, `.`, `TO` or `FROM`, so `GRANT ALL ON SEQUENCE 1 TO r` says "a sequence name" and `GRANT SELECT ON schema TO r` still parses.
 - Left: `ansi`'s `CREATE VIEW` and `DROP VIEW` still say "a table name", since a view has no position.
+
+**Part 3, view accessors.** The finding was real. `PostfixExpr::operator` gives the whole operator (`IS NOT NULL`) and `TernaryExpr::operators` both of them, in order (`NOT BETWEEN` and `AND`). They return what `BinaryExpr::operators` returns, whose type is now `WrittenOperator` instead of `InfixOperator`, since a postfix operator is not infix.
+
+- Left: `PrefixExpr::operator` returns one token, so a prefix operator a dialect declares with several words gives only its first. No built-in dialect has one.
