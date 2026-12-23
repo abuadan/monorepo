@@ -155,10 +155,18 @@ pub(crate) enum RawKind {
     PrefixedWord {
         prefix_len: usize,
     },
+    /// A character neither in the common set nor declared: always an unexpected character.
     Unknown,
     Whitespace,
     LineComment,
-    BlockComment,
+    BlockComment(CommentEnd),
+}
+
+/// Whether a block comment reached its closer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CommentEnd {
+    Closed,
+    Unterminated,
 }
 
 /// Token category assigned from a scanner extent without parser context.
@@ -189,12 +197,11 @@ pub enum TokenKind {
 }
 
 /// Unclassified source extent emitted by [`Scanner`]. `len` is measured in
-/// UTF-8 bytes; error facts are retained so scanning can continue.
+/// UTF-8 bytes; a defect is part of the [`RawKind`] that can have it, so scanning can continue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RawToken {
     pub(crate) kind: RawKind,
     pub(crate) len: usize,
-    pub(crate) error: Option<LexErrorKind>,
 }
 
 /// A token classified from a scanner extent. Classification never changes its
@@ -313,8 +320,10 @@ impl<'src> Lexer<'src> {
         let text = &self.source[start..end];
         let span = text_range(start, end);
         let config = &self.scanner.config;
-        // A kind the scanner fixed, with the error it found, if any. It has no form beyond its kind.
-        let fixed = |kind| Token::new(kind, Shape::Plain, raw.error, text, span);
+        // A kind the scanner fixed, with the error that kind has, if any. It has no form beyond
+        // its kind.
+        let plain = |kind, error| Token::new(kind, Shape::Plain, error, text, span);
+        let fixed = |kind| plain(kind, None);
         Some(match raw.kind {
             RawKind::Candidate => {
                 let classified = classify_candidate(text, config);
@@ -335,7 +344,7 @@ impl<'src> Lexer<'src> {
             }
             RawKind::Parameter(style) => {
                 let shape = Shape::Parameter(style);
-                Token::new(TokenKind::Parameter, shape, raw.error, text, span)
+                Token::new(TokenKind::Parameter, shape, None, text, span)
             }
             RawKind::Comma => fixed(TokenKind::Comma),
             RawKind::Dot => fixed(TokenKind::Dot),
@@ -346,10 +355,14 @@ impl<'src> Lexer<'src> {
             RawKind::RBracket => fixed(TokenKind::RBracket),
             RawKind::Semicolon => fixed(TokenKind::Semicolon),
             RawKind::Operator => fixed(TokenKind::Operator),
-            RawKind::Unknown => fixed(TokenKind::Unknown),
+            RawKind::Unknown => plain(TokenKind::Unknown, Some(LexErrorKind::UnexpectedCharacter)),
             RawKind::Whitespace => fixed(TokenKind::Whitespace),
             RawKind::LineComment => fixed(TokenKind::LineComment),
-            RawKind::BlockComment => fixed(TokenKind::BlockComment),
+            RawKind::BlockComment(CommentEnd::Closed) => fixed(TokenKind::BlockComment),
+            RawKind::BlockComment(CommentEnd::Unterminated) => plain(
+                TokenKind::BlockComment,
+                Some(LexErrorKind::UnterminatedBlockComment),
+            ),
         })
     }
 }
@@ -679,9 +692,9 @@ pub fn string_parts(
         return None;
     };
     let start = text.find('\'')?;
-    let (parts, closed) = scanner::string_part_ranges(&text[start..], escapes, config);
+    let parts = scanner::closed_string_parts(&text[start..], escapes, config)?;
     let end = start + parts.last()?.end;
-    (closed && end == text.len()).then(|| {
+    (end == text.len()).then(|| {
         parts
             .into_iter()
             .map(|part| text_range(start + part.start, start + part.end))
@@ -1385,6 +1398,67 @@ mod lexical_config_tests {
         assert_eq!(tokens[0].0, TokenKind::BlockComment);
         let open = lex("/* /* */", nested);
         assert_eq!(open[0].2, Some(LexErrorKind::UnterminatedBlockComment));
+    }
+
+    #[test]
+    fn a_scanner_defect_has_its_kind_token_and_span() {
+        let defects = |source: &str, config: LexicalConfig| {
+            Lexer::new(SourceText::try_from(source).unwrap(), config)
+                .filter_map(|token| Some((token.kind(), token.error()?, token.span)))
+                .collect::<Vec<_>>()
+        };
+        let range = |start: u32, end: u32| TextRange::new(start.into(), end.into());
+        let open_comment = |start, end| {
+            (
+                TokenKind::BlockComment,
+                LexErrorKind::UnterminatedBlockComment,
+                range(start, end),
+            )
+        };
+        assert_eq!(defects("x /* é", test_config()), [open_comment(2, 7)]);
+        let nested = LexicalConfig {
+            block_comments: BlockComment::Nested,
+            ..test_config()
+        };
+        assert_eq!(defects("x /* /* */", nested), [open_comment(2, 10)]);
+        // A comment a string could have continued across keeps its own error and span.
+        let across = LexicalConfig {
+            string_continuation: StringContinuation::AcrossComments,
+            ..test_config()
+        };
+        for source in ["'a'\n/* c", "'a' /* c\n'b'"] {
+            let end = u32::try_from(source.len()).unwrap();
+            assert_eq!(
+                defects(source, across.clone()),
+                [open_comment(4, end)],
+                "{source:?}"
+            );
+        }
+        assert_eq!(
+            defects("a @ b", test_config()),
+            [(
+                TokenKind::Unknown,
+                LexErrorKind::UnexpectedCharacter,
+                range(2, 3)
+            )]
+        );
+    }
+
+    #[test]
+    fn string_parts_gives_nothing_for_text_that_is_not_one_closed_string() {
+        let config = LexicalConfig {
+            string_continuation: StringContinuation::AcrossWhitespace,
+            ..test_config()
+        };
+        let token = Lexer::new(SourceText::try_from("'a'").unwrap(), config.clone())
+            .next()
+            .unwrap();
+        let Shape::String(shape) = token.shape() else {
+            panic!("{:?}", token.shape());
+        };
+        for text in ["'", "'a", "'a''", "'a' ", "'a'\n'b", "a"] {
+            assert_eq!(string_parts(text, shape, &config), None, "{text:?}");
+        }
     }
 
     #[test]

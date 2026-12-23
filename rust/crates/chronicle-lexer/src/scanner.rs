@@ -12,7 +12,7 @@ use crate::config::{
 use crate::names::{is_whitespace, is_word_char, starts_word};
 use crate::number::number_len;
 use crate::{
-    LexErrorKind, LexicalConfig, ParameterStyle, RawKind, RawToken, Symbol, dollar_delimiter,
+    CommentEnd, LexicalConfig, ParameterStyle, RawKind, RawToken, Symbol, dollar_delimiter,
 };
 
 /// The symbols of the common lexical set, ISO/IEC 9075-2:2023 Clause 5, that no counted dialect
@@ -63,10 +63,12 @@ pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Opt
     let start = cursor.offset();
     let byte = cursor.peek()?;
     let ch = cursor.remaining().chars().next()?;
-    let (kind, error) = match byte {
+    let kind = match byte {
         _ if is_whitespace(ch, config.whitespace) => scan_whitespace(cursor, config),
         b'-' if starts_line_comment(cursor, config) => scan_line_comment(cursor),
-        b'/' if cursor.starts_with("/*") => scan_block_comment(cursor, config),
+        b'/' if cursor.starts_with("/*") => {
+            RawKind::BlockComment(scan_block_comment(cursor, config))
+        }
         b'\'' => scan_string(cursor, config.string_escapes, config),
         b'"' if config.has_quote(IdentifierQuote::DoubleQuote) => scan_quoted_identifier(cursor),
         b'`' if config.has_quote(IdentifierQuote::Backtick) => scan_quoted_identifier(cursor),
@@ -104,7 +106,7 @@ pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Opt
         }
         b'$' if config.dollar_sign == DollarSign::Symbol => {
             cursor.advance_by(1);
-            (RawKind::Operator, None)
+            RawKind::Operator
         }
         _ if starts_word(ch, config) => scan_word_candidate(cursor, config),
         _ if let Some(prefix_len) = word_prefix_len(cursor, config) => {
@@ -115,7 +117,6 @@ pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Opt
     Some(RawToken {
         kind,
         len: cursor.offset() - start,
-        error,
     })
 }
 
@@ -174,24 +175,19 @@ fn next_is(cursor: &Cursor<'_>, predicate: impl Fn(u8) -> bool) -> bool {
     cursor.peek_nth(1).is_some_and(predicate)
 }
 
-fn scan_whitespace(
-    cursor: &mut Cursor<'_>,
-    config: &LexicalConfig,
-) -> (RawKind, Option<LexErrorKind>) {
+fn scan_whitespace(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> RawKind {
     cursor.eat_chars_while(|ch| is_whitespace(ch, config.whitespace));
-    (RawKind::Whitespace, None)
+    RawKind::Whitespace
 }
 
-fn scan_line_comment(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
+fn scan_line_comment(cursor: &mut Cursor<'_>) -> RawKind {
     cursor.advance_by(2);
     cursor.eat_while(|byte| byte != b'\n');
-    (RawKind::LineComment, None)
+    RawKind::LineComment
 }
 
-fn scan_block_comment(
-    cursor: &mut Cursor<'_>,
-    config: &LexicalConfig,
-) -> (RawKind, Option<LexErrorKind>) {
+/// A block comment whose `/*` is next. Unterminated, it runs to the end of the input.
+fn scan_block_comment(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> CommentEnd {
     cursor.advance_by(2);
     let mut depth = 1_usize;
     while depth > 0 && cursor.peek().is_some() {
@@ -206,8 +202,11 @@ fn scan_block_comment(
             cursor.advance_by(width);
         }
     }
-    let error = (depth > 0).then_some(LexErrorKind::UnterminatedBlockComment);
-    (RawKind::BlockComment, error)
+    if depth == 0 {
+        CommentEnd::Closed
+    } else {
+        CommentEnd::Unterminated
+    }
 }
 
 /// A placeholder: the next byte is its sigil, then bytes `tail` accepts (`$1`, `:name`, `?`, `?2`).
@@ -216,26 +215,19 @@ fn scan_parameter(
     cursor: &mut Cursor<'_>,
     tail: impl Fn(u8) -> bool,
     style: impl FnOnce(bool) -> ParameterStyle,
-) -> (RawKind, Option<LexErrorKind>) {
+) -> RawKind {
     cursor.advance_by(1);
     let after_sigil = cursor.offset();
     cursor.eat_while(tail);
-    (
-        RawKind::Parameter(style(cursor.offset() > after_sigil)),
-        None,
-    )
+    RawKind::Parameter(style(cursor.offset() > after_sigil))
 }
 
 /// A `'..'` string whose opening quote is next, with its continuation parts, closed under
 /// `escapes`: the rule of its prefix, or the dialect's for an unprefixed string.
-fn scan_string(
-    cursor: &mut Cursor<'_>,
-    escapes: Escapes,
-    config: &LexicalConfig,
-) -> (RawKind, Option<LexErrorKind>) {
+fn scan_string(cursor: &mut Cursor<'_>, escapes: Escapes, config: &LexicalConfig) -> RawKind {
     let scan = string_extent(cursor.remaining(), escapes, config);
     cursor.advance_by(scan.len);
-    (RawKind::Candidate, None)
+    RawKind::Candidate
 }
 
 /// What one pass over the `'..'` string at the start of `text` found.
@@ -266,48 +258,54 @@ pub(crate) fn string_extent(text: &str, escapes: Escapes, config: &LexicalConfig
     scan
 }
 
-/// Each `'..'` part of the string at the start of `text`, quotes included, and whether the last
-/// one is closed. A part after the first is joined only when it closes.
-pub(crate) fn string_part_ranges(
+/// Each `'..'` part of the string at the start of `text`, quotes included, or `None` if the string
+/// is not closed. A part after the first is joined only when it closes.
+pub(crate) fn closed_string_parts(
     text: &str,
     escapes: Escapes,
     config: &LexicalConfig,
-) -> (Vec<std::ops::Range<usize>>, bool) {
+) -> Option<Vec<std::ops::Range<usize>>> {
     let mut parts = Vec::new();
-    let closed = scan_parts(text, escapes, config, |part| parts.push(part));
-    (parts, closed)
+    scan_parts(text, escapes, config, |part| parts.push(part)).then_some(parts)
 }
 
 /// The one rule for where a string's parts are: calls `on_part` with each part's range, and says
-/// whether the last one is closed.
+/// whether the string is closed. An unclosed string is one part, which runs to the end of `text`.
 fn scan_parts(
     text: &str,
     escapes: Escapes,
     config: &LexicalConfig,
     mut on_part: impl FnMut(std::ops::Range<usize>),
 ) -> bool {
+    let Some(mut len) = closed_part_len(text, escapes) else {
+        on_part(0..text.len());
+        return false;
+    };
     let mut start = 0;
     loop {
-        let (len, closed) = one_string_extent(&text[start..], escapes);
-        on_part(start..start + len);
         let end = start + len;
-        if !closed || config.string_continuation == StringContinuation::Absent {
-            return closed;
+        on_part(start..end);
+        if config.string_continuation == StringContinuation::Absent {
+            return true;
         }
-        let Some((gap, newline)) = continuation_gap(&text[end..], config) else {
+        let Some(gap) = continuation_gap(&text[end..], config) else {
             return true;
         };
         let next = &text[end + gap..];
-        if !(newline && next.starts_with('\'') && one_string_extent(next, escapes).1) {
+        if !next.starts_with('\'') {
             return true;
         }
+        let Some(next_len) = closed_part_len(next, escapes) else {
+            return true;
+        };
         start = end + gap;
+        len = next_len;
     }
 }
 
-/// The separator a string may continue across, at the start of `text`: its length and whether it
-/// holds a newline. `None` when an unterminated comment runs to the end.
-fn continuation_gap(text: &str, config: &LexicalConfig) -> Option<(usize, bool)> {
+/// The length of the separator at the start of `text` that a string may continue across: one that
+/// holds a newline. `None` when it holds none, or when an unterminated comment runs to the end.
+fn continuation_gap(text: &str, config: &LexicalConfig) -> Option<usize> {
     let mut cursor = Cursor::new(text);
     let mut newline = false;
     loop {
@@ -323,26 +321,28 @@ fn continuation_gap(text: &str, config: &LexicalConfig) -> Option<(usize, bool)>
         } else if config.string_continuation == StringContinuation::AcrossComments
             && cursor.starts_with("/*")
         {
-            if scan_block_comment(&mut cursor, config).1.is_some() {
-                return None;
+            match scan_block_comment(&mut cursor, config) {
+                CommentEnd::Closed => {}
+                CommentEnd::Unterminated => return None,
             }
         } else if cursor.offset() == start {
-            return Some((cursor.offset(), newline));
+            return newline.then_some(cursor.offset());
         }
     }
 }
 
-/// One `'..'` part: `''` is an escaped quote; so is `\x` with backslash escapes.
-fn one_string_extent(text: &str, escapes: Escapes) -> (usize, bool) {
+/// The length of the closed `'..'` part at the start of `text`, or `None` if it is not closed:
+/// `''` is an escaped quote; so is `\x` with backslash escapes.
+fn closed_part_len(text: &str, escapes: Escapes) -> Option<usize> {
     let mut chars = text.char_indices().skip(1).peekable();
     while let Some((index, ch)) = chars.next() {
         if ch == '\\' && escapes == Escapes::DoubledOrBackslash {
             chars.next();
         } else if ch == '\'' && chars.next_if(|(_, next)| *next == '\'').is_none() {
-            return (index + 1, true);
+            return Some(index + 1);
         }
     }
-    (text.len(), false)
+    None
 }
 
 /// A quoted identifier whose opening quote is next. A doubled closer is an escaped one.
@@ -350,7 +350,7 @@ fn one_string_extent(text: &str, escapes: Escapes) -> (usize, bool) {
     clippy::expect_used,
     reason = "invariant: `next_token` dispatches here only after peeking an opening quote"
 )]
-fn scan_quoted_identifier(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorKind>) {
+fn scan_quoted_identifier(cursor: &mut Cursor<'_>) -> RawKind {
     let opening = cursor
         .peek()
         .expect("scanner dispatch requires a character");
@@ -368,20 +368,17 @@ fn scan_quoted_identifier(cursor: &mut Cursor<'_>) -> (RawKind, Option<LexErrorK
             cursor.advance_by(cursor.current_char_len());
         }
     }
-    (RawKind::Candidate, None)
+    RawKind::Candidate
 }
 
 /// A number, or a run that starts like one. Where the dialect reads a digit-led run as a number
 /// then a word, the number ends where its declared forms end; otherwise the run keeps every word
 /// character after it, so the lexer classifies the whole spelling (`1eg3` stays one token).
-fn scan_number_candidate(
-    cursor: &mut Cursor<'_>,
-    config: &LexicalConfig,
-) -> (RawKind, Option<LexErrorKind>) {
+fn scan_number_candidate(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> RawKind {
     let number = number_len(cursor.remaining(), config.numbers);
     cursor.advance_by(number.max(1));
     if config.numbers.digit_led_run == DigitLedRun::NumberThenWord && number > 0 {
-        return (RawKind::Candidate, None);
+        return RawKind::Candidate;
     }
     // A malformed exponent keeps its sign: `1e+` is one malformed number. Only an `e` directly
     // after the number is where an exponent goes, so `1date-1` ends at `1date`.
@@ -396,13 +393,10 @@ fn scan_number_candidate(
         }
         at_exponent = false;
     }
-    (RawKind::Candidate, None)
+    RawKind::Candidate
 }
 
-fn scan_word_candidate(
-    cursor: &mut Cursor<'_>,
-    config: &LexicalConfig,
-) -> (RawKind, Option<LexErrorKind>) {
+fn scan_word_candidate(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> RawKind {
     let before = cursor.remaining();
     cursor.eat_chars_while(|ch| is_word_char(ch, config));
     let word = &before[..before.len() - cursor.remaining().len()];
@@ -431,7 +425,7 @@ fn scan_word_candidate(
         cursor.advance_by(ampersand);
         scan_quoted_identifier(cursor);
     }
-    (RawKind::Candidate, None)
+    RawKind::Candidate
 }
 
 /// Whether the word just read, and what follows it, is a declared prefix directly against `quote`:
@@ -504,10 +498,7 @@ pub(crate) fn is_charset_introducer(word: &str) -> bool {
 
 /// A `$tag$...$tag$` string whose `delimiter` (`$tag$`) is next. Unterminated, it runs to the end of
 /// the input; classification reports that.
-fn scan_dollar_quoted_candidate(
-    cursor: &mut Cursor<'_>,
-    delimiter: &str,
-) -> (RawKind, Option<LexErrorKind>) {
+fn scan_dollar_quoted_candidate(cursor: &mut Cursor<'_>, delimiter: &str) -> RawKind {
     cursor.advance_by(delimiter.len());
     while cursor.peek().is_some() && !cursor.starts_with(delimiter) {
         cursor.advance_by(cursor.current_char_len());
@@ -515,7 +506,7 @@ fn scan_dollar_quoted_candidate(
     if cursor.peek().is_some() {
         cursor.advance_by(delimiter.len());
     }
-    (RawKind::Candidate, None)
+    RawKind::Candidate
 }
 
 /// Why `prefix` cannot be a word prefix under `config`, if it cannot: the scanner reads the text
@@ -569,15 +560,15 @@ fn scan_prefixed_word(
     cursor: &mut Cursor<'_>,
     config: &LexicalConfig,
     prefix_len: usize,
-) -> (RawKind, Option<LexErrorKind>) {
+) -> RawKind {
     cursor.advance_by(prefix_len);
     cursor.eat_chars_while(|ch| is_word_char(ch, config));
-    (RawKind::PrefixedWord { prefix_len }, None)
+    RawKind::PrefixedWord { prefix_len }
 }
 
 /// A symbol of the common set or one the dialect declares; the longest spelling at this point
 /// wins. Any other character is neither in the set nor declared: an unexpected character (D91).
-fn scan_symbol(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> (RawKind, Option<LexErrorKind>) {
+fn scan_symbol(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> RawKind {
     let declared = config.symbols.iter().map(|symbol| {
         let kind = match symbol {
             Symbol::LBracket => RawKind::LBracket,
@@ -594,12 +585,12 @@ fn scan_symbol(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> (RawKind, Opt
         .max_by_key(|(spelling, _)| spelling.len());
     if let Some((spelling, kind)) = longest {
         cursor.advance_by(spelling.len());
-        return (kind, None);
+        return kind;
     }
 
     let width = cursor.current_char_len();
     cursor.advance_by(width);
-    (RawKind::Unknown, Some(LexErrorKind::UnexpectedCharacter))
+    RawKind::Unknown
 }
 
 #[cfg(test)]

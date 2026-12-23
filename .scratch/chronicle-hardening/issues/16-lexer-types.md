@@ -1,7 +1,7 @@
 # Hardening-16 Lexer types that cannot be wrong
 
 Type: task
-Status: open
+Status: in progress (part 1 of 3 done)
 Blocked by: none
 
 ## Goal
@@ -30,3 +30,17 @@ Tests first (conventions.md); token snapshots unchanged.
 ## Docs
 
 - `chronicle-lexer/LEXING.md`; roadmap.md known gaps; D91 if ruled
+
+## Answer (part 1; parts 2 and 3 are open)
+
+Built on 23 December 2026.
+
+**Part 1, defects on tokens.** The finding was real in shape, not in behaviour: eleven functions returned a kind and an optional error, and only two of them could ever give one.
+
+- `RawKind::BlockComment` holds a `CommentEnd` (closed or unterminated), and `RawKind::Unknown` means an unexpected character by itself. `RawToken` has no error field any more; `Lexer::next_token` reads the error from the kind.
+- `continuation_gap`, `one_string_extent` (now `closed_part_len`) and `string_part_ranges` (now `closed_string_parts`) return an `Option`. What the `false` came with was never used.
+- Unterminated strings and quoted names, and malformed numbers and words, are found when the token is classified (`classify_candidate`), not in `scanner.rs`. That code is unchanged.
+
+No token, span or public item changed. The unterminated comment's span and an unclosed string in `string_parts` had no test; both have one now.
+
+**Speed**, before and after, three alternating rounds over the benchmark's 34 cases: lexing 1% and parsing 0.6% faster, about the size of the noise.
