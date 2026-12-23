@@ -1,0 +1,28 @@
+# cargo-deny, the dependency audit CI runs (.github/workflows/ci.yml). The binary is pinned in
+# //bazel/tools:tools.lock.json. From the repository root:
+#
+#   bazel run --run_under="cd $PWD/rust &&" //bazel/tools/lint:cargo_deny -- \
+#     --locked check advisories bans sources
+#
+# The `licenses` check is not run: no licence policy has been decided.
+
+[graph]
+# Audit what any feature or target would pull in, not only this machine's build.
+all-features = true
+
+[advisories]
+# A yanked version in Cargo.lock fails the audit, like a vulnerability.
+yanked = "deny"
+
+[bans]
+# Two versions of one crate are common through third-party dependencies: report, do not fail.
+multiple-versions = "warn"
+# Not checked: to cargo-deny, a path dependency between workspace crates that names no version is
+# a wildcard, and `allow-wildcard-paths` excuses only crates marked `publish = false`, which the
+# Chronicle crates are not. Deny once they are, or their path dependencies carry versions.
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

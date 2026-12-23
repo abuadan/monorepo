@@ -1,7 +1,7 @@
 # Hardening-08 CI runs what a contributor runs
 
 Type: task
-Status: open
+Status: in progress (built; to be seen failing in CI on a branch the user pushes)
 Blocked by: none
 
 ## Goal
@@ -24,3 +24,52 @@ Every push is checked by the commands conventions.md names.
 ## Docs
 
 - conventions.md ("Verify"), CLAUDE.md (hooks)
+
+## Answer
+
+Built on 23 December 2026. **Open:** the four failures have not been seen in CI, and nothing has run on Linux. Both need a branch the user pushes.
+
+- **CI** (`.github/workflows/ci.yml`) has three jobs on every push and pull request, on `ubuntu-24.04`: Cargo (formatting, clippy with `-D warnings`, tests with doc tests, `cargo doc` with `RUSTDOCFLAGS=-D warnings`), Bazel (`bazel test --config=ci //...`) and the audit. The one action is `actions/checkout`, pinned by commit; Bazelisk is downloaded and checked against its sha256; Rust is the `rust-toolchain.toml` pin. `permissions: contents: read`, no secrets, no cache.
+- **Lint levels** in `rust/Cargo.toml` are all `warn` or `allow`: `[lints.rust] warnings = "deny"` is gone, and clippy's `all` and the six named lints moved from `deny` to `warn`, because a toolchain update can make any of them fire in new places. `.bazelrc` passes `-Dwarnings` to every Bazel clippy action, so Bazel is as strict as before. Without that line a rustc warning passes a Bazel build.
+- **Rustdoc** read the old `warnings = "deny"` too: without `RUSTDOCFLAGS`, a broken doc link is now only a warning.
+- **Audit:** cargo-deny 0.22.3, pinned in `tools.lock.json` (macOS arm64, Linux arm64 and x86_64; there is no x86_64 macOS release), configured in `rust/deny.toml`: advisories, bans and sources. No licence check, since no licence policy is decided. Wildcard versions are not denied: the path dependencies between crates count as wildcards while the crates are publishable.
+- **`pre-push`** builds `//rust/...` and runs its tests, without `chronicle_cli_lib_test` (about 90 s) and tests with a `long` timeout (`long_chains_test`, about 170 s). The next slowest is `invariants_test`, about 12 s.
+- **`commit-msg`** is deleted. **`.bazelignore`** lists `.claude/worktrees`, so `bazel query //...` no longer walks into nested checkouts.
+
+**The audit fails today.** `serde`, `serde_core` and `serde_derive` 1.0.229 are yanked, and `deny.toml` denies yanked versions. There is no security advisory. On a copy of `rust/`, `cargo update -p serde --precise 1.0.230` made the audit pass.
+
+**To see CI fail**, push each of these on a branch of its own, with `git commit --no-verify` and `git push --no-verify`, since the hooks stop some of them:
+
+1. formatting, appended to `rust/crates/acme-dialect/src/lib.rs`:
+
+   ```rust
+   /// Probe.
+   pub fn probe( ) {}
+   ```
+
+2. a lint, appended to the same file:
+
+   ```rust
+   /// Probe.
+   pub fn probe(bytes: &[u8]) -> bool {
+       bytes.len() == 0
+   }
+   ```
+
+3. a failing test, appended to `rust/crates/acme-dialect/tests/check_command.rs`:
+
+   ```rust
+   #[test]
+   fn probe_fails() {
+       assert_eq!(1 + 1, 3);
+   }
+   ```
+
+4. a failing doc test, appended to `rust/crates/acme-dialect/src/lib.rs` (only the Cargo job sees it: the crate has no `rust_doc_test`):
+
+   ````rust
+   /// ```
+   /// assert_eq!(1 + 1, 3);
+   /// ```
+   pub fn probe() {}
+   ````

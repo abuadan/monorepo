@@ -1,0 +1,90 @@
+# What a contributor runs (rust/crates/chronicle/conventions.md, "Verify"), on every push and
+# pull request. Tools come from Bazel (.bazelversion, //bazel/tools) or from the Rust toolchain
+# pinned in rust/rust-toolchain.toml.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request replaces the running one.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BAZELISK_VERSION: v1.31.0
+  BAZELISK_SHA256: 37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1
+
+jobs:
+  cargo:
+    name: cargo (format, clippy, tests, docs)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: rust
+    env:
+      # Rustdoc warnings (broken and private doc links) fail `cargo doc`; rustdoc also reads this for doc tests.
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests and doc tests
+        run: cargo test --locked
+      - name: Docs
+        run: cargo doc --locked --no-deps
+
+  bazel:
+    name: bazel (build and test, --config=ci)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Bazelisk
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/bin/bazel" \
+            "https://github.com/bazelbuild/bazelisk/releases/download/$BAZELISK_VERSION/bazelisk-linux-amd64"
+          echo "$BAZELISK_SHA256  $RUNNER_TEMP/bin/bazel" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/bin/bazel"
+          echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+      - name: Build and test
+        run: bazel test --config=ci //...
+
+  audit:
+    name: dependency audit (cargo-deny)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        working-directory: rust
+        run: rustup toolchain install
+      - name: Install Bazelisk
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/bin/bazel" \
+            "https://github.com/bazelbuild/bazelisk/releases/download/$BAZELISK_VERSION/bazelisk-linux-amd64"
+          echo "$BAZELISK_SHA256  $RUNNER_TEMP/bin/bazel" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/bin/bazel"
+          echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+      - name: Advisories, bans and sources
+        # cargo-deny calls `cargo metadata`, so it runs in rust/, where rustup picks the pin.
+        run: >-
+          bazel run --run_under="cd $GITHUB_WORKSPACE/rust &&"
+          //bazel/tools/lint:cargo_deny -- --locked check advisories bans sources

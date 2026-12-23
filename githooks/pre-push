@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Build Rust with clippy (`build --config=clippy` in .bazelrc) before pushing
-# commits that touch rust/. Skip once with `git push --no-verify`.
+# Before pushing commits that touch rust/: build all of it with clippy (`build
+# --config=clippy` in .bazelrc) and run its fast tests. CI runs the slow ones.
+# Skip once with `git push --no-verify`.
 
 # Git runs this with bash (the line above). Started by hand from another shell
 # (zsh, dash, or macOS `sh`, which is bash in POSIX mode without process
@@ -24,7 +25,16 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
   if grep -q '^rust/' <<<"$changed"; then touches_rust=true; fi
 done
 
+# Slow tests, run by CI only. Tests with a `long` or `eternal` timeout are left
+# out by the filter below; name here any other that takes more than 30 seconds.
+# chronicle_cli_lib_test takes about a minute and a half.
+slow=(-//rust/crates/chronicle-cli:chronicle_cli_lib_test)
+
 if $touches_rust; then
+  quiet=('--ui_event_filters=-info,-debug' --noshow_progress --show_result=0)
   echo "pre-push: bazel build //rust/... (rustc + clippy)" >&2
-  bazel build --ui_event_filters=-info,-debug --noshow_progress --show_result=0 //rust/...
+  bazel build "${quiet[@]}" //rust/...
+  echo "pre-push: bazel test //rust/... (fast tests)" >&2
+  bazel test "${quiet[@]}" --test_timeout_filters=-long,-eternal \
+    --test_summary=terse -- //rust/... "${slow[@]}"
 fi

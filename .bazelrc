@@ -60,6 +60,9 @@ build:check --config=rustfmt
 
 # always run clippy
 build --config=clippy
+# rust/Cargo.toml's lint levels are `warn`, so that a toolchain update does not break a Cargo
+# build. Bazel stays strict: any rustc or clippy warning fails the clippy action.
+build --@rules_rust//rust/settings:clippy_flags=-Dwarnings
 
 build:ci --keep_going --experimental_scale_timeouts=3 --config=check --config=lint
 

@@ -12,7 +12,7 @@ package(default_visibility = ["//:__subpackages__"])
 
 exports_files(["ktlint-baseline.xml"])
 
-# Linters run by githooks/pre-commit on staged files, e.g.
+# Linters run by githooks/pre-commit on staged files (cargo_deny: by CI), e.g.
 #   bazel run //bazel/tools/lint:hadolint -- "$PWD/Dockerfile"
 # Native tools are pinned in //bazel/tools:tools.lock.json (rules_multitool),
 # JVM tools in //bazel/tools:jvm_tools_install.json (rules_jvm_external).
@@ -20,6 +20,17 @@ exports_files(["ktlint-baseline.xml"])
 alias(
     name = "buildifier",
     actual = "@buildifier_prebuilt//:buildifier",
+)
+
+# The dependency audit, run by CI and configured in //rust:deny.toml. It calls `cargo metadata`,
+# so run it from rust/, where rustup picks the pinned toolchain:
+#   bazel run --run_under="cd $PWD/rust &&" //bazel/tools/lint:cargo_deny -- \
+#     --locked check advisories bans sources
+# Manual: there is no x86_64 macOS release to pin, so `//...` must not ask for one.
+alias(
+    name = "cargo_deny",
+    actual = "@multitool//tools/cargo-deny",
+    tags = ["manual"],
 )
 
 alias(
