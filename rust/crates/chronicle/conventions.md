@@ -16,7 +16,7 @@ Rules every change follows. The API and error rules come from Roman Kashitsyn's 
 
   From the repository root:
   - `bazel test //rust/crates/...`. Clippy runs with `-Dwarnings` on every Bazel build (`.bazelrc`). CI runs `bazel test --config=ci //...`, which adds the formatting and lint checks over the whole repository
-  - after a dependency change, the audit CI runs (`rust/deny.toml`): `bazel run --run_under="cd $PWD/rust &&" //bazel/tools/lint:cargo_deny -- --locked check advisories bans sources`
+  - after a dependency change, the audit CI runs (`rust/deny.toml`): `bazel run --run_under="cd $PWD/rust &&" //bazel/tools/lint:cargo_deny -- --locked check advisories bans licenses sources`
 
   Passing checks do not imply broad SQL support; `cargo run -p chronicle-benchmark --bin corpus_report`, from `rust/`, measures the coverage that README.md and roadmap.md state.
 - **One ticket, or one part of a ticket, per commit**, so that each can be read, checked and reverted on its own.
@@ -36,7 +36,7 @@ These are not rules but fallbacks, used to check that a change stays consistent 
 
 ## Writing documents and tickets
 
-- **Cite decisions by number** (D1 to D91), not by date.
+- **Cite decisions by number** (D1 to D92), not by date.
 - **Point at code by name, never by line number.** Cite the function, struct, enum, trait or impl (`lower_select` in `chronicle-ast/src/lower.rs`, `impl PartialEq for Syntax`), and a document by its section (README.md, "Today"). Line numbers shift with every edit, so a `file:line` in a document or ticket goes stale. Example diagnostic output, which prints locations, is not a citation.
 - **One purpose per document.** decisions.md says what is decided, design.md how it is built and why, roadmap.md when and what state (verification results included), GLOSSARY.md what words mean, the README what Chronicle is and what runs today. A crate doc (`chronicle-lexer/LEXING.md`, a crate README) explains how that crate applies the decisions. It records no decisions and no open work, and its "Where the code is today" points to tickets. Only the roadmap and tickets say what is open.
 - **Rewrite, don't patch** (D44): a document that has drifted from the decisions is rewritten from them, not corrected section by section. There are no length targets; remove what is stale or wrong.

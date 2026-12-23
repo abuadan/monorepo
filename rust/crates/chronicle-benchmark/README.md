@@ -10,7 +10,8 @@ currently parses. Each case has exactly two fields: `id` and `sql`.
   hand-written cases and the frozen corpus of real-world statements
   ([below](#the-frozen-postgres-corpus)). It is guarded by `corpus/postgres_accepted.txt`, a
   generated list of the case IDs the dialect accepts (see the ratchet below).
-- `corpus/licenses/<source>.txt`: the licence of each source of the frozen corpus.
+- `corpus/licenses/<source>.txt`: the licence of each source of the frozen corpus and, in
+  `sqlparser_rs.txt` with its notice, of the upstream corpus.
 - `corpus/snowflake.jsonl`: examples parsed with `chronicle_dialects::snowflake::dialect()`.
 - `corpus/{bigquery,databricks,hive}.jsonl`: examples for
   dialects that do not yet have Chronicle configurations. These stay as

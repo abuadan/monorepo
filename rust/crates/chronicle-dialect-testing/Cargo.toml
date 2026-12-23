@@ -1,14 +1,17 @@
 [package]
 name = "chronicle-dialect-testing"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
 
 [dependencies]
-chronicle-diagnostics = { path = "../chronicle-diagnostics" }
-chronicle-authoring = { path = "../chronicle-authoring" }
+chronicle-diagnostics = { workspace = true }
+chronicle-authoring = { workspace = true }
 
 [dev-dependencies]
-chronicle-dialects = { path = "../chronicle-dialects" }
+chronicle-dialects = { workspace = true }
 
 [lints]
 workspace = true

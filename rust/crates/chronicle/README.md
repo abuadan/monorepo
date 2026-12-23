@@ -130,7 +130,7 @@ Dialect differences end at lowering; everything above it is written once for eve
 
 | File | Read it for |
 |---|---|
-| [decisions.md](decisions.md) | every standing decision, numbered D1 to D91 |
+| [decisions.md](decisions.md) | every standing decision, numbered D1 to D92 |
 | [design.md](design.md) | how Chronicle is built and why: the crate map, the structures, the dialect model, the catalog, checks and comparison |
 | [roadmap.md](roadmap.md) | what is built, the milestones, open questions and known gaps |
 | [GLOSSARY.md](GLOSSARY.md) | the terms Chronicle uses |
@@ -139,3 +139,7 @@ Dialect differences end at lowering; everything above it is written once for eve
 | [`chronicle-language/KEYWORDS.md`](../chronicle-language/KEYWORDS.md) | the keyword list and reserved words |
 | [`chronicle-parser/README.md`](../chronicle-parser/README.md) | the grammar, recovery and tree building |
 | [`chronicle-benchmark/README.md`](../chronicle-benchmark/README.md) | the corpus, reports and benchmarks |
+
+## Licence
+
+Chronicle is offered under the GNU Lesser General Public License, version 3 only: [COPYING.LESSER](../../COPYING.LESSER), which builds on the GNU General Public License, version 3 ([COPYING](../../COPYING)). It covers everything under `rust/`, except the SQL that `chronicle-benchmark` copies from other projects, which keeps [its sources' licences](../chronicle-benchmark/corpus/licenses). The rest of the repository has its own licence. The decision is D92.

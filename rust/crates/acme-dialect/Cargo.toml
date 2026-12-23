@@ -2,17 +2,19 @@
 # uses only what a user has, the `chronicle` facade and `chronicle_cli::run`.
 [package]
 name = "acme-dialect"
-version = "0.1.0"
-edition = "2024"
-publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
 
 [[bin]]
 name = "acme"
 path = "src/main.rs"
 
 [dependencies]
-chronicle = { path = "../chronicle" }
-chronicle-cli = { path = "../chronicle-cli" }
+chronicle = { workspace = true }
+chronicle-cli = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

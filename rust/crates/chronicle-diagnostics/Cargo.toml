@@ -1,10 +1,13 @@
 [package]
 name = "chronicle-diagnostics"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
 
 [dependencies]
-chronicle-source = { path = "../chronicle-source" }
+chronicle-source = { workspace = true }
 unicode-width = { workspace = true }
 
 [lints]

@@ -1,13 +1,16 @@
 [package]
 name = "chronicle-views"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
 
 [dependencies]
-chronicle-language = { path = "../chronicle-language" }
-chronicle-lexer = { path = "../chronicle-lexer" }
-chronicle-syntax = { path = "../chronicle-syntax" }
-chronicle-types = { path = "../chronicle-types" }
+chronicle-language = { workspace = true }
+chronicle-lexer = { workspace = true }
+chronicle-syntax = { workspace = true }
+chronicle-types = { workspace = true }
 
 [lints]
 workspace = true

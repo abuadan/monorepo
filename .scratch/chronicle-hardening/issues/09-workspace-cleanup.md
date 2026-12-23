@@ -1,7 +1,7 @@
 # Hardening-09 The workspace holds only what Chronicle uses
 
 Type: task
-Status: in progress (parts 1 and 2 of 3 done)
+Status: in progress (all but the lint line of part 3 done)
 Blocked by: none
 
 ## Goal
@@ -38,7 +38,7 @@ Blocked by: none
 
 - CLAUDE.md ("Repo layout" names `WORKSPACE` and `bindings/*`); R4 names the per-crate lint line
 
-## Answer (parts 1 and 2; part 3 is open)
+## Answer (all but the lint line of part 3)
 
 Built on 23 December 2026.
 
@@ -50,3 +50,14 @@ Built on 23 December 2026.
 **Part 2, Bazel leftovers.** Deleted: the empty root `WORKSPACE` and `rust/Cargo.bazel.lock`, the `crate_index` repository, and the commented-out Rust blocks in `MODULE.bazel` and `rust/BUILD.bazel`, which keeps its `exports_files`. Nothing named `crate_index`. `bazel query //...` lists the same targets before and after; only the Rust ones were built.
 
 Seen and left, as the ticket does not name them: the `gazelle:rust_cargo_lockfile` line in the root `BUILD.bazel` (there is no root `Cargo.lock`), and a commented-out `":WORKSPACE"` in `go/BUILD`.
+
+**Part 3, shared settings.** `[workspace.package]` states the version, edition, `rust-version`, licence and `publish = false` once, and `[workspace.dependencies]` holds every dependency, the path crates included. `Cargo.lock` is unchanged.
+
+- **Licence:** the user chose LGPL 3.0 for Chronicle only (D92). The texts are `rust/COPYING.LESSER` and `rust/COPYING`.
+- **`rust-version`** is the pinned toolchain's: no older one is tested.
+- **`publish = false`** now covers every crate, as none is published. So the audit can reject wildcard versions (`wildcards = "deny"`), which waited for it.
+- **The audit checks licences.** Its list has no copyleft licence, to keep Apache-2.0 open for later (D92). Seen failing with MIT taken off the list.
+- The sqlparser-rs corpus had no licence text beside it, as the other sources do. It has one now.
+- **Tests**, asked for by the user: every crate takes the workspace's licence, both licence texts are whole (`chronicle/tests/licence.rs`), and every source of copied SQL has its licence text (`chronicle-benchmark`). A new crate cannot be missed, as the list is compared with `Cargo.lock`. Each was seen failing first.
+
+**Open:** the `unwrap_used` and `expect_used` line in each `lib.rs`, which becomes a workspace lint with R4's text. It waits for M20-28 part 2, which edits the same crates.

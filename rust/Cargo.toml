@@ -2,12 +2,42 @@
 members = ["crates/*"]
 resolver = "2"
 
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# The oldest toolchain the checks have run on: the pinned one (rust-toolchain.toml).
+rust-version = "1.100"
+# Chronicle only; the rest of the repository has its own licence (chronicle/decisions.md D92).
+license = "LGPL-3.0-only"
+# Nothing is published yet.
+publish = false
+
 [workspace.dependencies]
+chronicle = { path = "crates/chronicle" }
+chronicle-ast = { path = "crates/chronicle-ast" }
+chronicle-authoring = { path = "crates/chronicle-authoring" }
+chronicle-binder = { path = "crates/chronicle-binder" }
+chronicle-catalog = { path = "crates/chronicle-catalog" }
+chronicle-cli = { path = "crates/chronicle-cli" }
+chronicle-diagnostics = { path = "crates/chronicle-diagnostics" }
+chronicle-dialect-testing = { path = "crates/chronicle-dialect-testing" }
+chronicle-dialects = { path = "crates/chronicle-dialects" }
+chronicle-language = { path = "crates/chronicle-language" }
+chronicle-lexer = { path = "crates/chronicle-lexer" }
+chronicle-parser = { path = "crates/chronicle-parser" }
+chronicle-source = { path = "crates/chronicle-source" }
+chronicle-syntax = { path = "crates/chronicle-syntax" }
+chronicle-types = { path = "crates/chronicle-types" }
+chronicle-views = { path = "crates/chronicle-views" }
+
 clap = "4.5.4"
+criterion = "0.8"
+rowan = "0.17"
 serde = "1.0.160"
 serde_json = "1.0"
 stacker = "0.1.25"
 tempfile = "3.5.0"
+unicode-properties = { version = "0.1.5", default-features = false }
 unicode-width = { version = "0.2.3", default-features = false }
 
 [profile.dev]

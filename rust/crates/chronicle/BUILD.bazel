@@ -122,6 +122,38 @@ rust_test(
     ],
 )
 
+# Cargo integration test: tests/licence.rs (every crate states the licence, D92).
+rust_test(
+    name = "licence_test",
+    srcs = ["tests/licence.rs"],
+    compile_data = [
+        "//rust:COPYING",
+        "//rust:COPYING.LESSER",
+        "//rust:Cargo.lock",
+        "//rust:Cargo.toml",
+        "//rust/crates/acme-dialect:Cargo.toml",
+        "//rust/crates/chronicle:Cargo.toml",
+        "//rust/crates/chronicle-ast:Cargo.toml",
+        "//rust/crates/chronicle-authoring:Cargo.toml",
+        "//rust/crates/chronicle-benchmark:Cargo.toml",
+        "//rust/crates/chronicle-binder:Cargo.toml",
+        "//rust/crates/chronicle-catalog:Cargo.toml",
+        "//rust/crates/chronicle-cli:Cargo.toml",
+        "//rust/crates/chronicle-diagnostics:Cargo.toml",
+        "//rust/crates/chronicle-dialect-testing:Cargo.toml",
+        "//rust/crates/chronicle-dialects:Cargo.toml",
+        "//rust/crates/chronicle-language:Cargo.toml",
+        "//rust/crates/chronicle-lexer:Cargo.toml",
+        "//rust/crates/chronicle-parser:Cargo.toml",
+        "//rust/crates/chronicle-source:Cargo.toml",
+        "//rust/crates/chronicle-syntax:Cargo.toml",
+        "//rust/crates/chronicle-types:Cargo.toml",
+        "//rust/crates/chronicle-views:Cargo.toml",
+    ],
+    edition = "2024",
+    lint_config = ":lints",
+)
+
 rust_doc_test(
     name = "chronicle_doc_test",
     crate = ":chronicle",

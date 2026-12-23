@@ -47,6 +47,7 @@ rust_binary(
 
 rust_test(
     name = "chronicle_benchmark_test",
+    compile_data = glob(["corpus/licenses/*.txt"]),
     crate = ":chronicle-benchmark",
     lint_config = ":lints",
     deps = [

@@ -1,7 +1,10 @@
 [package]
 name = "chronicle-cli"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
 
 [lib]
 name = "chronicle_cli"
@@ -14,13 +17,13 @@ path = "src/main.rs"
 doc = false
 
 [dependencies]
-chronicle = { path = "../chronicle" }
-chronicle-ast = { path = "../chronicle-ast" }
-chronicle-binder = { path = "../chronicle-binder" }
-chronicle-catalog = { path = "../chronicle-catalog" }
-chronicle-diagnostics = { path = "../chronicle-diagnostics" }
-chronicle-dialects = { path = "../chronicle-dialects" }
-chronicle-source = { path = "../chronicle-source" }
+chronicle = { workspace = true }
+chronicle-ast = { workspace = true }
+chronicle-binder = { workspace = true }
+chronicle-catalog = { workspace = true }
+chronicle-diagnostics = { workspace = true }
+chronicle-dialects = { workspace = true }
+chronicle-source = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]

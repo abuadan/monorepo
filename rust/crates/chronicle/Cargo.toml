@@ -1,14 +1,17 @@
 [package]
 name = "chronicle"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
 
 [dependencies]
-chronicle-authoring = { path = "../chronicle-authoring" }
-chronicle-ast = { path = "../chronicle-ast" }
-chronicle-catalog = { path = "../chronicle-catalog" }
-chronicle-binder = { path = "../chronicle-binder" }
-chronicle-dialects = { path = "../chronicle-dialects" }
+chronicle-authoring = { workspace = true }
+chronicle-ast = { workspace = true }
+chronicle-catalog = { workspace = true }
+chronicle-binder = { workspace = true }
+chronicle-dialects = { workspace = true }
 
 [lints]
 workspace = true

@@ -406,6 +406,41 @@ mod tests {
         assert_eq!(digest(frozen), 0x8f19_dc52_57a8_f5ed, "{FROZEN}");
     }
 
+    /// D92: SQL copied from another project keeps that project's licence, so its text is here.
+    #[test]
+    fn every_source_of_copied_sql_has_its_licence() {
+        for source in PostgresSource::ALL {
+            let (text, licence) = match source {
+                PostgresSource::Hatchet => (
+                    include_str!("../corpus/licenses/hatchet.txt"),
+                    "Permission is hereby granted, free of charge",
+                ),
+                PostgresSource::Kratos => (
+                    include_str!("../corpus/licenses/kratos.txt"),
+                    "Apache License",
+                ),
+                PostgresSource::SupabaseStorage => (
+                    include_str!("../corpus/licenses/supabase_storage.txt"),
+                    "Apache License",
+                ),
+                PostgresSource::Pgwatch => (
+                    include_str!("../corpus/licenses/pgwatch.txt"),
+                    "Redistribution and use in source and binary forms",
+                ),
+                PostgresSource::GitLab => (
+                    include_str!("../corpus/licenses/gitlab.txt"),
+                    "Permission is hereby granted, free of charge",
+                ),
+            };
+            assert!(text.contains(licence), "{source:?}");
+        }
+
+        let upstream = include_str!("../corpus/licenses/sqlparser_rs.txt");
+        for part in ["Apache DataFusion sqlparser-rs", "Apache License"] {
+            assert!(upstream.contains(part), "sqlparser-rs: {part}");
+        }
+    }
+
     /// M20-18: a case that names no source is one of the two hand-written ones, so a mistyped
     /// source cannot leave the frozen corpus's rate unnoticed.
     #[test]

@@ -2,9 +2,7 @@
 # //bazel/tools:tools.lock.json. From the repository root:
 #
 #   bazel run --run_under="cd $PWD/rust &&" //bazel/tools/lint:cargo_deny -- \
-#     --locked check advisories bans sources
-#
-# The `licenses` check is not run: no licence policy has been decided.
+#     --locked check advisories bans licenses sources
 
 [graph]
 # Audit what any feature or target would pull in, not only this machine's build.
@@ -17,10 +15,17 @@ yanked = "deny"
 [bans]
 # Two versions of one crate are common through third-party dependencies: report, do not fail.
 multiple-versions = "warn"
-# Not checked: to cargo-deny, a path dependency between workspace crates that names no version is
-# a wildcard, and `allow-wildcard-paths` excuses only crates marked `publish = false`, which the
-# Chronicle crates are not. Deny once they are, or their path dependencies carry versions.
-wildcards = "allow"
+# A path dependency between workspace crates names no version. That is allowed only because the
+# crates are `publish = false`.
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[licenses]
+# What a dependency's licence may be. Copyleft ones are left out on purpose, the LGPL too: a
+# dependency under one would stop Chronicle from being offered under another licence later (D92).
+allow = ["Apache-2.0", "Apache-2.0 WITH LLVM-exception", "MIT", "Unicode-3.0"]
+# Chronicle's own crates, which are not published, state their licence in Cargo.toml.
+private = { ignore = true }
 
 [sources]
 unknown-registry = "deny"

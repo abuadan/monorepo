@@ -110,8 +110,8 @@ jobs:
           echo "$BAZELISK_SHA256  $RUNNER_TEMP/bin/bazel" | sha256sum --check
           chmod +x "$RUNNER_TEMP/bin/bazel"
           echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
-      - name: Advisories, bans and sources
+      - name: Advisories, bans, licences and sources
         # cargo-deny calls `cargo metadata`, so it runs in rust/, where rustup picks the pin.
         run: >-
           bazel run --run_under="cd $GITHUB_WORKSPACE/rust &&"
-          //bazel/tools/lint:cargo_deny -- --locked check advisories bans sources
+          //bazel/tools/lint:cargo_deny -- --locked check advisories bans licenses sources

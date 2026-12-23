@@ -1,10 +1,13 @@
 [package]
 name = "chronicle-syntax"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
 
 [dependencies]
-rowan = "0.17"
+rowan = { workspace = true }
 stacker = { workspace = true }
 
 [lints]
