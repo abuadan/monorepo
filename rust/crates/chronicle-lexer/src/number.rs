@@ -8,6 +8,7 @@ use crate::config::{
     DigitLedRun, DigitSeparators, LengthMultipliers, NumberForms, PointNumbers, RadixIntegers,
 };
 use crate::shape::{Multiplier, NumberShape, Radix};
+use std::fmt;
 
 /// The length in bytes of the longest number `text` starts with, or 0 if it starts with none.
 pub(crate) fn number_len(text: &str, forms: NumberForms) -> usize {
@@ -97,6 +98,17 @@ pub enum WholeNumberError {
     /// It is larger than [`u64::MAX`].
     TooLarge,
 }
+
+impl fmt::Display for WholeNumberError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotWhole => f.write_str("not a whole number"),
+            Self::TooLarge => write!(f, "a whole number larger than {}", u64::MAX),
+        }
+    }
+}
+
+impl std::error::Error for WholeNumberError {}
 
 /// The value of a whole number as written, in any form a dialect can declare: `10`, `1_000`,
 /// `0x1F`.
@@ -261,6 +273,23 @@ mod tests {
         assert_eq!(number_len("0x1F", hex), 4);
         assert_eq!(number_len("0o17", hex), 1);
         assert_eq!(number_len("0b1", hex), 1);
+    }
+
+    #[test]
+    fn a_whole_number_error_says_what_is_wrong_without_the_number() {
+        /// Exhaustive, so that a new variant does not compile until it is handled here
+        /// (conventions.md R11).
+        fn message(error: WholeNumberError) -> &'static str {
+            match error {
+                WholeNumberError::NotWhole => "not a whole number",
+                WholeNumberError::TooLarge => "a whole number larger than 18446744073709551615",
+            }
+        }
+        for text in ["1.5", "18446744073709551616"] {
+            let error = whole_number(text).unwrap_err();
+            let boxed: Box<dyn std::error::Error + Send + Sync> = Box::new(error);
+            assert_eq!(boxed.to_string(), message(error), "{text}");
+        }
     }
 
     #[test]

@@ -98,8 +98,7 @@ impl SourceMap {
             }
         }
         // Only once the whole text is known to fit are the places in it offsets.
-        let text = OwnedSourceText::try_from(text.into_boxed_str())
-            .map_err(SourceMapError::SourceTooLarge)?;
+        let text = OwnedSourceText::try_from(text.into_boxed_str())?;
         let copies = copies.into_iter().map(|(start, original)| Copied {
             start: offset(start),
             original,
@@ -546,17 +545,5 @@ mod tests {
             }
         }
         assert!(mapped_away > 1_000 && cuts > 1_000, "{mapped_away} {cuts}");
-    }
-
-    #[test]
-    fn errors_say_which_piece_was_refused() {
-        assert_eq!(
-            SourceMapError::UnknownFile(FileId(4)).to_string(),
-            "a piece names a source that is not registered (number 4)"
-        );
-        assert_eq!(
-            SourceMapError::PieceOutsideFile(span(FileId(4), 2, 9)).to_string(),
-            "a piece (bytes 2..9 of source number 4) is not text of its source"
-        );
     }
 }

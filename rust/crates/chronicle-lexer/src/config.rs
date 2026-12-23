@@ -154,6 +154,8 @@ impl fmt::Display for WordPrefixConflict {
     }
 }
 
+impl std::error::Error for WordPrefixConflict {}
+
 /// Why a declared string prefix's content and escape rule cannot be read together
 /// ([`StringPrefix::check`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -440,10 +442,10 @@ pub enum IdentifierContent {
 struct PrefixSpelling(Box<str>);
 
 impl PrefixSpelling {
-    fn new(text: &str) -> Result<Self, InvalidStringPrefix> {
+    fn new(text: &str) -> Result<Self, InvalidQuotePrefix> {
         let letters = text.strip_suffix('&').unwrap_or(text);
         if letters.is_empty() || !letters.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
-            return Err(InvalidStringPrefix(text.to_owned()));
+            return Err(InvalidQuotePrefix(text.to_owned()));
         }
         Ok(Self(text.into()))
     }
@@ -459,28 +461,29 @@ pub struct StringPrefix {
     escapes: Escapes,
 }
 
-/// A prefix that is empty or is not ASCII letters and digits with an optional final `&`.
+/// A prefix of a string or of a quoted identifier that is empty or is not ASCII letters and digits
+/// with an optional final `&`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InvalidStringPrefix(pub String);
+pub struct InvalidQuotePrefix(pub String);
 
-impl fmt::Display for InvalidStringPrefix {
+impl fmt::Display for InvalidQuotePrefix {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "`{}` is not a valid literal prefix (ASCII letters and digits, optionally ending in `&`)",
+            "`{}` cannot be written before a quote as a prefix (ASCII letters and digits, optionally ending in `&`)",
             self.0
         )
     }
 }
 
-impl std::error::Error for InvalidStringPrefix {}
+impl std::error::Error for InvalidQuotePrefix {}
 
 impl StringPrefix {
     pub fn new(
         spelling: &str,
         content: StringContent,
         escapes: Escapes,
-    ) -> Result<Self, InvalidStringPrefix> {
+    ) -> Result<Self, InvalidQuotePrefix> {
         Ok(Self {
             spelling: PrefixSpelling::new(spelling)?,
             content,
@@ -533,7 +536,7 @@ pub struct IdentifierPrefix {
 }
 
 impl IdentifierPrefix {
-    pub fn new(spelling: &str, content: IdentifierContent) -> Result<Self, InvalidStringPrefix> {
+    pub fn new(spelling: &str, content: IdentifierContent) -> Result<Self, InvalidQuotePrefix> {
         Ok(Self {
             spelling: PrefixSpelling::new(spelling)?,
             content,
@@ -569,7 +572,51 @@ mod tests {
         assert!(!config.declares(&Symbol::LongArrow));
     }
 
-    use super::{Escapes, IdentifierContent, IdentifierPrefix, StringContent, StringPrefix};
+    use super::{
+        Escapes, IdentifierContent, IdentifierPrefix, InvalidQuotePrefix, StringContent,
+        StringPrefix, StringPrefixConflict, WordPrefixConflict,
+    };
+
+    // The messages of the conflicts. Exhaustive, so that a new variant does not compile until it
+    // is handled here (conventions.md R11).
+
+    fn word_prefix_message(conflict: WordPrefixConflict) -> &'static str {
+        match conflict {
+            WordPrefixConflict::NotASymbol => "it is not a symbol",
+            WordPrefixConflict::CommonSymbol => {
+                "it is in the common lexical set, which no dialect changes"
+            }
+            WordPrefixConflict::Comment => "it starts a comment",
+            WordPrefixConflict::Parameter => "a declared parameter style reads it first",
+            WordPrefixConflict::IdentifierQuote => "a declared identifier quote reads it first",
+        }
+    }
+
+    fn string_prefix_message(conflict: StringPrefixConflict) -> &'static str {
+        match conflict {
+            StringPrefixConflict::UnicodeEscapesWithBackslashQuotes => {
+                "`UnicodeEscapes` content cannot have `DoubledOrBackslash` escapes: a backslash would be both a quote escape and the default Unicode escape character"
+            }
+        }
+    }
+
+    #[test]
+    fn a_conflict_is_an_error_that_says_what_is_wrong() {
+        fn said(error: impl std::error::Error + Send + Sync + 'static) -> String {
+            error.to_string()
+        }
+        for conflict in [
+            WordPrefixConflict::NotASymbol,
+            WordPrefixConflict::CommonSymbol,
+            WordPrefixConflict::Comment,
+            WordPrefixConflict::Parameter,
+            WordPrefixConflict::IdentifierQuote,
+        ] {
+            assert_eq!(said(conflict), word_prefix_message(conflict));
+        }
+        let conflict = StringPrefixConflict::UnicodeEscapesWithBackslashQuotes;
+        assert_eq!(said(conflict), string_prefix_message(conflict));
+    }
 
     #[test]
     fn a_prefix_is_ascii_letters_and_digits_with_an_optional_final_ampersand() {
@@ -582,10 +629,18 @@ mod tests {
             );
         }
         for invalid in ["", "&", "U&&", "&U", "é", "a b", "_x"] {
-            assert!(string(invalid).is_err(), "{invalid}");
-            assert!(
-                IdentifierPrefix::new(invalid, IdentifierContent::Text).is_err(),
-                "{invalid}"
+            // One mistake, so one error, whichever kind of quote the prefix is for.
+            let error = InvalidQuotePrefix(invalid.to_owned());
+            assert_eq!(string(invalid), Err(error.clone()));
+            assert_eq!(
+                IdentifierPrefix::new(invalid, IdentifierContent::Text),
+                Err(error.clone())
+            );
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "`{invalid}` cannot be written before a quote as a prefix (ASCII letters and digits, optionally ending in `&`)"
+                )
             );
         }
         assert!(string("U&").unwrap().is("u&"));
@@ -594,8 +649,18 @@ mod tests {
     /// The lexer validates its own configuration: each word prefix and each string prefix.
     #[test]
     fn check_rejects_an_invalid_word_prefix_and_an_invalid_string_prefix() {
-        use super::{LexicalConfigError, StringPrefixConflict, WordPrefixConflict};
+        use super::LexicalConfigError;
         use crate::Symbol;
+
+        /// Exhaustive, as the conflicts' messages are.
+        fn start(error: &LexicalConfigError) -> &'static str {
+            match error {
+                LexicalConfigError::InvalidWordPrefix { .. } => "`.` cannot be a word prefix: ",
+                LexicalConfigError::InvalidStringPrefix { .. } => {
+                    "`UE` cannot be a string prefix: "
+                }
+            }
+        }
 
         let valid = crate::test_config();
         assert_eq!(valid.check(), Ok(()));
@@ -612,7 +677,7 @@ mod tests {
                 conflict: WordPrefixConflict::CommonSymbol,
             }
         );
-        assert!(error.to_string().contains("`.` cannot be a word prefix"));
+        assert!(error.to_string().starts_with(start(&error)), "{error}");
 
         let ue = StringPrefix::new(
             "UE",
@@ -632,14 +697,7 @@ mod tests {
                 conflict: StringPrefixConflict::UnicodeEscapesWithBackslashQuotes,
             }
         );
-        let message = error.to_string();
-        for named in [
-            "`UE` cannot be a string prefix",
-            "UnicodeEscapes",
-            "DoubledOrBackslash",
-        ] {
-            assert!(message.contains(named), "{message}");
-        }
+        assert!(error.to_string().starts_with(start(&error)), "{error}");
         fn assert_error<E: std::error::Error + Clone + PartialEq + Eq + Send + Sync + 'static>() {}
         assert_error::<LexicalConfigError>();
     }

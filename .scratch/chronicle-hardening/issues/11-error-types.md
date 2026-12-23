@@ -1,7 +1,7 @@
 # Hardening-11 One error type per mistake
 
 Type: task
-Status: open
+Status: in progress (part 3 of 3 done; parts 1 and 2 are open)
 Blocked by: none
 
 ## Goal
@@ -29,3 +29,17 @@ Errors are typed, embedded once and keep their data (R1, R3, R9).
 
 - messages are unchanged, except those listed in the Answer
 - each public error enum has its exhaustive test helper (R11)
+
+## Answer (part 3; parts 1 and 2 are open)
+
+Built on 23 December 2026.
+
+- **`SourceMapError::SourceTooLarge`** holds the length (R3), as `ParseError` does, not the inner error. It has no `source()`, because no error is behind it any more. The message is unchanged.
+- **`SourceMap::add` loses nothing**, so that finding is dropped: the error it does not keep is the standard library's failed integer conversion, which says no more than `TooManyFiles` does.
+- **`InvalidQuotePrefix`** is the new name of `InvalidStringPrefix`, which `IdentifierPrefix::new` returned too: one mistake, one type. Its message no longer says "literal", which was wrong for a quoted identifier.
+- **`WordPrefixConflict` and `WholeNumberError`** are errors now. The second had no message either.
+- **Test helpers (R11):** every public error enum of the two crates has an exhaustive one.
+
+**Messages changed:** `is not a valid literal prefix (...)` is now `cannot be written before a quote as a prefix (...)`. No message a `chronicle` user sees changed: it is only for someone who defines a dialect.
+
+**Speed**, before and after, two alternating rounds over the benchmark's 34 cases: lexing 0.2% faster, parsing 0.5% slower, which is noise. A first round is left out, because the processor's clock speed dropped by a quarter during it. The one case that differed by more (`select_alias_as`) was level over five more rounds.

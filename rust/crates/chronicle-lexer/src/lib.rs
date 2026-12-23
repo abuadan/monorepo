@@ -17,7 +17,7 @@ mod symbol;
 
 pub use config::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarQuotes, DollarSign,
-    Escapes, IdentifierContent, IdentifierPrefix, IdentifierQuote, InvalidStringPrefix,
+    Escapes, IdentifierContent, IdentifierPrefix, IdentifierQuote, InvalidQuotePrefix,
     LeadingUnderscore, LengthMultipliers, LexicalConfig, LexicalConfigError, LineComment, Names,
     NumberForms, ParameterStyles, PointNumbers, RadixIntegers, Repertoire, StringContent,
     StringContinuation, StringPrefix, StringPrefixConflict, Whitespace, WordPrefixConflict,
@@ -727,6 +727,35 @@ mod tests {
     /// Single construction point for test lexers, under the named test configuration.
     fn lex(source: &str) -> Lexer<'_> {
         Lexer::new(SourceText::try_from(source).unwrap(), test_config())
+    }
+
+    /// What a lexical error says. Exhaustive, so that a new variant does not compile until it is
+    /// handled here (conventions.md R11).
+    fn message(kind: LexErrorKind) -> &'static str {
+        match kind {
+            LexErrorKind::UnexpectedCharacter => "unexpected character",
+            LexErrorKind::UnterminatedString => "unterminated string literal",
+            LexErrorKind::UnterminatedQuotedIdentifier => "unterminated quoted identifier",
+            LexErrorKind::UnterminatedBlockComment => "unterminated block comment",
+            LexErrorKind::UnterminatedDollarString => "unterminated dollar-quoted string",
+            LexErrorKind::InvalidName => "invalid name",
+            LexErrorKind::MalformedNumber => "malformed number",
+        }
+    }
+
+    #[test]
+    fn every_kind_of_lexical_error_says_what_is_wrong() {
+        for kind in [
+            LexErrorKind::UnexpectedCharacter,
+            LexErrorKind::UnterminatedString,
+            LexErrorKind::UnterminatedQuotedIdentifier,
+            LexErrorKind::UnterminatedBlockComment,
+            LexErrorKind::UnterminatedDollarString,
+            LexErrorKind::InvalidName,
+            LexErrorKind::MalformedNumber,
+        ] {
+            assert_eq!(kind.to_string(), message(kind));
+        }
     }
 
     #[test]

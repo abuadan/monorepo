@@ -244,7 +244,11 @@ impl SourceFile {
 pub enum SourceMapError {
     /// More files than `FileId` can number.
     TooManyFiles,
-    SourceTooLarge(SourceTooLarge),
+    /// The text of the file is longer than [`SourceText::MAX_LEN`] (from [`SourceTooLarge`]).
+    SourceTooLarge {
+        /// Its length in bytes.
+        len: usize,
+    },
     /// A [`Piece::Original`] names a file the map does not hold.
     UnknownFile(FileId),
     /// A [`Piece::Original`] goes past the end of its file or splits a character.
@@ -255,7 +259,7 @@ impl fmt::Display for SourceMapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TooManyFiles => f.write_str("too many source files"),
-            Self::SourceTooLarge(error) => error.fmt(f),
+            Self::SourceTooLarge { len } => SourceTooLarge { len: *len }.fmt(f),
             Self::UnknownFile(file) => write!(
                 f,
                 "a piece names a source that is not registered (number {})",
@@ -274,6 +278,12 @@ impl fmt::Display for SourceMapError {
 
 impl Error for SourceMapError {}
 
+impl From<SourceTooLarge> for SourceMapError {
+    fn from(error: SourceTooLarge) -> Self {
+        Self::SourceTooLarge { len: error.len }
+    }
+}
+
 /// The files of one analysis, numbered by [`FileId`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SourceMap {
@@ -287,8 +297,7 @@ impl SourceMap {
 
     /// Register a file and index its lines.
     pub fn add(&mut self, name: &str, text: impl Into<Box<str>>) -> Result<FileId, SourceMapError> {
-        let text =
-            OwnedSourceText::try_from(text.into()).map_err(SourceMapError::SourceTooLarge)?;
+        let text = OwnedSourceText::try_from(text.into())?;
         self.register(name, text, Origin::Added)
     }
 
@@ -501,16 +510,42 @@ mod tests {
     }
 
     #[test]
-    fn types_are_send_sync_and_errors_display() {
+    fn types_are_send_and_sync() {
         fn assert_send_sync<T: Send + Sync + 'static>() {}
         assert_send_sync::<LineIndex>();
         assert_send_sync::<SourceMap>();
         assert_send_sync::<SourceMapError>();
-        assert_eq!(
-            SourceMapError::TooManyFiles.to_string(),
-            "too many source files"
-        );
-        let too_large = SourceMapError::SourceTooLarge(SourceTooLarge { len: 5_000_000_000 });
-        assert!(too_large.to_string().contains("5000000000"));
+    }
+
+    /// What an error says. Exhaustive, so that a new variant does not compile until it is handled
+    /// here (conventions.md R11).
+    fn message(error: &SourceMapError) -> &'static str {
+        match error {
+            SourceMapError::TooManyFiles => "too many source files",
+            SourceMapError::SourceTooLarge { .. } => {
+                "source is 5000000000 bytes, which exceeds the supported maximum of 4294967295 bytes"
+            }
+            SourceMapError::UnknownFile(_) => {
+                "a piece names a source that is not registered (number 4)"
+            }
+            SourceMapError::PieceOutsideFile(_) => {
+                "a piece (bytes 2..9 of source number 4) is not text of its source"
+            }
+        }
+    }
+
+    #[test]
+    fn a_source_map_error_says_all_there_is_and_hides_no_cause() {
+        let file = FileId(4);
+        let range = TextRange::new(at(2), at(9));
+        for error in [
+            SourceMapError::TooManyFiles,
+            SourceMapError::from(SourceTooLarge { len: 5_000_000_000 }),
+            SourceMapError::UnknownFile(file),
+            SourceMapError::PieceOutsideFile(Span { file, range }),
+        ] {
+            assert_eq!(error.to_string(), message(&error));
+            assert!(error.source().is_none());
+        }
     }
 }
