@@ -243,7 +243,7 @@ fn lower_path(path: &SyntaxNode, dialect: &DialectNodes<'_>, file: FileId) -> Lo
     let mut parts: Vec<Ident> = Vec::with_capacity(names.len());
     for (text, node) in names {
         let text = text.ok_or_else(|| no_name(&node))?;
-        parts.extend(lower_name_part(text, &node, dialect, file));
+        parts.extend(lower_name_part(text, &node, dialect, file)?);
     }
     if parts.is_empty() {
         return Err(no_name(path));
@@ -263,76 +263,101 @@ fn written_text(node: &SyntaxNode) -> String {
 }
 
 /// One written name part: a single [`Ident`], or several when the dialect reads the text inside
-/// its quote as a dotted path (every part has the whole token's location).
+/// its quote as a dotted path (every part has the whole token's location). A part between two dots
+/// may be empty, as written: the binder reports it.
 fn lower_name_part(
     text: String,
     node: &SyntaxNode,
     dialect: &DialectNodes<'_>,
     file: FileId,
-) -> Vec<Ident> {
-    let loc = loc_of(node, file);
-    match unquoted(&text, node, dialect) {
-        Some((quote, value)) => match dialect.names.quoted_name(quote) {
-            QuotedName::OnePart => vec![Ident {
-                value,
-                quote: Quote::Delimited(quote),
-                loc,
-            }],
-            QuotedName::Path => value
-                .split('.')
-                .map(|segment| Ident {
-                    value: segment.to_owned(),
-                    quote: Quote::Delimited(quote),
-                    loc: loc.clone(),
-                })
-                .collect(),
-        },
-        None => vec![Ident {
-            value: text,
-            quote: Quote::Unquoted,
-            loc,
-        }],
-    }
+) -> Lowered<Vec<Ident>> {
+    let ident = lower_ident(text, node, dialect, file)?;
+    let Quote::Delimited(quote) = ident.quote else {
+        return Ok(vec![ident]);
+    };
+    Ok(match dialect.names.quoted_name(quote) {
+        QuotedName::OnePart => vec![ident],
+        QuotedName::Path => ident
+            .value
+            .split('.')
+            .map(|segment| Ident {
+                value: segment.to_owned(),
+                quote: ident.quote,
+                loc: ident.loc.clone(),
+            })
+            .collect(),
+    })
 }
 
 /// A name that is always one part (a column's): a quoted name keeps its quote, anything else is
 /// unquoted.
-fn lower_ident(text: String, node: &SyntaxNode, dialect: &DialectNodes<'_>, file: FileId) -> Ident {
-    let loc = loc_of(node, file);
-    match unquoted(&text, node, dialect) {
-        Some((quote, value)) => Ident {
-            value,
-            quote: Quote::Delimited(quote),
-            loc,
-        },
-        None => Ident {
-            value: text,
-            quote: Quote::Unquoted,
-            loc,
-        },
-    }
-}
-
-/// The value of the quoted name `text`, written in the name node `node`, and its quote. A
-/// prefixed name (`U&".."` in `ansi`) is read by the content its prefix declared: a name with
-/// Unicode escapes is decoded with the escape character its `UESCAPE` clause names, or `\`, and
-/// a plain-text one is what is between its quotes. `None` for an unquoted name, and for a name
-/// whose escapes the parser reported invalid (not reached today: a statement with a parse error
-/// lowers to `Statement::Error`).
-fn unquoted(
-    text: &str,
+fn lower_ident(
+    text: String,
     node: &SyntaxNode,
     dialect: &DialectNodes<'_>,
-) -> Option<(IdentifierQuote, String)> {
+    file: FileId,
+) -> Lowered<Ident> {
+    let (quote, value) = match read_name(&text, node, dialect) {
+        NameText::Unquoted => (Quote::Unquoted, text),
+        NameText::Quoted { quote, value } => (Quote::Delimited(quote), value),
+        NameText::Undecodable => {
+            return Err(UnexpectedShape {
+                node: node.kind(),
+                expected: ExpectedPart::Name,
+            });
+        }
+    };
+    Ok(Ident {
+        value,
+        quote,
+        loc: loc_of(node, file),
+    })
+}
+
+/// How a name is written.
+enum NameText {
+    Unquoted,
+    /// Its quote, and what the text in it means.
+    Quoted {
+        quote: IdentifierQuote,
+        value: String,
+    },
+    /// Quoted, with escapes that stand for no text. The parser reports such a name, unless a
+    /// dialect's hook took it with `ParserApi::bump_name`, which does not read escapes.
+    Undecodable,
+}
+
+/// Read the name `text`, written in the name node `node`. A prefixed name (`U&".."` in `ansi`) is
+/// read by the content its prefix declared: a name with Unicode escapes is decoded with the escape
+/// character its `UESCAPE` clause names, or `\`, and a plain-text one is what is between its quotes.
+fn read_name(text: &str, node: &SyntaxNode, dialect: &DialectNodes<'_>) -> NameText {
     if let Some(name) = unquote_identifier(text) {
-        return Some((name.quote, name.value.into_owned()));
+        return NameText::Quoted {
+            quote: name.quote,
+            value: name.value.into_owned(),
+        };
     }
-    // The prefix and its content are read from the token's shape, never from its text.
     let token = node
         .children_with_tokens()
         .filter_map(SyntaxElement::into_token)
-        .find(|token| token.kind() == SyntaxKind::QuotedIdentifier)?;
-    let shape = dialect.parse.shape(&token)?;
+        .find(|token| token.kind() == SyntaxKind::QuotedIdentifier);
+    let Some(token) = token else {
+        return NameText::Unquoted;
+    };
+    match prefixed_name(&token, node, dialect) {
+        Some((quote, value)) => NameText::Quoted { quote, value },
+        None => NameText::Undecodable,
+    }
+}
+
+/// The quote and the value of the prefixed name `token`, or `None` if it cannot be decoded.
+fn prefixed_name(
+    token: &SyntaxToken,
+    node: &SyntaxNode,
+    dialect: &DialectNodes<'_>,
+) -> Option<(IdentifierQuote, String)> {
+    // The prefix and its content are read from the token's shape, never from its text.
+    let shape = dialect.parse.shape(token)?;
     if let Shape::QuotedIdentifier(name) = shape
         && name.content() == IdentifierContent::Text
     {

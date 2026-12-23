@@ -8,6 +8,7 @@ use chronicle_source::Span;
 
 const UNKNOWN_TABLE: Code = Code::new("chronicle::bind::unknown_table");
 const TOO_MANY_NAME_PARTS: Code = Code::new("chronicle::bind::too_many_name_parts");
+const EMPTY_NAME_PART: Code = Code::new("chronicle::bind::empty_name_part");
 
 /// The kind of a [`BindError`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +17,8 @@ pub enum BindErrorKind {
     UnknownTable,
     /// The name has more parts than the dialect allows.
     TooManyNameParts,
+    /// A quoted path has nothing before, after or between its dots: `` `a..b` ``.
+    EmptyNamePart,
 }
 
 /// What a name with no schema was read as, when the dialect's own default schema filled it in.
@@ -62,6 +65,7 @@ enum Detail {
         allowed: u8,
         dialect: String,
     },
+    EmptyNamePart,
 }
 
 /// A problem found while binding a table reference.
@@ -107,11 +111,20 @@ impl BindError {
         }
     }
 
+    pub(crate) fn empty_name_part(span: Span, name: String) -> Self {
+        BindError {
+            span,
+            name,
+            detail: Detail::EmptyNamePart,
+        }
+    }
+
     /// Which problem this is.
     pub fn kind(&self) -> BindErrorKind {
         match self.detail {
             Detail::UnknownTable { .. } => BindErrorKind::UnknownTable,
             Detail::TooManyNameParts { .. } => BindErrorKind::TooManyNameParts,
+            Detail::EmptyNamePart => BindErrorKind::EmptyNamePart,
         }
     }
 
@@ -132,7 +145,7 @@ impl BindError {
     pub fn suggestion(&self) -> Option<&str> {
         match &self.detail {
             Detail::UnknownTable { alternatives, .. } => alternatives.suggestion.as_deref(),
-            Detail::TooManyNameParts { .. } => None,
+            Detail::TooManyNameParts { .. } | Detail::EmptyNamePart => None,
         }
     }
 
@@ -142,7 +155,7 @@ impl BindError {
     pub fn same_name(&self) -> Option<&SameName> {
         match &self.detail {
             Detail::UnknownTable { alternatives, .. } => Some(&alternatives.same_name),
-            Detail::TooManyNameParts { .. } => None,
+            Detail::TooManyNameParts { .. } | Detail::EmptyNamePart => None,
         }
     }
 
@@ -200,7 +213,8 @@ impl BindError {
                 default_schema: None,
                 ..
             }
-            | Detail::TooManyNameParts { .. } => None,
+            | Detail::TooManyNameParts { .. }
+            | Detail::EmptyNamePart => None,
         }
     }
 
@@ -231,6 +245,11 @@ impl BindError {
                     format!("at most {allowed} parts"),
                 ))
             }
+            Detail::EmptyNamePart => Diagnostic::error(EMPTY_NAME_PART, self.to_string())
+                .with_label(Label::primary(
+                    self.span.range,
+                    "a dot with no name beside it",
+                )),
         }
     }
 }
@@ -248,6 +267,7 @@ impl fmt::Display for BindError {
                 "`{}` has {parts} parts; {dialect} allows at most {allowed}",
                 self.name
             ),
+            Detail::EmptyNamePart => write!(f, "`{}` has an empty part", self.name),
         }
     }
 }

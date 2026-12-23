@@ -3,7 +3,7 @@
 use std::fmt;
 
 use chronicle_ast::{Ident, ObjectName, Quote};
-use chronicle_language::{Fold, NameRules};
+use chronicle_language::{Fold, NameRules, QuotedName};
 
 /// A name after folding: unquoted names are folded by the dialect, quoted names are kept exact.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -76,10 +76,22 @@ pub enum ObjectKey {
 impl ObjectKey {
     /// The key of the relation `name` names under a dialect's name rules: each part folded by
     /// [`Name::fold`], then read as [`ObjectKey::of_names`] does.
-    pub fn relation(name: &ObjectName, rules: &NameRules) -> Result<ObjectKey, TooManyNameParts> {
+    ///
+    /// An empty part of a quoted path (`` `a..b` ``) is an error too. A quoted name that is one
+    /// part may be empty here: whether it may be is the database's rule, not one about paths.
+    pub fn relation(name: &ObjectName, rules: &NameRules) -> Result<ObjectKey, RelationNameError> {
+        let is_empty_part = |part: &Ident| match part.quote {
+            Quote::Delimited(quote) => {
+                part.value.is_empty() && rules.quoted_name(quote) == QuotedName::Path
+            }
+            Quote::Unquoted => false,
+        };
+        if name.parts.iter().any(is_empty_part) {
+            return Err(RelationNameError::EmptyPart);
+        }
         let fold = rules.fold();
         let names = name.parts.iter().map(|part| Name::fold(part, fold));
-        ObjectKey::of_names(names.collect(), rules)
+        Ok(ObjectKey::of_names(names.collect(), rules)?)
     }
 
     /// The key of the relation whose name has the parts `names`, outermost first and already in
@@ -116,7 +128,38 @@ impl ObjectKey {
     }
 }
 
-/// A relation name with more parts than its dialect allows, such as `a.b.c.d`.
+/// Why a written relation name has no key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelationNameError {
+    /// It has more parts than its dialect allows, such as `a.b.c.d`.
+    TooManyParts {
+        /// How many parts the name has.
+        parts: usize,
+        /// The most parts the dialect allows.
+        allowed: u8,
+    },
+    /// A quoted path has nothing before, after or between its dots: `` `a..b` ``.
+    EmptyPart,
+}
+
+impl From<TooManyNameParts> for RelationNameError {
+    fn from(TooManyNameParts { parts, allowed }: TooManyNameParts) -> Self {
+        Self::TooManyParts { parts, allowed }
+    }
+}
+
+impl fmt::Display for RelationNameError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::TooManyParts { parts, allowed } => TooManyNameParts { parts, allowed }.fmt(f),
+            Self::EmptyPart => f.write_str("a relation name has an empty part"),
+        }
+    }
+}
+
+impl std::error::Error for RelationNameError {}
+
+/// A list of names with more parts than a relation name has in its dialect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TooManyNameParts {
     parts: usize,
@@ -163,7 +206,7 @@ mod tests {
         }
     }
 
-    fn key(sql: &str, dialect: &Dialect) -> Result<ObjectKey, TooManyNameParts> {
+    fn key(sql: &str, dialect: &Dialect) -> Result<ObjectKey, RelationNameError> {
         ObjectKey::relation(&name_of(sql, dialect), dialect.name_rules())
     }
 
@@ -272,9 +315,9 @@ mod tests {
     #[test]
     fn too_many_parts_is_an_error() {
         let postgres = chronicle_dialects::postgres::dialect();
+        let too_many = |parts, allowed| RelationNameError::TooManyParts { parts, allowed };
         let error = key("a.b.c.d", &postgres).unwrap_err();
-        assert_eq!(error.parts(), 4);
-        assert_eq!(error.allowed(), 3);
+        assert_eq!(error, too_many(4, 3));
         assert_eq!(
             error.to_string(),
             "a relation name has at most 3 parts, found 4"
@@ -286,13 +329,14 @@ mod tests {
             .name_parts(2)
             .build()
             .unwrap();
-        assert_eq!(key("a.b.c", &two).unwrap_err().allowed(), 2);
+        assert_eq!(key("a.b.c", &two), Err(too_many(3, 2)));
     }
 
     #[test]
     fn errors_are_plain_data_that_cross_threads() {
         fn assert_error<T: std::error::Error + Clone + PartialEq + Eq + Send + Sync + 'static>() {}
         assert_error::<TooManyNameParts>();
+        assert_error::<RelationNameError>();
     }
 
     #[test]

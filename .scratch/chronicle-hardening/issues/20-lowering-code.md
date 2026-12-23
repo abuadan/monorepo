@@ -1,7 +1,7 @@
 # Hardening-20 Lowering reads kinds, not text
 
 Type: task
-Status: open
+Status: in progress (part 1 of 3 done)
 Blocked by: none (17 and 29 are resolved and archived: `chronicle-archive/chronicle-m20-base/issues/17-owned-ast-statements-and-effects.md`, `chronicle-archive/chronicle-m20-base/issues/29-literal-words.md`)
 
 ## Goal
@@ -29,3 +29,13 @@ Lowering compares keywords and node kinds, never spelling (D73, D90).
 
 - lowering holds no SQL word as a string
 - only snapshots with `EXISTS` change, each shown to the user first
+
+## Answer (part 1; parts 2 and 3 are open)
+
+Built on 23 December 2026. Both name bugs were real.
+
+- **A name that cannot be decoded.** Only a dialect's hook can bring one to lowering: `ParserApi::bump_name` takes a quoted name without reading its escapes, and everywhere else the parser reports a bad escape. `U&"\00zz"` then became an unquoted name with that spelling. `read_name` now has three answers (`NameText`), and a name that cannot be decoded is `UnexpectedShape`, kept as not checked.
+- **An empty part of a quoted path.** In a dialect that reads `` `a.b` `` as a path, `` `a..b` `` was an unknown table in a query, and `CREATE TABLE` defined it without a word. The binder now reports `BindErrorKind::EmptyNamePart` at the name, and the catalog adds no such table. Lowering still keeps the empty part, as written: it can read the name, and calling the name not checked would turn an error into a note.
+- `ObjectKey::relation` returns `RelationNameError`, which has both ways a name can lack a key.
+
+**Left.** No built-in dialect reads a quote as a path, so only a user's own dialect meets the second bug. As with too many parts, the names of statements that are not bound yet are not checked (M22). An empty quoted name that is one part (`""`) is not reported: databases differ, and no dialect declares its rule.

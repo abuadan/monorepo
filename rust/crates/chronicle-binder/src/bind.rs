@@ -8,7 +8,7 @@ use chronicle_ast::{
     Quote, References, Select, Statement, StatementKind, TableBody, TableConstraint,
     TableConstraintKind, TableRef, TableSource, Values, Visit,
 };
-use chronicle_catalog::{Catalog, Listing, Lookup, ObjectKey, Qualifier, TooManyNameParts};
+use chronicle_catalog::{Catalog, Listing, Lookup, ObjectKey, Qualifier, RelationNameError};
 use chronicle_language::{DialectLabel, NameRules, Words};
 use chronicle_source::Span;
 
@@ -143,8 +143,8 @@ fn bind_create(model: &mut Model, create: &CreateTable, catalog: &Known<'_>, lan
         loc: _,
     } = create;
     // The catalog skips a name it cannot key, so it is reported here.
-    if let Err(too_many) = ObjectKey::relation(name, language.writing.names) {
-        model.push_error(too_many_error(name, &too_many, language));
+    if let Err(error) = ObjectKey::relation(name, language.writing.names) {
+        model.push_error(name_error(name, error, language));
     }
     let mut list = ColumnList::default();
     for column in columns {
@@ -461,8 +461,8 @@ fn bind_reference(model: &mut Model, name: &ObjectName, catalog: &Known<'_>, lan
     let written = name.written.clone();
     let key = match ObjectKey::relation(name, language.writing.names) {
         Ok(key) => key,
-        Err(too_many) => {
-            model.push_error(too_many_error(name, &too_many, language));
+        Err(error) => {
+            model.push_error(name_error(name, error, language));
             model.push_reference(name.clone(), span, Resolution::Invalid);
             return;
         }
@@ -481,18 +481,15 @@ fn bind_reference(model: &mut Model, name: &ObjectName, catalog: &Known<'_>, lan
     model.push_reference(name.clone(), span, resolution);
 }
 
-fn too_many_error(
-    name: &ObjectName,
-    too_many: &TooManyNameParts,
-    language: &Parts<'_>,
-) -> BindError {
-    BindError::too_many_name_parts(
-        name_span(name),
-        name.written.clone(),
-        too_many.parts(),
-        too_many.allowed(),
-        language.label,
-    )
+/// The error of a name that has no key.
+fn name_error(name: &ObjectName, error: RelationNameError, language: &Parts<'_>) -> BindError {
+    let (span, written) = (name_span(name), name.written.clone());
+    match error {
+        RelationNameError::TooManyParts { parts, allowed } => {
+            BindError::too_many_name_parts(span, written, parts, allowed, language.label)
+        }
+        RelationNameError::EmptyPart => BindError::empty_name_part(span, written),
+    }
 }
 
 fn unknown_error(

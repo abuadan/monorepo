@@ -22,7 +22,7 @@ pub enum SchemaChange {
 }
 
 /// The schema changes `statements` make, in order: one [`SchemaChange::Create`] per `CREATE TABLE`
-/// whose name makes a key. A name with too many parts is skipped here; the binder reports it. This
+/// whose name makes a key. A name that has none ([`RelationNameError`](crate::RelationNameError)) is skipped here; the binder reports it. This
 /// does no I/O.
 pub fn schema_changes(statements: &[Statement], rules: &NameRules) -> Vec<SchemaChange> {
     statements

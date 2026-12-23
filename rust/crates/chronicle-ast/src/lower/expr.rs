@@ -352,12 +352,7 @@ impl Lowerer<'_> {
                 node: node.kind(),
                 expected: ExpectedPart::Name,
             })?;
-        Ok(lower_ident(
-            token.text().to_owned(),
-            node,
-            self.dialect,
-            self.file,
-        ))
+        lower_ident(token.text().to_owned(), node, self.dialect, self.file)
     }
 
     /// `a op b op c`, one flat chain, or the operators whose right side is not one more operand:

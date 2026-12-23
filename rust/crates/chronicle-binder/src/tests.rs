@@ -1564,3 +1564,58 @@ fn every_kind_of_statement_shares_one_listing_of_the_catalog() {
     assert_eq!(names, ["tbb3", "tbb4", "tbb5"]);
     assert_eq!(catalog.handed_over.get(), 2);
 }
+
+/// `` `a..b` `` where the dialect reads the text in backticks as a path: no table has such a name,
+/// so it is wrong whatever the catalog holds, and a definition of one must not pass in silence.
+#[test]
+fn a_quoted_path_with_an_empty_part_is_an_error_at_the_name() {
+    use chronicle_authoring::IdentifierQuote;
+    let ansi = chronicle_dialects::ansi::dialect();
+    let paths = Dialect::builder(
+        "paths",
+        chronicle_authoring::LexicalConfig {
+            identifier_quotes: vec![IdentifierQuote::Backtick, IdentifierQuote::DoubleQuote],
+            ..ansi.lexical().clone()
+        },
+    )
+    .extends(&ansi)
+    .quoted_path(IdentifierQuote::Backtick)
+    .build()
+    .unwrap();
+    for name in [
+        "`a..b`",
+        "`.b`",
+        "`a.`",
+        "`.`",
+        "``",
+        "a.`b.`",
+        "`a..b.c.d`",
+    ] {
+        for (sql, references) in [
+            (format!("SELECT * FROM /* c */ {name}"), 1),
+            (format!("CREATE TABLE {name} (id int)"), 0),
+        ] {
+            let model = bind_sql(&sql, &sql, &paths);
+            let [error] = model.errors() else {
+                panic!("{sql}: {:?}", model.errors());
+            };
+            assert_eq!(
+                error.to_diagnostic().code.as_str(),
+                "chronicle::bind::empty_name_part",
+                "{sql}"
+            );
+            assert_eq!(error.kind(), BindErrorKind::EmptyNamePart, "{sql}");
+            assert_eq!((error.suggestion(), error.same_name()), (None, None));
+            assert_eq!(text_of(&sql, error), name);
+            assert_eq!(error.to_string(), format!("`{name}` has an empty part"));
+            assert_eq!(model.references().len(), references, "{sql}");
+        }
+    }
+    // Quotes that hold one part keep their dots, and whether they may be empty is another rule.
+    for sql in [
+        "CREATE TABLE \"a..b\" (id int)",
+        "CREATE TABLE \"\" (id int)",
+    ] {
+        assert_eq!(bind_sql("", sql, &paths).errors(), [], "{sql}");
+    }
+}

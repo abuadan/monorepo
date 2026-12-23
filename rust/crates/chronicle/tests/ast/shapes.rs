@@ -376,3 +376,54 @@ fn a_part_that_can_stand_only_once_or_must_be_a_name_says_so() {
         ]
     );
 }
+
+/// `ParserApi::bump_name` takes a quoted name without reading its escapes, so a hook can build one
+/// that has no value. It is not checked, and never an unquoted name spelled `U&".."`.
+#[test]
+fn a_quoted_name_that_cannot_be_decoded_is_not_checked() {
+    let name = r#"U&"\00zz""#;
+    let cases: [(&str, Build); 2] = [
+        ("a table", |p| {
+            p.wrap(SyntaxKind::Query, |p| {
+                p.wrap(SyntaxKind::Select, |p| {
+                    p.wrap(SyntaxKind::FromClause, |p| {
+                        p.expect(&buildx())?;
+                        p.wrap(SyntaxKind::TableReference, |p| {
+                            p.wrap(SyntaxKind::Path, |p| {
+                                p.wrap(SyntaxKind::NameRef, |p| p.bump_name())
+                            })
+                        })
+                    })
+                })
+            })
+        }),
+        ("a column", |p| {
+            p.wrap(SyntaxKind::Query, |p| {
+                p.wrap(SyntaxKind::Select, |p| {
+                    p.wrap(SyntaxKind::SelectList, |p| {
+                        p.expect(&buildx())?;
+                        p.wrap(SyntaxKind::SelectItem, |p| {
+                            p.wrap(SyntaxKind::ColumnRef, |p| {
+                                p.wrap(SyntaxKind::Path, |p| {
+                                    p.wrap(SyntaxKind::NameRef, |p| p.bump_name())
+                                })
+                            })
+                        })
+                    })
+                })
+            })
+        }),
+    ];
+    for (what, build) in cases {
+        let dialect = building(build);
+        let sql = format!("BUILDX {name}");
+        assert!(parse(&sql, &dialect).errors().is_empty(), "{what}");
+        let (statements, model) = lower_and_bind(&sql, &dialect);
+        let mut shapes = Shapes::default();
+        statements.iter().for_each(|s| shapes.visit_statement(s));
+        let kept = (SyntaxKind::NameRef, ExpectedPart::Name, name.to_owned());
+        assert!(shapes.0.contains(&kept), "{what}: {:?}", shapes.0);
+        assert_eq!(model.errors(), [], "{what}");
+        assert!(model.references().is_empty(), "{what}");
+    }
+}

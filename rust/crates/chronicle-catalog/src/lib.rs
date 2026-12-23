@@ -13,7 +13,7 @@ mod key;
 mod memory;
 
 pub use change::{SchemaChange, schema_changes};
-pub use key::{Name, ObjectKey, Qualifier, TooManyNameParts};
+pub use key::{Name, ObjectKey, Qualifier, RelationNameError, TooManyNameParts};
 pub use memory::{
     Catalog, Completeness, InMemoryCatalog, Listing, Lookup, RelationInfo, UnknownReason,
 };
