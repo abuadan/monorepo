@@ -1,7 +1,7 @@
 # M20-19 Postgres statements with new first words
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: none (10, 11, 16 and 18 are resolved and archived: `chronicle-archive/chronicle-m20-base/issues/10-dialect-layer-split.md`, `chronicle-archive/chronicle-m20-base/issues/11-engine-places-and-building-blocks.md`, `chronicle-archive/chronicle-m20-base/issues/16-harden-hooks.md`, `chronicle-archive/chronicle-m20-base/issues/18-frozen-postgres-corpus.md`)
 
 ## Goal

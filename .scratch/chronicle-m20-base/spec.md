@@ -53,7 +53,7 @@ A library user lowers a Postgres file that parses to the owned AST, walks it wit
 - [M20-16 Harden the hook API: end of input, no hangs, no silent kinds, nesting depth](../chronicle-archive/chronicle-m20-base/issues/16-harden-hooks.md)
 - [M20-17 Owned AST shape for statements, constraints and effects](../chronicle-archive/chronicle-m20-base/issues/17-owned-ast-statements-and-effects.md)
 - [M20-18 The frozen Postgres corpus](../chronicle-archive/chronicle-m20-base/issues/18-frozen-postgres-corpus.md)
-- [M20-19 Postgres statements with new first words](issues/19-postgres-statement-hooks.md)
+- [M20-19 Postgres statements with new first words](../chronicle-archive/chronicle-m20-base/issues/19-postgres-statement-hooks.md)
 - [M20-20 Postgres clauses, expressions and `ALTER TABLE` forms](issues/20-postgres-clause-and-expression-hooks.md)
 - [M20-21 Postgres lowering and M20's floor](issues/21-postgres-lowering-and-floor.md)
 - [M20-22 The lexer knows only the common lexical set](../chronicle-archive/chronicle-m20-base/issues/22-common-lexical-set.md)

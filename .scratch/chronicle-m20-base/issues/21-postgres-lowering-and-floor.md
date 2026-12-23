@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m20-base/07, chronicle-m20-base/19, chronicle-m20-base/20
+Blocked by: chronicle-m20-base/07, chronicle-m20-base/20 (19 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/19-postgres-statement-hooks.md`)
 
 ## Goal
 
