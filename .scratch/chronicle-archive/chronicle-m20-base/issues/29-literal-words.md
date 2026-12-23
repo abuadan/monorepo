@@ -1,7 +1,7 @@
 # M20-29 `NULL`, `TRUE` and `CURRENT_DATE` are not columns
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: none (12 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/12-ansi-as-a-dialect.md`)
 
 ## Goal

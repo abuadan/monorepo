@@ -63,4 +63,4 @@ A library user lowers a Postgres file that parses to the owned AST, walks it wit
 - [M20-26 Unicode escapes never pair with backslash-escaped quotes](../chronicle-archive/chronicle-m20-base/issues/26-unicode-escapes-with-backslash-quotes.md)
 - [M20-27 ANSI's word data](../chronicle-archive/chronicle-m20-base/issues/27-ansi-word-data.md)
 - [M20-28 SQLite stands alone, and `FETCH FIRST`](issues/28-sqlite-stands-alone.md)
-- [M20-29 `NULL`, `TRUE` and `CURRENT_DATE` are not columns](issues/29-literal-words.md)
+- [M20-29 `NULL`, `TRUE` and `CURRENT_DATE` are not columns](../chronicle-archive/chronicle-m20-base/issues/29-literal-words.md)

@@ -11,7 +11,7 @@ Every finding that belongs to a milestone has a place there. No code changes.
 ## Owned already
 
 - constraint kinds, `NOT NULL`, `IF NOT EXISTS`, `TEMPORARY` and `OR REPLACE` are dropped, and a missing type becomes `""` (`lower_column`): `chronicle-m20-base/17`
-- `NULL`, `TRUE` and `CURRENT_DATE` lower as columns: `chronicle-m20-base/29`
+- `NULL`, `TRUE` and `CURRENT_DATE` lower as columns: fixed by M20-29, resolved and archived: `chronicle-archive/chronicle-m20-base/issues/29-literal-words.md`
 - a dialect cannot remove an inherited ANSI expression form: `chronicle-m20-base/03` ("removing an inherited form")
 - `x::type` in ANSI: `chronicle-m20-base/03`
 - `IF [NOT] EXISTS` accepted everywhere: M26's spec, ticket title 2
