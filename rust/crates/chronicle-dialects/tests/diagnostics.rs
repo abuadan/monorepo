@@ -1,6 +1,8 @@
 //! The diagnostics a parse produces: all of them in one pass, each with the fix a person would
 //! make by hand.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Test code: a panic is a failed test (R4).
+
 use chronicle_authoring::operator_form::Symbol;
 use chronicle_authoring::{
     Applicability, Delimiter, Diagnostic, Dialect, Edit, Expectation, FoundToken, Keyword,

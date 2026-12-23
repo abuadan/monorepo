@@ -1,5 +1,7 @@
 //! Building a dialect: what the builder adds to its base, and what it refuses.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Test code: a panic is a failed test (R4).
+
 use chronicle_authoring::names::{ClauseKey, Name, NodeName};
 use chronicle_authoring::operator_form::{Form, Symbol, Word};
 use chronicle_authoring::operators::{Assoc, Level, LevelPlacement, OpKind, Operator};

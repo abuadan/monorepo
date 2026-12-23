@@ -2,6 +2,8 @@
 //! goes through every library layer at [`LEVELS`] levels, and as deep as the parser follows it, on
 //! the smallest stack Rust gives a thread by default. A stack that overflows aborts the process.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Test code: a panic is a failed test (R4).
+
 use chronicle::ast::{self, Visit, VisitMut};
 use chronicle::binder::bind;
 use chronicle::catalog::{Completeness, InMemoryCatalog};

@@ -63,6 +63,9 @@ expl_impl_clone_on_copy = { level = "warn", priority = 1 }
 if_not_else = { level = "warn", priority = 1 }
 needless_continue = { level = "warn", priority = 1 }
 unseparated_literal_suffix = { level = "warn", priority = 1 }
+# A panic is only for our own bugs (conventions.md R4). clippy.toml exempts tests.
+expect_used = { level = "warn", priority = 1 }
+unwrap_used = { level = "warn", priority = 1 }
 used_underscore_binding = { level = "warn", priority = 1 }
 
 # It is often more clear to show that nothing is being moved.

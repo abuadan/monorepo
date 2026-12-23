@@ -1,6 +1,8 @@
 //! How ANSI's SQL, and what a dialect adds to it, lowers into the owned AST (`chronicle-ast`, which
 //! sits below the dialects and so cannot test them itself).
 
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Test code: a panic is a failed test (R4).
+
 use chronicle::ast::*;
 use chronicle::hook::{After, FirstWords, ParserApi, Reported, SyntaxHook};
 use chronicle::lexical::LexicalConfig;

@@ -1,7 +1,7 @@
 # Hardening-09 The workspace holds only what Chronicle uses
 
 Type: task
-Status: in progress (all but the lint line of part 3 done)
+Status: resolved
 Blocked by: none
 
 ## Goal
@@ -38,7 +38,7 @@ Blocked by: none
 
 - CLAUDE.md ("Repo layout" names `WORKSPACE` and `bindings/*`); R4 names the per-crate lint line
 
-## Answer (all but the lint line of part 3)
+## Answer
 
 Built on 23 December 2026.
 
@@ -60,4 +60,8 @@ Seen and left, as the ticket does not name them: the `gazelle:rust_cargo_lockfil
 - The sqlparser-rs corpus had no licence text beside it, as the other sources do. It has one now.
 - **Tests**, asked for by the user: every crate takes the workspace's licence, both licence texts are whole (`chronicle/tests/licence.rs`), and every source of copied SQL has its licence text (`chronicle-benchmark`). A new crate cannot be missed, as the list is compared with `Cargo.lock`. Each was seen failing first.
 
-**Open:** the `unwrap_used` and `expect_used` line in each `lib.rs`, which becomes a workspace lint with R4's text. It waits for M20-28 part 2, which edits the same crates.
+**Part 3, the lint line.** `unwrap_used` and `expect_used` are workspace lints (`rust/Cargo.toml`), and the line is gone from all 18 `lib.rs` files.
+
+- **Binaries are checked now.** Before, clippy accepted an `unwrap` in the `chronicle` binary; tried before and after. A new crate cannot forget the line.
+- **Tests:** `rust/clippy.toml` exempts `#[test]` functions and `#[cfg(test)]` modules, but not the helper functions of a file in `tests/` or `benches/`. 18 such files have one `#![allow]` line each (the user's decision, with its reason in R4).
+- **Bazel** does not find `clippy.toml` by itself: `.bazelrc` names it. Without that, clippy fails on the unit tests.

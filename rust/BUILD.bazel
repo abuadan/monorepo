@@ -1,8 +1,10 @@
 # Cargo.toml is read by extract_cargo_lints in each crate, so Bazel applies the same
-# [workspace.lints] as cargo. The licence test in chronicle reads all four.
+# [workspace.lints] as cargo. The licence test in chronicle reads the first four. clippy.toml is
+# named in .bazelrc.
 exports_files([
     "COPYING",
     "COPYING.LESSER",
     "Cargo.lock",
     "Cargo.toml",
+    "clippy.toml",
 ])

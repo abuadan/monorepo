@@ -51,7 +51,11 @@ These are not rules but fallbacks, used to check that a change stays consistent 
 
 **R3. Embed, do not wrap.** Flatten what callers match on (`ParseError: From<LexError>`). Errors hold plain data and are `Clone + PartialEq + Eq + Send + Sync + 'static`. An `io::Error` (R2) is held as `chronicle_source::IoCause`, which has those traits.
 
-**R4. Panics only for our own bugs.** Caller data (source, files, configuration) never reaches `unwrap`, `expect` or an unchecked slice. Library crates carry `#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]` with a reasoned `#[allow]` at each documented invariant.
+**R4. Panics only for our own bugs.** Caller data (source, files, configuration) never reaches `unwrap`, `expect` or an unchecked slice. Clippy's `unwrap_used` and `expect_used` are on for the whole workspace (`rust/Cargo.toml`), so a new crate or binary is checked without doing anything.
+
+- **The default is to handle the error:** return it (R1), or make the bad value impossible (R5).
+- **`expect` in shipped code** is only for a documented invariant of our own, with an `#[allow]` that gives the reason.
+- **`unwrap` is allowed in test and benchmark code only.** There a panic is the right result: it stops the test at the step that broke and prints the error with its file and line, which a returned error does not. No user's input reaches it. `rust/clippy.toml` exempts `#[test]` functions and `#[cfg(test)]` modules; a file in `tests/` or `benches/` whose helper functions need it says so in one `#![allow]` line at its top. This is an exception for tests, not a pattern to copy into shipped code.
 
 **R5. Parse, don't validate.** Validate input once into a type (`SourceText`, `Keyword`, `Name`, `Words`, `NameRules`, `TypeSpellings`) through `FromStr`, `TryFrom` or a builder's `build`; code downstream cannot see an invalid value.
 

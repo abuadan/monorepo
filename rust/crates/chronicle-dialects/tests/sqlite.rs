@@ -3,6 +3,8 @@
 //! Each statement below was run in SQLite 3.54.0 while the dialect was written: SQLite parses those
 //! listed as accepted, and has a syntax error in those listed as rejected. Nothing here runs SQLite.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Test code: a panic is a failed test (R4).
+
 use chronicle_authoring::operators::OpKind;
 use chronicle_authoring::{Dialect, SyntaxElement, SyntaxKind, SyntaxNode, parse};
 use chronicle_dialects::sqlite;

@@ -1,0 +1,5 @@
+# In a test, a panic is a failed test (conventions.md R4). This covers `#[test]` functions and
+# `#[cfg(test)]` modules, but not the helper functions of a file in tests/ or benches/: such a file
+# has an `#![allow]` line of its own.
+allow-expect-in-tests = true
+allow-unwrap-in-tests = true

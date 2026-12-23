@@ -1,6 +1,8 @@
 //! The typed views (`chronicle-views`) over the trees ANSI's grammar builds. They are here because
 //! `chronicle-views` sits below the dialects.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Test code: a panic is a failed test (R4).
+
 mod tree {
     use chronicle::views::*;
     use chronicle::{SyntaxKind, parse};

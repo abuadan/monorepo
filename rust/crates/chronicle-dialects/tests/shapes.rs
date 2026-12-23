@@ -5,6 +5,8 @@
 //! A shape is described as text so the table reads at a glance and no expectation is built from
 //! the lexer's private parts: it is read only through the shape's own accessors.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Test code: a panic is a failed test (R4).
+
 use chronicle_authoring::lexical::{Escapes, IdentifierContent, StringContent};
 use chronicle_authoring::{
     CheckedContent, Dialect, Lexer, NumberShape, ParseErrorKind, Shape, SourceText, StringQuoting,

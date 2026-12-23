@@ -1,5 +1,7 @@
 //! Lowering drops nothing (conventions R15): checked over the built-in dialects' fixtures.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Test code: a panic is a failed test (R4).
+
 use chronicle::catalog::{Completeness, InMemoryCatalog};
 use chronicle::hook::{After, FirstWords, ParserApi, Reported, SyntaxHook};
 use chronicle::operator_form::Word;

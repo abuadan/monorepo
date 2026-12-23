@@ -47,9 +47,6 @@
 //! - A subquery's location includes its parentheses, also for `EXISTS (SELECT ...)`, whose syntax
 //!   node is a bare query: the location is widened to the enclosing `(` and `)`.
 
-// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
-#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
-
 mod effect;
 mod expr;
 mod lower;

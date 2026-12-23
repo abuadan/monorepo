@@ -2,6 +2,8 @@
 //! flat node, so walks over the tree recurse only as deep as real nesting, which the parser bounds.
 //! These run on the test thread, with the default test-thread stack.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Test code: a panic is a failed test (R4).
+
 use chronicle::{Dialect, Lexer, SourceText, parse};
 use chronicle_dialects::Registry;
 

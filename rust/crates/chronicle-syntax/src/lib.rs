@@ -8,9 +8,6 @@
 //! The CamelCase constants were kept when `SyntaxKind` became a newtype, to avoid renaming about a
 //! hundred call sites; dialect kinds start at `SyntaxKind::CORE_END`.
 
-// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
-#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
-
 use rowan::SyntaxKind as RowanSyntaxKind;
 use std::fmt;
 

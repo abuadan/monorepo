@@ -1,9 +1,6 @@
 //! A user's own dialect, `acme`: `ansi` plus one statement, `ANVIL name`. It exists to test that
 //! a binary can offer a dialect Chronicle does not ship (decisions.md D74).
 
-// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
-#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
-
 use chronicle::Dialect;
 use chronicle::dialects::ansi;
 use chronicle::hook::{FirstWords, ParserApi, Reported, SyntaxHook};

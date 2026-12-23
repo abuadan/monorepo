@@ -22,9 +22,6 @@
 //! `SourceText` proves a source fits Rowan's `u32` offsets; an oversized source gives an empty
 //! `Root` and one error instead of a panic.
 
-// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
-#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
-
 mod cause;
 mod mapped;
 mod set;

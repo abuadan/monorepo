@@ -3,10 +3,6 @@
 //! The lexer knows exactly the common lexical set (D91). Every other lexical choice is a
 //! [`LexicalConfig`] the dialect declares, with no defaults. See `LEXING.md`.
 
-// Library code must not panic on caller-controlled input (chronicle/conventions.md R4). The few
-// `expect`s that remain guard invariants in this crate's own code and carry an `allow` with the reason.
-#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
-
 pub mod config;
 mod cursor;
 mod names;

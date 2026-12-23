@@ -1,6 +1,8 @@
 //! The statements and query terms Postgres adds to ANSI (M20-19): their nodes, their spans and
 //! their errors.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Test code: a panic is a failed test (R4).
+
 use chronicle_authoring::operator_form::{Symbol, Word};
 use chronicle_authoring::spec::{NamePosition, Separator, Terminal};
 use chronicle_authoring::{

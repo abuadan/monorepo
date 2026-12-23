@@ -6,6 +6,8 @@
 //! A Snowflake reading that rests only on Snowflake's editor grammar (research-q2-snowflake-
 //! corroboration.md §5) is marked unverified, with the worksheet query that would confirm it (§4).
 
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Test code: a panic is a failed test (R4).
+
 use chronicle_authoring::operator_form::Symbol;
 use chronicle_authoring::{
     Dialect, LexErrorKind, Lexer, SourceText, TextRange, TextSize, TokenKind,

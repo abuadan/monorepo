@@ -50,9 +50,6 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
-// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
-#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
-
 pub use chronicle_authoring::*;
 
 /// The owned AST and `lower`, which builds it from a parse. Equality and hashing ignore spans.

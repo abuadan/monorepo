@@ -10,9 +10,6 @@
 //! print any of them the same way. [`render_mapped`] and [`render_mapped_short`] do so for a source
 //! in a `SourceMap`, and show text that was produced from other files where it came from.
 
-// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
-#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
-
 mod mapped;
 mod render;
 mod suggest;

@@ -1,6 +1,8 @@
 //! What the real binary's exit code says: 0 clean, 1 SQL problems, 2 anything that kept the
 //! command from doing its whole job (usage, an unknown dialect, a path it could not read).
 
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Test code: a panic is a failed test (R4).
+
 use std::{
     fs,
     path::PathBuf,

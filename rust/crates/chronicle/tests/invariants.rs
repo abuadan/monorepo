@@ -6,6 +6,8 @@
 //! Depth 3 (about 40k inputs) runs by default. Set `CHRONICLE_INVARIANT_DEPTH=4`
 //! for a deeper, slower sweep (about 1.3M inputs).
 
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Test code: a panic is a failed test (R4).
+
 use chronicle::{Dialect, Lexer, SourceText, parse};
 use chronicle_dialects::Registry;
 use std::collections::HashSet;

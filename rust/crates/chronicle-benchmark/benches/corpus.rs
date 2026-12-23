@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Benchmark code: a panic is a failed run (R4).
+
 use chronicle::{Dialect, Lexer, SourceText, parse};
 use chronicle_benchmark::{ansi_cases, postgres_hand_written_cases, snowflake_cases};
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};

@@ -14,9 +14,6 @@
 //! crate holds no grammar and names no dialect: the parts are assembled into a dialect in
 //! `chronicle-authoring`, and each layer takes only the ones it reads.
 
-// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
-#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
-
 #[macro_use]
 mod keyword_macros {
     include!(concat!(env!("OUT_DIR"), "/keywords.rs"));

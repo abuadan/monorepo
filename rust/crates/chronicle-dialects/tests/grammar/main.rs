@@ -1,5 +1,7 @@
 //! ANSI's grammar, and what a dialect over it can change: the tree, the errors and their spans.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Test code: a panic is a failed test (R4).
+
 use chronicle_authoring::lexical::{IdentifierQuote, LexicalConfig};
 use chronicle_authoring::names::{ClauseKey, Name, NodeName};
 use chronicle_authoring::operator_form::{Symbol, Word};

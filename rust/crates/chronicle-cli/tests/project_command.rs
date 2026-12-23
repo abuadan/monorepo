@@ -1,5 +1,7 @@
 //! Runs the real `chronicle project` on SQL files and text.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Test code: a panic is a failed test (R4).
+
 use std::{
     fs,
     path::PathBuf,

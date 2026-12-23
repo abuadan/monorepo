@@ -10,9 +10,6 @@
 //! Dialect names are looked up in `chronicle_dialects::Registry`. An unknown name is
 //! `CliError::UnknownDialect`, with a `help:` line saying how to add a dialect.
 
-// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
-#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
-
 mod args;
 mod console;
 mod error;

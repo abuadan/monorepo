@@ -1,5 +1,7 @@
 //! Runs the `acme` binary, `chronicle` with a user's dialect registered, on SQL files.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Test code: a panic is a failed test (R4).
+
 use std::{
     fs,
     path::PathBuf,

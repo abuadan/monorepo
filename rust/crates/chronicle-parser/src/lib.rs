@@ -6,9 +6,6 @@
 //! crate-private, because the event stream exists to place trivia in one place, not to be consumed
 //! by callers.
 
-// Library code must not panic on caller-controlled input (chronicle/conventions.md R4).
-#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
-
 #[cfg(test)]
 mod building_block_tests;
 mod constructs;

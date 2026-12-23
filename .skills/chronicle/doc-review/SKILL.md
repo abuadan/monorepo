@@ -29,7 +29,7 @@ Find **contradictions** in Chronicle's documents before they settle into sedimen
 - **One purpose per document** (conventions.md, "Writing documents and tickets"). A decision recorded outside decisions.md, open work outside the roadmap and tickets, or state outside the roadmap.
 - **Stale references.** A D-number, R-number, ticket, path, item name, count or "Where the code is today" item that no longer matches its target. Any `file:line` in a document or ticket is a finding whether it still matches or not (conventions.md, "Point at code by name"); the fix names the item. Example diagnostic output is not a citation.
 - **Claims match the code** (conventions.md). A sentence that describes the code and is no longer true.
-- **Rules hold in every crate.** Run on a full audit, and on a change review when the change adds a crate or edits a mechanically checkable R-rule (one you can confirm by grep). For each such rule, grep every `rust/crates/chronicle*/` crate for it. Examples: R4's `#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]` in each library crate's `src/lib.rs`, and R14's `SCAFFOLD(Mn): remove when ...` form on every marker.
+- **Rules hold in every crate.** Run on a full audit, and on a change review when the change adds a crate or edits a mechanically checkable R-rule (one you can confirm by grep). For each such rule, grep every `rust/crates/chronicle*/` crate for it. Examples: R4's exceptions (nothing under a crate's `src/` allows `unwrap_used`, and every `#[allow(clippy::expect_used)]` there gives its reason), and R14's `SCAFFOLD(Mn): remove when ...` form on every marker.
 
 ### Corpus checks (full audit only)
 
