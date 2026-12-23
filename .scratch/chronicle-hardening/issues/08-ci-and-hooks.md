@@ -36,7 +36,7 @@ Built on 23 December 2026. **Open:** the four failures have not been seen in CI,
 - **`pre-push`** builds `//rust/...` and runs its tests, without `chronicle_cli_lib_test` (about 90 s) and tests with a `long` timeout (`long_chains_test`, about 170 s). The next slowest is `invariants_test`, about 12 s.
 - **`commit-msg`** is deleted. **`.bazelignore`** lists `.claude/worktrees`, so `bazel query //...` no longer walks into nested checkouts.
 
-**The audit fails today.** `serde`, `serde_core` and `serde_derive` 1.0.229 are yanked, and `deny.toml` denies yanked versions. There is no security advisory. On a copy of `rust/`, `cargo update -p serde --precise 1.0.230` made the audit pass.
+**The audit's first finding:** `serde` 1.0.229 was yanked, with no security advisory. `Cargo.lock` now has 1.0.230, and the audit passes.
 
 **To see CI fail**, push each of these on a branch of its own, with `git commit --no-verify` and `git push --no-verify`, since the hooks stop some of them:
 
