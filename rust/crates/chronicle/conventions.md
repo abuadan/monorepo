@@ -24,6 +24,7 @@ Rules every change follows. The API and error rules come from Roman Kashitsyn's 
 - **Scope.** Keep changes inside `rust/crates/chronicle*` and the workspace metadata they need, unless the task says otherwise.
 - **Claims match the code.** A keyword list is not a conformance claim; analysis Chronicle does not do yet is reported as `Unknown(NotChecked)`, never as checked.
 - **Keep the documents current in the same change:** [roadmap.md](roadmap.md) for state, [decisions.md](decisions.md) for a new or changed decision, the crate map in [design.md](design.md) for crate responsibilities, and [GLOSSARY.md](GLOSSARY.md) for a new or changed term.
+- **Review the code for debt at the end of every milestone**, before the next one starts, with the `chronicle-debt-review` skill. Each review counts the same signs as the one before it, so that growth shows, and what the user accepts becomes tickets.
 
 ## Fallbacks
 
