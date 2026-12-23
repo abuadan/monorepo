@@ -1,7 +1,7 @@
 # Hardening-09 The workspace holds only what Chronicle uses
 
 Type: task
-Status: open
+Status: in progress (part 1 of 3 done)
 Blocked by: none
 
 ## Goal
@@ -37,3 +37,12 @@ Blocked by: none
 ## Docs
 
 - CLAUDE.md ("Repo layout" names `WORKSPACE` and `bindings/*`); R4 names the per-crate lint line
+
+## Answer (part 1; parts 2 and 3 are open)
+
+Built on 23 December 2026.
+
+**Part 1, the root package.** `rust/Cargo.toml` is a virtual workspace. The package, its `src/lib.rs` and `build.rs`, `rust/bindings` and `default-members` are deleted. Of the shared dependencies, the six a crate inherits stay: `clap`, `serde`, `serde_json`, `stacker`, `tempfile` and `unicode-width`. The profile settings are as they were, without the other project's comments.
+
+- `Cargo.lock` went from 255 packages to 125. No package that stays changed its version, source or checksum.
+- `cargo test --locked` in `rust/` now runs `chronicle-types` too.
