@@ -4,7 +4,7 @@
 
 use super::{AddedConstruct, Expectation, ParseErrorKind, Syntax, added_constructs, parse};
 use crate::error::Delimiter;
-use crate::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
+use crate::hook::{After, FirstWords, ParserApi, Reported, SyntaxHook};
 use crate::operator_form::{Symbol, Word};
 use crate::operators::{Assoc, Level, LevelPlacement, Operator, SetPlacement};
 use crate::spec::{NamePosition, Terminal};
@@ -529,6 +529,54 @@ fn each_word_around_the_constructs_is_read_only_where_a_dialect_gives_it() {
 }
 
 #[test]
+fn a_call_takes_a_bare_query_only_where_a_dialect_lets_it() {
+    let source = "SELECT f(SELECT 1)";
+    let given = bare(SyntaxBuilder::query_arguments).unwrap();
+    assert!(clean(source, &given).contains("ArgList(Query("));
+    let none = bare(|builder| builder).unwrap();
+    assert_eq!(
+        messages(source, &none).len(),
+        1,
+        "{:?}",
+        messages(source, &none)
+    );
+    assert_eq!(messages("SELECT f((SELECT 1))", &none), [""; 0]);
+}
+
+/// Every quantifier follows every set operator, unless the dialect states those of one.
+#[test]
+fn a_dialect_can_state_the_quantifiers_of_one_set_operator() {
+    let syntax = bare(|builder| {
+        builder
+            .set_quantifiers([Keyword::All, Keyword::Distinct])
+            .operator_quantifiers(Keyword::Union, [Keyword::All])
+            .operator_quantifiers(Keyword::Except, [Keyword::All; 0])
+    })
+    .unwrap();
+    for source in [
+        "SELECT 1 UNION ALL SELECT 2",
+        "SELECT 1 EXCEPT SELECT 2",
+        "SELECT 1 INTERSECT ALL SELECT 2",
+        "SELECT 1 INTERSECT DISTINCT SELECT 2",
+        "SELECT f(DISTINCT a)",
+    ] {
+        assert_eq!(messages(source, &syntax), [""; 0], "{source}");
+    }
+    for source in [
+        "SELECT 1 UNION DISTINCT SELECT 2",
+        "SELECT 1 EXCEPT ALL SELECT 2",
+        "SELECT 1 EXCEPT DISTINCT SELECT 2",
+    ] {
+        assert!(!messages(source, &syntax).is_empty(), "{source}");
+    }
+    let unknown = bare(|builder| builder.operator_quantifiers(Keyword::Table, [Keyword::All]));
+    assert!(
+        matches!(&unknown, Err(SyntaxError::UnknownSetOperator { .. })),
+        "{unknown:?}"
+    );
+}
+
+#[test]
 fn a_misspelt_clause_is_recognised_by_the_clause_words_a_dialect_gives() {
     let source = "SELECT a FORM t";
     let fixes = |syntax: &Syntax| {
@@ -550,6 +598,7 @@ fn a_word_around_the_constructs_must_be_declared() {
     for built in [
         bare(|builder| builder.alias_word(ghost())),
         bare(|builder| builder.set_quantifiers([ghost()])),
+        bare(|builder| builder.operator_quantifiers(Keyword::Union, [ghost()])),
         bare(|builder| builder.unicode_escape_word(ghost())),
         bare(|builder| builder.clause_words([ghost()])),
     ] {
@@ -601,4 +650,274 @@ fn a_missing_statement_names_what_the_dialect_can_begin_one_with() {
         messages("SELECT 1", &only),
         ["expected a statement (such as DO), found `SELECT`"]
     );
+}
+
+/// The tests' grammar with `ORDER BY` replaced by one that reads `VIA` too.
+fn with_own_order_by() -> TestDialect {
+    dialect().replace::<sql::OrderBy>(OwnOrderBy)
+}
+
+hook!(
+    OwnOrderBy,
+    FirstWords::word(Keyword::Order).then(Keyword::By),
+    |p| {
+        p.expect(&Keyword::Order.into())?;
+        p.expect(&Keyword::By.into())?;
+        p.expr()?;
+        p.eat(&word("VIA"))?;
+        Ok(())
+    }
+);
+hook!(Tail, FirstWords::word(Word::other("TAIL")), |p| p
+    .expect(&word("TAIL")));
+hook!(OwnHaving, FirstWords::word(Keyword::Having), |p| {
+    p.expect(&Keyword::Having.into())?;
+    p.expr()
+});
+
+fn clause_names(syntax: &Syntax) -> Vec<String> {
+    let slots = syntax.clauses_of::<sql::Select>().iter();
+    slots.map(|slot| slot.key().to_string()).collect()
+}
+
+/// It is chosen in the inherited hook's place, and wherever another hook names the inherited type:
+/// `test_sql`'s query hook asks for its `OrderBy` after a query in brackets.
+#[test]
+fn a_replacement_stands_wherever_the_inherited_hook_did() {
+    let syntax = with_own_order_by().build().unwrap();
+    for source in [
+        "SELECT a ORDER BY a VIA",
+        "(SELECT a) ORDER BY a VIA",
+        "SELECT a UNION (SELECT b) ORDER BY a VIA",
+    ] {
+        assert!(clean(source, &syntax).contains("OwnOrderBy("), "{source}");
+        assert!(
+            !parse(source, &sql::syntax()).errors().is_empty(),
+            "{source}"
+        );
+    }
+    assert_eq!(clause_names(&syntax), clause_names(&sql::syntax()));
+    assert_eq!(
+        syntax.hook_kind::<sql::OrderBy>(),
+        syntax.hook_kind::<OwnOrderBy>()
+    );
+}
+
+/// The dialect that replaces a hook, and one that extends it, can name either type.
+#[test]
+fn a_clause_is_placed_beside_a_replaced_one_by_either_type() {
+    let base = with_own_order_by().build().unwrap();
+    let derived = || dialect().extends(base.clone());
+    for syntax in [
+        with_own_order_by().clause::<sql::Select>(Tail, After(sql::OrderBy)),
+        with_own_order_by().clause::<sql::Select>(Tail, After(OwnOrderBy)),
+        derived().clause::<sql::Select>(Tail, After(sql::OrderBy)),
+        derived().clause::<sql::Select>(Tail, After(OwnOrderBy)),
+    ] {
+        let syntax = syntax.build().unwrap();
+        assert_eq!(clause_names(&syntax).last().unwrap(), "TAIL");
+        clean("SELECT a ORDER BY a VIA TAIL", &syntax);
+    }
+}
+
+/// A dialect can replace what its base put in place of another, by either type.
+#[test]
+fn a_replacement_can_be_replaced() {
+    hook!(
+        Third,
+        FirstWords::word(Keyword::Order).then(Keyword::By),
+        |p| {
+            p.expect(&Keyword::Order.into())?;
+            p.expect(&Keyword::By.into())?;
+            p.expect(&word("ONLY"))
+        }
+    );
+    let base = with_own_order_by().build().unwrap();
+    for syntax in [
+        dialect()
+            .extends(base.clone())
+            .replace::<sql::OrderBy>(Third),
+        dialect().extends(base).replace::<OwnOrderBy>(Third),
+    ] {
+        let syntax = syntax.build().unwrap();
+        for source in ["SELECT a ORDER BY ONLY", "(SELECT a) ORDER BY ONLY"] {
+            assert!(clean(source, &syntax).contains("Third"), "{source}");
+        }
+    }
+}
+
+/// A hook that owns a slot set hands it on, with the clauses a dialect adds to it.
+#[test]
+fn a_replacement_owns_the_clauses_of_the_hook_it_replaces() {
+    hook!(
+        OwnSelect,
+        FirstWords::word(Keyword::Select),
+        |p| {
+            p.expect(&Keyword::Select.into())?;
+            p.eat(&word("ONLY"))?;
+            p.wrap(SyntaxKind::SelectList, |p| {
+                p.items(|p| p.wrap(SyntaxKind::SelectItem, ParserApi::expr))
+            })?;
+            p.clauses()
+        },
+        SyntaxKind::Select
+    );
+    let own = || dialect().replace::<sql::Select>(OwnSelect);
+    let base = own().build().unwrap();
+    for syntax in [
+        own().clause::<sql::Select>(Tail, After(sql::OrderBy)),
+        own().clause::<OwnSelect>(Tail, After(sql::OrderBy)),
+        dialect()
+            .extends(base)
+            .clause::<sql::Select>(Tail, After(sql::OrderBy)),
+    ] {
+        let syntax = syntax.build().unwrap();
+        clean("SELECT ONLY a FROM t WHERE a ORDER BY a TAIL", &syntax);
+        // The clause ends an alias in a query, as an inherited one does.
+        clean("SELECT ONLY a FROM (SELECT a FROM t TAIL) TAIL", &syntax);
+        assert_eq!(syntax.clauses_of::<OwnSelect>().len(), 5);
+    }
+}
+
+#[test]
+fn only_an_inherited_hook_can_be_replaced() {
+    fn nothing<Replaced, By>() -> SyntaxError {
+        SyntaxError::NothingToReplace {
+            replaced: std::any::type_name::<Replaced>().into(),
+            by: std::any::type_name::<By>().into(),
+        }
+    }
+    // The base has none of the type.
+    assert_eq!(
+        dialect().replace::<Tail>(OwnOrderBy).build(),
+        Err(nothing::<Tail, OwnOrderBy>())
+    );
+    // The dialect registers it itself.
+    assert_eq!(
+        dialect()
+            .expression(ListLiteral)
+            .replace::<ListLiteral>(CoreCast)
+            .build(),
+        Err(nothing::<ListLiteral, CoreCast>())
+    );
+    // Two hooks often share a name, so the message has their paths.
+    assert_eq!(
+        nothing::<sql::OrderBy, OwnOrderBy>().to_string(),
+        "`chronicle_parser::building_block_tests::OwnOrderBy` replaces the hook \
+         `chronicle_parser::test_sql::OrderBy`, which the dialect does not inherit"
+    );
+}
+
+#[test]
+fn a_replacement_is_checked_as_any_hook_is() {
+    // Two of one type.
+    for syntax in [
+        dialect().replace::<sql::OrderBy>(sql::Having),
+        with_own_order_by().replace::<sql::Having>(OwnOrderBy),
+        with_own_order_by().clause::<sql::Select>(OwnOrderBy, After(sql::Having)),
+    ] {
+        let built = syntax.build();
+        assert!(
+            matches!(&built, Err(SyntaxError::DuplicateHook { .. })),
+            "{built:?}"
+        );
+    }
+    // The replaced type beside the one in its place.
+    let beside = with_own_order_by()
+        .clause::<sql::Select>(sql::OrderBy, After(sql::Having))
+        .build();
+    assert_eq!(
+        beside,
+        Err(SyntaxError::ReplacedHook {
+            hook: "OrderBy".into(),
+            by: "OwnOrderBy".into(),
+        })
+    );
+    assert_eq!(
+        beside.unwrap_err().to_string(),
+        "the hook `OrderBy` was replaced by `OwnOrderBy`, and cannot be registered beside it"
+    );
+    hook!(Undeclared, FirstWords::word(Word::other("NOWHERE")), |p| p
+        .expr());
+    assert_eq!(
+        dialect().replace::<sql::OrderBy>(Undeclared).build(),
+        Err(SyntaxError::UndeclaredWord {
+            word: Word::other("NOWHERE"),
+            used_by: "Undeclared".into(),
+        })
+    );
+    // It begins as a clause beside it does.
+    assert_eq!(
+        dialect().replace::<sql::OrderBy>(OwnHaving).build(),
+        Err(SyntaxError::AmbiguousForms {
+            first: "Having".into(),
+            second: "OwnHaving".into(),
+            lookahead: "HAVING".into(),
+        })
+    );
+}
+
+/// The hook that was replaced can come back in the place of the one that replaced it.
+#[test]
+fn a_replaced_hook_can_come_back() {
+    let base = with_own_order_by().build().unwrap();
+    for syntax in [
+        with_own_order_by().replace::<OwnOrderBy>(sql::OrderBy),
+        dialect()
+            .extends(base.clone())
+            .replace::<OwnOrderBy>(sql::OrderBy),
+        dialect()
+            .extends(base)
+            .replace::<sql::OrderBy>(sql::OrderBy),
+    ] {
+        let syntax = syntax.build().unwrap();
+        assert!(
+            !parse("SELECT a ORDER BY a VIA", &syntax)
+                .errors()
+                .is_empty()
+        );
+        for source in ["SELECT a ORDER BY a", "(SELECT a) ORDER BY a"] {
+            assert_eq!(clean(source, &syntax), clean(source, &sql::syntax()));
+        }
+        assert_eq!(
+            syntax.hook_kind::<OwnOrderBy>(),
+            syntax.hook_kind::<sql::OrderBy>()
+        );
+    }
+}
+
+#[test]
+fn a_hook_can_single_out_a_form_of_literal() {
+    use crate::hook::LiteralForm::{Integer, Parameter, PlainNumber, PlainString};
+    hook!(Forms, FirstWords::word(Word::other("FORMS")), |p| {
+        p.expect(&word("FORMS"))?;
+        let mut found = Vec::new();
+        for form in [Integer, PlainNumber, PlainString, Parameter] {
+            if p.at_literal(form)? {
+                found.push(format!("{form:?}"));
+            }
+        }
+        Err(p.expected(Expectation::Named(found.join(" ").into())))
+    });
+    let syntax = dialect()
+        .non_reserved([Word::other("FORMS")])
+        .statement(Forms)
+        .build()
+        .unwrap();
+    for (literal, forms) in [
+        ("42", "Integer PlainNumber"),
+        ("1.5", "PlainNumber"),
+        ("1e3", "PlainNumber"),
+        ("'42'", "PlainString"),
+        ("a", ""),
+        ("", ""),
+    ] {
+        let source = format!("FORMS {literal}");
+        let parsed = parse(&source, &syntax);
+        assert_eq!(
+            parsed.errors()[0].expected(),
+            Some(&Expectation::Named(forms.into())),
+            "{source}"
+        );
+    }
 }

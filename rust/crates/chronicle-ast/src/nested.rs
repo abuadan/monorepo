@@ -54,6 +54,7 @@ nested!(Query {
     body,
     order_by,
     limit,
+    fetch,
     loc
 });
 nested!(Chain<T, Op> { first, links });

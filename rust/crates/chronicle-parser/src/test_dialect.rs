@@ -121,8 +121,21 @@ impl TestDialect {
         self
     }
 
+    pub(crate) fn query_words_as_names<W: Into<Word>>(
+        mut self,
+        words: impl IntoIterator<Item = W>,
+    ) -> Self {
+        self.syntax = self.syntax.query_words_as_names(words);
+        self
+    }
+
     pub(crate) fn query(mut self, hook: impl SyntaxHook) -> Self {
         self.syntax = self.syntax.query(hook);
+        self
+    }
+
+    pub(crate) fn replace<Replaced: SyntaxHook>(mut self, hook: impl SyntaxHook) -> Self {
+        self.syntax = self.syntax.replace::<Replaced>(hook);
         self
     }
 

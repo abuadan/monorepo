@@ -141,7 +141,8 @@ fn returning_is_a_name_in_ansi_and_snowflake() {
     }
 }
 
-/// The table a `DELETE` changes takes a bare alias, but not the word its next clause begins with.
+/// The table a `DELETE` changes takes a bare alias, but not the word its next clause begins with. In
+/// SQLite it takes one with `AS` alone.
 #[test]
 fn returning_after_the_changed_table_begins_its_clause_in_every_dialect() {
     for dialect in [
@@ -152,7 +153,10 @@ fn returning_after_the_changed_table_begins_its_clause_in_every_dialect() {
     ] {
         for source in [
             "DELETE FROM t RETURNING a",
-            "DELETE FROM t x RETURNING a",
+            match dialect == sqlite::dialect() {
+                true => "DELETE FROM t AS x RETURNING a",
+                false => "DELETE FROM t x RETURNING a",
+            },
             "UPDATE t SET a = 1 RETURNING a",
             "INSERT INTO t VALUES (1) RETURNING a",
         ] {
@@ -180,7 +184,9 @@ fn returning_where_an_alias_may_stand_is_the_alias_in_snowflake() {
 #[test]
 fn returning_where_an_alias_may_stand_begins_its_clause_in_postgres_and_sqlite() {
     for dialect in [postgres::dialect(), sqlite::dialect()] {
-        for source in RETURNING_AT_AN_ALIAS {
+        // SQLite's `DELETE` has no `USING`.
+        let has = |source: &&str| dialect != sqlite::dialect() || !source.contains("USING");
+        for source in RETURNING_AT_AN_ALIAS.into_iter().filter(has) {
             assert_parses(source, &dialect);
             assert_eq!(
                 nodes(&parse(source, &dialect), SyntaxKind::ReturningClause),

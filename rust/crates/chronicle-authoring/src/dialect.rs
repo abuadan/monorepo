@@ -210,6 +210,9 @@ pub enum DialectError {
     /// A query term hook begins with a word the dialect does not reserve, so a column of that name
     /// in brackets (`(series)`) would be read as a query. `hook` is the hook's type name.
     QueryTermNotReserved { hook: String, word: Word },
+    /// A word was declared a name where no query can begin, and no query of the dialect begins with
+    /// it.
+    NoQueryBeginsWith { word: Word },
     /// The operator table has more precedence levels than the parser supports, `max`.
     TooManyLevels { max: usize },
     /// The dialect's private node kinds and hook kinds together need more numbers than a node
@@ -217,6 +220,11 @@ pub enum DialectError {
     TooManyNodeKinds { max: usize },
     /// The same hook type was registered twice. `hook` is its type name.
     DuplicateHook { hook: String },
+    /// A hook was registered that another has replaced. Both are type names.
+    ReplacedHook { hook: String, by: String },
+    /// A hook replaces one the dialect does not inherit. Both are type names with their paths,
+    /// because a hook and its replacement often have the same name.
+    NothingToReplace { replaced: String, by: String },
     /// Two hooks were registered as the dialect's one query hook. Both are type names.
     SecondQueryHook { first: String, second: String },
     /// A hook says it builds a core node kind, and the kind it names is not one. `hook` is its type
@@ -300,6 +308,14 @@ impl fmt::Display for DialectError {
             Self::DuplicateHook { hook } => {
                 write!(f, "the hook `{hook}` is registered more than once")
             }
+            Self::ReplacedHook { hook, by } => write!(
+                f,
+                "the hook `{hook}` was replaced by `{by}`, and cannot be registered beside it"
+            ),
+            Self::NothingToReplace { replaced, by } => write!(
+                f,
+                "`{by}` replaces the hook `{replaced}`, which the dialect does not inherit"
+            ),
             Self::SecondQueryHook { first, second } => write!(
                 f,
                 "the dialect has two query hooks, `{first}` and `{second}`; it can have one"
@@ -383,6 +399,11 @@ impl fmt::Display for DialectError {
             Self::QueryTermNotReserved { hook, word } => write!(
                 f,
                 "the query term `{hook}` begins with `{0}`, which the dialect does not reserve; reserve it, or a column named `{0}` in brackets would be read as a query",
+                word.text()
+            ),
+            Self::NoQueryBeginsWith { word } => write!(
+                f,
+                "`{}` is listed as a word of a query that can be a name, but no query of the dialect begins with it",
                 word.text()
             ),
             Self::TooManyLevels { max } => {
@@ -485,6 +506,35 @@ impl DialectBuilder {
     /// `DISTINCT`): one may follow a set operator or begin the arguments of a call.
     pub fn set_quantifiers<W: Into<Word>>(mut self, words: impl IntoIterator<Item = W>) -> Self {
         self.syntax = self.syntax.set_quantifiers(words);
+        self
+    }
+
+    /// State which set quantifiers may follow the set operator `operator`, where not every one the
+    /// dialect has does: `UNION ALL`, but no `EXCEPT ALL`.
+    pub fn operator_quantifiers<W: Into<Word>>(
+        mut self,
+        operator: impl Into<Word>,
+        quantifiers: impl IntoIterator<Item = W>,
+    ) -> Self {
+        self.syntax = self.syntax.operator_quantifiers(operator, quantifiers);
+        self
+    }
+
+    /// Let any call take one query in place of its arguments, with no brackets of its own:
+    /// `f(SELECT 1)`. A dialect where only some words do, such as `EXISTS`, has a hook for those.
+    pub fn query_arguments(mut self) -> Self {
+        self.syntax = self.syntax.query_arguments();
+        self
+    }
+
+    /// Let `words`, each of which a query of the dialect begins with, be names wherever no query can
+    /// begin. Where one can, the word begins it: with `WITH` listed, `SELECT with` is a column, and
+    /// `(with)` is a query that is not finished. Without this, such a word must be reserved.
+    pub fn query_words_as_names<W: Into<Word>>(
+        mut self,
+        words: impl IntoIterator<Item = W>,
+    ) -> Self {
+        self.syntax = self.syntax.query_words_as_names(words);
         self
     }
 
@@ -661,6 +711,15 @@ impl DialectBuilder {
         self
     }
 
+    /// Put `hook` in the place of a hook the base has: `.replace::<ansi::Fetch>(Fetch)`. It is chosen
+    /// where that one was, by its own first words, and owns the clauses that one owned. Whatever
+    /// names the replaced type then means this one: [`ParserApi::clause`](crate::hook::ParserApi),
+    /// [`After`](crate::hook::After), the owner of a slot set.
+    pub fn replace<Replaced: SyntaxHook>(mut self, hook: impl SyntaxHook) -> Self {
+        self.syntax = self.syntax.replace::<Replaced>(hook);
+        self
+    }
+
     /// Enable a separator between statements, beside those of the base: `;`, or a batch word such
     /// as T-SQL's `GO`. A dialect that extends nothing has none until it enables one.
     pub fn separator(mut self, separator: Separator) -> Self {
@@ -794,9 +853,14 @@ impl From<SyntaxError> for DialectError {
             SyntaxError::QueryTermNotReserved { hook, word } => {
                 Self::QueryTermNotReserved { hook, word }
             }
+            SyntaxError::NoQueryBeginsWith { word } => Self::NoQueryBeginsWith { word },
             SyntaxError::TooManyLevels { max } => Self::TooManyLevels { max },
             SyntaxError::TooManyNodeKinds { max } => Self::TooManyNodeKinds { max },
             SyntaxError::DuplicateHook { hook } => Self::DuplicateHook { hook },
+            SyntaxError::ReplacedHook { hook, by } => Self::ReplacedHook { hook, by },
+            SyntaxError::NothingToReplace { replaced, by } => {
+                Self::NothingToReplace { replaced, by }
+            }
             SyntaxError::SecondQueryHook { first, second } => {
                 Self::SecondQueryHook { first, second }
             }
@@ -960,10 +1024,21 @@ mod display_parity {
                 hook: "Series".into(),
                 word: Word::other("series"),
             },
+            SyntaxError::NoQueryBeginsWith {
+                word: Word::other("series"),
+            },
             SyntaxError::TooManyLevels { max: 64 },
             SyntaxError::TooManyNodeKinds { max: 65_446 },
             SyntaxError::DuplicateHook {
                 hook: "Pragma".into(),
+            },
+            SyntaxError::ReplacedHook {
+                hook: "Fetch".into(),
+                by: "OwnFetch".into(),
+            },
+            SyntaxError::NothingToReplace {
+                replaced: "Fetch".into(),
+                by: "OwnFetch".into(),
             },
             SyntaxError::SecondQueryHook {
                 first: "Query".into(),
@@ -1007,9 +1082,12 @@ mod display_parity {
                 | SyntaxError::RuleMustStartWithTerminal { .. }
                 | SyntaxError::AmbiguousForms { .. }
                 | SyntaxError::QueryTermNotReserved { .. }
+                | SyntaxError::NoQueryBeginsWith { .. }
                 | SyntaxError::TooManyLevels { .. }
                 | SyntaxError::TooManyNodeKinds { .. }
                 | SyntaxError::DuplicateHook { .. }
+                | SyntaxError::ReplacedHook { .. }
+                | SyntaxError::NothingToReplace { .. }
                 | SyntaxError::SecondQueryHook { .. }
                 | SyntaxError::NotACoreKind { .. }
                 | SyntaxError::UnknownSlotOwner { .. }

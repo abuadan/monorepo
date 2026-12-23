@@ -396,7 +396,7 @@ fn literal_word_at(parser: &Parser<'_>) -> Option<LiteralMeaning> {
     (!is_name).then_some(meaning)
 }
 
-/// `( [ set_quantifier ] expr {, expr} )`, `( * )`, `( query )` or `()`.
+/// `( [ set_quantifier ] expr {, expr} )`, `( * )`, `()`, or `( query )` in a dialect that has it.
 fn parse_arg_list(parser: &mut Parser<'_>, syntax: &Syntax) -> Result<(), ParseError> {
     parser.start(SyntaxKind::ArgList);
     parser.delimited(Delimiter::Parenthesis, |parser| {
@@ -406,7 +406,7 @@ fn parse_arg_list(parser: &mut Parser<'_>, syntax: &Syntax) -> Result<(), ParseE
         if parser.eat_kind(SyntaxKind::Star) {
             return Ok(());
         }
-        if query::at_query_words(parser, 0) {
+        if syntax.structure().query_arguments && query::at_query_words(parser, 0) {
             return query::parse_query(parser);
         }
         query::eat_set_quantifier(parser);

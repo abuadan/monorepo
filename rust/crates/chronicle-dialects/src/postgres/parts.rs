@@ -19,8 +19,8 @@ use chronicle_authoring::{Expectation, SyntaxKind};
 pub(super) const STAR: Terminal = Terminal::Symbol(Symbol::Star);
 pub(super) const EQ: Terminal = Terminal::Symbol(Symbol::Eq);
 pub(super) const DOT: Terminal = Terminal::Symbol(Symbol::Dot);
-const PLUS: Terminal = Terminal::Symbol(Symbol::Plus);
-const MINUS: Terminal = Terminal::Symbol(Symbol::Minus);
+pub(super) const PLUS: Terminal = Terminal::Symbol(Symbol::Plus);
+pub(super) const MINUS: Terminal = Terminal::Symbol(Symbol::Minus);
 
 /// A way to begin: the words of `phrase`, in order.
 pub(super) fn begins(phrase: &[Terminal]) -> FirstWords {

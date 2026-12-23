@@ -81,6 +81,7 @@ fn clause_message(clause: Clause) -> &'static str {
         Clause::Qualify => "the `QUALIFY` clause is not checked yet",
         Clause::OrderBy => "the `ORDER BY` clause is not checked yet",
         Clause::Limit => "the `LIMIT` clause is not checked yet",
+        Clause::Fetch => "the `OFFSET` and `FETCH` clause is not checked yet",
     }
 }
 

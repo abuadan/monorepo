@@ -1,7 +1,7 @@
 //! Queries: what stands around the terms of one, and the terms `ansi` has.
 //!
 //! ```text
-//! query               = [ with_clause ] set_expression [ order_by ] [ limit ]
+//! query               = [ with_clause ] set_expression [ order_by ] [ limit | fetch ]
 //! with_clause         = "WITH" [ "RECURSIVE" ] cte { "," cte }
 //! cte                 = name [ "(" name { "," name } ")" ] "AS" [ [ "NOT" ] "MATERIALIZED" ]
 //!                       "(" query ")"
@@ -12,13 +12,13 @@
 //! ```
 
 use super::parts::{LPAREN, Parsed, at, eat, expect};
-use super::{Limit, OrderBy, word};
+use super::{Fetch, Limit, OrderBy, word};
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 use chronicle_authoring::operator_form::Symbol;
 use chronicle_authoring::spec::{NamePosition, Terminal};
 use chronicle_authoring::{Expectation, Keyword, SyntaxKind};
 
-/// A whole query: `WITH` before its terms, and `ORDER BY` and `LIMIT` after them.
+/// A whole query: `WITH` before its terms, and `ORDER BY`, `LIMIT` and `FETCH` after them.
 ///
 /// The final clauses are there for a query that ends in brackets, such as `(SELECT 1 UNION SELECT
 /// 2) ORDER BY 1`, where they belong to the query and not to a `SELECT`. A bare `SELECT` has
@@ -42,7 +42,9 @@ impl SyntaxHook for Query {
             }
             p.query_body()?;
             p.clause::<OrderBy>()?;
+            // `LIMIT` refuses a `FETCH` after it, which is then still read.
             p.clause::<Limit>()?;
+            p.clause::<Fetch>()?;
             Ok(())
         })
     }
@@ -100,7 +102,7 @@ impl SyntaxHook for ParenthesizedQuery {
     }
 }
 
-/// `SELECT`: the select list and the clauses of the slot set it owns, from `FROM` to `LIMIT`. A
+/// `SELECT`: the select list and the clauses of the slot set it owns, from `FROM` to `FETCH`. A
 /// dialect adds one with `.clause::<ansi::Select>(Qualify, After(ansi::Having))`.
 ///
 /// Each item and each clause is parsed under recovery, so a mistake in one is reported and skipped
@@ -118,21 +120,29 @@ impl SyntaxHook for Select {
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        p.wrap(SyntaxKind::Select, |p| {
-            expect(p, Keyword::Select)?;
-            if !eat(p, Keyword::Distinct)? {
-                eat(p, Keyword::All)?;
-            }
-            p.wrap(SyntaxKind::SelectList, |p| p.items(select_item))?;
-            p.clauses()
-        })
+        select(p, |p| p.name_path(NamePosition::Table))
     }
+}
+
+/// `SELECT`, where `starred` reads the name before the `.*` of an item, and the clauses are those of
+/// the slot set the calling hook owns.
+pub(crate) fn select(p: &mut ParserApi<'_>, starred: fn(&mut ParserApi<'_>) -> Parsed) -> Parsed {
+    p.wrap(SyntaxKind::Select, |p| {
+        expect(p, Keyword::Select)?;
+        if !eat(p, Keyword::Distinct)? {
+            eat(p, Keyword::All)?;
+        }
+        p.wrap(SyntaxKind::SelectList, |p| {
+            p.items(|p| select_item(p, starred))
+        })?;
+        p.clauses()
+    })
 }
 
 const STAR: Terminal = Terminal::Symbol(Symbol::Star);
 const DOT: Terminal = Terminal::Symbol(Symbol::Dot);
 
-fn select_item(p: &mut ParserApi<'_>) -> Parsed {
+fn select_item(p: &mut ParserApi<'_>, starred: fn(&mut ParserApi<'_>) -> Parsed) -> Parsed {
     p.wrap(SyntaxKind::SelectItem, |p| {
         let starts_expression = p.at_expr()?;
         // A form a dialect declares (`* EXCEPT (a)`) wins over the bare `*`.
@@ -141,7 +151,7 @@ fn select_item(p: &mut ParserApi<'_>) -> Parsed {
         }
         if p.at_path_then(&[DOT, STAR])? {
             return p.wrap(SyntaxKind::QualifiedStar, |p| {
-                p.name_path(NamePosition::Table)?;
+                starred(p)?;
                 p.expect(&DOT)?;
                 p.expect(&STAR)
             });

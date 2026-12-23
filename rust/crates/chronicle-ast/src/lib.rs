@@ -272,6 +272,8 @@ pub enum Clause {
     OrderBy,
     /// `LIMIT`, with its `OFFSET`.
     Limit,
+    /// `OFFSET ... ROWS` and `FETCH FIRST ... ROWS`.
+    Fetch,
 }
 
 /// The kinds of statement that are not analysed yet.

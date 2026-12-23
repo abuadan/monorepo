@@ -10,8 +10,9 @@
 //! .clause::<Export>(Format, After(Target))
 //! ```
 
-use super::{FirstWords, SyntaxHook};
+use super::{FirstWords, SyntaxHook, written};
 use crate::names::{ClauseKey, Name};
+use crate::spec::Terminal;
 use std::any::TypeId;
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -22,6 +23,7 @@ use std::hash::{Hash, Hasher};
 pub struct HookType {
     id: TypeId,
     name: &'static str,
+    path: &'static str,
 }
 
 impl HookType {
@@ -29,12 +31,18 @@ impl HookType {
         Self {
             id: TypeId::of::<T>(),
             name: short_type_name(std::any::type_name::<T>()),
+            path: std::any::type_name::<T>(),
         }
     }
 
     /// The type's name without its path, such as `PragmaStatement`.
     pub fn name(&self) -> &'static str {
         self.name
+    }
+
+    /// The type's name with its path, which tells `ansi`'s `Fetch` from another dialect's.
+    pub(crate) fn path(&self) -> &'static str {
+        self.path
     }
 }
 
@@ -77,6 +85,14 @@ impl HookClause {
         Self {
             hook,
             words: first_words.text().into(),
+        }
+    }
+
+    /// The same clause, shown by the words `way` of it, one of its hook's ways to begin.
+    pub(crate) fn begun_by(&self, way: &[Terminal]) -> Self {
+        Self {
+            hook: self.hook,
+            words: written(way).into(),
         }
     }
 

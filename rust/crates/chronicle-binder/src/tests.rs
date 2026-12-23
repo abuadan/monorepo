@@ -828,6 +828,26 @@ fn clauses_after_a_bracketed_select_are_reported() {
     );
 }
 
+#[test]
+fn an_offset_and_a_fetch_are_reported() {
+    for (sql, clause) in [
+        (
+            "SELECT 1 OFFSET 1 ROW FETCH FIRST (SELECT 2) ROWS ONLY",
+            "OFFSET 1 ROW FETCH FIRST (SELECT 2) ROWS ONLY",
+        ),
+        ("(SELECT 1) FETCH FIRST ROW ONLY", "FETCH FIRST ROW ONLY"),
+    ] {
+        let model = bind_sql("", sql, &postgres());
+        let parts = not_checked_parts(sql, &model);
+        let reported = (NotCheckedReason::Clause(Clause::Fetch), clause);
+        assert!(parts.contains(&reported), "{sql}: {parts:?}");
+    }
+    assert_eq!(
+        queries_not_checked("SELECT 1 FETCH FIRST (SELECT 2) ROWS ONLY"),
+        [(NotCheckedReason::SubqueryInExpression, "(SELECT 2)")]
+    );
+}
+
 /// The subqueries and set operations a query reports, without its clauses.
 fn queries_not_checked(sql: &str) -> Vec<(NotCheckedReason, &str)> {
     let mut parts = not_checked_parts(sql, &bind_sql("", sql, &postgres()));

@@ -200,18 +200,18 @@ fn the_longest_matching_form_is_chosen_by_two_tokens_of_lookahead() {
 #[test]
 fn rules_are_interpreted_with_optional_alternative_and_list_parts() {
     let dialect = over_ansi("x", ansi::dialect().lexical().clone())
-        .reserve([Word::other("FETCH")])
+        .reserve([Word::other("TAKE")])
         .non_reserved([
             Word::other("FIRST"),
             Word::other("NEXT"),
             Word::other("ROWS"),
         ])
         .select_clause::<ansi::Select>(clause(
-            "fetch",
+            "take",
             Anchor::After(ansi::From.into()),
-            private("FetchClause"),
+            private("TakeClause"),
             spec::seq([
-                spec::word(Keyword::Fetch),
+                spec::word(Word::other("TAKE")),
                 spec::one_of([
                     spec::word(Word::other("FIRST")),
                     spec::word(Word::other("NEXT")),
@@ -223,8 +223,8 @@ fn rules_are_interpreted_with_optional_alternative_and_list_parts() {
         .build()
         .unwrap();
     for source in [
-        "SELECT x FROM t FETCH FIRST 1",
-        "SELECT x FROM t FETCH next 1, 2, 3 ROWS",
+        "SELECT x FROM t TAKE FIRST 1",
+        "SELECT x FROM t TAKE next 1, 2, 3 ROWS",
     ] {
         let output = parse(source, &dialect)
             .into_result()
@@ -233,7 +233,7 @@ fn rules_are_interpreted_with_optional_alternative_and_list_parts() {
         assert_eq!(output.text().to_string(), source);
     }
     // Typed errors name what the dialect expected.
-    let error = first_error("SELECT x FROM t FETCH LAST 1", &dialect);
+    let error = first_error("SELECT x FROM t TAKE LAST 1", &dialect);
     assert_eq!(
         error.expected(),
         Some(&Expectation::OneOf(Box::new([
@@ -241,10 +241,10 @@ fn rules_are_interpreted_with_optional_alternative_and_list_parts() {
             Terminal::Word(Word::other("NEXT"))
         ])))
     );
-    assert_eq!(error.span(), TextRange::new(22.into(), 26.into()));
-    let error = first_error("SELECT x FROM t FETCH FIRST", &dialect);
+    assert_eq!(error.span(), TextRange::new(21.into(), 25.into()));
+    let error = first_error("SELECT x FROM t TAKE FIRST", &dialect);
     assert_eq!(error.expected(), Some(&Expectation::Literal));
-    let error = first_error("SELECT x FROM t FETCH FIRST 1,", &dialect);
+    let error = first_error("SELECT x FROM t TAKE FIRST 1,", &dialect);
     assert!(matches!(error.kind(), ParseErrorKind::UnexpectedEof { .. }));
 }
 

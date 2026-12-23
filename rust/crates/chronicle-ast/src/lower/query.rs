@@ -10,14 +10,14 @@ use chronicle_views::{self as views, AstNode};
 use super::cursor::{Cursor, is_trivia};
 use super::{Lowered, Lowerer, lower_path};
 use crate::{
-    Chain, Cte, ExpectedPart, Expr, FrameBound, FrameSide, FrameUnits, FromItem, Ident, Join,
-    JoinCondition, JoinKind, Limit, Link, Loc, Located, Materialization, NamedWindow,
-    NotCheckedReason, NullsPlacement, Query, QueryBody, Replacement, Select, SelectItem,
-    SelectQuantifier, SetOperator, SetOperatorKind, SortDirection, SortItem, TableRef, TableSource,
-    UnexpectedShape, Wildcard, WindowFrame, WindowSpec, With,
+    Chain, Cte, ExpectedPart, Expr, Fetch, FetchCount, FetchFirst, FrameBound, FrameSide,
+    FrameUnits, FromItem, Ident, Join, JoinCondition, JoinKind, Limit, Link, Loc, Located,
+    Materialization, NamedWindow, NotCheckedReason, NullsPlacement, Query, QueryBody, Replacement,
+    Select, SelectItem, SelectQuantifier, SetOperator, SetOperatorKind, SortDirection, SortItem,
+    TableRef, TableSource, UnexpectedShape, Wildcard, WindowFrame, WindowSpec, With,
 };
 
-/// A query body with the `ORDER BY` and `LIMIT` that apply to it.
+/// A query body with the `ORDER BY`, `LIMIT` and `FETCH` that apply to it.
 struct Operand {
     body: QueryBody,
     tail: Tail,
@@ -29,11 +29,12 @@ struct Operand {
 struct Tail {
     order_by: Option<Located<Vec<SortItem>>>,
     limit: Option<Limit>,
+    fetch: Option<Fetch>,
 }
 
 impl Tail {
     fn is_empty(&self) -> bool {
-        self.order_by.is_none() && self.limit.is_none()
+        self.order_by.is_none() && self.limit.is_none() && self.fetch.is_none()
     }
 }
 
@@ -44,6 +45,11 @@ fn set_operator_kind(word: &str) -> SetOperatorKind {
         "EXCEPT" => SetOperatorKind::Except,
         other => SetOperatorKind::Dialect(other.to_owned()),
     }
+}
+
+/// Reads `ROW` or `ROWS`, and says whether one was there.
+fn row_or_rows(cursor: &mut Cursor) -> bool {
+    cursor.eat("ROW") || cursor.eat("ROWS")
 }
 
 impl Lowerer<'_> {
@@ -57,6 +63,7 @@ impl Lowerer<'_> {
             }),
             order_by: None,
             limit: None,
+            fetch: None,
             loc,
         })
     }
@@ -87,6 +94,9 @@ impl Lowerer<'_> {
         if let Some(clause) = cursor.node(SyntaxKind::LimitClause) {
             tail.limit = Some(self.limit(&clause)?);
         }
+        if let Some(clause) = cursor.node(SyntaxKind::FetchClause) {
+            tail.fetch = Some(self.fetch(&clause)?);
+        }
         cursor.finish()?;
         // Brackets around the whole query change nothing: `((SELECT 1))` is `SELECT 1`.
         if with.is_none() && tail.is_empty() && body.kind() == SyntaxKind::ParenthesizedQuery {
@@ -104,11 +114,12 @@ impl Lowerer<'_> {
             body: self.nested(operand),
             order_by: tail.order_by,
             limit: tail.limit,
+            fetch: tail.fetch,
             loc,
         })
     }
 
-    /// `operand` as a body: a query of its own if it has an `ORDER BY` or `LIMIT`.
+    /// `operand` as a body: a query of its own if it has an `ORDER BY`, a `LIMIT` or a `FETCH`.
     fn nested(&self, operand: Operand) -> QueryBody {
         if operand.tail.is_empty() {
             return operand.body;
@@ -118,6 +129,7 @@ impl Lowerer<'_> {
             body: operand.body,
             order_by: operand.tail.order_by,
             limit: operand.tail.limit,
+            fetch: operand.tail.fetch,
             loc: self.loc_at(operand.range),
         }))
     }
@@ -146,7 +158,16 @@ impl Lowerer<'_> {
     /// Brackets around a query with nothing of its own beside the body change nothing.
     fn bracketed_query(&self, node: &SyntaxNode) -> Operand {
         let query = self.subquery(node);
-        let plain = query.with.is_none() && query.order_by.is_none() && query.limit.is_none();
+        // Every field by name: one left out here would be dropped without a word.
+        let Query {
+            with,
+            body: _,
+            order_by,
+            limit,
+            fetch,
+            loc: _,
+        } = &query;
+        let plain = with.is_none() && order_by.is_none() && limit.is_none() && fetch.is_none();
         Operand {
             body: match plain {
                 true => query.body,
@@ -384,6 +405,7 @@ impl Lowerer<'_> {
             SyntaxKind::WindowClause => select.windows = Some(self.windows(node)?),
             SyntaxKind::OrderByClause => tail.order_by = Some(self.order_by(node)?),
             SyntaxKind::LimitClause => tail.limit = Some(self.limit(node)?),
+            SyntaxKind::FetchClause => tail.fetch = Some(self.fetch(node)?),
             _ => return Err(no_place),
         }
         Ok(())
@@ -743,6 +765,54 @@ impl Lowerer<'_> {
             offset,
             loc: self.loc(node),
         })
+    }
+
+    /// The words that change nothing (`FIRST`, `ROWS`, `ONLY`) may be left out: Snowflake does.
+    fn fetch(&self, node: &SyntaxNode) -> Lowered<Fetch> {
+        let mut cursor = Cursor::over(node);
+        let offset = match cursor.eat("OFFSET") {
+            true => {
+                let offset = self.boxed_operand(&mut cursor)?;
+                row_or_rows(&mut cursor);
+                Some(offset)
+            }
+            false => None,
+        };
+        let first = match offset.is_some() && cursor.is_empty() {
+            true => None,
+            false => Some(self.fetch_first(&mut cursor)?),
+        };
+        cursor.finish()?;
+        Ok(Fetch {
+            offset,
+            first,
+            loc: self.loc(node),
+        })
+    }
+
+    fn fetch_first(&self, cursor: &mut Cursor) -> Lowered<FetchFirst> {
+        cursor.expect("FETCH")?;
+        let _ = cursor.eat("FIRST") || cursor.eat("NEXT");
+        let count = match row_or_rows(cursor) {
+            true => None,
+            false => {
+                let count = self.boxed_operand(cursor)?;
+                let percent = cursor.eat("PERCENT");
+                row_or_rows(cursor);
+                Some(match percent {
+                    true => FetchCount::Percent(count),
+                    false => FetchCount::Rows(count),
+                })
+            }
+        };
+        let with_ties = cursor.eat("WITH");
+        match with_ties {
+            true => cursor.expect("TIES")?,
+            false => {
+                cursor.eat("ONLY");
+            }
+        }
+        Ok(FetchFirst { count, with_ties })
     }
 
     pub(super) fn window_spec(&self, node: &SyntaxNode) -> Lowered<WindowSpec> {

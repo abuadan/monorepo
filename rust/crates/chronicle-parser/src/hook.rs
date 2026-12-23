@@ -176,10 +176,14 @@ impl FirstWords {
 
     /// The first way as it is written in SQL, for messages.
     pub(crate) fn text(&self) -> String {
-        let way = self.0.first().map_or(&[][..], Vec::as_slice);
-        let texts: Vec<&str> = way.iter().map(Terminal::text).collect();
-        texts.join(" ")
+        written(self.0.first().map_or(&[], Vec::as_slice))
     }
+}
+
+/// One way to begin, as it is written in SQL.
+fn written(way: &[Terminal]) -> String {
+    let texts: Vec<&str> = way.iter().map(Terminal::text).collect();
+    texts.join(" ")
 }
 
 /// Proof that a hook's error was built by its parser: it holds that error. Only a [`ParserApi`]
@@ -257,6 +261,19 @@ pub(crate) enum Entry {
 pub(crate) struct Returned<'p> {
     pub(crate) parser: Parser<'p>,
     pub(crate) own_node: OwnNode,
+}
+
+/// A form of literal that a construct takes, or refuses, where [`Terminal::Literal`] is any.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiteralForm {
+    /// Decimal digits alone: `42`.
+    Integer,
+    /// A number with no digit separator: `42`, `1.5`, `0x1F`.
+    PlainNumber,
+    /// A string with no prefix: `'x'`.
+    PlainString,
+    /// `?`, `:name`.
+    Parameter,
 }
 
 /// How many calls a hook may make to its [`ParserApi`] at one position before every call fails
@@ -390,6 +407,12 @@ impl ParserApi<'_> {
     pub fn at_query_nth(&mut self, n: usize) -> Result<bool, Reported> {
         self.spend()?;
         Ok(crate::grammar::hook_at_query_words(&self.parser, n))
+    }
+
+    /// Whether the next token is a literal of this form, where [`Terminal::Literal`] covers them all.
+    pub fn at_literal(&mut self, form: LiteralForm) -> Result<bool, Reported> {
+        self.spend()?;
+        Ok(crate::grammar::hook_at_literal(&self.parser, form))
     }
 
     /// Whether the next token is an unquoted word this dialect does not reserve, such as `WAL`.
@@ -816,14 +839,19 @@ pub(crate) enum HookKind {
 
 impl HookSlot {
     pub(crate) fn new<H: SyntaxHook>(hook: H, place: HookPlace) -> Self {
+        Self::of(HookType::of::<H>(), Arc::new(hook), place)
+    }
+
+    /// The slot of `hook`, whose type is `hook_type`.
+    pub(crate) fn of(hook_type: HookType, hook: Arc<dyn SyntaxHook>, place: HookPlace) -> Self {
         Self {
-            hook_type: HookType::of::<H>(),
+            hook_type,
             place,
             first_words: hook.first_words(),
             kind: hook
                 .core_kind()
                 .map_or(HookKind::Own(SyntaxKind::Error), HookKind::Core),
-            hook: Arc::new(hook),
+            hook,
         }
     }
 

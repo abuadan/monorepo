@@ -2,14 +2,18 @@
 //! `QUALIFY` (a clause after `HAVING`), declares `@` a word prefix so that `@stage` is one token,
 //! a stage reference usable as a table in `FROM`, and reads `$$...$$` as a string. Each addition
 //! is covered by the fixture (`tests/snowflake.sql`). It also blocks `LIMIT` as a bare name, which
-//! `ansi` does not, and calls without brackets only the six functions its documentation shows so.
+//! `ansi` does not, calls without brackets only the six functions its documentation shows so, and
+//! has a [`Fetch`] of its own.
 //!
 //! Its lexing is stated in full in [`lexical`], each choice from the classification matrix in
 //! `research-q2-sql-clause-5.md` §3 and the Snowflake corroboration. A choice that rests only on
 //! Snowflake's editor grammar is marked unverified, and the lexical fixture
 //! (`tests/lexical.rs`) names the worksheet query that would confirm it.
 
+use crate::ansi::clauses::{FIRST_OR_NEXT, ROW_OR_ROWS};
+use crate::ansi::parts::{Parsed, at, eat, eat_any, expect};
 use crate::ansi::{self, OperatorLevel};
+use chronicle_authoring::hook::{FirstWords, LiteralForm, ParserApi, Reported, SyntaxHook};
 use chronicle_authoring::lexical::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarSign, Escapes,
     LeadingUnderscore, LengthMultipliers, LineComment, Names, NumberForms, PointNumbers,
@@ -19,8 +23,8 @@ use chronicle_authoring::operator_form::{Symbol, Word};
 use chronicle_authoring::operators::Operator;
 use chronicle_authoring::spec::{self, Anchor, ClauseSpec, NodeRef, Role, SourceSpec};
 use chronicle_authoring::{
-    AsName, Dialect, DollarQuotes, IdentifierQuote, Keyword, KeywordClass, LexicalConfig,
-    ParameterStyles, StringPrefix, name, node_name,
+    AsName, Dialect, DollarQuotes, Expectation, IdentifierQuote, Keyword, KeywordClass,
+    LexicalConfig, ParameterStyles, StringPrefix, SyntaxKind, name, node_name,
 };
 use std::sync::LazyLock;
 
@@ -130,6 +134,7 @@ fn build() -> Dialect {
         ])
         .operator(OperatorLevel::Comparison, Operator::infix(Symbol::BangEq))
         .default_schema("PUBLIC")
+        .replace::<ansi::Fetch>(Fetch)
         // `@stage`, one token by the lexing above, is a stage: usable as a table in FROM.
         .token_form(name!("stage"), Symbol::At)
         .table_source(SourceSpec::new(
@@ -146,6 +151,55 @@ fn build() -> Dialect {
         ))
         .build()
         .unwrap_or_else(|error| unreachable!("the snowflake dialect is valid: {error}"))
+}
+
+/// `[OFFSET 2 [ROWS]] FETCH [FIRST] 5 [ROWS] [ONLY]`, in place of [`ansi::Fetch`]
+/// (docs.snowflake.com, `LIMIT / FETCH`). The number is a non-negative integer constant and must be
+/// there, and there is neither `PERCENT` nor `WITH TIES`.
+///
+/// ```text
+/// fetch  = [ "OFFSET" count [ "ROW" | "ROWS" ] ]
+///          "FETCH" [ "FIRST" | "NEXT" ] count [ "ROW" | "ROWS" ] [ "ONLY" ]
+/// count  = digits | "NULL"
+/// ```
+///
+/// `''` and `$$$$`, which mean what `NULL` does, are not supported yet.
+#[derive(Debug, Clone, Copy)]
+pub struct Fetch;
+
+impl SyntaxHook for Fetch {
+    fn first_words(&self) -> FirstWords {
+        FirstWords::word(Keyword::Offset).or(FirstWords::word(Keyword::Fetch))
+    }
+
+    fn core_kind(&self) -> Option<SyntaxKind> {
+        Some(SyntaxKind::FetchClause)
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        p.wrap(SyntaxKind::FetchClause, |p| {
+            if eat(p, Keyword::Offset)? {
+                count(p)?;
+                eat_any(p, &ROW_OR_ROWS)?;
+            }
+            expect(p, Keyword::Fetch)?;
+            eat_any(p, &FIRST_OR_NEXT)?;
+            count(p)?;
+            eat_any(p, &ROW_OR_ROWS)?;
+            eat(p, Keyword::Only)?;
+            Ok(())
+        })
+    }
+}
+
+fn count(p: &mut ParserApi<'_>) -> Parsed {
+    if at(p, Keyword::Null)? {
+        return p.wrap(SyntaxKind::NullLiteral, |p| expect(p, Keyword::Null));
+    }
+    if !p.at_literal(LiteralForm::Integer)? {
+        return Err(p.expected(Expectation::Named("a whole number".into())));
+    }
+    p.expect_number()
 }
 
 #[cfg(test)]
@@ -220,7 +274,8 @@ mod tests {
         assert_eq!(
             names,
             [
-                "FROM", "WHERE", "GROUP BY", "HAVING", "qualify", "WINDOW", "ORDER BY", "LIMIT"
+                "FROM", "WHERE", "GROUP BY", "HAVING", "qualify", "WINDOW", "ORDER BY", "LIMIT",
+                "OFFSET"
             ]
         );
         let qualify = snowflake.syntax().clauses_of::<ansi::Select>()[4]

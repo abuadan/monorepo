@@ -419,6 +419,7 @@ fn structured(builder: SyntaxBuilder) -> SyntaxBuilder {
     builder
         .alias_word(Keyword::As)
         .set_quantifiers([Keyword::All, Keyword::Distinct])
+        .query_arguments()
         .unicode_escape_word(Keyword::Uescape)
         .clause_words([Keyword::From, Keyword::Where, Keyword::Having])
 }

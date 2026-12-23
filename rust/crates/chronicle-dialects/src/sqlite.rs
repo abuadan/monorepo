@@ -1,25 +1,27 @@
-//! SQLite, as a dialect built on Chronicle's ANSI grammar. It is the worked example of what a
-//! dialect file looks like: a function returning a [`Dialect`], assembled with the builder from the
-//! `chronicle-authoring` public API alone, and a conformance fixture (`tests/sqlite.sql`). Copy it
-//! to start your own.
+//! SQLite, stated in full: a dialect that extends no other. It is the worked example of what a
+//! dialect file looks like: a function returning a [`Dialect`], its words, operators, types and
+//! constructs each declared here, and a conformance fixture (`tests/sqlite.sql`). Copy it to start
+//! your own.
 //!
-//! What it adds to ANSI:
+//! A construct is a hook. SQLite registers `ansi`'s where it has every form that hook accepts
+//! ([`ansi::From`], [`ansi::Case`], ...), and its own where it does not (D74). Its own are in two
+//! modules, and share `ansi`'s parsing of the parts that do not differ:
 //!
-//! - `?` and `:name` parameters,
-//! - the `GLOB`, `REGEXP` and `MATCH` operators (and their `NOT` forms) with the precedence of
-//!   `LIKE`, and the `->` and `->>` JSON operators with the precedence of `||`,
-//! - `PRAGMA [schema.]name [= value | (value)]`, parsed by the [`PragmaStatement`] syntax hook,
-//!   where a value is a literal, a signed number, or a word such as `ON` or `WAL`.
+//! | Module | What it holds |
+//! |---|---|
+//! | `expressions` | [`Cast`], [`CurrentTime`], [`Exists`], [`Raise`], [`In`], [`InTable`], [`IsTest`], [`Over`] and [`Window`] |
+//! | `statements` | [`Select`], [`Create`], [`Drop`], [`AlterTable`], [`Insert`], [`Update`] and [`Delete`] |
 //!
-//! It reserves `LIMIT` and `RETURNING`, which `ansi` lets be names. Its literal words are those
-//! its documentation calls a `literal-value`: `NULL`, `TRUE`, `FALSE`, `CURRENT_DATE`,
-//! `CURRENT_TIME` and `CURRENT_TIMESTAMP`.
+//! [`PragmaStatement`], `PRAGMA [schema.]name [= value | (value)]`, is the example of a statement no
+//! other dialect has: a value is a number, a string, or a word such as `ON` or `WAL`.
 //!
-//! Its lexing starts from the common lexical set and shares nothing with `ansi`'s (D74, D91): it
-//! is stated in full in [`lexical`], each choice from the classification matrix in
-//! `research-q2-sql-clause-5.md` §3 (sources SQ-TOK, `tokenize.c`, and SQ-PARSE, `parse.y`).
+//! The data is from SQLite's documentation (lang_keywords.html, lang_expr.html) and, where that is
+//! silent, its grammar, `parse.y`. Its lexing is stated in [`lexical`], each choice from the
+//! classification matrix in `research-q2-sql-clause-5.md` §3 (sources SQ-TOK, `tokenize.c`, and
+//! SQ-PARSE, `parse.y`).
 //!
-//! It does not claim to cover all of SQLite; each addition above is covered by the fixture.
+//! It does not claim to cover all of SQLite: SQL it does not have yet is an error, never read as
+//! something else.
 //!
 //! ```
 //! let sqlite = chronicle_dialects::sqlite::dialect();
@@ -27,19 +29,29 @@
 //! assert!(parsed.errors().is_empty());
 //! ```
 
-use crate::ansi::OperatorLevel;
-use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
+mod expressions;
+mod statements;
+
+pub use expressions::{Cast, CurrentTime, Exists, In, InTable, IsTest, Over, Raise, Window};
+pub use statements::{AlterTable, Create, Delete, Drop, Insert, Select, Update};
+
+use crate::ansi;
+use chronicle_authoring::hook::{
+    After, First, FirstWords, LiteralForm, ParserApi, Reported, SyntaxHook,
+};
 use chronicle_authoring::lexical::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarSign, Escapes,
     LeadingUnderscore, LengthMultipliers, LineComment, Names, NumberForms, PointNumbers,
     RadixIntegers, Repertoire, StringContent, StringContinuation, Whitespace,
 };
+use chronicle_authoring::names::Name;
 use chronicle_authoring::operator_form::{Form, Symbol, Word};
-use chronicle_authoring::operators::Operator;
-use chronicle_authoring::spec::{NamePosition, Terminal};
+use chronicle_authoring::operators::{Assoc, Level, LevelPlacement, Operator, SetPlacement};
+use chronicle_authoring::spec::{NamePosition, Separator, Terminal};
 use chronicle_authoring::{
-    Dialect, DollarQuotes, Expectation, IdentifierQuote, Keyword, LexicalConfig, ParameterStyles,
-    StringPrefix,
+    AsName, DataType, Dialect, DialectBuilder, DollarQuotes, Expectation, FloatWidth,
+    IdentifierQuote, IntWidth, Keyword, KeywordClass, LexicalConfig, LiteralMeaning,
+    ParameterStyles, StringPrefix, TypeForm, TypeSpec, name,
 };
 use std::sync::LazyLock;
 
@@ -112,44 +124,405 @@ pub fn lexical() -> LexicalConfig {
 }
 
 fn build() -> Dialect {
-    let word = |text: &'static str| Word::other(text);
-    let not = Word::from(Keyword::Not);
-    // SCAFFOLD(M20-28): remove when SQLite registers ANSI's constructs one by one (D74).
-    let mut builder = Dialect::builder("sqlite", lexical())
-        .extends(&crate::ansi::dialect())
-        // `LIMIT` and `RETURNING` are no names: `parse.y` has neither in its `%fallback ID` list.
-        .reserve([word("PRAGMA"), word("LIMIT"), word("RETURNING")])
-        // Not in the `literal-value` of SQLite's documentation (lang_expr.html), so names.
-        .without_literal_words([
-            Keyword::Localtime,
-            Keyword::Localtimestamp,
-            Keyword::CurrentUser,
-            Keyword::SessionUser,
-            Keyword::SystemUser,
-            Keyword::CurrentRole,
-            Keyword::CurrentCatalog,
-            Keyword::CurrentSchema,
-            Keyword::CurrentPath,
-        ])
+    let builder = Dialect::builder("sqlite", lexical())
+        .separator(Separator::Terminator(Symbol::Semicolon))
         // `main` is the default database; there is no catalog level above schema.
         .default_schema("main")
         .name_parts(2)
-        .non_reserved([word("GLOB"), word("REGEXP"), word("MATCH")])
-        .operator(OperatorLevel::Comparison, Operator::infix(Symbol::BangEq))
-        .operator(OperatorLevel::Additive, Operator::infix(Symbol::Arrow))
-        .operator(OperatorLevel::Additive, Operator::infix(Symbol::LongArrow))
-        .statement(PragmaStatement);
-    for text in ["GLOB", "REGEXP", "MATCH"] {
-        builder = builder
-            .operator(OperatorLevel::Predicate, Operator::infix(word(text)))
-            .operator(
-                OperatorLevel::Predicate,
-                Operator::infix(Form::words([not.clone(), word(text)])),
-            );
-    }
-    builder
+        .alias_word(Keyword::As)
+        .set_quantifiers([Keyword::All, Keyword::Distinct]);
+    set_operators(operators(types(words(builder))))
+        .query(ansi::Query)
+        .query_term(Select)
+        .clause::<Select>(ansi::From, First)
+        .clause::<Select>(ansi::Where, After(ansi::From))
+        .clause::<Select>(ansi::GroupBy, After(ansi::Where))
+        .clause::<Select>(ansi::Having, After(ansi::GroupBy))
+        .clause::<Select>(Window, After(ansi::Having))
+        .clause::<Select>(ansi::OrderBy, After(Window))
+        .clause::<Select>(ansi::Limit, After(ansi::OrderBy))
+        .table_factor(ansi::DerivedTable)
+        .join(ansi::Join)
+        .expression(ansi::Parenthesized)
+        .expression(Cast)
+        .expression(CurrentTime)
+        .expression(ansi::Case)
+        .expression(Exists)
+        .expression(Raise)
+        .infix(OperatorLevel::Equality, In)
+        .infix(OperatorLevel::Equality, InTable)
+        .infix(OperatorLevel::Equality, IsTest)
+        .infix(OperatorLevel::Call, Over)
+        .statement(Create)
+        .statement(Drop)
+        .statement(AlterTable)
+        .statement(Insert)
+        .statement(Update)
+        .statement(Delete)
+        .statement(PragmaStatement)
         .build()
         .unwrap_or_else(|error| unreachable!("the sqlite dialect is valid: {error}"))
+}
+
+/// The keywords that cannot be names: `parse.y` has them neither in `%fallback ID` (`UNION`, `EXCEPT`
+/// and `INTERSECT` are there only in a build without set operations) nor in another name rule.
+const RESERVED: [&str; 58] = [
+    "ADD",
+    "ALL",
+    "ALTER",
+    "AND",
+    "AS",
+    "AUTOINCREMENT",
+    "BETWEEN",
+    "CASE",
+    "CHECK",
+    "COLLATE",
+    "COMMIT",
+    "CONSTRAINT",
+    "CREATE",
+    "DEFAULT",
+    "DEFERRABLE",
+    "DELETE",
+    "DISTINCT",
+    "DROP",
+    "ELSE",
+    "ESCAPE",
+    "EXCEPT",
+    "EXISTS",
+    "FOREIGN",
+    "FROM",
+    "GROUP",
+    "HAVING",
+    "IN",
+    "INDEX",
+    "INSERT",
+    "INTERSECT",
+    "INTO",
+    "IS",
+    "ISNULL",
+    "JOIN",
+    "LIMIT",
+    "NOT",
+    "NOTHING",
+    "NOTNULL",
+    "NULL",
+    "ON",
+    "OR",
+    "ORDER",
+    "PRIMARY",
+    "REFERENCES",
+    "RETURNING",
+    "SELECT",
+    "SET",
+    "TABLE",
+    "THEN",
+    "TO",
+    "TRANSACTION",
+    "UNION",
+    "UNIQUE",
+    "UPDATE",
+    "USING",
+    "VALUES",
+    "WHEN",
+    "WHERE",
+];
+
+/// The keywords that can be names anywhere: `%fallback ID`, and `FILTER`, `OVER` and `WINDOW`, which
+/// `tokenize.c` reads as names unless their construct follows.
+const NAMES: [&str; 81] = [
+    "ABORT",
+    "ACTION",
+    "AFTER",
+    "ALWAYS",
+    "ANALYZE",
+    "ASC",
+    "ATTACH",
+    "BEFORE",
+    "BEGIN",
+    "BY",
+    "CASCADE",
+    "CAST",
+    "COLUMN",
+    "CONFLICT",
+    "CURRENT",
+    "CURRENT_DATE",
+    "CURRENT_TIME",
+    "CURRENT_TIMESTAMP",
+    "DATABASE",
+    "DEFERRED",
+    "DESC",
+    "DETACH",
+    "DO",
+    "EACH",
+    "END",
+    "EXCLUDE",
+    "EXCLUSIVE",
+    "EXPLAIN",
+    "FAIL",
+    "FILTER",
+    "FIRST",
+    "FOLLOWING",
+    "FOR",
+    "GENERATED",
+    "GLOB",
+    "GROUPS",
+    "IF",
+    "IGNORE",
+    "IMMEDIATE",
+    "INITIALLY",
+    "INSTEAD",
+    "KEY",
+    "LAST",
+    "LIKE",
+    "MATCH",
+    "MATERIALIZED",
+    "NO",
+    "NULLS",
+    "OF",
+    "OFFSET",
+    "OTHERS",
+    "OVER",
+    "PARTITION",
+    "PLAN",
+    "PRAGMA",
+    "PRECEDING",
+    "QUERY",
+    "RAISE",
+    "RANGE",
+    "RECURSIVE",
+    "REGEXP",
+    "REINDEX",
+    "RELEASE",
+    "RENAME",
+    "REPLACE",
+    "RESTRICT",
+    "ROLLBACK",
+    "ROW",
+    "ROWS",
+    "SAVEPOINT",
+    "TEMP",
+    "TEMPORARY",
+    "TIES",
+    "TRIGGER",
+    "UNBOUNDED",
+    "VACUUM",
+    "VIEW",
+    "VIRTUAL",
+    "WINDOW",
+    "WITH",
+    "WITHOUT",
+];
+
+/// The keywords that can be names but not a bare alias (`SELECT 1 left`): the token classes `idj`
+/// and `id` of `parse.y` have them, and `ids`, which an alias without `AS` is, does not.
+const NAMES_BUT_NO_BARE_ALIAS: [&str; 8] = [
+    "CROSS", "FULL", "INDEXED", "INNER", "LEFT", "NATURAL", "OUTER", "RIGHT",
+];
+
+/// Declare the 147 keywords of lang_keywords.html, and which of them are a value: the
+/// `literal-value` of lang_expr.html. `TRUE` and `FALSE` are values and no keywords.
+fn words(builder: DialectBuilder) -> DialectBuilder {
+    let builder = NAMES_BUT_NO_BARE_ALIAS
+        .iter()
+        .fold(builder, |builder, word| {
+            builder.word(Word::other(word), KeywordClass::Reserved, AsName::Allowed)
+        });
+    builder
+        .reserve(RESERVED.map(Word::other))
+        .non_reserved(NAMES.map(Word::other))
+        .non_reserved([Keyword::True, Keyword::False])
+        // `SELECT with FROM t` reads a column; `(with)` begins a query.
+        .query_words_as_names([Keyword::With])
+        .literal_words(LiteralMeaning::Null, [Keyword::Null])
+        .literal_words(LiteralMeaning::True, [Keyword::True])
+        .literal_words(LiteralMeaning::False, [Keyword::False])
+        .literal_words(
+            LiteralMeaning::Call,
+            [
+                Keyword::CurrentDate,
+                Keyword::CurrentTime,
+                Keyword::CurrentTimestamp,
+            ],
+        )
+        .clause_words(CLAUSE_WORDS.map(Word::other))
+}
+
+/// The words of a query that an error suggests for a misspelt one.
+const CLAUSE_WORDS: [&str; 19] = [
+    "FROM",
+    "WHERE",
+    "GROUP",
+    "HAVING",
+    "ORDER",
+    "LIMIT",
+    "OFFSET",
+    "UNION",
+    "EXCEPT",
+    "INTERSECT",
+    "WINDOW",
+    "JOIN",
+    "INNER",
+    "LEFT",
+    "RIGHT",
+    "FULL",
+    "CROSS",
+    "ON",
+    "USING",
+];
+
+/// SQLite's precedence levels, loosest first (lang_expr.html, "Operators, and Parse-Affecting
+/// Attributes"). Every one but `NOT` and the signs is left-associative.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OperatorLevel {
+    Or,
+    And,
+    Not,
+    /// `=`, `IS`, `IN`, `LIKE`, `BETWEEN` and their kin.
+    Equality,
+    Comparison,
+    Additive,
+    Multiplicative,
+    /// `||`, `->` and `->>`.
+    Concat,
+    /// A sign before its operand.
+    Unary,
+    /// `f(x) OVER w`, the tightest.
+    Call,
+}
+
+impl From<OperatorLevel> for Name {
+    fn from(level: OperatorLevel) -> Self {
+        match level {
+            OperatorLevel::Or => name!("or"),
+            OperatorLevel::And => name!("and"),
+            OperatorLevel::Not => name!("not"),
+            OperatorLevel::Equality => name!("equality"),
+            OperatorLevel::Comparison => name!("comparison"),
+            OperatorLevel::Additive => name!("additive"),
+            OperatorLevel::Multiplicative => name!("multiplicative"),
+            OperatorLevel::Concat => name!("concat"),
+            OperatorLevel::Unary => name!("unary"),
+            OperatorLevel::Call => name!("call"),
+        }
+    }
+}
+
+fn operators(builder: DialectBuilder) -> DialectBuilder {
+    use Keyword as K;
+    use OperatorLevel as L;
+    let not = |word: Word| Form::words([Word::from(K::Not), word]);
+    let symbols = |symbols: &[Symbol]| -> Vec<Operator> {
+        symbols.iter().cloned().map(Operator::infix).collect()
+    };
+    let mut equality = symbols(&[Symbol::Eq, Symbol::NotEq, Symbol::BangEq]);
+    // `IS NULL` and `IS TRUE` are `IsTest`'s, and `IN` is a hook too.
+    equality.extend([
+        Operator::infix(K::Is),
+        Operator::infix(Form::words([K::Is, K::Not])),
+        Operator::infix(Form::words([K::Is, K::Distinct, K::From])),
+        Operator::infix(Form::words([K::Is, K::Not, K::Distinct, K::From])),
+        Operator::ternary_optional(K::Like, K::Escape),
+        Operator::ternary_optional(not(K::Like.into()), K::Escape),
+        Operator::ternary(K::Between, K::And),
+        Operator::ternary(not(K::Between.into()), K::And),
+    ]);
+    for word in ["GLOB", "REGEXP", "MATCH"].map(Word::other) {
+        equality.push(Operator::infix(word.clone()));
+        equality.push(Operator::infix(not(word)));
+    }
+    let levels = [
+        Level::new(L::Or, Assoc::Left, [Operator::infix(K::Or)]),
+        Level::new(L::And, Assoc::Left, [Operator::infix(K::And)]),
+        Level::new(L::Not, Assoc::Right, [Operator::prefix(K::Not)]),
+        Level::new(L::Equality, Assoc::Left, equality),
+        Level::new(
+            L::Comparison,
+            Assoc::Left,
+            symbols(&[Symbol::Lt, Symbol::LtEq, Symbol::Gt, Symbol::GtEq]),
+        ),
+        Level::new(
+            L::Additive,
+            Assoc::Left,
+            symbols(&[Symbol::Plus, Symbol::Minus]),
+        ),
+        Level::new(
+            L::Multiplicative,
+            Assoc::Left,
+            symbols(&[Symbol::Star, Symbol::Slash, Symbol::Percent]),
+        ),
+        Level::new(
+            L::Concat,
+            Assoc::Left,
+            symbols(&[Symbol::Concat, Symbol::Arrow, Symbol::LongArrow]),
+        ),
+        Level::new(
+            L::Unary,
+            Assoc::Right,
+            [
+                Operator::prefix(Symbol::Plus),
+                Operator::prefix(Symbol::Minus),
+            ],
+        ),
+        Level::new(L::Call, Assoc::Left, Vec::<Operator>::new()),
+    ];
+    // Each level is placed at the loose end, so the tightest is added first.
+    levels.into_iter().rev().fold(builder, |builder, level| {
+        builder.operator_level(level, LevelPlacement::Loosest)
+    })
+}
+
+/// The set operators bind alike, left to right (lang_select.html), and only `UNION` takes `ALL`.
+fn set_operators(builder: DialectBuilder) -> DialectBuilder {
+    let beside_union = || SetPlacement::SameLevelAs(Keyword::Union.into());
+    builder
+        .set_operator(Keyword::Union, SetPlacement::Loosest)
+        .set_operator(Keyword::Except, beside_union())
+        .set_operator(Keyword::Intersect, beside_union())
+        .operator_quantifiers(Keyword::Union, [Keyword::All])
+        .operator_quantifiers(Keyword::Except, [Keyword::All; 0])
+        .operator_quantifiers(Keyword::Intersect, [Keyword::All; 0])
+}
+
+/// The type names whose meaning is known. SQLite takes any name for a type and any type for a
+/// column (datatype3.html); these are the ones its documentation gives an affinity by example, and
+/// the common ones beside them.
+fn types(builder: DialectBuilder) -> DialectBuilder {
+    use TypeForm::{Decimal, Fixed, Text};
+    let timestamp = |with_time_zone| Fixed(DataType::Timestamp { with_time_zone });
+    let specs = [
+        ("BOOLEAN", Fixed(DataType::Boolean)),
+        ("BOOL", Fixed(DataType::Boolean)),
+        ("SMALLINT", Fixed(DataType::Int(IntWidth::W16))),
+        ("INT", Fixed(DataType::Int(IntWidth::W32))),
+        ("INTEGER", Fixed(DataType::Int(IntWidth::W32))),
+        ("BIGINT", Fixed(DataType::Int(IntWidth::W64))),
+        ("REAL", Fixed(DataType::Float(FloatWidth::W32))),
+        ("FLOAT", Fixed(DataType::Float(FloatWidth::W64))),
+        ("DOUBLE PRECISION", Fixed(DataType::Float(FloatWidth::W64))),
+        ("NUMERIC", Decimal),
+        ("DECIMAL", Decimal),
+        ("VARCHAR", Text),
+        ("CHAR", Text),
+        ("CHARACTER VARYING", Text),
+        ("TEXT", Fixed(DataType::String { max_len: None })),
+        ("BLOB", Fixed(DataType::Bytes)),
+        ("DATE", Fixed(DataType::Date)),
+        ("TIME", Fixed(DataType::Time)),
+        ("TIMESTAMP", timestamp(false)),
+        ("TIMESTAMP WITH TIME ZONE", timestamp(true)),
+        ("JSON", Fixed(DataType::Json)),
+    ];
+    specs
+        .into_iter()
+        .fold(builder, |builder, (spelling, form)| {
+            let words: Vec<Word> = spelling.split(' ').map(Word::other).collect();
+            builder.data_type(TypeSpec::new(words, form))
+        })
+}
+
+/// A word of SQLite's that is no SQL:2023 reserved word, for a hook to look for.
+const fn word(text: &'static str) -> Terminal {
+    Terminal::Word(Word::from_static(text))
 }
 
 /// `PRAGMA [schema.]name [= value | (value)]`, SQLite's statement for reading and setting
@@ -178,13 +551,27 @@ impl SyntaxHook for PragmaStatement {
     }
 }
 
-/// A value: a signed number, a literal, or a word. A word is one SQLite does not reserve (`WAL`,
-/// `users`), or one of the keywords its grammar takes here: `ON`, `DELETE` and `DEFAULT`.
+/// A value: a number, which a sign can stand before, a string, or a word. A word is one SQLite does
+/// not reserve (`WAL`, `users`), or one of the keywords its grammar takes here: `ON`, `DELETE` and
+/// `DEFAULT`. No parameter, blob or number with a separator (`1_0`) is one.
 fn pragma_value(p: &mut ParserApi<'_>) -> Result<(), Reported> {
-    if p.eat(&Terminal::Symbol(Symbol::Minus))? || p.eat(&Terminal::Symbol(Symbol::Plus))? {
-        return p.expect_number();
+    let number = p.at_literal(LiteralForm::PlainNumber)?;
+    if number || p.at_literal(LiteralForm::PlainString)? {
+        return p.expect(&Terminal::Literal);
     }
-    if p.eat(&Terminal::Literal)? || p.eat_bare_word()? {
+    if p.eat(&Terminal::Symbol(Symbol::Minus))? || p.eat(&Terminal::Symbol(Symbol::Plus))? {
+        let number = p.at_literal(LiteralForm::PlainNumber)?;
+        if number || !p.at(&Terminal::Literal)? || p.at_literal(LiteralForm::PlainString)? {
+            return p.expect_number();
+        }
+        return Err(p.expected(Expectation::Named("a number without `_`".into())));
+    }
+    if p.at(&Terminal::Literal)? {
+        return Err(p.expected(Expectation::Named(
+            "a number without `_`, a string without a prefix, or a word".into(),
+        )));
+    }
+    if p.eat_bare_word()? {
         return Ok(());
     }
     for keyword in [Keyword::On, Keyword::Delete, Keyword::Default] {
@@ -197,11 +584,22 @@ fn pragma_value(p: &mut ParserApi<'_>) -> Result<(), Reported> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PragmaStatement, dialect};
+    use super::{NAMES, NAMES_BUT_NO_BARE_ALIAS, PragmaStatement, RESERVED, dialect};
     use chronicle_authoring::{
         AddedConstruct, DialectForm, Expectation, Parse, ParseErrorKind, SyntaxElement, TextRange,
         TextSize, added_constructs, parse,
     };
+
+    #[test]
+    fn the_147_keywords_are_each_in_one_sorted_list() {
+        let lists: [&[&str]; 3] = [&RESERVED, &NAMES, &NAMES_BUT_NO_BARE_ALIAS];
+        assert!(lists.iter().all(|list| list.is_sorted()));
+        let mut words = lists.concat();
+        words.sort_unstable();
+        words.dedup();
+        assert_eq!(words.len(), 147);
+        assert_eq!(lists.iter().map(|list| list.len()).sum::<usize>(), 147);
+    }
 
     #[test]
     fn unqualified_names_are_in_main_and_names_have_two_parts() {

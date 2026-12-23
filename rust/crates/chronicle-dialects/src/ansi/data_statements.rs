@@ -18,7 +18,7 @@
 //! ```
 
 use super::parts::{
-    LPAREN, Parsed, RPAREN, at, at_column_names, column_names, eat, expect, expect_any,
+    LPAREN, Parsed, Part, RPAREN, at, at_column_names, column_names, eat, expect, expect_any,
     expected_any, expected_either, list, where_clause,
 };
 use super::word;
@@ -41,28 +41,33 @@ impl SyntaxHook for Insert {
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        p.wrap(SyntaxKind::InsertStatement, |p| {
-            expect(p, Keyword::Insert)?;
-            expect(p, Keyword::Into)?;
-            p.name_path(NamePosition::Table)?;
-            if at_column_names(p)? {
-                column_names(p)?;
-            }
-            if at(p, Keyword::Values)? {
-                values(p)?;
-            } else if eat(p, Keyword::Default)? {
-                expect(p, Keyword::Values)?;
-            } else if p.at_query()? {
-                p.query()?;
-            } else {
-                return Err(expected_any(
-                    p,
-                    &[Keyword::Values.into(), Keyword::Default.into()],
-                ));
-            }
-            returning(p)
-        })
+        insert(p, default_or_expr)
     }
+}
+
+/// `INSERT INTO t ...`, where each value of a `VALUES` row is a `value`.
+pub(crate) fn insert(p: &mut ParserApi<'_>, value: Part) -> Parsed {
+    p.wrap(SyntaxKind::InsertStatement, |p| {
+        expect(p, Keyword::Insert)?;
+        expect(p, Keyword::Into)?;
+        p.name_path(NamePosition::Table)?;
+        if at_column_names(p)? {
+            column_names(p)?;
+        }
+        if at(p, Keyword::Values)? {
+            values(p, value)?;
+        } else if eat(p, Keyword::Default)? {
+            expect(p, Keyword::Values)?;
+        } else if p.at_query()? {
+            p.query()?;
+        } else {
+            return Err(expected_any(
+                p,
+                &[Keyword::Values.into(), Keyword::Default.into()],
+            ));
+        }
+        returning(p)
+    })
 }
 
 /// `UPDATE t SET ...`.
@@ -79,18 +84,23 @@ impl SyntaxHook for Update {
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        p.wrap(SyntaxKind::UpdateStatement, |p| {
-            expect(p, Keyword::Update)?;
-            p.name_path(NamePosition::Table)?;
-            target_alias(p)?;
-            set_clause(p)?;
-            if eat(p, Keyword::From)? {
-                list(p, ParserApi::table_reference)?;
-            }
-            optional_where(p)?;
-            returning(p)
-        })
+        update(p, target_alias, assignment)
     }
+}
+
+/// `UPDATE t SET ...`, with the `alias` of its table and each `assignment` as given.
+pub(crate) fn update(p: &mut ParserApi<'_>, alias: Part, assignment: Part) -> Parsed {
+    p.wrap(SyntaxKind::UpdateStatement, |p| {
+        expect(p, Keyword::Update)?;
+        p.name_path(NamePosition::Table)?;
+        alias(p)?;
+        set_clause(p, assignment)?;
+        if eat(p, Keyword::From)? {
+            list(p, ParserApi::table_reference)?;
+        }
+        optional_where(p)?;
+        returning(p)
+    })
 }
 
 /// `DELETE FROM t ...`.
@@ -107,21 +117,37 @@ impl SyntaxHook for Delete {
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        p.wrap(SyntaxKind::DeleteStatement, |p| {
-            expect(p, Keyword::Delete)?;
-            expect(p, Keyword::From)?;
-            p.name_path(NamePosition::Table)?;
-            // `RETURNING` can be a name, but here it begins the next clause.
-            if !p.at(&RETURNING)? {
-                target_alias(p)?;
-            }
-            if eat(p, Keyword::Using)? {
-                list(p, ParserApi::table_reference)?;
-            }
-            optional_where(p)?;
-            returning(p)
-        })
+        delete(
+            p,
+            |p| {
+                // `RETURNING` can be a name, but here it begins the next clause.
+                if p.at(&RETURNING)? {
+                    return Ok(());
+                }
+                target_alias(p)
+            },
+            |p| {
+                if eat(p, Keyword::Using)? {
+                    list(p, ParserApi::table_reference)?;
+                }
+                Ok(())
+            },
+        )
     }
+}
+
+/// `DELETE FROM t ...`, where `alias` reads the table's alias, if there is one, and `sources` the
+/// other tables.
+pub(crate) fn delete(p: &mut ParserApi<'_>, alias: Part, sources: Part) -> Parsed {
+    p.wrap(SyntaxKind::DeleteStatement, |p| {
+        expect(p, Keyword::Delete)?;
+        expect(p, Keyword::From)?;
+        p.name_path(NamePosition::Table)?;
+        alias(p)?;
+        sources(p)?;
+        optional_where(p)?;
+        returning(p)
+    })
 }
 
 /// `MERGE INTO t USING s ON ... WHEN ...`.
@@ -179,7 +205,7 @@ fn merge_when(p: &mut ParserApi<'_>) -> Parsed {
 
 fn merge_action(p: &mut ParserApi<'_>) -> Parsed {
     if eat(p, Keyword::Update)? {
-        return set_clause(p);
+        return set_clause(p, assignment);
     }
     if eat(p, Keyword::Delete)? {
         return Ok(());
@@ -198,7 +224,7 @@ fn merge_action(p: &mut ParserApi<'_>) -> Parsed {
         column_names(p)?;
     }
     if at(p, Keyword::Values)? {
-        return values(p);
+        return values(p, default_or_expr);
     }
     if eat(p, Keyword::Default)? {
         return expect(p, Keyword::Values);
@@ -231,17 +257,17 @@ fn optional_where(p: &mut ParserApi<'_>) -> Parsed {
     Ok(())
 }
 
-fn set_clause(p: &mut ParserApi<'_>) -> Parsed {
+fn set_clause(p: &mut ParserApi<'_>, assignment: Part) -> Parsed {
     p.wrap(SyntaxKind::SetClause, |p| {
         expect(p, Keyword::Set)?;
-        list(p, |p| {
-            p.wrap(SyntaxKind::Assignment, |p| {
-                p.name_path(NamePosition::Column)?;
-                p.expect(&Symbol::Eq.into())?;
-                default_or_expr(p)
-            })
-        })
+        list(p, |p| p.wrap(SyntaxKind::Assignment, assignment))
     })
+}
+
+fn assignment(p: &mut ParserApi<'_>) -> Parsed {
+    p.name_path(NamePosition::Column)?;
+    p.expect(&Symbol::Eq.into())?;
+    default_or_expr(p)
 }
 
 fn default_or_expr(p: &mut ParserApi<'_>) -> Parsed {
@@ -258,13 +284,13 @@ fn default_or_expr(p: &mut ParserApi<'_>) -> Parsed {
     ))
 }
 
-fn values(p: &mut ParserApi<'_>) -> Parsed {
+fn values(p: &mut ParserApi<'_>, value: Part) -> Parsed {
     p.wrap(SyntaxKind::ValuesClause, |p| {
         expect(p, Keyword::Values)?;
         list(p, |p| {
             p.wrap(SyntaxKind::ValuesRow, |p| {
                 p.expect(&LPAREN)?;
-                list(p, default_or_expr)?;
+                list(p, value)?;
                 p.expect(&RPAREN)
             })
         })

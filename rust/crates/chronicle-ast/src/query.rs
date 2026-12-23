@@ -15,8 +15,8 @@ pub struct Located<T> {
 
 /// A query: a top-level one, a subquery, a CTE's body or the query of `CREATE TABLE ... AS`.
 ///
-/// `ORDER BY` and `LIMIT` belong here, not to a [`Select`], because they apply to the whole result:
-/// in `SELECT 1 UNION SELECT 2 ORDER BY 1` they sort the union.
+/// `ORDER BY`, `LIMIT` and `FETCH` belong here, not to a [`Select`], because they apply to the whole
+/// result: in `SELECT 1 UNION SELECT 2 ORDER BY 1` they sort the union.
 #[derive(Eq)]
 pub struct Query {
     /// `WITH`.
@@ -27,6 +27,8 @@ pub struct Query {
     pub order_by: Option<Located<Vec<SortItem>>>,
     /// `LIMIT`, with its `OFFSET`.
     pub limit: Option<Limit>,
+    /// `OFFSET ... ROWS` and `FETCH FIRST ... ROWS`, the standard's own `LIMIT`.
+    pub fetch: Option<Fetch>,
     /// The whole query. Brackets around it are included.
     pub loc: Loc,
 }
@@ -39,8 +41,8 @@ pub enum QueryBody {
     /// Queries joined by `UNION`, `INTERSECT` or `EXCEPT`. A chain on one precedence level is one
     /// flat value; a tighter level is an operand of its own.
     SetOperation(Chain<QueryBody, SetOperator>),
-    /// A bracketed query with a `WITH`, `ORDER BY` or `LIMIT` of its own. Brackets around anything
-    /// else change nothing and are dropped.
+    /// A bracketed query with a `WITH`, `ORDER BY`, `LIMIT` or `FETCH` of its own. Brackets around
+    /// anything else change nothing and are dropped.
     Query(Box<Query>),
     /// `VALUES (1), (2)`.
     Values(Values),
@@ -287,6 +289,35 @@ pub struct Limit {
     pub offset: Option<Box<Expr>>,
     /// The whole clause.
     pub loc: Loc,
+}
+
+/// `[OFFSET offset ROWS] [FETCH FIRST ... ROWS ONLY]`, with one of the two at least.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Fetch {
+    /// How many rows are skipped first.
+    pub offset: Option<Box<Expr>>,
+    /// Which rows are kept; `None` for an `OFFSET` on its own, which keeps the rest.
+    pub first: Option<FetchFirst>,
+    /// The whole clause.
+    pub loc: Loc,
+}
+
+/// `FETCH FIRST count ROWS ONLY`. `FIRST` and `NEXT` mean the same, as do `ROW` and `ROWS`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FetchFirst {
+    /// How many; `None` when it is not written, which is one row.
+    pub count: Option<FetchCount>,
+    /// `WITH TIES`: the rows that sort equal to the last one too. `false` is `ONLY`.
+    pub with_ties: bool,
+}
+
+/// How many rows a `FETCH FIRST` keeps.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum FetchCount {
+    /// `5 ROWS`.
+    Rows(Box<Expr>),
+    /// `5 PERCENT ROWS`: of all the rows.
+    Percent(Box<Expr>),
 }
 
 /// `name AS (window)` in a `WINDOW` clause.

@@ -103,15 +103,13 @@ fn a_literal_word_is_no_column() {
 #[test]
 fn user_value_and_unknown_are_columns() {
     let sql = "SELECT USER, value, UNKNOWN, a IS UNKNOWN";
-    for dialect in [
-        ansi::dialect(),
-        postgres::dialect(),
-        snowflake::dialect(),
-        sqlite::dialect(),
-    ] {
+    for dialect in [ansi::dialect(), postgres::dialect(), snowflake::dialect()] {
         let found = columns(sql, &dialect);
         assert_eq!(found, ["USER", "value", "UNKNOWN", "a"], "{dialect}");
     }
+    // SQLite has no `IS UNKNOWN`: its `IS` compares `a` with a column of that name.
+    let found = columns(sql, &sqlite::dialect());
+    assert_eq!(found, ["USER", "value", "UNKNOWN", "a", "UNKNOWN"]);
 }
 
 #[test]

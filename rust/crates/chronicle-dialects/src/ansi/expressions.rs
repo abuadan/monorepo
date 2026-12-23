@@ -50,13 +50,18 @@ impl SyntaxHook for Parenthesized {
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        if p.at_query_nth(1)? {
-            return bracketed_query(p, SyntaxKind::SubqueryExpr);
-        }
-        p.wrap(SyntaxKind::ParenthesizedExpression, |p| {
-            p.brackets(|p| list(p, ParserApi::expr))
-        })
+        parenthesized(p)
     }
+}
+
+/// `( query )` or `( expr {, expr} )`.
+pub(crate) fn parenthesized(p: &mut ParserApi<'_>) -> Parsed {
+    if p.at_query_nth(1)? {
+        return bracketed_query(p, SyntaxKind::SubqueryExpr);
+    }
+    p.wrap(SyntaxKind::ParenthesizedExpression, |p| {
+        p.brackets(|p| list(p, ParserApi::expr))
+    })
 }
 
 /// `CAST(x AS type)`.
@@ -73,15 +78,20 @@ impl SyntaxHook for Cast {
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        p.wrap(SyntaxKind::CastExpr, |p| {
-            expect(p, Keyword::Cast)?;
-            p.expect(&LPAREN)?;
-            p.expr()?;
-            expect(p, Keyword::As)?;
-            p.data_type()?;
-            p.expect(&RPAREN)
-        })
+        cast(p)
     }
+}
+
+/// `CAST(x AS type)`, from its word.
+pub(crate) fn cast(p: &mut ParserApi<'_>) -> Parsed {
+    p.wrap(SyntaxKind::CastExpr, |p| {
+        expect(p, Keyword::Cast)?;
+        p.expect(&LPAREN)?;
+        p.expr()?;
+        expect(p, Keyword::As)?;
+        p.data_type()?;
+        p.expect(&RPAREN)
+    })
 }
 
 /// `CASE [x] WHEN a THEN b ... [ELSE c] END`.

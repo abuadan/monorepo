@@ -10,7 +10,7 @@
 //!
 //! | Module | What it holds |
 //! |---|---|
-//! | `queries` | [`Values`] and [`Table`], which stand where a `SELECT` does |
+//! | `queries` | [`Values`] and [`Table`], which stand where a `SELECT` does; its own [`Fetch`] |
 //! | `indexes` | [`CreateIndex`], [`DropIndexConcurrently`], [`AlterIndex`] |
 //! | `routines` | [`CreateFunction`], [`DropFunction`], [`Do`], [`Call`] |
 //! | `triggers` | [`CreateTrigger`], [`DropTrigger`] |
@@ -59,7 +59,7 @@ pub use indexes::{AlterIndex, CreateIndex, DropIndexConcurrently};
 pub use objects::{
     CommentOn, CreateDomain, CreateExtension, CreateMaterializedView, CreateSchema, CreateType,
 };
-pub use queries::{Table, Values};
+pub use queries::{Fetch, Table, Values};
 pub use routines::{Call, CreateFunction, Do, DropFunction};
 pub use sequences::{AlterSequence, CreateSequence};
 pub use settings::{Set, Show};
@@ -67,7 +67,7 @@ pub use tables::{Analyze, Copy, Truncate};
 pub use transactions::{Begin, Commit, Rollback, Savepoint};
 pub use triggers::{CreateTrigger, DropTrigger};
 
-use crate::ansi::OperatorLevel;
+use crate::ansi::{self, OperatorLevel};
 use chronicle_authoring::lexical::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarSign, Escapes,
     IdentifierContent, IdentifierPrefix, LeadingUnderscore, LengthMultipliers, LineComment, Names,
@@ -163,7 +163,7 @@ pub fn lexical() -> LexicalConfig {
 }
 
 fn build() -> Dialect {
-    let builder = Dialect::builder("postgres", lexical()).extends(&crate::ansi::dialect());
+    let builder = Dialect::builder("postgres", lexical()).extends(&ansi::dialect());
     words::declare(builder)
         // `TABLE t` is a query, so `(table)` cannot be a column in brackets.
         .reserve(["LIMIT", "RETURNING", "TABLE"].map(Word::other))
@@ -172,6 +172,7 @@ fn build() -> Dialect {
         .fold(Fold::Lower)
         .default_schema("public")
         .operator(OperatorLevel::Comparison, Operator::infix(Symbol::BangEq))
+        .replace::<ansi::Fetch>(Fetch)
         .query_term(Values)
         .query_term(Table)
         .statement(CreateIndex)

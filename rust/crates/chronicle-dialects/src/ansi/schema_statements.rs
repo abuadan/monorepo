@@ -22,8 +22,8 @@
 //! ```
 
 use super::parts::{
-    LPAREN, Parsed, RPAREN, at, at_column_names, column_names, eat, eat_any, expect, expect_any,
-    expected_any, expected_either, list,
+    LPAREN, Parsed, Part, RPAREN, at, at_column_names, column_names, eat, eat_any, expect,
+    expect_any, expected_any, expected_either, list,
 };
 use super::word;
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
@@ -77,7 +77,7 @@ impl SyntaxHook for Create {
             }
             p.define_path(NamePosition::Table)?;
             if p.eat(&LPAREN)? {
-                list(p, table_element)?;
+                list(p, |p| table_element(p, &DEFINITIONS))?;
                 p.expect(&RPAREN)?;
                 if eat(p, Keyword::As)? {
                     p.query()?;
@@ -169,7 +169,7 @@ fn alter_action(p: &mut ParserApi<'_>) -> Parsed {
     let rename = Terminal::Word(word!("RENAME"));
     if p.eat(&add)? {
         eat(p, Keyword::Column)?;
-        return table_element(p);
+        return table_element(p, &DEFINITIONS);
     }
     if eat(p, Keyword::Drop)? {
         eat(p, Keyword::Column)?;
@@ -197,7 +197,7 @@ fn alter_action(p: &mut ParserApi<'_>) -> Parsed {
 }
 
 /// After `RENAME`: a new name for the table, or a column and its new name.
-fn rename_action(p: &mut ParserApi<'_>) -> Parsed {
+pub(crate) fn rename_action(p: &mut ParserApi<'_>) -> Parsed {
     if eat(p, Keyword::To)? {
         return p.define_name(NamePosition::Table);
     }
@@ -213,58 +213,100 @@ fn rename_action(p: &mut ParserApi<'_>) -> Parsed {
     p.define_name(NamePosition::Column)
 }
 
-fn if_exists(p: &mut ParserApi<'_>) -> Parsed {
+pub(crate) fn if_exists(p: &mut ParserApi<'_>) -> Parsed {
     if p.eat(&IF)? {
         expect(p, Keyword::Exists)?;
     }
     Ok(())
 }
 
-/// One entry of a table's definition: a constraint of the table, or a column.
-fn table_element(p: &mut ParserApi<'_>) -> Parsed {
-    let constraints = [
+/// The parts of a column or a constraint that a dialect may read its own way.
+pub(crate) struct Definitions {
+    /// What follows `DEFAULT`.
+    pub(crate) default_value: Part,
+    /// The table after `REFERENCES`.
+    pub(crate) referenced_table: Part,
+    /// A column of a `PRIMARY KEY` or `UNIQUE` of the table.
+    pub(crate) key_column: Part,
+}
+
+const DEFINITIONS: Definitions = Definitions {
+    default_value: |p| p.expr(),
+    referenced_table,
+    key_column: |p| p.name(NamePosition::Column),
+};
+
+fn referenced_table(p: &mut ParserApi<'_>) -> Parsed {
+    p.name_path(NamePosition::Table)
+}
+
+/// The words a constraint of a table begins with.
+fn table_constraint_words() -> [Terminal; 5] {
+    [
         Keyword::Check.into(),
         Keyword::Constraint.into(),
         Keyword::Foreign.into(),
         Keyword::Primary.into(),
         Keyword::Unique.into(),
-    ];
-    for constraint in &constraints {
-        if p.at(constraint)? {
-            return p.wrap(SyntaxKind::Constraint, table_constraint);
+    ]
+}
+
+/// Whether a constraint of a table comes next.
+pub(crate) fn at_table_constraint(p: &mut ParserApi<'_>) -> Result<bool, Reported> {
+    for word in table_constraint_words() {
+        if p.at(&word)? {
+            return Ok(true);
         }
+    }
+    Ok(false)
+}
+
+/// One entry of a table's definition: a constraint of the table, or a column.
+fn table_element(p: &mut ParserApi<'_>, own: &Definitions) -> Parsed {
+    if at_table_constraint(p)? {
+        return table_constraint(p, own);
     }
     if !p.at_name_nth(0)? {
         let column = Expectation::Name(NamePosition::Column);
-        return Err(expected_either(p, column, &constraints));
+        return Err(expected_either(p, column, &table_constraint_words()));
     }
+    column_definition(p, own)
+}
+
+/// A column: its name, its type if it has one, and its constraints.
+pub(crate) fn column_definition(p: &mut ParserApi<'_>, own: &Definitions) -> Parsed {
     p.wrap(SyntaxKind::ColumnDef, |p| {
         p.define_name(NamePosition::Column)?;
         if p.at_data_type()? {
             p.data_type()?;
         }
         while at_column_constraint(p)? {
-            p.wrap(SyntaxKind::Constraint, column_constraint)?;
+            p.wrap(SyntaxKind::Constraint, |p| column_constraint(p, own))?;
         }
         Ok(())
     })
 }
 
-fn table_constraint(p: &mut ParserApi<'_>) -> Parsed {
+/// A constraint of a table, with its name if it has one.
+pub(crate) fn table_constraint(p: &mut ParserApi<'_>, own: &Definitions) -> Parsed {
+    p.wrap(SyntaxKind::Constraint, |p| table_constraint_parts(p, own))
+}
+
+fn table_constraint_parts(p: &mut ParserApi<'_>, own: &Definitions) -> Parsed {
     if eat(p, Keyword::Constraint)? {
         p.define_name(NamePosition::Constraint)?;
     }
     if eat(p, Keyword::Primary)? {
         p.expect(&KEY)?;
-        return column_names(p);
+        return p.brackets(|p| list(p, own.key_column));
     }
     if eat(p, Keyword::Unique)? {
-        return column_names(p);
+        return p.brackets(|p| list(p, own.key_column));
     }
     if eat(p, Keyword::Foreign)? {
         p.expect(&KEY)?;
         column_names(p)?;
-        return references(p);
+        return references(p, own);
     }
     if at(p, Keyword::Check)? {
         return check(p);
@@ -299,7 +341,7 @@ fn at_column_constraint(p: &mut ParserApi<'_>) -> Result<bool, Reported> {
     Ok(false)
 }
 
-fn column_constraint(p: &mut ParserApi<'_>) -> Parsed {
+fn column_constraint(p: &mut ParserApi<'_>, own: &Definitions) -> Parsed {
     if eat(p, Keyword::Not)? {
         return expect(p, Keyword::Null);
     }
@@ -310,17 +352,17 @@ fn column_constraint(p: &mut ParserApi<'_>) -> Parsed {
         return p.expect(&KEY);
     }
     if eat(p, Keyword::Default)? {
-        return p.expr();
+        return (own.default_value)(p);
     }
     if at(p, Keyword::References)? {
-        return references(p);
+        return references(p, own);
     }
     check(p)
 }
 
-fn references(p: &mut ParserApi<'_>) -> Parsed {
+fn references(p: &mut ParserApi<'_>, own: &Definitions) -> Parsed {
     expect(p, Keyword::References)?;
-    p.name_path(NamePosition::Table)?;
+    (own.referenced_table)(p)?;
     if at_column_names(p)? {
         column_names(p)?;
     }

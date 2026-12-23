@@ -8,13 +8,18 @@
 //! order_by = "ORDER" "BY" sort_item { "," sort_item }
 //! sort_item = expr [ "ASC" | "DESC" ] [ "NULLS" ( "FIRST" | "LAST" ) ]
 //! limit    = "LIMIT" expr [ "OFFSET" expr ]
+//! fetch    = offset [ first ] | first
+//! offset   = "OFFSET" expr ( "ROW" | "ROWS" )
+//! first    = "FETCH" ( "FIRST" | "NEXT" ) [ expr [ "PERCENT" ] ] ( "ROW" | "ROWS" )
+//!            ( "ONLY" | "WITH" "TIES" )
 //! ```
 
-use super::parts::{Parsed, eat, eat_any, expect, expect_any, list, where_clause};
+use super::parts::{Parsed, Part, at, eat, eat_any, expect, expect_any, list, where_clause};
 use super::word;
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
+use chronicle_authoring::operator_form::Word;
 use chronicle_authoring::spec::Terminal;
-use chronicle_authoring::{Keyword, SyntaxKind};
+use chronicle_authoring::{Expectation, Keyword, SyntaxKind};
 
 /// `FROM`: tables, separated by commas or joined.
 #[derive(Debug, Clone, Copy)]
@@ -166,7 +171,74 @@ impl SyntaxHook for Limit {
             if eat(p, Keyword::Offset)? {
                 p.expr()?;
             }
+            // `FETCH` states the number of rows too, and a query states it once.
+            if at(p, Keyword::Fetch)? || at(p, Keyword::Offset)? {
+                return Err(p.expected(Expectation::Named("the end of the query".into())));
+            }
             Ok(())
         })
     }
+}
+
+pub(crate) const ROW_OR_ROWS: [Terminal; 2] = [
+    Terminal::Word(Word::Keyword(Keyword::Row)),
+    Terminal::Word(Word::Keyword(Keyword::Rows)),
+];
+pub(crate) const FIRST_OR_NEXT: [Terminal; 2] = [
+    Terminal::Word(word!("FIRST")),
+    Terminal::Word(word!("NEXT")),
+];
+
+/// `OFFSET n ROWS`, `FETCH FIRST n ROWS ONLY`, or both: the standard's own `LIMIT`.
+#[derive(Debug, Clone, Copy)]
+pub struct Fetch;
+
+impl SyntaxHook for Fetch {
+    fn first_words(&self) -> FirstWords {
+        let fetch = |next: Word| FirstWords::word(Keyword::Fetch).then(next);
+        FirstWords::word(Keyword::Offset)
+            .or(fetch(word!("FIRST")))
+            .or(fetch(word!("NEXT")))
+    }
+
+    fn core_kind(&self) -> Option<SyntaxKind> {
+        Some(SyntaxKind::FetchClause)
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        fetch(
+            p,
+            |p| p.expr(),
+            |p| {
+                p.expr()?;
+                eat(p, Keyword::Percent)?;
+                Ok(())
+            },
+        )
+    }
+}
+
+/// `OFFSET n ROWS`, `FETCH FIRST n ROWS ONLY`, or both, where `offset` reads the first number and
+/// `count` the second.
+pub(crate) fn fetch(p: &mut ParserApi<'_>, offset: Part, count: Part) -> Parsed {
+    p.wrap(SyntaxKind::FetchClause, |p| {
+        if eat(p, Keyword::Offset)? {
+            offset(p)?;
+            expect_any(p, &ROW_OR_ROWS)?;
+            if !at(p, Keyword::Fetch)? {
+                return Ok(());
+            }
+        }
+        expect(p, Keyword::Fetch)?;
+        expect_any(p, &FIRST_OR_NEXT)?;
+        // `FETCH FIRST ROW ONLY`: a number left out is one.
+        if !eat_any(p, &ROW_OR_ROWS)? {
+            count(p)?;
+            expect_any(p, &ROW_OR_ROWS)?;
+        }
+        if eat(p, Keyword::With)? {
+            return p.expect(&Terminal::Word(word!("TIES")));
+        }
+        expect_any(p, &[Keyword::Only.into(), Keyword::With.into()])
+    })
 }

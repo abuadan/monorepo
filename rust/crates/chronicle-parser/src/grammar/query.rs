@@ -19,6 +19,7 @@
 
 use super::{engine, hooks};
 use crate::hook::Entry;
+use crate::operator_form::Word;
 use crate::parser::Parser;
 use crate::spec::Terminal;
 use crate::{Expectation, ParseError};
@@ -75,8 +76,9 @@ pub(super) fn parse_set_expression(p: &mut Parser<'_>, min_bp: u8) -> Result<(),
                 break;
             }
             let joins = chain == Some(left) && p.reopen_last();
+            let quantifiers = quantifiers_after(p);
             p.bump_as(SyntaxKind::SetOperator);
-            eat_set_quantifier(p);
+            eat_word_of(p, quantifiers);
             parse_set_expression(p, right)?;
             if joins {
                 p.finish();
@@ -89,10 +91,25 @@ pub(super) fn parse_set_expression(p: &mut Parser<'_>, min_bp: u8) -> Result<(),
     })
 }
 
+/// The words that may follow the set operator at the next token: the dialect's quantifiers, or
+/// those it states for this operator.
+fn quantifiers_after<'d>(p: &Parser<'d>) -> &'d [Word] {
+    let structure = p.syntax().structure();
+    let stated = structure.operator_quantifiers.iter();
+    stated
+        .filter(|(operator, _)| p.nth_is_word(0, operator.text()))
+        .map(|(_, quantifiers)| quantifiers)
+        .next()
+        .unwrap_or(&structure.set_quantifiers)
+}
+
 /// If a word of the dialect that says whether duplicates count (`ALL`) is next, consume it.
 pub(super) fn eat_set_quantifier(p: &mut Parser<'_>) {
-    let quantifiers = &p.syntax().structure().set_quantifiers;
-    if quantifiers.iter().any(|word| p.nth_is_word(0, word.text())) {
+    eat_word_of(p, &p.syntax().structure().set_quantifiers);
+}
+
+fn eat_word_of(p: &mut Parser<'_>, words: &[Word]) {
+    if words.iter().any(|word| p.nth_is_word(0, word.text())) {
         p.bump_keyword();
     }
 }

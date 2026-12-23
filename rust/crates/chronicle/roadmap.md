@@ -7,7 +7,7 @@ When each part of Chronicle gets built, and where things stand. What Chronicle i
 **Built and verified** (M0 to M5, M6-01, M6-02, M7-01, M20-01, M20-02, M20-04 to M20-06, M20-08 to M20-19, M20-22 to M20-27, M20-29; tickets in `.scratch/chronicle-archive/`):
 
 - the parser: a lossless Rowan CST with UTF-8 byte spans; a two-stage lexer configured by `LexicalConfig`; a recursive-descent grammar with a Pratt expression parser reading the dialect's operator levels; queries, set operations, CTEs, joins, windows, DML and DDL; multi-statement files with recovery, including after stray punctuation;
-- dialects assembled in `chronicle-authoring` with `Dialect::builder` from language data (`chronicle-language`) and a `Syntax` the parser validates, with no default base and typed syntax hooks at ten places; `chronicle-dialects` with ANSI built from hooks (`ansi`, which the others extend), a minimal Postgres, Snowflake and SQLite; the conformance harness in `chronicle-dialect-testing`;
+- dialects assembled in `chronicle-authoring` with `Dialect::builder` from language data (`chronicle-language`) and a `Syntax` the parser validates, with no default base and typed syntax hooks at ten places; `chronicle-dialects` with ANSI built from hooks (`ansi`, which Postgres and Snowflake extend), a minimal Postgres and Snowflake, and SQLite, which extends nothing; the conformance harness in `chronicle-dialect-testing`;
 - typed CST views, one diagnostic model with suggestions, `chronicle check`, and `chronicle_cli::run` for a binary with dialects of its own;
 - the owned AST of queries and of the statements `ansi` parses, with a node and an effect for the other core statements, visitors and written equality; every part of a query no analysis reads is counted as not checked, and so is every other statement but `CREATE TABLE`, which is bound in part;
 - the first catalog and binder: table references in one file or piece of SQL resolve against the tables it creates, with `ObjectKey`s, names compared by folded parts, and "did you mean" help.
@@ -17,10 +17,10 @@ When each part of Chronicle gets built, and where things stand. What Chronicle i
 **Verification** (the rule is in [conventions.md](conventions.md)) was met in the real repository workspace with Rust 1.100.1 (checked 23 December 2026):
 
 - `cargo build --locked --all-targets`: no warnings; `rust/Cargo.lock` is current.
-- `cargo test --locked`: 1,005 tests in 60 test binaries (unit, integration and doc tests) pass.
+- `cargo test --locked`: 1,054 tests in 61 test binaries (unit, integration and doc tests) pass.
 - `cargo clippy --locked --all-targets -- -D warnings`: clean, with the workspace lints inherited.
 - `cargo doc --locked --no-deps`: no warnings.
-- `bazel test //rust/crates/...`: 43 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
+- `bazel test //rust/crates/...`: 44 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
 
 Known gap: Bazel's clippy check does not cover `cargo_build_script` targets (`chronicle-language/build.rs`); `cargo clippy` does.
 
@@ -32,7 +32,6 @@ Re-run before quoting these counts.
 |---|---|---|
 | Snowflake's `QUALIFY` and `@stage` go through a `Rule` interpreter linked by name strings | typed hooks (D73) | M20 (03) |
 | there is no `Lowering`: lowering has no dialect hooks | `Lowering` in the AST layer, owned by dialect hooks (D21, D90) | M20 (07) |
-| SQLite extends `ansi`, so it accepts ANSI constructs it lacks | SQLite registers the ones it has, one by one, over its own words (D74, D82) | M20 (28) |
 | missing name levels filled from dialect defaults (`public`, `main`) or `Qualifier::SessionDefault` | a stated, layered resolution context; nothing assumed (D46, D48, D50) | M21 |
 | `chronicle project` takes one file or `--sql` text; no folders, no project description | `chronicle.toml` and one environment per run (D49, D52) | M21 |
 | the binder reads the catalog | binding reads only semantic models; the catalog builds on them (D29, D30) | M22 |
@@ -154,8 +153,9 @@ Current behaviour that is wrong and not settled by a decision.
 | `ansi` accepts `LIMIT` and `RETURNING`, which are not ANSI SQL. | M20-03 |
 | A dialect cannot remove an ANSI expression form (`STRUCT(..)`, `DATE '..'`). | M20 |
 | `sqlite` reads `TRUE` and `FALSE` as booleans always, but in SQLite a column of that name wins, so `SELECT true FROM t` can mean the column. | not yet planned (only binding knows the columns, M22) |
-| `snowflake` and `sqlite` accept `x IS UNKNOWN` through `ansi`; neither database documents it. | M20-28 for SQLite; Snowflake with its full dialect (later) |
-| The SQLite example lacks `INSERT OR REPLACE`, `ON CONFLICT`, `WITHOUT ROWID` and `@name`/`$name` parameters. | later |
+| `snowflake` accepts `x IS UNKNOWN` through `ansi`; it does not document it. | Snowflake with its full dialect (later) |
+| SQLite lacks, among others, `INSERT OR REPLACE`, `ON CONFLICT`, `WITHOUT ROWID`, `@name`/`$name` parameters, string aliases, `LIMIT a, b`, `INSERT INTO t AS x`, `ISNULL`/`NOTNULL`/`NOT NULL`, `==`, `a IN ()`, `a IN f(1)`, `FROM (t)`, `FROM ((SELECT ..))`, `OVER (w ..)`, `EXCLUDE`, `FILTER`, `VALUES` queries, `WITH` before `INSERT`, `RETURNING *` and aliases, `CAST(a AS)`, unknown types of several words, `ALTER COLUMN .. NOT NULL`, `DROP CONSTRAINT`, `CONSTRAINT k` on a column, `DEFAULT now`, `UPDATE .. SET (a, b) =`, `COLLATE`, bit operators, `INDEXED BY`, table functions, `EXPLAIN`, a bare alias `window` or `over`, `count(DISTINCT)`, `GLOB .. ESCAPE`, `a BETWEEN 1 = 1 AND 2`, `PRAGMA x = "a"`, `FROM t, t u ON 1`, `UPDATE .. FROM t u JOIN ..`, `VARCHAR(-1)`, `INTEGER[3]`, a string as a name anywhere (`FROM 's'`), `REPLACE INTO`, `BEGIN` and `COMMIT`, `CREATE INDEX`, `UPDATE` and `DELETE` with `LIMIT`. | later |
+| Forms of `FETCH` and `OFFSET` not supported yet. Postgres: `OFFSET 5` without `ROW`, `FETCH ..` before `OFFSET ..`, a function call or a name as the count without brackets, `LIMIT 5 OFFSET 5 ROWS`, `OFFSET 5 ROWS LIMIT 5`, `FETCH FIRST NULL ROWS ONLY`. Snowflake: `''` and `$$$$` as the count. | later |
 
 ## Later
 

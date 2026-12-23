@@ -18,7 +18,7 @@
 use super::{expr, from, hooks, name, query};
 use crate::Syntax;
 use crate::extension::{ExtensionContext, ExtensionFailed};
-use crate::hook::{Entry, HookSlot};
+use crate::hook::{Entry, HookSlot, LiteralForm};
 use crate::names::{Name, NodeName};
 use crate::operator_form::Symbol;
 use crate::parser::{Parser, Recover, is_literal, is_number, is_quoted_or_literal};
@@ -27,7 +27,7 @@ use crate::spec::{
     TokenForm,
 };
 use crate::{Expectation, ParseError};
-use chronicle_lexer::{TextRange, Token, TokenKind};
+use chronicle_lexer::{Shape, TextRange, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
 
 /// Parse the clauses of `slots` that follow, in any number.
@@ -36,33 +36,34 @@ use chronicle_syntax::SyntaxKind;
 /// malformed is reported and skipped up to the next clause, and the rest still parses.
 pub(super) fn parse_clauses(parser: &mut Parser<'_>, slots: &[ClauseSlot]) {
     let syntax = parser.syntax();
-    // Slots seen so far in this construct, with where each began.
-    let mut seen: Vec<(usize, TextRange)> = Vec::new();
+    // Slots seen so far in this construct, with how and where each began.
+    let mut seen: Vec<(Choice, TextRange)> = Vec::new();
     let boundary = |parser: &Parser<'_>| {
         query::at_clause_boundary(parser) || clause_at(parser, slots).is_some()
     };
+    let key = |choice: &Choice| slots[choice.index].key_as_written(choice.way);
     while parser.peek().is_some() {
-        let Some(index) = clause_at(parser, slots) else {
+        let Some(choice) = clause_at(parser, slots) else {
             break;
         };
-        let slot = &slots[index];
+        let index = choice.index;
         parser.guard(Recover::Clause, boundary, |parser| {
             let Some(token) = parser.peek() else {
                 return Ok(());
             };
-            if let Some(&(_, first)) = seen.iter().find(|(seen_index, _)| *seen_index == index) {
-                return Err(ParseError::duplicate_clause(token, &slot.key(), first));
+            if let Some(&(_, first)) = seen.iter().find(|(seen, _)| seen.index == index) {
+                return Err(ParseError::duplicate_clause(token, &key(&choice), first));
             }
-            if let Some(&(later, span)) = seen.iter().find(|(seen_index, _)| *seen_index > index) {
+            if let Some((later, span)) = seen.iter().find(|(seen, _)| seen.index > index) {
                 return Err(ParseError::clause_out_of_order(
                     token,
-                    &slot.key(),
-                    &slots[later].key(),
-                    span,
+                    &key(&choice),
+                    &key(later),
+                    *span,
                 ));
             }
-            seen.push((index, token.span));
-            match &slot.clause {
+            seen.push((choice, token.span));
+            match &slots[index].clause {
                 SlotClause::Rule(spec) => parse_construct(parser, syntax, &spec.node, &spec.rule),
                 SlotClause::Hook(clause) => match syntax.hook(clause.hook()) {
                     Some(hook) => hooks::run_hook(parser, hook, Entry::Start),
@@ -74,18 +75,17 @@ pub(super) fn parse_clauses(parser: &mut Parser<'_>, slots: &[ClauseSlot]) {
     }
 }
 
-/// The slot whose clause begins at the next tokens.
+/// The slot whose clause begins at the next tokens, and how.
 fn clause_at<'s>(
     parser: &Parser<'_>,
     slots: impl IntoIterator<Item = &'s ClauseSlot>,
-) -> Option<usize> {
+) -> Option<Choice> {
     choose(
         parser,
         0,
         slots.into_iter().map(|slot| slot.dispatch.as_slice()),
         Partial::Choose,
     )
-    .map(|choice| choice.index)
 }
 
 /// Whether the next tokens begin a clause of a query, which tells a bare alias apart from the
@@ -295,6 +295,21 @@ pub(crate) fn hook_at_number(parser: &Parser<'_>) -> bool {
     clean_token(parser, 0).is_some_and(is_number)
 }
 
+/// Whether the next token is a clean literal of `form`, for
+/// [`ParserApi::at_literal`](crate::hook::ParserApi::at_literal).
+pub(crate) fn hook_at_literal(parser: &Parser<'_>, form: LiteralForm) -> bool {
+    clean_token(parser, 0).is_some_and(|token| match form {
+        LiteralForm::Integer => {
+            is_number(token) && token.text.bytes().all(|byte| byte.is_ascii_digit())
+        }
+        LiteralForm::PlainNumber => is_number(token) && !token.text.contains('_'),
+        LiteralForm::PlainString => {
+            matches!(token.shape(), Shape::String(shape) if shape.prefix(token.text).is_none())
+        }
+        LiteralForm::Parameter => matches!(token.shape(), Shape::Parameter(_)),
+    })
+}
+
 /// Consume a literal with the `UESCAPE` clause that may follow a `U&` string, for
 /// [`ParserApi::eat`](crate::hook::ParserApi::eat).
 pub(crate) fn hook_bump_literal(parser: &mut Parser<'_>) {
@@ -421,9 +436,11 @@ enum Partial {
     Reject,
 }
 
-/// The candidate chosen by the next tokens, and how many of them its key took.
+/// The candidate chosen by the next tokens, which of its keys they matched, and how many of them
+/// that key took.
 pub(super) struct Choice {
     pub(super) index: usize,
+    way: usize,
     pub(super) len: usize,
 }
 
@@ -445,29 +462,30 @@ fn choose<'k>(
 ) -> Option<Choice> {
     let syntax = parser.syntax();
     let mut full: Option<Choice> = None;
-    let mut partial: Option<usize> = None;
+    let mut partial: Option<(usize, usize)> = None;
     for (index, keys) in candidates.enumerate() {
-        for key in keys {
+        for (way, key) in keys.iter().enumerate() {
             let Some((first, rest)) = key.split_first() else {
                 continue;
             };
             if !matches_terminal(parser, syntax, offset, first) {
                 continue;
             }
-            partial.get_or_insert(index);
+            partial.get_or_insert((index, way));
             let matches = rest.iter().enumerate().all(|(place, terminal)| {
                 matches_terminal(parser, syntax, offset + place + 1, terminal)
             });
             if matches && full.as_ref().is_none_or(|best| key.len() > best.len) {
                 full = Some(Choice {
                     index,
+                    way,
                     len: key.len(),
                 });
             }
         }
     }
     full.or(match partial_rule {
-        Partial::Choose => partial.map(|index| Choice { index, len: 1 }),
+        Partial::Choose => partial.map(|(index, way)| Choice { index, way, len: 1 }),
         Partial::Reject => None,
     })
 }

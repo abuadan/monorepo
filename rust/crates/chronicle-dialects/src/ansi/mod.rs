@@ -9,28 +9,28 @@
 //! |---|---|
 //! | `lexical`, `words`, `types`, `operators` | the data: tokens, words, type names, operator levels |
 //! | `query` | [`Query`] (`WITH`, and what follows a set operation), [`Select`], [`ParenthesizedQuery`] |
-//! | `clauses` | `SELECT`'s clauses, [`From`] to [`Limit`] |
+//! | `clauses` | `SELECT`'s clauses, [`From`] to [`Fetch`] |
 //! | `window` | [`Over`] and the `WINDOW` clause, [`Window`] |
 //! | `tables` | [`DerivedTable`] and [`Join`] |
 //! | `expressions` | [`Parenthesized`], [`Cast`], [`Case`] and the other forms |
 //! | `data_statements`, `schema_statements` | `INSERT` to `MERGE`; `CREATE`, `DROP`, `ALTER TABLE` |
 //! | `parts` | what several of them share |
 
-mod clauses;
-mod data_statements;
-mod expressions;
+pub(crate) mod clauses;
+pub(crate) mod data_statements;
+pub(crate) mod expressions;
 mod lexical;
 mod non_reserved;
 mod operators;
 pub(crate) mod parts;
-mod query;
-mod schema_statements;
+pub(crate) mod query;
+pub(crate) mod schema_statements;
 mod tables;
 mod types;
-mod window;
+pub(crate) mod window;
 pub(crate) mod words;
 
-pub use clauses::{From, GroupBy, Having, Limit, OrderBy, Where};
+pub use clauses::{Fetch, From, GroupBy, Having, Limit, OrderBy, Where};
 pub use data_statements::{Delete, Insert, Merge, Update};
 pub use expressions::{
     ArrayLiteral, Case, Cast, Extract, Interval, Overlay, Parenthesized, Position, Quantified,
@@ -61,6 +61,8 @@ fn build() -> Dialect {
         .separator(Separator::Terminator(Symbol::Semicolon))
         .alias_word(Keyword::As)
         .set_quantifiers([Keyword::All, Keyword::Distinct])
+        // `EXISTS (SELECT 1)`, and any other call: it is more than the standard has.
+        .query_arguments()
         .unicode_escape_word(Keyword::Uescape)
         .clause_words(words::clause_words());
     let builder = words::declare_literal_words(types::declare(words::declare(builder)));
@@ -75,6 +77,7 @@ fn build() -> Dialect {
         .clause::<Select>(Window, After(Having))
         .clause::<Select>(OrderBy, After(Window))
         .clause::<Select>(Limit, After(OrderBy))
+        .clause::<Select>(Fetch, After(Limit))
         .table_factor(DerivedTable)
         .join(Join)
         .expression(Parenthesized)

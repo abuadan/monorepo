@@ -30,7 +30,7 @@ const FIXTURES: [(&str, &str); 4] = [
 
 /// SQL the fixtures do not hold: every clause, joins and aliases, quantifiers, tails after
 /// brackets, and subqueries wherever they can stand.
-const MORE: [&str; 8] = [
+const MORE: [&str; 9] = [
     "SELECT DISTINCT a AS x, t.*, count(*) FROM s.t AS t, u v LEFT JOIN w ON v.a = w.a \
      NATURAL JOIN z WHERE a > 1 GROUP BY a, b HAVING count(*) > 1 WINDOW w1 AS (ORDER BY a) \
      ORDER BY a DESC NULLS LAST LIMIT 10 OFFSET 5",
@@ -39,6 +39,7 @@ const MORE: [&str; 8] = [
     "((SELECT a FROM t ORDER BY b) LIMIT 1)",
     "SELECT (SELECT 1), a FROM t WHERE EXISTS (SELECT 2) AND a IN (SELECT 3)",
     "SELECT 1 UNION ALL (SELECT 2 LIMIT 1) ORDER BY 1",
+    "SELECT a FROM t OFFSET 1 ROW FETCH NEXT 5 PERCENT ROWS WITH TIES",
     "WITH c (a) AS (SELECT 1) SELECT a FROM c",
     "CREATE TABLE r AS (SELECT DISTINCT a FROM t x WHERE a = 1)",
 ];

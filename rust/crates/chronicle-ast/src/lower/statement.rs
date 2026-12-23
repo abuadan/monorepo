@@ -138,6 +138,7 @@ impl Lowerer<'_> {
                 body: QueryBody::Values(values),
                 order_by: None,
                 limit: None,
+                fetch: None,
                 loc,
             }))
         } else if cursor.eat("DEFAULT") {

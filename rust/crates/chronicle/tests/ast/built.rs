@@ -70,6 +70,7 @@ fn query_of(body: QueryBody) -> Query {
         body,
         order_by: None,
         limit: None,
+        fetch: None,
         loc: loc(),
     }
 }

@@ -167,6 +167,7 @@ fn contract(kind: SyntaxKind) -> Option<Contract> {
             one(BODY),
             optional(&[K::OrderByClause]),
             optional(&[K::LimitClause]),
+            optional(&[K::FetchClause]),
         ]),
         K::WithClause => Parts(vec![some(&[K::CommonTableExpression])]),
         K::CommonTableExpression => Parts(vec![
@@ -191,6 +192,7 @@ fn contract(kind: SyntaxKind) -> Option<Contract> {
             optional(&[K::WindowClause]),
             optional(&[K::OrderByClause]),
             optional(&[K::LimitClause]),
+            optional(&[K::FetchClause]),
         ]),
         K::SelectList => Parts(vec![some(&[K::SelectItem])]),
         K::SelectItem => Parts(vec![
@@ -215,6 +217,8 @@ fn contract(kind: SyntaxKind) -> Option<Contract> {
         }
         K::OrderByClause => Parts(vec![some(&[K::SortItem])]),
         K::LimitClause => Parts(vec![exprs(Between(1, 2))]),
+        // `FETCH FIRST ROW ONLY` states no number.
+        K::FetchClause => Parts(vec![exprs(Between(0, 2))]),
         K::WindowClause => Parts(vec![some(&[K::NamedWindow])]),
         K::NamedWindow => Parts(vec![one(&[K::Name]), one(&[K::WindowSpec])]),
         K::WindowSpec => Parts(vec![
@@ -698,6 +702,8 @@ mod tests {
             "SELECT a + b - c, NOT a, -a, a IS NULL, a BETWEEN 1 AND 2, (a, b) IN ((1, 2)), a IN (1)",
             "SELECT a FROM t WHERE a GROUP BY a, b HAVING c WINDOW w AS (PARTITION BY a ORDER BY b \
              ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) ORDER BY a DESC NULLS LAST, b LIMIT 1 OFFSET 2",
+            "SELECT a FROM t OFFSET 1 ROW FETCH NEXT 2 PERCENT ROWS WITH TIES; \
+             (SELECT 1) FETCH FIRST ROW ONLY",
             "SELECT NULL, TRUE, FALSE, CURRENT_DATE",
             "SELECT f(*), f(), f(DISTINCT a, 1), f(SELECT 1), sum(a) OVER (), sum(a) OVER w",
             "SELECT CAST(a AS DECIMAL(10, 2)), CASE a WHEN 1 THEN 2 ELSE 3 END, CASE WHEN a THEN b END",

@@ -925,6 +925,43 @@ fn a_query_term_cannot_begin_with_a_keyword_that_can_be_a_name() {
     assert_eq!(checked_parse("TABLE t", &reserving).errors(), []);
 }
 
+/// A dialect can say that a word a query begins with is a name wherever no query can begin, as
+/// SQLite reads `WITH`.
+#[test]
+fn a_word_a_query_begins_with_can_be_a_name_where_no_query_begins() {
+    let syntax = dialect()
+        .query_term(ExplicitTable)
+        .query_words_as_names([Keyword::Table])
+        .build()
+        .unwrap();
+    for source in [
+        "SELECT table FROM t",
+        "SELECT a AS table",
+        "SELECT table.a, 1 + table FROM table",
+        "SELECT f(1, table)",
+        "TABLE t",
+        "SELECT (TABLE t)",
+        "SELECT 1 UNION TABLE table",
+    ] {
+        assert_eq!(checked_parse(source, &syntax).errors(), [], "{source}");
+    }
+    // After a bracket and at the start of a statement, the word begins a query. So it does as the
+    // argument of a call, because this dialect has query arguments.
+    for source in ["SELECT (table) FROM t", "table", "SELECT f(table)"] {
+        assert_eq!(checked_parse(source, &syntax).errors().len(), 1, "{source}");
+    }
+}
+
+#[test]
+fn only_a_word_a_query_begins_with_can_be_listed_as_one() {
+    assert_eq!(
+        dialect().query_words_as_names([Keyword::Table]).build(),
+        Err(SyntaxError::NoQueryBeginsWith {
+            word: Word::from(Keyword::Table),
+        })
+    );
+}
+
 #[test]
 fn a_hook_with_a_level_needs_one_the_dialect_has() {
     let level = || name!("nowhere");

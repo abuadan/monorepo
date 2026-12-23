@@ -151,6 +151,7 @@ core_kinds! {
     TrueLiteral,
     FalseLiteral,
     BareCallExpr,
+    FetchClause,
 }
 
 impl SyntaxKind {

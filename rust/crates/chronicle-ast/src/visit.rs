@@ -36,15 +36,15 @@ use crate::{
     Access, AlterAction, AlterTable, Arg, Assignment, Call, CallPart, ColumnConstraint,
     ColumnConstraintKind, ColumnDef, Comment, CreateFunction, CreateIndex, CreatePolicy,
     CreateSchema, CreateSequence, CreateTable, CreateView, Cte, DeclaredEffect, Delete, Drop, Expr,
-    ExprKind, Extension, ExtensionPart, ExtensionStatement, FrameBound, FromItem,
-    FunctionParameter, FunctionReturns, Grant, Grantee, Ident, InSet, Insert, InsertSource, Join,
-    JoinCondition, Limit, Link, Literal, Located, Merge, MergeAction, MergeInsertSource, MergeWhen,
-    NamedWindow, NotChecked, ObjectKind, ObjectName, ObjectRef, Over, Privilege, PrivilegeTarget,
-    Privileges, Query, QueryBody, References, Replacement, Revoke, Select, SelectItem,
-    SelectQuantifier, Set, SetValue, SortItem, Statement, StructField, TableBody, TableConstraint,
-    TableConstraintKind, TableRef, TableSource, Transaction, TransactionAction, Truncate, TypeName,
-    Update, Use, ValueOrDefault, Values, WhenBranch, Wildcard, WindowFrame, WindowSpec, With,
-    WriteTarget,
+    ExprKind, Extension, ExtensionPart, ExtensionStatement, Fetch, FetchCount, FetchFirst,
+    FrameBound, FromItem, FunctionParameter, FunctionReturns, Grant, Grantee, Ident, InSet, Insert,
+    InsertSource, Join, JoinCondition, Limit, Link, Literal, Located, Merge, MergeAction,
+    MergeInsertSource, MergeWhen, NamedWindow, NotChecked, ObjectKind, ObjectName, ObjectRef, Over,
+    Privilege, PrivilegeTarget, Privileges, Query, QueryBody, References, Replacement, Revoke,
+    Select, SelectItem, SelectQuantifier, Set, SetValue, SortItem, Statement, StructField,
+    TableBody, TableConstraint, TableConstraintKind, TableRef, TableSource, Transaction,
+    TransactionAction, Truncate, TypeName, Update, Use, ValueOrDefault, Values, WhenBranch,
+    Wildcard, WindowFrame, WindowSpec, With, WriteTarget,
 };
 
 use chronicle_syntax::with_room;
@@ -262,6 +262,10 @@ macro_rules! visitor {
             /// `LIMIT` and `OFFSET`.
             fn visit_limit(&mut self, limit: $($borrow)+ Limit) {
                 $walk::limit(self, limit);
+            }
+            /// `OFFSET ... ROWS` and `FETCH FIRST ... ROWS`.
+            fn visit_fetch(&mut self, fetch: $($borrow)+ Fetch) {
+                $walk::fetch(self, fetch);
             }
             /// An expression.
             fn visit_expr(&mut self, expr: $($borrow)+ Expr) {
@@ -969,7 +973,7 @@ macro_rules! visitor {
 
             /// The parts of a query.
             pub fn query<V: $Visitor + ?Sized>(v: &mut V, node: $($borrow)+ Query) {
-                let Query { with, body, order_by, limit, loc: _ } = node;
+                let Query { with, body, order_by, limit, fetch, loc: _ } = node;
                 with_room(|| {
                     if let Some(with) = with {
                         v.visit_with(with);
@@ -982,6 +986,9 @@ macro_rules! visitor {
                     }
                     if let Some(limit) = limit {
                         v.visit_limit(limit);
+                    }
+                    if let Some(fetch) = fetch {
+                        v.visit_fetch(fetch);
                     }
                 })
             }
@@ -1187,6 +1194,18 @@ macro_rules! visitor {
                 }
                 if let Some(offset) = offset {
                     v.visit_expr(offset);
+                }
+            }
+
+            /// The parts of an `OFFSET` and `FETCH FIRST`.
+            pub fn fetch<V: $Visitor + ?Sized>(v: &mut V, node: $($borrow)+ Fetch) {
+                let Fetch { offset, first, loc: _ } = node;
+                if let Some(offset) = offset {
+                    v.visit_expr(offset);
+                }
+                if let Some(FetchFirst { count: Some(count), with_ties: _ }) = first {
+                    let (FetchCount::Rows(count) | FetchCount::Percent(count)) = count;
+                    v.visit_expr(count);
                 }
             }
 

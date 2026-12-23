@@ -20,8 +20,8 @@ mod hook_tests;
 mod literal_words;
 
 use compile::Grammar;
-use compile::GrammarInput;
 pub(crate) use compile::Structure;
+use compile::{GrammarInput, Replacement};
 pub use literal_words::LiteralMeaning;
 
 use crate::extension::{ExtensionSlot, ParserExtension};
@@ -137,6 +137,7 @@ impl Syntax {
 
     /// The clause slots of the set `owner` owns, in order; empty if it owns none.
     pub(crate) fn slots_of(&self, owner: HookType) -> &[ClauseSlot] {
+        let owner = self.0.grammar.current(owner);
         self.0
             .grammar
             .slot_sets
@@ -271,13 +272,15 @@ impl Syntax {
     }
 
     /// The node kind hook type `H` builds, a core kind or the one allocated for it when this syntax
-    /// was built, or `None` if it does not register it.
+    /// was built, or `None` if it does not register it. For a replaced type it is the kind of the
+    /// hook in its place.
     pub fn hook_kind<H: SyntaxHook>(&self) -> Option<SyntaxKind> {
         self.hook(HookType::of::<H>()).map(HookSlot::kind)
     }
 
-    /// The hook of this type, if this syntax registers it.
+    /// The hook of this type, or the one that replaced it, if this syntax registers it.
     pub(crate) fn hook(&self, hook: HookType) -> Option<&HookSlot> {
+        let hook = self.0.grammar.current(hook);
         self.hooks().iter().find(|slot| slot.hook_type() == hook)
     }
 
@@ -325,6 +328,39 @@ impl SyntaxBuilder {
     /// `DISTINCT`): one may follow a set operator or begin the arguments of a call.
     pub fn set_quantifiers<W: Into<Word>>(mut self, words: impl IntoIterator<Item = W>) -> Self {
         self.input.set_quantifiers = Some(words.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// State which set quantifiers may follow the set operator `operator`, where not every one the
+    /// dialect has does: `UNION ALL`, but no `EXCEPT ALL`.
+    pub fn operator_quantifiers<W: Into<Word>>(
+        mut self,
+        operator: impl Into<Word>,
+        quantifiers: impl IntoIterator<Item = W>,
+    ) -> Self {
+        let quantifiers = quantifiers.into_iter().map(Into::into).collect();
+        self.input
+            .operator_quantifiers
+            .push((operator.into(), quantifiers));
+        self
+    }
+
+    /// Let any call take one query in place of its arguments, with no brackets of its own:
+    /// `f(SELECT 1)`. A dialect where only some words do, such as `EXISTS`, has a hook for those.
+    pub fn query_arguments(mut self) -> Self {
+        self.input.query_arguments = true;
+        self
+    }
+
+    /// Let `words`, each of which a query of the dialect begins with, be names wherever no query can
+    /// begin. Where one can, the word begins it: with `WITH` listed, `SELECT with` is a column, and
+    /// `(with)` is a query that is not finished. Without this, such a word must be reserved.
+    pub fn query_words_as_names<W: Into<Word>>(
+        mut self,
+        words: impl IntoIterator<Item = W>,
+    ) -> Self {
+        let words = words.into_iter().map(Into::into);
+        self.input.query_words_as_names.extend(words);
         self
     }
 
@@ -477,6 +513,17 @@ impl SyntaxBuilder {
         self.hook(hook, HookPlace::Query)
     }
 
+    /// Put `hook` in the place of a hook the base has: `.replace::<ansi::Fetch>(Fetch)`. It is chosen
+    /// where that one was, by its own first words, and owns the clauses that one owned. Whatever
+    /// names the replaced type then means this one: [`ParserApi::clause`](crate::hook::ParserApi),
+    /// [`After`](crate::hook::After), the owner of a slot set.
+    pub fn replace<Replaced: SyntaxHook>(mut self, hook: impl SyntaxHook) -> Self {
+        self.input
+            .replacements
+            .push(Replacement::new::<Replaced, _>(hook));
+        self
+    }
+
     fn hook(mut self, hook: impl SyntaxHook, place: HookPlace) -> Self {
         self.input.hooks.push(HookSlot::new(hook, place));
         self
@@ -627,6 +674,9 @@ pub enum SyntaxError {
     /// A query term hook begins with a word the dialect does not reserve, so a column of that name
     /// in brackets (`(series)`) would be read as a query. `hook` is the hook's type name.
     QueryTermNotReserved { hook: String, word: Word },
+    /// A word was declared a name where no query can begin, and no query of the dialect begins with
+    /// it.
+    NoQueryBeginsWith { word: Word },
     /// The operator table has more precedence levels than the parser supports, `max`.
     TooManyLevels { max: usize },
     /// The dialect's private node kinds and hook kinds together need more numbers than a node
@@ -634,6 +684,11 @@ pub enum SyntaxError {
     TooManyNodeKinds { max: usize },
     /// The same hook type was registered twice. `hook` is its type name.
     DuplicateHook { hook: String },
+    /// A hook was registered that another has replaced. Both are type names.
+    ReplacedHook { hook: String, by: String },
+    /// A hook replaces one the dialect does not inherit. Both are type names with their paths,
+    /// because a hook and its replacement often have the same name.
+    NothingToReplace { replaced: String, by: String },
     /// Two hooks were registered as the dialect's one query hook. Both are type names.
     SecondQueryHook { first: String, second: String },
     /// A hook says it builds a core node kind, and the kind it names is not one. `hook` is its type
@@ -697,6 +752,14 @@ impl fmt::Display for SyntaxError {
             Self::DuplicateHook { hook } => {
                 write!(f, "the hook `{hook}` is registered more than once")
             }
+            Self::ReplacedHook { hook, by } => write!(
+                f,
+                "the hook `{hook}` was replaced by `{by}`, and cannot be registered beside it"
+            ),
+            Self::NothingToReplace { replaced, by } => write!(
+                f,
+                "`{by}` replaces the hook `{replaced}`, which the dialect does not inherit"
+            ),
             Self::SecondQueryHook { first, second } => write!(
                 f,
                 "the dialect has two query hooks, `{first}` and `{second}`; it can have one"
@@ -776,6 +839,11 @@ impl fmt::Display for SyntaxError {
             Self::QueryTermNotReserved { hook, word } => write!(
                 f,
                 "the query term `{hook}` begins with `{0}`, which the dialect does not reserve; reserve it, or a column named `{0}` in brackets would be read as a query",
+                word.text()
+            ),
+            Self::NoQueryBeginsWith { word } => write!(
+                f,
+                "`{}` is listed as a word of a query that can be a name, but no query of the dialect begins with it",
                 word.text()
             ),
             Self::TooManyLevels { max } => {

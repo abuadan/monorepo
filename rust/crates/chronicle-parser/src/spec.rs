@@ -674,6 +674,15 @@ impl ClauseSlot {
         }
     }
 
+    /// The same key, shown by the way to begin that was written: `FETCH FIRST`, where the hook lists
+    /// `OFFSET` first. `way` is an index into `dispatch`.
+    pub(crate) fn key_as_written(&self, way: usize) -> ClauseKey {
+        match (&self.clause, self.dispatch.get(way)) {
+            (SlotClause::Hook(clause), Some(way)) => ClauseKey::Hook(clause.begun_by(way)),
+            _ => self.key(),
+        }
+    }
+
     /// The rule that parses the clause, if one does.
     pub fn spec(&self) -> Option<&ClauseSpec> {
         match &self.clause {

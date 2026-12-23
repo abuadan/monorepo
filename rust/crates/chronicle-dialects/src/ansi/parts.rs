@@ -8,6 +8,9 @@ use chronicle_authoring::{Expectation, Keyword, SyntaxKind};
 
 pub(crate) type Parsed = Result<(), Reported>;
 
+/// A part of a construct that a dialect may read its own way.
+pub(crate) type Part = fn(&mut ParserApi<'_>) -> Parsed;
+
 pub(crate) const LPAREN: Terminal = Terminal::Symbol(Symbol::LParen);
 pub(crate) const RPAREN: Terminal = Terminal::Symbol(Symbol::RParen);
 pub(crate) const COMMA: Terminal = Terminal::Symbol(Symbol::Comma);
@@ -76,7 +79,7 @@ pub(crate) fn list<'p>(
 }
 
 /// `( column {, column} )`, each a reference.
-pub(super) fn column_names(p: &mut ParserApi<'_>) -> Parsed {
+pub(crate) fn column_names(p: &mut ParserApi<'_>) -> Parsed {
     p.expect(&LPAREN)?;
     list(p, |p| p.name(NamePosition::Column))?;
     p.expect(&RPAREN)
@@ -86,6 +89,11 @@ pub(super) fn column_names(p: &mut ParserApi<'_>) -> Parsed {
 /// token after the bracket decides.
 pub(crate) fn at_column_names(p: &mut ParserApi<'_>) -> Result<bool, Reported> {
     Ok(p.at(&LPAREN)? && p.at_name_nth(1)?)
+}
+
+/// One name in the node of a path, for a place that takes no qualified name.
+pub(crate) fn single_name_path(p: &mut ParserApi<'_>, position: NamePosition) -> Parsed {
+    p.wrap(SyntaxKind::Path, |p| p.name(position))
 }
 
 /// `WHERE condition`.

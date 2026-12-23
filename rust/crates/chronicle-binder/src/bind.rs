@@ -295,6 +295,7 @@ impl<'a> Found<'a> {
             body,
             order_by,
             limit,
+            fetch,
             loc,
         } = query;
         // A CTE's name would read as an unknown table, so nothing in the query binds until M22-06.
@@ -323,6 +324,11 @@ impl<'a> Found<'a> {
         if let Some(limit) = limit {
             self.clause(Clause::Limit, &limit.loc, |inside| {
                 inside.visit_limit(limit)
+            });
+        }
+        if let Some(fetch) = fetch {
+            self.clause(Clause::Fetch, &fetch.loc, |inside| {
+                inside.visit_fetch(fetch)
             });
         }
     }

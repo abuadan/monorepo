@@ -31,19 +31,24 @@ impl SyntaxHook for Over {
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        p.after_call()?;
-        p.wrap(SyntaxKind::WindowCallExpr, |p| {
-            expect(p, Keyword::Over)?;
-            if p.at(&LPAREN)? {
-                window_spec(p)
-            } else if p.at_name_nth(0)? {
-                p.name(NamePosition::Window)
-            } else {
-                let window = Expectation::Name(NamePosition::Window);
-                Err(expected_either(p, window, &[LPAREN]))
-            }
-        })
+        over(p, &FORMS)
     }
+}
+
+/// `OVER w` or `OVER (...)` after a call.
+pub(crate) fn over(p: &mut ParserApi<'_>, own: &WindowForms) -> Parsed {
+    p.after_call()?;
+    p.wrap(SyntaxKind::WindowCallExpr, |p| {
+        expect(p, Keyword::Over)?;
+        if p.at(&LPAREN)? {
+            window_spec(p, own)
+        } else if p.at_name_nth(0)? && !at_no_window(p, own)? {
+            p.name(NamePosition::Window)
+        } else {
+            let window = Expectation::Name(NamePosition::Window);
+            Err(expected_either(p, window, &[LPAREN]))
+        }
+    })
 }
 
 /// `WINDOW name AS (...)`, the windows a `SELECT` names.
@@ -60,20 +65,58 @@ impl SyntaxHook for Window {
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        p.wrap(SyntaxKind::WindowClause, |p| {
-            expect(p, Keyword::Window)?;
-            list(p, |p| {
-                p.wrap(SyntaxKind::NamedWindow, |p| {
-                    p.define_name(NamePosition::Window)?;
-                    expect(p, Keyword::As)?;
-                    window_spec(p)
-                })
-            })
-        })
+        window_clause(p, &FORMS)
     }
 }
 
-fn window_spec(p: &mut ParserApi<'_>) -> Parsed {
+/// `WINDOW name AS (...) {, name AS (...)}`.
+pub(crate) fn window_clause(p: &mut ParserApi<'_>, own: &WindowForms) -> Parsed {
+    p.wrap(SyntaxKind::WindowClause, |p| {
+        expect(p, Keyword::Window)?;
+        if at_no_window(p, own)? {
+            return Err(p.expected(Expectation::Name(NamePosition::Window)));
+        }
+        list(p, |p| {
+            p.wrap(SyntaxKind::NamedWindow, |p| {
+                p.define_name(NamePosition::Window)?;
+                expect(p, Keyword::As)?;
+                window_spec(p, own)
+            })
+        })
+    })
+}
+
+/// The parts of a window that a dialect may read its own way.
+pub(crate) struct WindowForms {
+    /// What may follow `UNBOUNDED` where a frame starts, or at its only bound.
+    pub(crate) unbounded_start: &'static [Terminal],
+    /// What may follow `UNBOUNDED` where a frame ends.
+    pub(crate) unbounded_end: &'static [Terminal],
+    /// The words that are names elsewhere, but name no window right after `OVER` or `WINDOW`.
+    pub(crate) no_window: &'static [Terminal],
+}
+
+pub(crate) const PRECEDING: Terminal = Terminal::Word(word!("PRECEDING"));
+pub(crate) const FOLLOWING: Terminal = Terminal::Word(word!("FOLLOWING"));
+const DIRECTIONS: [Terminal; 2] = [PRECEDING, FOLLOWING];
+
+/// `ansi` reads both directions at both ends; which make a frame is not checked here.
+const FORMS: WindowForms = WindowForms {
+    unbounded_start: &DIRECTIONS,
+    unbounded_end: &DIRECTIONS,
+    no_window: &[],
+};
+
+fn at_no_window(p: &mut ParserApi<'_>, own: &WindowForms) -> Result<bool, Reported> {
+    for word in own.no_window {
+        if p.at(word)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn window_spec(p: &mut ParserApi<'_>, own: &WindowForms) -> Parsed {
     p.wrap(SyntaxKind::WindowSpec, |p| {
         p.expect(&LPAREN)?;
         if eat(p, Keyword::Partition)? {
@@ -84,13 +127,13 @@ fn window_spec(p: &mut ParserApi<'_>) -> Parsed {
             order_by(p)?;
         }
         if at(p, Keyword::Rows)? || at(p, Keyword::Range)? || at(p, Keyword::Groups)? {
-            frame(p)?;
+            frame(p, own)?;
         }
         p.expect(&RPAREN)
     })
 }
 
-fn frame(p: &mut ParserApi<'_>) -> Parsed {
+fn frame(p: &mut ParserApi<'_>, own: &WindowForms) -> Parsed {
     p.wrap(SyntaxKind::WindowFrame, |p| {
         expect_any(
             p,
@@ -101,12 +144,14 @@ fn frame(p: &mut ParserApi<'_>) -> Parsed {
             ],
         )?;
         if eat(p, Keyword::Between)? {
-            bound(p, &[UNBOUNDED, Keyword::Current.into()])?;
+            let expected = [UNBOUNDED, Keyword::Current.into()];
+            bound(p, own.unbounded_start, &expected)?;
             expect(p, Keyword::And)?;
-            return bound(p, &[UNBOUNDED, Keyword::Current.into()]);
+            return bound(p, own.unbounded_end, &expected);
         }
         bound(
             p,
+            own.unbounded_start,
             &[Keyword::Between.into(), Keyword::Current.into(), UNBOUNDED],
         )
     })
@@ -114,22 +159,18 @@ fn frame(p: &mut ParserApi<'_>) -> Parsed {
 
 const UNBOUNDED: Terminal = Terminal::Word(word!("UNBOUNDED"));
 
-/// One end of a frame. `expected` is what an error lists beside an expression where none begins.
-fn bound(p: &mut ParserApi<'_>, expected: &[Terminal]) -> Parsed {
+/// One end of a frame. `unbounded` is what may follow `UNBOUNDED` there, and `expected` is what an
+/// error lists beside an expression where none begins.
+fn bound(p: &mut ParserApi<'_>, unbounded: &[Terminal], expected: &[Terminal]) -> Parsed {
     if eat(p, Keyword::Current)? {
         return expect(p, Keyword::Row);
     }
-    if !p.eat(&UNBOUNDED)? {
-        if !p.at_expr()? {
-            return Err(expected_either(p, Expectation::Expression, expected));
-        }
-        p.expr()?;
+    if p.eat(&UNBOUNDED)? {
+        return expect_any(p, unbounded);
     }
-    expect_any(
-        p,
-        &[
-            Terminal::Word(word!("PRECEDING")),
-            Terminal::Word(word!("FOLLOWING")),
-        ],
-    )
+    if !p.at_expr()? {
+        return Err(expected_either(p, Expectation::Expression, expected));
+    }
+    p.expr()?;
+    expect_any(p, &DIRECTIONS)
 }

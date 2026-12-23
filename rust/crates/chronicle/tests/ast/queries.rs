@@ -734,3 +734,150 @@ fn a_query_with_a_part_that_is_not_checked_has_no_known_effect() {
         assert_eq!(effect(sql), "Read", "{sql}");
     }
 }
+
+#[test]
+fn an_offset_and_a_fetch_keep_what_they_state() {
+    let fetch = |sql: &str| {
+        let query = query(sql);
+        assert_eq!(parts_not_checked(&query), 0, "{sql}");
+        let fetch = query.fetch.unwrap();
+        (fetch.offset, fetch.first, at(sql, &fetch.loc).to_owned())
+    };
+    let some = |sql: &str| Box::new(expr(sql));
+    let first = |count, with_ties| Some(FetchFirst { count, with_ties });
+    for (clause, offset, kept) in [
+        ("OFFSET 2 ROWS", Some(some("2")), None),
+        ("FETCH FIRST ROW ONLY", None, first(None, false)),
+        ("FETCH NEXT ROWS WITH TIES", None, first(None, true)),
+        (
+            "FETCH FIRST 5 ROWS ONLY",
+            None,
+            first(Some(FetchCount::Rows(some("5"))), false),
+        ),
+        (
+            "OFFSET 1 ROW FETCH NEXT 10 PERCENT ROWS WITH TIES",
+            Some(some("1")),
+            first(Some(FetchCount::Percent(some("10"))), true),
+        ),
+    ] {
+        // On the query, also after a set operation and after brackets.
+        for before in ["SELECT a FROM t", "SELECT 1 UNION SELECT 2", "(SELECT 1)"] {
+            let sql = format!("{before} {clause}");
+            let expected = (offset.clone(), kept.clone(), clause.to_owned());
+            assert_eq!(fetch(&sql), expected, "{sql}");
+        }
+    }
+    // In brackets it stays with the query it cuts.
+    let nested = query("(SELECT 1 FETCH FIRST ROW ONLY) FETCH FIRST ROW ONLY");
+    let QueryBody::Query(inner) = &nested.body else {
+        panic!("{nested:?}");
+    };
+    assert!(inner.fetch.is_some() && nested.fetch.is_some());
+}
+
+#[test]
+fn the_visitors_reach_the_numbers_of_a_fetch() {
+    let query = query("SELECT a FROM t OFFSET b ROWS FETCH FIRST (c) PERCENT ROWS ONLY");
+    assert_eq!(columns(&query), ["a", "b", "c"]);
+}
+
+/// SQLite's own hooks build core nodes, so what they read has the place `ansi`'s has. Its `IS` is an
+/// operator of the dialect's, and what no other dialect has is reported by name.
+#[test]
+fn what_sqlite_reads_its_own_way_has_a_place() {
+    let sqlite = chronicle_dialects::sqlite::dialect();
+    let item = |text: &str| {
+        let select = select_of(query_in(&format!("SELECT {text} FROM t"), &sqlite));
+        match select.items.value.as_slice() {
+            [SelectItem::Expr { expr, alias: None }] => expr.clone(),
+            other => panic!("{text}: {other:?}"),
+        }
+    };
+    for same in [
+        "a IS NULL",
+        "a IS NOT TRUE",
+        "a IN (1, 2)",
+        "a NOT IN (SELECT 1)",
+        "EXISTS (SELECT 1)",
+        "CAST(a AS INTEGER)",
+        "CURRENT_DATE",
+        "sum(a) OVER (ORDER BY b ROWS UNBOUNDED PRECEDING)",
+    ] {
+        assert_eq!(item(same), expr(same), "{same}");
+    }
+    for (text, operator) in [
+        ("a IS b", "IS"),
+        ("a IS NOT b", "IS NOT"),
+        ("a IS NULL + 1", "IS"),
+    ] {
+        let ExprKind::Binary(chain) = item(text).kind else {
+            panic!("{text}");
+        };
+        let expected = BinaryOp::Dialect(operator.to_owned());
+        assert_eq!(chain.links()[0].operator, expected, "{text}");
+    }
+    for own in ["a IN t", "RAISE(IGNORE)"] {
+        let query = query_in(&format!("SELECT {own} FROM t"), &sqlite);
+        assert_eq!(parts_not_checked(&query), 1, "{own}");
+    }
+}
+
+#[test]
+fn sqlites_statements_lower_as_ansis_do() {
+    for sql in [
+        "CREATE TEMP TABLE x (a INTEGER PRIMARY KEY, b TEXT DEFAULT -1 REFERENCES u (b), CHECK (a))",
+        "CREATE TABLE x AS SELECT 1",
+        "CREATE VIEW v (a) AS SELECT 1",
+        "DROP TABLE IF EXISTS main.t",
+        "ALTER TABLE t ADD COLUMN a INTEGER",
+        "ALTER TABLE t RENAME COLUMN a TO b",
+        "ALTER TABLE t ADD CONSTRAINT k CHECK (a)",
+        "INSERT INTO t (a) VALUES (1) RETURNING a",
+        "UPDATE t AS x SET a = 1, b = 2 WHERE c",
+    ] {
+        let lowered = |dialect: &Dialect| {
+            let parsed = parse(sql, dialect);
+            assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
+            lower(&parsed, ansi::dialect().name_rules(), FileId(0))
+        };
+        let sqlite = lowered(&chronicle_dialects::sqlite::dialect());
+        assert_eq!(sqlite, lowered(&ansi::dialect()), "{sql}");
+    }
+}
+
+/// Postgres and Snowflake have a hook of their own, over the same node. A word Snowflake leaves out
+/// changes nothing.
+#[test]
+fn a_dialects_own_fetch_lowers_as_ansis_does() {
+    let fetch = |clause: &str, dialect: &Dialect| {
+        let query = query_in(&format!("SELECT a FROM t {clause}"), dialect);
+        assert_eq!(parts_not_checked(&query), 0, "{clause}");
+        let fetch = query.fetch.unwrap();
+        (fetch.offset, fetch.first)
+    };
+    let ansi = |clause: &str| fetch(clause, &ansi::dialect());
+    let postgres = chronicle_dialects::postgres::dialect();
+    for clause in [
+        "FETCH FIRST ROW ONLY",
+        "FETCH NEXT (1 + 2) ROWS WITH TIES",
+        "OFFSET 2 ROWS",
+        "OFFSET 2 ROWS FETCH FIRST 5 ROWS ONLY",
+    ] {
+        assert_eq!(fetch(clause, &postgres), ansi(clause), "{clause}");
+    }
+    let snowflake = chronicle_dialects::snowflake::dialect();
+    for (short, full) in [
+        ("FETCH 5", "FETCH FIRST 5 ROWS ONLY"),
+        ("FETCH NEXT 5 ONLY", "FETCH NEXT 5 ROWS ONLY"),
+        (
+            "OFFSET 2 FETCH 5 ROWS",
+            "OFFSET 2 ROWS FETCH FIRST 5 ROWS ONLY",
+        ),
+        (
+            "OFFSET 2 ROWS FETCH FIRST 5 ROWS ONLY",
+            "OFFSET 2 ROWS FETCH FIRST 5 ROWS ONLY",
+        ),
+    ] {
+        assert_eq!(fetch(short, &snowflake), ansi(full), "{short}");
+    }
+}

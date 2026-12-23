@@ -5,8 +5,8 @@
 use super::literal_words::LiteralWords;
 use super::{Construct, LiteralMeaning, SyntaxError};
 use crate::extension::ExtensionSlot;
-use crate::hook::{HookKind, HookPlace, HookSlot, HookType, SlotPlace};
-use crate::names::{Name, NodeName};
+use crate::hook::{HookKind, HookPlace, HookSlot, HookType, SlotPlace, SyntaxHook};
+use crate::names::{ClauseKey, Name, NodeName};
 use crate::operator_form::{Form, Part, Symbol, Word};
 use crate::operators::{
     Level, LevelPlacement, MAX_LEVELS, OpKind, Operand, Operator, OperatorTable, Position,
@@ -18,6 +18,7 @@ use crate::spec::{
 };
 use chronicle_syntax::SyntaxKind;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// A dialect's compiled grammar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +41,8 @@ pub(crate) struct Grammar {
     pub(crate) hooks: Vec<HookSlot>,
     /// How many of the hooks have a kind of their own.
     pub(crate) hook_kinds: usize,
+    /// The hook types that were replaced, each with the registered type that stands in its place.
+    pub(crate) replaced: Vec<(HookType, HookType)>,
     pub(crate) separators: Vec<Separator>,
     pub(crate) places: Places,
     pub(crate) structure: Structure,
@@ -97,6 +100,12 @@ pub(crate) struct Structure {
     pub(crate) alias_word: Option<Word>,
     /// What may follow a set operator, or begin a call's arguments: `ALL`, `DISTINCT`.
     pub(crate) set_quantifiers: Vec<Word>,
+    /// The set operators that only some of `set_quantifiers` may follow, each with those.
+    pub(crate) operator_quantifiers: Vec<(Word, Vec<Word>)>,
+    /// Whether a call may take a query in place of its arguments.
+    pub(crate) query_arguments: bool,
+    /// The words a query begins with that are names where no query can begin.
+    pub(crate) query_words_as_names: Vec<Word>,
     /// What names the escape character of a Unicode string or name: `UESCAPE`.
     pub(crate) unicode_escape_word: Option<Word>,
     /// Words of a query to suggest when a name is close to one.
@@ -120,14 +129,51 @@ impl Grammar {
             extensions: Vec::new(),
             hooks: Vec::new(),
             hook_kinds: 0,
+            replaced: Vec::new(),
             separators: Vec::new(),
             places: Places::default(),
             structure: Structure::default(),
         }
     }
 
+    /// The type that stands where `hook` was registered: `hook` itself unless it was replaced.
+    /// Everything that finds a hook, a clause or a slot set by a type asks this first.
+    pub(crate) fn current(&self, hook: HookType) -> HookType {
+        let replaced = self.replaced.iter().find(|(before, _)| *before == hook);
+        replaced.map_or(hook, |(_, now)| *now)
+    }
+
+    /// `place`, beside the clause that is there now.
+    fn current_place(&self, place: &SlotPlace) -> SlotPlace {
+        let current = |key: &ClauseKey| match key {
+            ClauseKey::Hook(clause) => {
+                let hook = self.current(clause.hook());
+                let slot = self.hooks.iter().find(|slot| slot.hook_type() == hook);
+                slot.map_or_else(|| key.clone(), |slot| ClauseKey::Hook(slot.clause_key()))
+            }
+            ClauseKey::Custom(_) => key.clone(),
+        };
+        match place {
+            SlotPlace::First => SlotPlace::First,
+            SlotPlace::After(key) => SlotPlace::After(current(key)),
+            SlotPlace::Before(key) => SlotPlace::Before(current(key)),
+        }
+    }
+
+    /// Put `slot` at `place` among the clauses `owner` owns.
+    fn insert_clause(
+        &mut self,
+        owner: HookType,
+        slot: ClauseSlot,
+        place: &SlotPlace,
+    ) -> Result<(), SyntaxError> {
+        let place = self.current_place(place);
+        insert_slot(self.slots_of(owner), slot, &place)
+    }
+
     /// The slots `owner` owns, for adding to: a new, empty set if it has none.
     fn slots_of(&mut self, owner: HookType) -> &mut Vec<ClauseSlot> {
+        let owner = self.current(owner);
         let index = self
             .slot_sets
             .iter()
@@ -154,6 +200,24 @@ impl Grammar {
     }
 }
 
+/// A hook to put in the place of an inherited one. Its place is that one's.
+#[derive(Debug, Clone)]
+pub(crate) struct Replacement {
+    replaced: HookType,
+    hook_type: HookType,
+    hook: Arc<dyn SyntaxHook>,
+}
+
+impl Replacement {
+    pub(crate) fn new<Replaced: SyntaxHook, H: SyntaxHook>(hook: H) -> Self {
+        Self {
+            replaced: HookType::of::<Replaced>(),
+            hook_type: HookType::of::<H>(),
+            hook: Arc::new(hook),
+        }
+    }
+}
+
 /// What a builder collected, before validation.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GrammarInput {
@@ -171,9 +235,13 @@ pub(crate) struct GrammarInput {
     pub(crate) statements: Vec<FormSpec>,
     pub(crate) extensions: Vec<ExtensionSlot>,
     pub(crate) hooks: Vec<HookSlot>,
+    pub(crate) replacements: Vec<Replacement>,
     pub(crate) separators: Vec<Separator>,
     pub(crate) alias_word: Option<Word>,
     pub(crate) set_quantifiers: Option<Vec<Word>>,
+    pub(crate) operator_quantifiers: Vec<(Word, Vec<Word>)>,
+    pub(crate) query_arguments: bool,
+    pub(crate) query_words_as_names: Vec<Word>,
     pub(crate) unicode_escape_word: Option<Word>,
     pub(crate) clause_words: Option<Vec<Word>>,
 }
@@ -330,6 +398,13 @@ pub(crate) fn compile(
         .literal_words
         .change(input.dropped_literal_words, input.literal_words, words)?;
 
+    config.structure.query_arguments |= input.query_arguments;
+    let as_names = input.query_words_as_names;
+    config.structure.query_words_as_names.extend(as_names);
+    // First of the hooks: only an inherited one can be replaced, and what is added below is placed
+    // among those that are there then.
+    replace_hooks(input.replacements, &mut config, lexical, words)?;
+
     // The clauses rules describe, placed in order.
     for (owner, clause) in input.clauses {
         if config
@@ -360,7 +435,7 @@ pub(crate) fn compile(
             dispatch: clause.rule.dispatch_keys().into_iter().collect(),
             clause: SlotClause::Rule(clause),
         };
-        insert_slot(config.slots_of(owner), slot, &place)?;
+        config.insert_clause(owner, slot, &place)?;
     }
 
     // Table sources.
@@ -433,6 +508,8 @@ pub(crate) fn compile(
         config.extensions.push(extension);
     }
     add_hooks(input.hooks, &mut config, lexical, words)?;
+    check_query_words(&config)?;
+    add_operator_quantifiers(&mut config, input.operator_quantifiers, words)?;
     add_separators(input.separators, &mut config.separators, lexical, declared)?;
     add_structure(
         &mut config.structure,
@@ -487,6 +564,48 @@ fn add_structure(
         structure.clause_words = clause_words;
     }
     Ok(())
+}
+
+/// Take over which quantifiers may follow a set operator: the last statement about one counts.
+fn add_operator_quantifiers(
+    config: &mut Grammar,
+    additions: Vec<(Word, Vec<Word>)>,
+    words: &chronicle_language::Words,
+) -> Result<(), SyntaxError> {
+    for (operator, quantifiers) in additions {
+        if config.set_operators.binding(&operator).is_none() {
+            return Err(SyntaxError::UnknownSetOperator { operator });
+        }
+        if let Some(word) = quantifiers.iter().find(|w| !words.is_declared(w.text())) {
+            return Err(SyntaxError::UndeclaredWord {
+                word: word.clone(),
+                used_by: "a set quantifier".to_owned(),
+            });
+        }
+        let given = &mut config.structure.operator_quantifiers;
+        given.retain(|(word, _)| *word != operator);
+        given.push((operator, quantifiers));
+    }
+    Ok(())
+}
+
+/// Fail if a word declared to be a name where no query can begin is not one a query begins with.
+fn check_query_words(config: &Grammar) -> Result<(), SyntaxError> {
+    let queries = || {
+        config
+            .hooks
+            .iter()
+            .filter(|hook| is_of_a_query(hook.place()))
+    };
+    let unknown = config
+        .structure
+        .query_words_as_names
+        .iter()
+        .find(|word| !queries().any(|hook| hook.words().any(|first| first == *word)));
+    match unknown {
+        Some(word) => Err(SyntaxError::NoQueryBeginsWith { word: word.clone() }),
+        None => Ok(()),
+    }
 }
 
 /// Note which slot sets belong to a construct of a query.
@@ -565,8 +684,97 @@ fn insert_slot(
     Ok(())
 }
 
-/// Validate `hooks` and add them to the grammar: each type once, its first words declared, its
-/// place there to take it, and not beginning like a query where that would hide one of the two.
+/// Fail unless `hook` can be registered: its type is new, a core kind it names is one, its first
+/// words are declared, and a query's cannot be a name.
+fn check_hook(
+    hook: &HookSlot,
+    config: &Grammar,
+    lexical: &chronicle_lexer::LexicalConfig,
+    words: &chronicle_language::Words,
+) -> Result<(), SyntaxError> {
+    if config
+        .hooks
+        .iter()
+        .any(|slot| slot.hook_type() == hook.hook_type())
+    {
+        return Err(SyntaxError::DuplicateHook {
+            hook: hook.name().to_owned(),
+        });
+    }
+    if matches!(hook.hook_kind(), HookKind::Core(kind) if kind.raw() >= SyntaxKind::CORE_END) {
+        return Err(SyntaxError::NotACoreKind {
+            hook: hook.name().to_owned(),
+        });
+    }
+    for terminal in hook.dispatch().iter().flatten() {
+        check_terminal(terminal, hook.name(), &config.token_forms, lexical, words)?;
+    }
+    if is_of_a_query(hook.place())
+        && let Some(word) = hook.words().find(|word| {
+            !words.is_reserved_as_name(word.text())
+                && !config.structure.query_words_as_names.contains(word)
+        })
+    {
+        return Err(SyntaxError::QueryTermNotReserved {
+            hook: hook.name().to_owned(),
+            word: word.clone(),
+        });
+    }
+    Ok(())
+}
+
+/// Validate `replacements` and put each where the hook it replaces was: in the list of hooks, in
+/// the slot of a clause, and as the owner of a slot set.
+fn replace_hooks(
+    replacements: Vec<Replacement>,
+    config: &mut Grammar,
+    lexical: &chronicle_lexer::LexicalConfig,
+    words: &chronicle_language::Words,
+) -> Result<(), SyntaxError> {
+    for replacement in replacements {
+        let Replacement {
+            replaced,
+            hook_type,
+            hook,
+        } = replacement;
+        let before = config.current(replaced);
+        let index = config
+            .hooks
+            .iter()
+            .position(|slot| slot.hook_type() == before);
+        let Some(index) = index else {
+            return Err(SyntaxError::NothingToReplace {
+                replaced: replaced.path().to_owned(),
+                by: hook_type.path().to_owned(),
+            });
+        };
+        let slot = HookSlot::of(hook_type, hook, config.hooks[index].place().clone());
+        check_hook(&slot, config, lexical, words)?;
+        for set in &mut config.slot_sets {
+            if set.owner == before {
+                set.owner = hook_type;
+            }
+            for clause in &mut set.slots {
+                if matches!(&clause.clause, SlotClause::Hook(key) if key.hook() == before) {
+                    clause.clause = SlotClause::Hook(slot.clause_key());
+                    clause.dispatch = slot.dispatch().to_vec();
+                }
+            }
+        }
+        for (_, now) in &mut config.replaced {
+            if *now == before {
+                *now = hook_type;
+            }
+        }
+        // The replacement may be a hook that was itself replaced before: it is back.
+        config.replaced.retain(|(before, _)| *before != hook_type);
+        config.replaced.push((before, hook_type));
+        config.hooks[index] = slot;
+    }
+    Ok(())
+}
+
+/// Validate `hooks` and add them to the grammar, each in its place, which must be there to take it.
 fn add_hooks(
     hooks: Vec<HookSlot>,
     config: &mut Grammar,
@@ -574,33 +782,14 @@ fn add_hooks(
     words: &chronicle_language::Words,
 ) -> Result<(), SyntaxError> {
     for hook in hooks {
-        if config
-            .hooks
-            .iter()
-            .any(|slot| slot.hook_type() == hook.hook_type())
-        {
-            return Err(SyntaxError::DuplicateHook {
+        let now = config.current(hook.hook_type());
+        if now != hook.hook_type() {
+            return Err(SyntaxError::ReplacedHook {
                 hook: hook.name().to_owned(),
+                by: now.name().to_owned(),
             });
         }
-        if matches!(hook.hook_kind(), HookKind::Core(kind) if kind.raw() >= SyntaxKind::CORE_END) {
-            return Err(SyntaxError::NotACoreKind {
-                hook: hook.name().to_owned(),
-            });
-        }
-        for terminal in hook.dispatch().iter().flatten() {
-            check_terminal(terminal, hook.name(), &config.token_forms, lexical, words)?;
-        }
-        if matches!(hook.place(), HookPlace::QueryTerm | HookPlace::Query)
-            && let Some(word) = hook
-                .words()
-                .find(|word| !words.is_reserved_as_name(word.text()))
-        {
-            return Err(SyntaxError::QueryTermNotReserved {
-                hook: hook.name().to_owned(),
-                word: word.clone(),
-            });
-        }
+        check_hook(&hook, config, lexical, words)?;
         match hook.place() {
             HookPlace::Prefix(level) | HookPlace::Infix(level) | HookPlace::Postfix(level) => {
                 check_level(config, level)?;
@@ -610,7 +799,7 @@ fn add_hooks(
                     clause: SlotClause::Hook(hook.clause_key()),
                     dispatch: hook.dispatch().to_vec(),
                 };
-                insert_slot(config.slots_of(*owner), slot, at)?;
+                config.insert_clause(*owner, slot, at)?;
             }
             HookPlace::Query => {
                 if let Some(first) = config
@@ -1065,7 +1254,7 @@ fn check_dispatch(config: &Grammar) -> Result<(), SyntaxError> {
             && config
                 .slot_sets
                 .iter()
-                .any(|set| set.owner == *owner && set.of_a_query)
+                .any(|set| set.owner == config.current(*owner) && set.of_a_query)
         {
             check_first_word(hook, &set_operators, &describe)?;
         }

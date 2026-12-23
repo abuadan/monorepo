@@ -32,7 +32,7 @@
 
 mod engine;
 pub(crate) use engine::{
-    hook_at, hook_at_bare_word, hook_at_nth, hook_at_number, hook_bump_literal,
+    hook_at, hook_at_bare_word, hook_at_literal, hook_at_nth, hook_at_number, hook_bump_literal,
     hook_bump_token_form, node_kind,
 };
 mod expr;

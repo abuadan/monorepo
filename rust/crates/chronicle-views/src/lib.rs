@@ -140,6 +140,10 @@ node!(HavingClause = HavingClause);
 node!(OrderByClause = OrderByClause);
 node!(LimitClause = LimitClause);
 node!(
+    /// `OFFSET n ROWS`, `FETCH FIRST n ROWS ONLY`, or both.
+    FetchClause = FetchClause
+);
+node!(
     /// A name that defines something: an alias, a CTE, a column of a new table.
     Name = Name
 );
@@ -391,6 +395,9 @@ impl Select {
         child(&self.0)
     }
     pub fn limit_clause(&self) -> Option<LimitClause> {
+        child(&self.0)
+    }
+    pub fn fetch_clause(&self) -> Option<FetchClause> {
         child(&self.0)
     }
 }

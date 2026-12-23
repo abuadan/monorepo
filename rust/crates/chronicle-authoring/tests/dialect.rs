@@ -369,7 +369,7 @@ fn ansi_has_the_core_clause_order_and_operator_levels_and_nothing_private() {
     assert_eq!(
         names(&ansi),
         [
-            "FROM", "WHERE", "GROUP BY", "HAVING", "WINDOW", "ORDER BY", "LIMIT"
+            "FROM", "WHERE", "GROUP BY", "HAVING", "WINDOW", "ORDER BY", "LIMIT", "OFFSET"
         ]
     );
     assert!(ansi.syntax().table_sources().is_empty());
@@ -1259,4 +1259,33 @@ fn literal_word_mistakes_are_rejected_with_a_message_that_names_them() {
     assert!(unknown.to_string().contains("`USER`"), "{unknown}");
 
     assert!(over_ansi(|b| b.without_literal_words([Keyword::CurrentPath])).is_ok());
+}
+
+#[test]
+fn a_dialect_replaces_a_hook_it_inherits_and_no_other() {
+    let start = || {
+        Dialect::builder("x", ansi::dialect().lexical().clone())
+            .extends(&ansi::dialect())
+            .non_reserved([Word::other("VACUUM")])
+    };
+    let dialect = start().replace::<ansi::Drop>(Vacuum).build().unwrap();
+    assert!(!dialect.parse("DROP TABLE t").errors().is_empty());
+    assert!(ansi::dialect().parse("DROP TABLE t").errors().is_empty());
+
+    let absent = start().replace::<Vacuum>(ansi::Drop).build();
+    assert_eq!(
+        absent,
+        Err(DialectError::NothingToReplace {
+            replaced: std::any::type_name::<Vacuum>().into(),
+            by: std::any::type_name::<ansi::Drop>().into(),
+        })
+    );
+    let alone = Dialect::builder("x", ansi::dialect().lexical().clone())
+        .non_reserved([Word::other("VACUUM")])
+        .replace::<ansi::Drop>(Vacuum)
+        .build();
+    assert!(
+        matches!(&alone, Err(DialectError::NothingToReplace { .. })),
+        "{alone:?}"
+    );
 }

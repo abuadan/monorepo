@@ -20,6 +20,7 @@ mod clauses;
 mod expressions;
 mod extending;
 mod extensions;
+mod fetch;
 mod joins;
 mod lexical;
 mod names;

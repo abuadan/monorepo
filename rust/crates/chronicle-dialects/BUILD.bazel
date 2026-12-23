@@ -70,6 +70,18 @@ rust_test(
     ],
 )
 
+# Cargo integration test: tests/sqlite.rs (what SQLite's grammar accepts and rejects, M20-28).
+rust_test(
+    name = "sqlite_test",
+    srcs = ["tests/sqlite.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle-dialects",
+        "//rust/crates/chronicle-authoring",
+    ],
+)
+
 # Cargo integration test: tests/diagnostics.rs (the fixes a diagnostic offers).
 rust_test(
     name = "diagnostics_test",
