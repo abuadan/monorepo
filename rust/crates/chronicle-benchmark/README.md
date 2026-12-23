@@ -28,7 +28,7 @@ starts with the statement's source; the other files' own
 examples record no origins. We do not record expected outcomes, implementation status, or legacy
 parser verdicts in the cases. These examples are a language test corpus, not a parity target
 (decisions.md D86): the corpus is a baseline, the upstream corpus a ratchet, and
-reference engines, when used, optional test oracles.
+reference engines, when used, optional oracles during development.
 
 Add cases by adding an `id` and the exact `sql` to the relevant JSONL file. For
 new dialects, add the examples to that dialect's file; once Chronicle exposes

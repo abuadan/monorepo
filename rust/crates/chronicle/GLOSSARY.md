@@ -28,7 +28,7 @@ The one table, in design.md, that fixes each crate's category, aim, ownership an
 ## Syntax and dialects
 
 **ANSI SQL**:
-SQL as standardised in ISO/IEC 9075; the CLI's default dialect and the dialect most others extend. A dialect like any other, built with the authoring API in `chronicle-dialects` and named `ansi` in code (`ansi::dialect()`, `--dialect ansi`). It holds the standard's lexical elements that are not in the common lexical set.
+SQL as standardised in ISO/IEC 9075; the CLI's default dialect, and not a base for the others. A dialect like any other, built with the authoring API in `chronicle-dialects` and named `ansi` in code (`ansi::dialect()`, `--dialect ansi`). It holds the standard's lexical elements that are not in the common lexical set.
 _Avoid_: standard SQL
 
 **Common lexical set**:

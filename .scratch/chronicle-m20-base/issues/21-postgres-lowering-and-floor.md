@@ -14,7 +14,7 @@ Every statement of the frozen corpus (18) that parses lowers with no `DialectSyn
 
 ## Touches
 
-- a `LowerHook` for each Postgres hook from 19 and 20: to a core building block or statement node (17's, such as `GRANT` or `VALUES`), a function or operator call resolved later against the catalog, or a declared `Extension` (D23)
+- a `LowerHook` for each Postgres hook from 19, 20 and 30 whose node kind is Postgres's own (07): to a core building block or statement node (17's, such as `GRANT` or `VALUES`), a function or operator call resolved later against the catalog, or a declared `Extension` (D23)
 - statement-effect declarations for the Postgres statements (07's mechanism)
 - whatever the remaining failing statements need, until the floor is met
 
@@ -24,6 +24,7 @@ Tests first (conventions.md).
 
 - at least 95% of the frozen corpus's statements parse with `--dialect postgres`; each statement that still fails is listed in this ticket's Answer, with a follow-up ticket or the reason it is left
 - every statement that parses lowers with no `DialectSyntax` reasons; the `NotChecked` count is recorded in this ticket's Answer per owner (Chronicle or the dialect) and per construct
+- wrong acceptance is measured on the mixed, generated and typo sets of 30 and recorded in this ticket's Answer; no statement on the rejected list is accepted; operators group as in Postgres's grammar (D86)
 - the upstream sqlparser-rs Postgres rate is no lower than M20's starting point (18)
 - the parse rate is reported overall and per source
 

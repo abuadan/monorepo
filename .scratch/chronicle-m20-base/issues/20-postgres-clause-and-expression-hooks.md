@@ -23,7 +23,7 @@ Also, found by 19:
 ## Touches
 
 - `chronicle-dialects/src/postgres/` (a folder since 19, one module per kind of construct; its words are in `words.rs`): hooks at the clause, expression, infix and postfix places, and table entries where the operator table can say it; the exact list comes from the frozen corpus (18) and 03's Answer
-- `ALTER TABLE` forms extend the core statement form; each that shares first words with a core form has a dispatch test
+- `INSERT`, `ALTER TABLE`, `CREATE TABLE` and `SELECT` are Postgres's own hooks, over the shared parsing functions and the same core kinds (D74)
 - lowering is 21: until then each construct is counted as `DialectSyntax`
 
 ## Done when

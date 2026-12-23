@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: none (11, 12 and 27 are resolved and archived: `chronicle-archive/chronicle-m20-base/issues/11-engine-places-and-building-blocks.md`, `chronicle-archive/chronicle-m20-base/issues/12-ansi-as-a-dialect.md`, `chronicle-archive/chronicle-m20-base/issues/27-ansi-word-data.md`)
+Blocked by: chronicle-m20-base/30 (11, 12 and 27 are resolved and archived: `chronicle-archive/chronicle-m20-base/issues/11-engine-places-and-building-blocks.md`, `chronicle-archive/chronicle-m20-base/issues/12-ansi-as-a-dialect.md`, `chronicle-archive/chronicle-m20-base/issues/27-ansi-word-data.md`)
 
 ## Goal
 
@@ -10,15 +10,15 @@ One mechanism: typed hooks replace the `Rule` interpreter entirely (D73, D90). A
 
 ## Slice
 
-A dialect author adds a statement, a clause at a slot and an infix form, each with one typed hook or table entry, and removes an inherited form; the ANSI dialect stops accepting what is not ANSI.
+A dialect author adds a statement, a clause at a slot and an infix form, each with one typed hook or table entry; the ANSI dialect stops accepting what is not ANSI.
 
 ## Touches
 
 - Snowflake's `QUALIFY` clause and `@stage` table source, the only rules left in `chronicle-dialects`, become hooks at the places 11 provides
-- **gating today's leaks** (roadmap.md known gaps): Postgres's `x::type` cast moves out of the ANSI operator table into the dialects that have it. (`$` as a word character is done: a declared choice since 22.) The `LIMIT` and `RETURNING` clauses leave `ansi` (D43; 27 only unreserved the words). The word `LIMIT` leaves with its clause, and so leaves `OUTSIDE_THE_STANDARD`; the word `RETURNING` stays, because it is a non-reserved word of SQL:2023. Postgres and SQLite register both clauses; Snowflake registers `LIMIT` only (ruling of 22 December 2026, 27). The ANSI corpus case `select_order_limit` uses `LIMIT`, so its accepted-list entry needs a ruling before it changes
-- **removing an inherited form**: a dialect can drop an expression form it extends from (`STRUCT(..)`, `DATE '..'`)
+- **gating today's leaks** (roadmap.md known gaps): Postgres's `x::type` cast leaves the ANSI operator table; the dialects that have it state it themselves (30). (`$` as a word character is done: a declared choice since 22.) The `LIMIT` and `RETURNING` clauses leave `ansi` (D43; 27 only unreserved the words). The word `LIMIT` leaves with its clause, and so leaves `OUTSIDE_THE_STANDARD`; the word `RETURNING` stays, because it is a non-reserved word of SQL:2023. Postgres and SQLite register both clauses and Snowflake registers `LIMIT` only (ruling of 22 December 2026, 27), which 28 and 30 have done by then. The ANSI corpus case `select_order_limit` uses `LIMIT`, so its accepted-list entry needs a ruling before it changes
+- **public parsing functions** (D74): what `ansi`'s hooks are built from becomes a public module, so that a dialect outside `chronicle-dialects` can use what SQLite uses
 - the place **after a star** (D90), one for `*` and `t.*`, with Snowflake's `EXCLUDE` and `REPLACE` as its first hooks; the corpus case `name.* EXCLUDE department_id` parses. Settle Snowflake's `RENAME` in the same change: D42's `Wildcard` has no field for it
-- the standard statements and query forms 19 built as Postgres hooks (its Answer lists them) move to `ansi` with their standard spelling, and Postgres keeps only what it spells differently (D43). If 19 has not landed yet, it builds them in `ansi` itself
+- the standard statements and query forms 19 built as Postgres hooks (its Answer lists them) move to `ansi` with their standard spelling, and Postgres registers `ansi`'s hook where it has every form of it, its own where it does not (D74). If 19 has not landed yet, it builds them in `ansi` itself
 - deleting the `Rule` interpreter, `spec::seq`, `ParserExtension` and string-named extensions (R14)
 
 ## Notes
@@ -33,7 +33,7 @@ Tests first (conventions.md).
 
 - conformance harness and corpus results unchanged for every built-in dialect, except the gated forms, each with a test showing it rejected in `ansi` and accepted in its dialect, and the standard forms moved from Postgres, each with a test showing `ansi` accepts it
 - the `LIMIT` and `RETURNING` clauses are errors in `ansi` and parse in each dialect that has them, tested one by one; `RETURNING` is an error in Snowflake
-- a test dialect adds one statement, one clause and one infix form with one hook or table entry each, and removes one inherited expression form
+- a test dialect adds one statement, one clause and one infix form with one hook or table entry each, from a crate other than `chronicle-dialects`, and builds one of them from the public parsing functions. `acme-dialect`, the example of a user's own dialect, is that dialect: it lists its constructs and no longer extends `ansi`
 - the `Rule` interpreter, `spec::seq`, `ParserExtension` and string-named extensions are deleted (R14)
 
 ## Out of scope

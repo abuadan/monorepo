@@ -31,6 +31,10 @@ Re-run before quoting these counts.
 | Today | Decided | Fixed in |
 |---|---|---|
 | Snowflake's `QUALIFY` and `@stage` go through a `Rule` interpreter linked by name strings | typed hooks (D73) | M20 (03) |
+| Postgres and Snowflake extend `ansi`, so they accept what it accepts | each lists its own words, operators and constructs (D74) | M20 (30) |
+| a word is blocked as a name everywhere or nowhere, except those a dialect gives to `query_words_as_names` | a dialect says where each word may be a name (D73, D82) | M20 (28 for SQLite, 30) |
+| no list of SQL that must stay rejected, nor of SQL accepted wrongly | both kept as data, one of each per dialect (D86) | M20 (30) |
+| the parsing functions `ansi`'s hooks are built from are private to `chronicle-dialects` | public, for a dialect in any crate (D74) | M20 (03) |
 | there is no `Lowering`: lowering has no dialect hooks | `Lowering` in the AST layer, owned by dialect hooks (D21, D90) | M20 (07) |
 | missing name levels filled from dialect defaults (`public`, `main`) or `Qualifier::SessionDefault` | a stated, layered resolution context; nothing assumed (D46, D48, D50) | M21 |
 | `chronicle project` takes one file or `--sql` text; no folders, no project description | `chronicle.toml` and one environment per run (D49, D52) | M21 |
@@ -137,23 +141,27 @@ The checks mechanism and the language server have rows in the crate map but no c
 
 Which full dialect follows Postgres.
 
+### Q5. Valid SQL that is not supported yet (before M20 ends)
+
+Whether a message may say that Chronicle does not read a construct yet, where today it reports a syntax error in valid SQL. On 23 December 2026, 540 of the 1,945 statements of the frozen Postgres corpus were rejected.
+
 ## Known gaps
 
 Current behaviour that is wrong and not settled by a decision.
 
 | Gap | Fixed in |
 |---|---|
-| The ANSI grammar accepts Postgres's `x::type` cast in every dialect. | M20-03 (operator levels as dialect data) |
+| The ANSI grammar accepts Postgres's `x::type` cast in every dialect. | M20-30 (Postgres and Snowflake state their own levels), then M20-03 (it leaves `ansi`) |
 | A `U&` escape that names a surrogate is an error in every dialect, but Postgres accepts a surrogate pair (`U&'\D83D\DE00'`) as one character, so that is a false error in Postgres. | not yet planned (needs a ruling: a declared choice) |
 | Where a dialect declares `[` both as a name quote and as a symbol, the lexer decides by the character before it: a subscript after a name, digit, quote, `)` or `]`, a quote elsewhere. So `SELECT[Name]` reads a subscript, `1[x]` reads a subscript where it means a renamed column, and `arr [1]` reads a quote. No built-in dialect declares both (SQLite only quotes; Postgres and Snowflake only subscript). The fix needs the grammar to decide, because only it knows keyword from name (D91). | not yet planned (before a dialect declares both) |
-| The shared type catalog reaches every dialect and a dialect cannot remove a type: Postgres and Snowflake accept `BLOB` (`BLOB` was added for M20-24; `BYTEA`, `TEXT` and `BOOL` leak the same way). A test pins it. | M20 (with 'A dialect cannot remove an ANSI expression form' below) |
+| The shared type catalog reaches every dialect and a dialect cannot remove a type: Postgres and Snowflake accept `BLOB` (`BLOB` was added for M20-24; `BYTEA`, `TEXT` and `BOOL` leak the same way). A test pins it. | M20-30 |
 | A size argument takes a large-object length (`10K`) for any type: `INTEGER(10K)` and `VARCHAR(10K)` parse (they did before M20-24, which narrowed only value positions). Every known type also takes two sizes (`VARCHAR(10, 2)`), because SQLite allows it, and any number (`NUMERIC(1.5)`). `DataType::logical` reports these for decimal and text types, but nothing the user runs calls it yet. Needs a per-type size rule. | M23 |
 | `Display`, `Clone`, `==`, `Hash` and `Debug` of a logical type (`chronicle_types::DataType`) overflow the stack when it nests about 5,000 levels deep. Reading it from the tree and freeing it are safe, and no command calls the rest. | M23 (the type is rewritten) |
 | The ANSI grammar accepts `IF [NOT] EXISTS` guards in every dialect; they are not ANSI SQL (Postgres calls them an extension; checked 14 December 2026). | M26 (each dialect declares its guard forms) |
 | `ansi` accepts `LIMIT` and `RETURNING`, which are not ANSI SQL. | M20-03 |
-| A dialect cannot remove an ANSI expression form (`STRUCT(..)`, `DATE '..'`). | M20 |
+| Postgres and Snowflake accept every ANSI expression form, with those they lack (`STRUCT(..)` in Postgres). | M20-30 |
 | `sqlite` reads `TRUE` and `FALSE` as booleans always, but in SQLite a column of that name wins, so `SELECT true FROM t` can mean the column. | not yet planned (only binding knows the columns, M22) |
-| `snowflake` accepts `x IS UNKNOWN` through `ansi`; it does not document it. | Snowflake with its full dialect (later) |
+| `snowflake` accepts `x IS UNKNOWN` through `ansi`; it does not document it. | M20-30 |
 | SQLite lacks, among others, `INSERT OR REPLACE`, `ON CONFLICT`, `WITHOUT ROWID`, `@name`/`$name` parameters, string aliases, `LIMIT a, b`, `INSERT INTO t AS x`, `ISNULL`/`NOTNULL`/`NOT NULL`, `==`, `a IN ()`, `a IN f(1)`, `FROM (t)`, `FROM ((SELECT ..))`, `OVER (w ..)`, `EXCLUDE`, `FILTER`, `VALUES` queries, `WITH` before `INSERT`, `RETURNING *` and aliases, `CAST(a AS)`, unknown types of several words, `ALTER COLUMN .. NOT NULL`, `DROP CONSTRAINT`, `CONSTRAINT k` on a column, `DEFAULT now`, `UPDATE .. SET (a, b) =`, `COLLATE`, bit operators, `INDEXED BY`, table functions, `EXPLAIN`, a bare alias `window` or `over`, `count(DISTINCT)`, `GLOB .. ESCAPE`, `a BETWEEN 1 = 1 AND 2`, `PRAGMA x = "a"`, `FROM t, t u ON 1`, `UPDATE .. FROM t u JOIN ..`, `VARCHAR(-1)`, `INTEGER[3]`, a string as a name anywhere (`FROM 's'`), `REPLACE INTO`, `BEGIN` and `COMMIT`, `CREATE INDEX`, `UPDATE` and `DELETE` with `LIMIT`. | later |
 | Forms of `FETCH` and `OFFSET` not supported yet. Postgres: `OFFSET 5` without `ROW`, `FETCH ..` before `OFFSET ..`, a function call or a name as the count without brackets, `LIMIT 5 OFFSET 5 ROWS`, `OFFSET 5 ROWS LIMIT 5`, `FETCH FIRST NULL ROWS ONLY`. Snowflake: `''` and `$$$$` as the count. | later |
 

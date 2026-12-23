@@ -18,7 +18,7 @@ SQLite has exactly the constructs it lists (D74), so a construct `ansi` gains ne
 - `chronicle-parser` and `chronicle-authoring`: three declarations, each an existing rule made dialect data: `query_arguments` (a bare query as a call's argument), `operator_quantifiers` (`ALL` after `UNION` alone) and `query_words_as_names` (`WITH` as a name where no query can begin); `ParserApi::at_literal`, which singles out a form of literal (digits alone, no separator, no prefix, a parameter). A message names a clause by the words it was begun with. A builder method, `replace`, by which a dialect puts its own hook in the place of one it inherits
 - a clause `OFFSET .. ROWS FETCH FIRST .. ROWS ONLY` in `ansi`, the hook `ansi::Fetch`: a core kind (`chronicle-syntax`), a view (`chronicle-views`), a contract (`chronicle-dialect-testing`), the field `Query::fetch` (`chronicle-ast`), and a part reported as not checked (`chronicle-binder`)
 - a `Fetch` hook of their own for Postgres and Snowflake, with their documented forms, over the same node and lowering
-- part 2, after this lands: as dialect data, what a type's name and arguments may be, and the most parts a table, column and function name has
+- part 2, after this lands: as dialect data, what a type's name and arguments may be, and the most parts a table, column and function name has; and where a word may be a name (D73), over the positions the parser already passes, after which SQLite's own `Cast`, `CurrentTime` and `Raise` shrink or go where that data says the same
 - what SQLite then rejects that it accepted is intended (D74), was compared with sqlite3 during development, and is tested
 
 ## Done when
@@ -32,6 +32,7 @@ Tests first (conventions.md).
 - Postgres rejects `PERCENT`, Snowflake rejects `PERCENT` and `WITH TIES`, Snowflake takes digits or `NULL` alone as a count, and replacing a hook that is not inherited is a typed error
 - each error of `FETCH` is tested by its code, span and message
 - part 2: SQLite rejects as types `foo.bar`, `geometry('POINT', 4326, 1)`, `int(1_0)` and a word that is a name but no type (`CAST(1 AS left)`, `CAST(1 AS indexed)`, `CAST(1 AS natural(1))`); a blob with an odd number of digits (`X'0'`); and `x.main.t`, `a.b.c.d` and `main.f(1)` as names, in every statement that names a table
+- part 2: `SELECT a FROM t OFFSET 2 FETCH FIRST 5 ROWS ONLY` gives one error, and none says that `FETCH FIRST` appears twice
 - no test or build runs sqlite3
 - SQLite's fixture, the conformance harness and every corpus accepted-list are unchanged
 - no `SCAFFOLD(M20-28)` marker is left
