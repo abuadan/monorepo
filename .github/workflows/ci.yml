@@ -61,6 +61,33 @@ jobs:
           echo "$BAZELISK_SHA256  $RUNNER_TEMP/bin/bazel" | sha256sum --check
           chmod +x "$RUNNER_TEMP/bin/bazel"
           echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+      # Only downloads are cached, never build results: Bazel checks each file against its pinned
+      # checksum when it reads it, so a bad one is downloaded again. `repo_contents_cache` is off
+      # because it keeps unpacked repositories, which nothing checks. The Cargo job has no cache:
+      # its crates are a small download, and Cargo does not check one it already has.
+      - name: Restore Bazel's downloads
+        id: downloads
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/bazel-downloads
+          # No `restore-keys`: starting from an older cache would keep its old files for ever.
+          key: bazel-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.bazelversion', 'MODULE.bazel', '**/*.lock', '**/*.lock.json', '**/*_install.json', 'go.sum', 'pnpm-lock.yaml', 'python/requirements.txt') }}
+      - name: Use the restored downloads
+        run: |
+          {
+            echo "common --repository_cache=$HOME/.cache/bazel-downloads"
+            echo "common --repo_contents_cache="
+          } >>"$HOME/.bazelrc"
+      - name: Download what the build needs
+        run: bazel build --config=ci --nobuild //...
+      # Before the build, so that a failing test does not lose the downloads. A pull request only
+      # reads the cache.
+      - name: Save Bazel's downloads
+        if: github.event_name == 'push' && steps.downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/bazel-downloads
+          key: ${{ steps.downloads.outputs.cache-primary-key }}
       - name: Build and test
         run: bazel test --config=ci //...
 
