@@ -18,7 +18,7 @@ use chronicle_authoring::{Expectation, SyntaxKind};
 
 pub(super) const STAR: Terminal = Terminal::Symbol(Symbol::Star);
 pub(super) const EQ: Terminal = Terminal::Symbol(Symbol::Eq);
-const DOT: Terminal = Terminal::Symbol(Symbol::Dot);
+pub(super) const DOT: Terminal = Terminal::Symbol(Symbol::Dot);
 const PLUS: Terminal = Terminal::Symbol(Symbol::Plus);
 const MINUS: Terminal = Terminal::Symbol(Symbol::Minus);
 
@@ -90,37 +90,64 @@ pub(super) fn behavior(p: &mut ParserApi<'_>) -> Parsed {
     Ok(())
 }
 
-/// Fail unless a name comes next. `what` describes it, for an object [`NamePosition`] has no
-/// description of: a trigger, a role.
-fn need_name(p: &mut ParserApi<'_>, what: &str) -> Parsed {
-    if p.at_name_nth(0)? {
-        return Ok(());
+/// What an error calls a name: its position, or in words for an object [`NamePosition`] has none
+/// for (a trigger, a role).
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Called {
+    Position(NamePosition),
+    Words(&'static str),
+}
+
+impl From<NamePosition> for Called {
+    fn from(position: NamePosition) -> Self {
+        Self::Position(position)
     }
-    Err(p.expected(Expectation::Named(what.into())))
+}
+
+impl From<&'static str> for Called {
+    fn from(words: &'static str) -> Self {
+        Self::Words(words)
+    }
+}
+
+impl Called {
+    /// Fail unless a name comes next, and give the position to read it in. Unlike the parser's own
+    /// error, this one never takes a reserved word for the name: in `CREATE POLICY ON t` the name is
+    /// missing.
+    fn needed(self, p: &mut ParserApi<'_>) -> Result<NamePosition, Reported> {
+        let (position, expected) = match self {
+            Self::Position(position) => (position, Expectation::Name(position)),
+            Self::Words(words) => (NamePosition::Table, Expectation::Named(words.into())),
+        };
+        if p.at_name_nth(0)? {
+            return Ok(position);
+        }
+        Err(p.expected(expected))
+    }
 }
 
 /// A name that refers to `what`.
-pub(super) fn refer(p: &mut ParserApi<'_>, what: &str) -> Parsed {
-    need_name(p, what)?;
-    p.name(NamePosition::Table)
+pub(super) fn refer(p: &mut ParserApi<'_>, what: impl Into<Called>) -> Parsed {
+    let position = what.into().needed(p)?;
+    p.name(position)
 }
 
 /// A name, possibly qualified, that refers to `what`.
-pub(super) fn refer_path(p: &mut ParserApi<'_>, what: &str) -> Parsed {
-    need_name(p, what)?;
-    p.name_path(NamePosition::Table)
+pub(super) fn refer_path(p: &mut ParserApi<'_>, what: impl Into<Called>) -> Parsed {
+    let position = what.into().needed(p)?;
+    p.name_path(position)
 }
 
 /// The name of `what`, which the statement makes.
-pub(super) fn define(p: &mut ParserApi<'_>, what: &str) -> Parsed {
-    need_name(p, what)?;
-    p.define_name(NamePosition::Table)
+pub(super) fn define(p: &mut ParserApi<'_>, what: impl Into<Called>) -> Parsed {
+    let position = what.into().needed(p)?;
+    p.define_name(position)
 }
 
 /// The name, possibly qualified, of `what`, which the statement makes.
-pub(super) fn define_path(p: &mut ParserApi<'_>, what: &str) -> Parsed {
-    need_name(p, what)?;
-    p.define_path(NamePosition::Table)
+pub(super) fn define_path(p: &mut ParserApi<'_>, what: impl Into<Called>) -> Parsed {
+    let position = what.into().needed(p)?;
+    p.define_path(position)
 }
 
 /// A role, which stays a plain name (D15).

@@ -11,11 +11,11 @@
 //! ```
 
 use super::clauses::order_by;
-use super::parts::{LPAREN, Parsed, RPAREN, at, eat, expect, expect_any, expected_any, list};
+use super::parts::{LPAREN, Parsed, RPAREN, at, eat, expect, expect_any, expected_either, list};
 use super::word;
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 use chronicle_authoring::spec::{NamePosition, Terminal};
-use chronicle_authoring::{Keyword, SyntaxKind};
+use chronicle_authoring::{Expectation, Keyword, SyntaxKind};
 
 /// `f(x) OVER w` or `f(x) OVER (...)`. It takes only a function call on its left.
 #[derive(Debug, Clone, Copy)]
@@ -37,9 +37,10 @@ impl SyntaxHook for Over {
             if p.at(&LPAREN)? {
                 window_spec(p)
             } else if p.at_name_nth(0)? {
-                p.name(NamePosition::Column)
+                p.name(NamePosition::Window)
             } else {
-                Err(expected_any(p, &[LPAREN]))
+                let window = Expectation::Name(NamePosition::Window);
+                Err(expected_either(p, window, &[LPAREN]))
             }
         })
     }
@@ -63,7 +64,7 @@ impl SyntaxHook for Window {
             expect(p, Keyword::Window)?;
             list(p, |p| {
                 p.wrap(SyntaxKind::NamedWindow, |p| {
-                    p.define_name(NamePosition::Column)?;
+                    p.define_name(NamePosition::Window)?;
                     expect(p, Keyword::As)?;
                     window_spec(p)
                 })
@@ -113,14 +114,14 @@ fn frame(p: &mut ParserApi<'_>) -> Parsed {
 
 const UNBOUNDED: Terminal = Terminal::Word(word!("UNBOUNDED"));
 
-/// One end of a frame. `expected` is what an error lists where none begins.
+/// One end of a frame. `expected` is what an error lists beside an expression where none begins.
 fn bound(p: &mut ParserApi<'_>, expected: &[Terminal]) -> Parsed {
     if eat(p, Keyword::Current)? {
         return expect(p, Keyword::Row);
     }
     if !p.eat(&UNBOUNDED)? {
         if !p.at_expr()? {
-            return Err(expected_any(p, expected));
+            return Err(expected_either(p, Expectation::Expression, expected));
         }
         p.expr()?;
     }

@@ -37,13 +37,20 @@ fn has(source: &str, kind: ParseErrorKind, span: Range<usize>) {
     }
 }
 
+fn value_or_default() -> Expectation {
+    Expectation::Either {
+        what: Box::new(Expectation::Expression),
+        or: [Terminal::Word(Word::other("DEFAULT"))].into(),
+    }
+}
+
 #[test]
 fn a_broken_update_has_the_errors_it_had() {
     let column = || Expectation::Name(NamePosition::Column);
     has("UPDATE t SET", ended(column()), 12..12);
     has("UPDATE SET a = 1", reserved("SET"), 7..10);
     has("UPDATE t SET a", ended(symbol(Symbol::Eq)), 14..14);
-    has("UPDATE t SET a =", ended(one_of(&["DEFAULT"])), 16..16);
+    has("UPDATE t SET a =", ended(value_or_default()), 16..16);
     has(
         "UPDATE t a b SET x = 1",
         unexpected(name("b"), word("SET")),
@@ -86,7 +93,7 @@ fn a_broken_update_has_the_errors_it_had() {
 fn a_broken_insert_has_the_errors_it_had() {
     let open = || symbol(Symbol::LParen);
     let close = || symbol(Symbol::RParen);
-    let value = || one_of(&["DEFAULT"]);
+    let value = value_or_default;
     let closer = || FoundToken::Symbol(Symbol::RParen);
     has("INSERT INTO t VALUES", ended(open()), 20..20);
     has(

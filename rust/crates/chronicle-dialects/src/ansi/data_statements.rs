@@ -19,13 +19,13 @@
 
 use super::parts::{
     LPAREN, Parsed, RPAREN, at, at_column_names, column_names, eat, expect, expect_any,
-    expected_any, list, where_clause,
+    expected_any, expected_either, list, where_clause,
 };
 use super::word;
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 use chronicle_authoring::operator_form::Symbol;
 use chronicle_authoring::spec::{NamePosition, Terminal};
-use chronicle_authoring::{Keyword, SyntaxKind};
+use chronicle_authoring::{Expectation, Keyword, SyntaxKind};
 
 /// `INSERT INTO t ...`.
 #[derive(Debug, Clone, Copy)]
@@ -219,7 +219,7 @@ fn merge_action(p: &mut ParserApi<'_>) -> Parsed {
 /// `[AS] name` after the table a statement changes.
 fn target_alias(p: &mut ParserApi<'_>) -> Parsed {
     if eat(p, Keyword::As)? || p.at_name_nth(0)? {
-        p.define_name(NamePosition::Column)?;
+        p.define_name(NamePosition::Alias)?;
     }
     Ok(())
 }
@@ -251,7 +251,11 @@ fn default_or_expr(p: &mut ParserApi<'_>) -> Parsed {
     if p.at_expr()? {
         return p.expr();
     }
-    Err(expected_any(p, &[Keyword::Default.into()]))
+    Err(expected_either(
+        p,
+        Expectation::Expression,
+        &[Keyword::Default.into()],
+    ))
 }
 
 fn values(p: &mut ParserApi<'_>) -> Parsed {

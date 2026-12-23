@@ -805,13 +805,14 @@ fn parse_extension(
     }
 }
 
-/// The first terminal of each alternative, for "one of `A`, `B`".
+/// The first terminal of each alternative, once each and in order, for "one of `A`, `B`".
 fn alternatives(rules: &[Rule]) -> Box<[Terminal]> {
-    let mut terminals: Vec<Terminal> = rules
-        .iter()
-        .flat_map(|rule| rule.dispatch_keys())
-        .filter_map(|key| key.into_iter().next())
-        .collect();
-    terminals.dedup();
+    let mut terminals: Vec<Terminal> = Vec::new();
+    let keys = rules.iter().flat_map(|rule| rule.dispatch_keys());
+    for first in keys.filter_map(|key| key.into_iter().next()) {
+        if !terminals.contains(&first) {
+            terminals.push(first);
+        }
+    }
     terminals.into_boxed_slice()
 }

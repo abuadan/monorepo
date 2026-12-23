@@ -23,12 +23,12 @@
 
 use super::parts::{
     LPAREN, Parsed, RPAREN, at, at_column_names, column_names, eat, eat_any, expect, expect_any,
-    expected_any, list,
+    expected_any, expected_either, list,
 };
 use super::word;
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 use chronicle_authoring::spec::{NamePosition, Terminal};
-use chronicle_authoring::{Keyword, SyntaxKind};
+use chronicle_authoring::{Expectation, Keyword, SyntaxKind};
 
 const VIEW: Terminal = Terminal::Word(word!("VIEW"));
 const IF: Terminal = Terminal::Word(word!("IF"));
@@ -96,20 +96,30 @@ impl SyntaxHook for Create {
 #[derive(Debug, Clone, Copy)]
 pub struct Drop;
 
-/// What can be dropped.
-fn droppable() -> [Terminal; 4] {
+/// What can be dropped, and what an error calls its name.
+fn droppable() -> [(Terminal, NamePosition); 4] {
     [
-        Keyword::Table.into(),
-        VIEW,
-        Terminal::Word(word!("SCHEMA")),
-        Terminal::Word(word!("INDEX")),
+        (Keyword::Table.into(), NamePosition::Table),
+        (VIEW, NamePosition::Table),
+        (Terminal::Word(word!("SCHEMA")), NamePosition::Schema),
+        (Terminal::Word(word!("INDEX")), NamePosition::Index),
     ]
+}
+
+/// Consume the word for what is dropped, and give what its name is called.
+fn dropped(p: &mut ParserApi<'_>) -> Result<NamePosition, Reported> {
+    for (what, position) in droppable() {
+        if p.eat(&what)? {
+            return Ok(position);
+        }
+    }
+    Err(expected_any(p, &droppable().map(|(what, _)| what)))
 }
 
 impl SyntaxHook for Drop {
     fn first_words(&self) -> FirstWords {
         let drop = |what: Terminal| FirstWords::word(Keyword::Drop).then(what);
-        let [first, rest @ ..] = droppable();
+        let [first, rest @ ..] = droppable().map(|(what, _)| what);
         rest.into_iter()
             .fold(drop(first), |ways, what| ways.or(drop(what)))
     }
@@ -121,9 +131,9 @@ impl SyntaxHook for Drop {
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
         p.wrap(SyntaxKind::DropStatement, |p| {
             expect(p, Keyword::Drop)?;
-            expect_any(p, &droppable())?;
+            let position = dropped(p)?;
             if_exists(p)?;
-            list(p, |p| p.name_path(NamePosition::Table))?;
+            list(p, |p| p.name_path(position))?;
             eat_any(p, &DROP_BEHAVIOR)?;
             Ok(())
         })
@@ -188,16 +198,18 @@ fn alter_action(p: &mut ParserApi<'_>) -> Parsed {
 
 /// After `RENAME`: a new name for the table, or a column and its new name.
 fn rename_action(p: &mut ParserApi<'_>) -> Parsed {
-    if !eat(p, Keyword::To)? {
-        if !eat(p, Keyword::Column)? && !p.at_name_nth(0)? {
-            return Err(expected_any(
-                p,
-                &[Keyword::To.into(), Keyword::Column.into()],
-            ));
-        }
-        p.name(NamePosition::Column)?;
-        expect(p, Keyword::To)?;
+    if eat(p, Keyword::To)? {
+        return p.define_name(NamePosition::Table);
     }
+    if !eat(p, Keyword::Column)? && !p.at_name_nth(0)? {
+        return Err(expected_either(
+            p,
+            Expectation::Name(NamePosition::Column),
+            &[Keyword::To.into(), Keyword::Column.into()],
+        ));
+    }
+    p.name(NamePosition::Column)?;
+    expect(p, Keyword::To)?;
     p.define_name(NamePosition::Column)
 }
 
@@ -223,7 +235,8 @@ fn table_element(p: &mut ParserApi<'_>) -> Parsed {
         }
     }
     if !p.at_name_nth(0)? {
-        return Err(expected_any(p, &constraints));
+        let column = Expectation::Name(NamePosition::Column);
+        return Err(expected_either(p, column, &constraints));
     }
     p.wrap(SyntaxKind::ColumnDef, |p| {
         p.define_name(NamePosition::Column)?;
@@ -239,7 +252,7 @@ fn table_element(p: &mut ParserApi<'_>) -> Parsed {
 
 fn table_constraint(p: &mut ParserApi<'_>) -> Parsed {
     if eat(p, Keyword::Constraint)? {
-        p.define_name(NamePosition::Column)?;
+        p.define_name(NamePosition::Constraint)?;
     }
     if eat(p, Keyword::Primary)? {
         p.expect(&KEY)?;

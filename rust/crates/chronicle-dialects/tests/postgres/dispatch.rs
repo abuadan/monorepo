@@ -110,7 +110,11 @@ fn a_new_first_word_is_where_the_parse_goes_on_after_stray_punctuation() {
 /// must be quoted, and the word after it is an index.
 #[test]
 fn concurrently_after_drop_index_is_no_name() {
-    fails("DROP INDEX concurrently", named("an index name"), "");
+    fails(
+        "DROP INDEX concurrently",
+        Expectation::Name(NamePosition::Index),
+        "",
+    );
     all_are(
         "DropIndexConcurrently",
         &["DROP INDEX concurrently CASCADE"],

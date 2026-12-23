@@ -15,6 +15,8 @@ pub enum Expectation {
     TableReference,
     Expression,
     Name(NamePosition),
+    /// The name a `.` promised: `SELECT a. FROM t`.
+    NameAfterDot,
     /// A word of the dialect, such as `BY` after `GROUP`.
     Word(Word),
     /// A specific symbol: punctuation or an operator.
@@ -26,6 +28,11 @@ pub enum Expectation {
     /// Any of these words, symbols or tokens, from the first terminals of the alternatives. Empty
     /// means the alternatives do not begin with a terminal.
     OneOf(Box<[Terminal]>),
+    /// Something that is no terminal, or any of these: an expression or `DEFAULT`.
+    Either {
+        what: Box<Expectation>,
+        or: Box<[Terminal]>,
+    },
     /// A number, such as the one a sign must be followed by.
     Number,
     /// A literal or a bare word, such as a `PRAGMA` value (`1`, `'x'`, `ON`, `WAL`).
@@ -63,6 +70,7 @@ impl fmt::Display for Expectation {
             Self::TableReference => f.write_str("a table reference"),
             Self::Expression => f.write_str("an expression"),
             Self::Name(position) => position.fmt(f),
+            Self::NameAfterDot => f.write_str("a name after `.`"),
             Self::Word(word) => write!(f, "keyword `{}`", word.text()),
             Self::Symbol(symbol) => write!(f, "`{}`", symbol.text()),
             Self::Literal => f.write_str("a literal"),
@@ -76,12 +84,16 @@ impl fmt::Display for Expectation {
                     if index > 0 {
                         f.write_str(", ")?;
                     }
-                    match terminal {
-                        Terminal::Word(word) => write!(f, "`{}`", word.text())?,
-                        Terminal::Symbol(symbol) => write!(f, "`{}`", symbol.text())?,
-                        Terminal::Token(name) => write!(f, "a `{name}` token")?,
-                        Terminal::Literal => f.write_str("a literal")?,
-                    }
+                    write_terminal(f, terminal)?;
+                }
+                Ok(())
+            }
+            Self::Either { what, or } => {
+                what.fmt(f)?;
+                for (index, terminal) in or.iter().enumerate() {
+                    let last = index + 1 == or.len();
+                    f.write_str(if last { " or " } else { ", " })?;
+                    write_terminal(f, terminal)?;
                 }
                 Ok(())
             }
@@ -103,5 +115,14 @@ impl fmt::Display for Expectation {
             Self::AnyWord => f.write_str("a word"),
             Self::AnyName => f.write_str("a word or a quoted name"),
         }
+    }
+}
+
+fn write_terminal(f: &mut fmt::Formatter<'_>, terminal: &Terminal) -> fmt::Result {
+    match terminal {
+        Terminal::Word(word) => write!(f, "`{}`", word.text()),
+        Terminal::Symbol(symbol) => write!(f, "`{}`", symbol.text()),
+        Terminal::Token(name) => write!(f, "a `{name}` token"),
+        Terminal::Literal => f.write_str("a literal"),
     }
 }

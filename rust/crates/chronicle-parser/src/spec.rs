@@ -249,6 +249,9 @@ pub enum NamePosition {
     CteName,
     Function,
     Schema,
+    Index,
+    Window,
+    Constraint,
     DataType,
 }
 
@@ -261,6 +264,9 @@ impl std::fmt::Display for NamePosition {
             Self::CteName => "a common table expression name",
             Self::Function => "a function name",
             Self::Schema => "a schema name",
+            Self::Index => "an index name",
+            Self::Window => "a window name",
+            Self::Constraint => "a constraint name",
             Self::DataType => "a data type",
         })
     }

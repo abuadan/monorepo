@@ -194,7 +194,7 @@ fn expected_closer(expected: &Expectation) -> Option<Symbol> {
 fn expected_words(expected: &Expectation) -> Vec<String> {
     match expected {
         Expectation::Word(word) => vec![word.text().to_owned()],
-        Expectation::OneOf(terminals) => terminals
+        Expectation::OneOf(terminals) | Expectation::Either { or: terminals, .. } => terminals
             .iter()
             .filter_map(|terminal| match terminal {
                 Terminal::Word(word) => Some(word.text().to_owned()),

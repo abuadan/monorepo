@@ -86,7 +86,11 @@ fn drop_index_concurrently_is_a_statement_of_its_own() {
         ["Path \"s.i\"", "Path \"j\""]
     );
     fails("DROP INDEX CONCURRENTLY IF i", word("EXISTS"), "i");
-    fails("DROP INDEX CONCURRENTLY", named("an index name"), "");
+    fails(
+        "DROP INDEX CONCURRENTLY",
+        Expectation::Name(NamePosition::Index),
+        "",
+    );
 }
 
 #[test]
@@ -118,6 +122,10 @@ fn a_broken_alter_index_says_what_it_needed() {
         "",
     );
     fails("ALTER INDEX i ATTACH j", word("PARTITION"), "j");
-    fails("ALTER INDEX i ATTACH PARTITION", named("an index name"), "");
+    fails(
+        "ALTER INDEX i ATTACH PARTITION",
+        Expectation::Name(NamePosition::Index),
+        "",
+    );
     fails("ALTER INDEX i RENAME j", word("TO"), "j");
 }

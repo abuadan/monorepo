@@ -50,6 +50,18 @@ pub(crate) fn expected_any(p: &mut ParserApi<'_>, choices: &[Terminal]) -> Repor
     p.expected(Expectation::OneOf(choices.into()))
 }
 
+/// The error where `what`, which is no terminal, or one of `choices` was needed.
+pub(crate) fn expected_either(
+    p: &mut ParserApi<'_>,
+    what: Expectation,
+    choices: &[Terminal],
+) -> Reported {
+    p.expected(Expectation::Either {
+        what: Box::new(what),
+        or: choices.into(),
+    })
+}
+
 /// One or more of `item`, separated by commas. The first that fails ends the list; a list whose
 /// other items should still parse is `ParserApi::items`.
 pub(crate) fn list<'p>(

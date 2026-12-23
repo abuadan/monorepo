@@ -20,7 +20,7 @@ use super::transactions::transaction_modes;
 use super::words::{word, words};
 use crate::ansi::parts::{Parsed, eat_any, expect_any, list};
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
-use chronicle_authoring::spec::Terminal;
+use chronicle_authoring::spec::{NamePosition, Terminal};
 
 /// `SET`: a setting, the session's role, or how a transaction runs. The `SET` of an `UPDATE` is a
 /// clause of that statement.
@@ -50,7 +50,7 @@ impl SyntaxHook for Set {
             }
             if p.eat(word!("CONSTRAINTS"))? {
                 if !p.eat(word!("ALL"))? {
-                    list(p, |p| refer_path(p, "a constraint name"))?;
+                    list(p, |p| refer_path(p, NamePosition::Constraint))?;
                 }
                 return expect_any(p, words!["DEFERRED", "IMMEDIATE"]);
             }

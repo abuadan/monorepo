@@ -1,7 +1,7 @@
 # Hardening-07 Wrong type sizes and unclear errors
 
 Type: task
-Status: in progress (part 1 of 3 done)
+Status: in progress (parts 1 and 2 of 3 done)
 Blocked by: none
 
 ## Goal
@@ -41,3 +41,12 @@ Tests first (conventions.md), by kind and span (R11).
 - `VARCHAR(10, 2)` and `NUMERIC(1.5)` still parse. SQLite allows two sizes for any type, so a lower limit needs the type declarations of M23. `logical` reports both, but only tests call it today (roadmap.md, "Known gaps").
 - Found on the way: `logical` overflowed the stack on a deeply nested type. It now goes through `with_room`, and `tests/nesting.rs` covers `ARRAY<..>` and `STRUCT<..>`.
 - Left: `Display`, `Clone`, `==`, `Hash` and `Debug` of `chronicle_types::DataType` recurse without room. Unoptimised, on a 2 MB stack, they overflow at about 5,000 nested structs (`Display` for arrays too); freeing the type does not. No command reaches them. M23 rewrites that type (roadmap.md, "Known gaps").
+
+**Part 2, messages and name positions.** All five findings were real. The ticket was wrong on one point: `NamePosition` already had `Schema`, so only `Index`, `Window` and `Constraint` are new, and `DROP SCHEMA` uses the one that was there.
+
+- A path that ends in a dot says "expected a name after `.`" (`Expectation::NameAfterDot`), at the token found there or at the end of input. A reserved word directly after the dot (`a.from`) was meant as the name, so it still says to quote it. The dot of `t.*` stays with the select item.
+- `DROP SCHEMA` and `DROP INDEX`, `CONSTRAINT`, `WINDOW` and `OVER`, `RENAME TO`, and the aliases of `UPDATE`, `DELETE` and `MERGE` name what is missing.
+- `= ANY ()` says "a query or an expression". Other errors left a choice out: a frame bound, `SET a =` and `VALUES ()` listed only words, `OVER` only `(`, a table element only constraints, and `RENAME` only `TO` and `COLUMN`. They use the new `Expectation::Either`: "an expression or `DEFAULT`".
+- `alternatives` lists each first terminal once, in the order written.
+- Postgres: `COMMENT ON` and `GRANT` call each kind of object by its own name, not a table (user's decision, 23 December 2026). The words of a kind are a table's name only before `,`, `.`, `TO` or `FROM`, so `GRANT ALL ON SEQUENCE 1 TO r` says "a sequence name" and `GRANT SELECT ON schema TO r` still parses.
+- Left: `ansi`'s `CREATE VIEW` and `DROP VIEW` still say "a table name", since a view has no position.

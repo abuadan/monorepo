@@ -114,6 +114,6 @@ Errors of broken `UPDATE .. SET` and `INSERT .. VALUES` without stray punctuatio
 
 **Left for hardening:**
 
-- In `COMMENT ON` and `GRANT`, a missing name is called what it is only for a table, foreign table, column, schema or function. The other kinds have no `NamePosition` and are called a table: index, sequence, view, materialized view, type, domain, foreign data wrapper, server, extension, database, role, tablespace, language, collation, conversion, statistics, event trigger, parameter.
+- Done in Hardening-07, part 2: in `COMMENT ON` and `GRANT`, a missing name is called what it is for every kind of object.
 - An unclosed bracket in Postgres's own statements gives `UnclosedDelimiter`. `ansi`'s column lists, `VALUES` rows and some other brackets still give "expected `)`", also inside `EXPLAIN` and `COPY (..)`.
 - `CREATE x`, `DROP x` and `ALTER x` list only `ansi`'s kinds of object in their error.

@@ -311,3 +311,154 @@ fn a_dialect_can_declare_a_three_operand_operator_and_a_typed_right_operand() {
 }
 
 // Core clauses from the spec.
+
+/// The first error of `source` in `ansi` expects `expected` at `at`, the last place that text
+/// stands, or at the end if `at` is empty.
+#[track_caller]
+fn expects(source: &str, expected: Expectation, at: &str) {
+    let error = first_error(source, &ansi::dialect());
+    let start = source.rfind(at).unwrap();
+    let span = TextRange::at(start.try_into().unwrap(), at.len().try_into().unwrap());
+    assert_eq!(
+        (error.expected(), error.span()),
+        (Some(&expected), span),
+        "{source}: {error}"
+    );
+}
+
+#[test]
+fn a_missing_name_is_called_what_it_names() {
+    use chronicle_authoring::NamePosition as P;
+    for (source, position) in [
+        ("DROP TABLE 1", P::Table),
+        ("DROP SCHEMA 1", P::Schema),
+        ("DROP SCHEMA IF EXISTS s, 1", P::Schema),
+        ("DROP INDEX 1", P::Index),
+        ("CREATE TABLE t (CONSTRAINT 1)", P::Constraint),
+        ("ALTER TABLE t ADD CONSTRAINT 1", P::Constraint),
+        ("ALTER TABLE t RENAME TO 1", P::Table),
+        ("ALTER TABLE t RENAME COLUMN a TO 1", P::Column),
+        ("ALTER TABLE t RENAME a TO 1", P::Column),
+        ("SELECT a FROM t WINDOW 1", P::Window),
+        ("UPDATE t AS 1", P::Alias),
+        ("DELETE FROM t AS 1", P::Alias),
+        ("MERGE INTO t AS 1", P::Alias),
+    ] {
+        expects(source, Expectation::Name(position), "1");
+    }
+}
+
+#[test]
+fn a_dot_promises_a_name() {
+    for (source, at) in [
+        ("SELECT a. FROM t", "FROM"),
+        ("SELECT a.", ""),
+        ("SELECT a.b.", ""),
+        ("SELECT a.1", "1"),
+        ("SELECT a FROM s.", ""),
+        ("SELECT a FROM s. WHERE b", "WHERE"),
+        ("DROP TABLE s.", ""),
+        ("CREATE TABLE s.(a INT)", "(a"),
+        ("CREATE TABLE s. AS SELECT 1", "AS"),
+        ("SELECT CAST(a AS s.)", ")"),
+    ] {
+        let at = if at == "(a" { "(" } else { at };
+        expects(source, Expectation::NameAfterDot, at);
+    }
+    // Directly after the dot, a reserved word was meant as the name.
+    let error = first_error("SELECT a.from FROM t", &ansi::dialect());
+    assert!(
+        matches!(error.kind(), ParseErrorKind::ReservedWordAsName { word, .. } if &**word == "FROM"),
+        "{error:?}"
+    );
+    assert_eq!(error.span(), TextRange::new(9.into(), 13.into()));
+    // A `*` belongs to the select item.
+    assert!(
+        parse("SELECT a.*, s.t.* FROM t", &ansi::dialect())
+            .errors()
+            .is_empty()
+    );
+}
+
+#[test]
+fn an_error_lists_every_alternative() {
+    use chronicle_authoring::NamePosition as P;
+    let either = |what: Expectation, or: &[&str]| Expectation::Either {
+        what: Box::new(what),
+        or: or
+            .iter()
+            .map(|text| match *text {
+                "(" => Terminal::Symbol(Symbol::LParen),
+                word => Terminal::Word(Word::other(word)),
+            })
+            .collect(),
+    };
+    let query = || Expectation::Named("a query or an expression".into());
+    expects("SELECT a = ANY ()", query(), ")");
+    expects(
+        "SELECT f(a) OVER 1",
+        either(Expectation::Name(P::Window), &["("]),
+        "1",
+    );
+    expects(
+        "SELECT f(a) OVER (ROWS )",
+        either(
+            Expectation::Expression,
+            &["BETWEEN", "CURRENT", "UNBOUNDED"],
+        ),
+        ")",
+    );
+    expects(
+        "SELECT f(a) OVER (ROWS BETWEEN )",
+        either(Expectation::Expression, &["UNBOUNDED", "CURRENT"]),
+        ")",
+    );
+    expects(
+        "UPDATE t SET a =",
+        either(Expectation::Expression, &["DEFAULT"]),
+        "",
+    );
+    expects(
+        "CREATE TABLE t (1)",
+        either(
+            Expectation::Name(P::Column),
+            &["CHECK", "CONSTRAINT", "FOREIGN", "PRIMARY", "UNIQUE"],
+        ),
+        "1",
+    );
+    expects(
+        "ALTER TABLE t RENAME 1",
+        either(Expectation::Name(P::Column), &["TO", "COLUMN"]),
+        "1",
+    );
+    assert_eq!(
+        either(Expectation::Name(P::Column), &["TO", "COLUMN"]).to_string(),
+        "a column name, `TO` or `COLUMN`"
+    );
+}
+
+/// `A B`, `C` or `A D`: `A` is one alternative, though it begins two that are not side by side.
+#[test]
+fn an_alternative_is_listed_once() {
+    let word = |text: &str| spec::word(Word::other(text));
+    let dialect = over_ansi("x", ansi::dialect().lexical().clone())
+        .reserve([Word::other("SAMPLE")])
+        .non_reserved(["A1", "B1", "C1", "D1"].map(Word::other))
+        .statement_form(FormSpec::new(
+            name!("sample"),
+            NodeRef::Private(node_name!("Sample")),
+            spec::seq([
+                word("SAMPLE"),
+                spec::one_of([
+                    spec::seq([word("C1"), word("B1")]),
+                    word("A1"),
+                    spec::seq([word("C1"), word("D1")]),
+                ]),
+            ]),
+        ))
+        .build()
+        .unwrap();
+    let error = first_error("SAMPLE x", &dialect);
+    let words = ["C1", "A1"].map(|text| Terminal::Word(Word::other(text)));
+    assert_eq!(error.expected(), Some(&Expectation::OneOf(words.into())));
+}

@@ -21,11 +21,12 @@
 //! ```
 
 use super::parts::{
-    at_phrase, begins, behavior, column_names, define, eat_phrase, expect_phrase, refer, role,
+    Called, DOT, at_phrase, begins, behavior, column_names, define, eat_phrase, expect_phrase,
+    refer, refer_path, role,
 };
 use super::routines::signature;
 use super::words::{word, words};
-use crate::ansi::parts::{LPAREN, Parsed, eat_any, expect_any, list};
+use crate::ansi::parts::{COMMA, LPAREN, Parsed, eat_any, expect_any, list};
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 use chronicle_authoring::spec::{NamePosition, Terminal};
 
@@ -140,21 +141,24 @@ fn privilege_or_role(p: &mut ParserApi<'_>) -> Parsed {
     refer(p, "a privilege or a role name")
 }
 
-/// The other kinds of object a path can name; an error calls each of them a table. `TABLE` is what
-/// a path without one names.
-fn kinds() -> [&'static [Terminal]; 11] {
+/// The kinds of object a path names by itself, and what an error calls the name.
+fn kinds() -> [(&'static [Terminal], Called); 12] {
     [
-        words!["TABLE"],
-        words!["SEQUENCE"],
-        words!["DATABASE"],
-        words!["DOMAIN"],
-        words!["FOREIGN", "DATA", "WRAPPER"],
-        words!["FOREIGN", "SERVER"],
-        words!["LANGUAGE"],
-        words!["PARAMETER"],
-        words!["TABLESPACE"],
-        words!["TYPE"],
-        words!["PROCEDURAL", "LANGUAGE"],
+        (words!["TABLE"], NamePosition::Table.into()),
+        (words!["SCHEMA"], NamePosition::Schema.into()),
+        (words!["SEQUENCE"], "a sequence name".into()),
+        (words!["DATABASE"], "a database name".into()),
+        (words!["DOMAIN"], "a domain name".into()),
+        (
+            words!["FOREIGN", "DATA", "WRAPPER"],
+            "a foreign data wrapper name".into(),
+        ),
+        (words!["FOREIGN", "SERVER"], "a server name".into()),
+        (words!["LANGUAGE"], "a language name".into()),
+        (words!["PARAMETER"], "a parameter name".into()),
+        (words!["TABLESPACE"], "a tablespace name".into()),
+        (words!["TYPE"], "a type name".into()),
+        (words!["PROCEDURAL", "LANGUAGE"], "a language name".into()),
     ]
 }
 
@@ -175,25 +179,29 @@ fn target(p: &mut ParserApi<'_>) -> Parsed {
             return list(p, signature);
         }
     }
-    if eat_kind(p, words!["SCHEMA"])? {
-        return list(p, |p| p.name_path(NamePosition::Schema));
-    }
-    for kind in kinds() {
+    for (kind, called) in kinds() {
         if eat_kind(p, kind)? {
-            break;
+            return list(p, |p| refer_path(p, called));
         }
     }
+    // A path without a kind is a table.
     list(p, |p| p.name_path(NamePosition::Table))
 }
 
-/// Consume the words of `kind` if a name follows them. `GRANT SELECT ON schema TO r` is about a
-/// table named `schema`: the `TO` after it is not a name here.
+/// Consume the words of `kind`, unless they are a table's name: `GRANT SELECT ON schema TO r`. What
+/// follows a table's name here is `,`, `.`, `TO` or `FROM`; anything else is the object, or stands
+/// where it is missing.
 fn eat_kind(p: &mut ParserApi<'_>, kind: &[Terminal]) -> Result<bool, Reported> {
-    if at_phrase(p, kind)? && p.at_name_nth(kind.len())? && !p.at_nth(kind.len(), word!("TO"))? {
-        expect_phrase(p, kind)?;
-        return Ok(true);
+    if !at_phrase(p, kind)? {
+        return Ok(false);
     }
-    Ok(false)
+    for after in [&COMMA, &DOT, word!("TO"), word!("FROM")] {
+        if p.at_nth(kind.len(), after)? {
+            return Ok(false);
+        }
+    }
+    expect_phrase(p, kind)?;
+    Ok(true)
 }
 
 fn grantee(p: &mut ParserApi<'_>) -> Parsed {

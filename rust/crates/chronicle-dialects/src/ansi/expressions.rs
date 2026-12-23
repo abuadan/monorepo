@@ -21,15 +21,13 @@
 //! Each is chosen only when its first words are all there, so a column named `cast` or `date` is
 //! still a column.
 
-use super::parts::{
-    COMMA, LPAREN, Parsed, RPAREN, at, eat, eat_any, expect, expect_any, expected_any, list,
-};
+use super::parts::{COMMA, LPAREN, Parsed, RPAREN, at, eat, eat_any, expect, expect_any, list};
 use super::query::bracketed_query;
 use super::word;
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 use chronicle_authoring::operator_form::{Symbol, Word};
 use chronicle_authoring::spec::{NamePosition, Terminal};
-use chronicle_authoring::{Keyword, SyntaxKind};
+use chronicle_authoring::{Expectation, Keyword, SyntaxKind};
 
 /// `KEYWORD (`, how most of these begin.
 fn call(name: impl Into<Word>) -> FirstWords {
@@ -303,7 +301,7 @@ impl SyntaxHook for Quantified {
             } else if p.at_expr()? {
                 p.expr()?;
             } else {
-                return Err(expected_any(p, &[]));
+                return Err(p.expected(Expectation::Named("a query or an expression".into())));
             }
             p.expect(&RPAREN)
         })

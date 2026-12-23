@@ -24,9 +24,9 @@
 //! ```
 
 use super::parts::{
-    Clause, STAR, at_any, attribute, begins, bracketed_list, clause_of, collation, define,
-    define_path, eat_phrase, expect_clause, expect_phrase, if_not_exists, parameters, refer, role,
-    string, tablespace, with_parameters,
+    Called, Clause, STAR, at_any, attribute, begins, bracketed_list, clause_of, collation, define,
+    define_path, eat_phrase, expect_clause, expect_phrase, if_not_exists, parameters, refer,
+    refer_path, role, string, tablespace, with_parameters,
 };
 use super::routines::signature;
 use super::words::{word, words};
@@ -190,7 +190,7 @@ impl SyntaxHook for CreateDomain {
 
 fn constraint(p: &mut ParserApi<'_>) -> Parsed {
     if p.eat(word!("CONSTRAINT"))? {
-        define(p, "a constraint name")?;
+        define(p, NamePosition::Constraint)?;
     }
     expect_clause(
         p,
@@ -225,32 +225,37 @@ impl SyntaxHook for CommentOn {
     }
 }
 
-/// The kinds of object a path names by itself, and what an error calls the name. A kind that has no
-/// [`NamePosition`] of its own is called a table.
-fn kinds() -> [(&'static [Terminal], NamePosition); 22] {
+/// The kinds of object a path names by itself, and what an error calls the name.
+fn kinds() -> [(&'static [Terminal], Called); 22] {
     [
-        (words!["TABLE"], NamePosition::Table),
-        (words!["COLUMN"], NamePosition::Column),
-        (words!["INDEX"], NamePosition::Table),
-        (words!["SEQUENCE"], NamePosition::Table),
-        (words!["VIEW"], NamePosition::Table),
-        (words!["MATERIALIZED", "VIEW"], NamePosition::Table),
-        (words!["FOREIGN", "TABLE"], NamePosition::Table),
-        (words!["FOREIGN", "DATA", "WRAPPER"], NamePosition::Table),
-        (words!["SERVER"], NamePosition::Table),
-        (words!["SCHEMA"], NamePosition::Schema),
-        (words!["EXTENSION"], NamePosition::Table),
-        (words!["TYPE"], NamePosition::Table),
-        (words!["DOMAIN"], NamePosition::Table),
-        (words!["DATABASE"], NamePosition::Table),
-        (words!["ROLE"], NamePosition::Table),
-        (words!["TABLESPACE"], NamePosition::Table),
-        (words!["LANGUAGE"], NamePosition::Table),
-        (words!["PROCEDURAL", "LANGUAGE"], NamePosition::Table),
-        (words!["COLLATION"], NamePosition::Table),
-        (words!["CONVERSION"], NamePosition::Table),
-        (words!["STATISTICS"], NamePosition::Table),
-        (words!["EVENT", "TRIGGER"], NamePosition::Table),
+        (words!["TABLE"], NamePosition::Table.into()),
+        (words!["COLUMN"], NamePosition::Column.into()),
+        (words!["INDEX"], NamePosition::Index.into()),
+        (words!["SEQUENCE"], "a sequence name".into()),
+        (words!["VIEW"], "a view name".into()),
+        (
+            words!["MATERIALIZED", "VIEW"],
+            "a materialized view name".into(),
+        ),
+        (words!["FOREIGN", "TABLE"], NamePosition::Table.into()),
+        (
+            words!["FOREIGN", "DATA", "WRAPPER"],
+            "a foreign data wrapper name".into(),
+        ),
+        (words!["SERVER"], "a server name".into()),
+        (words!["SCHEMA"], NamePosition::Schema.into()),
+        (words!["EXTENSION"], "an extension name".into()),
+        (words!["TYPE"], "a type name".into()),
+        (words!["DOMAIN"], "a domain name".into()),
+        (words!["DATABASE"], "a database name".into()),
+        (words!["ROLE"], "a role name".into()),
+        (words!["TABLESPACE"], "a tablespace name".into()),
+        (words!["LANGUAGE"], "a language name".into()),
+        (words!["PROCEDURAL", "LANGUAGE"], "a language name".into()),
+        (words!["COLLATION"], "a collation name".into()),
+        (words!["CONVERSION"], "a conversion name".into()),
+        (words!["STATISTICS"], "a statistics name".into()),
+        (words!["EVENT", "TRIGGER"], "an event trigger name".into()),
     ]
 }
 
@@ -261,11 +266,11 @@ fn described(p: &mut ParserApi<'_>) -> Parsed {
         (word!("PROCEDURE"), signature),
         (word!("ROUTINE"), signature),
         (word!("AGGREGATE"), aggregate),
-        (word!("TRIGGER"), on_a_table),
-        (word!("POLICY"), on_a_table),
-        (word!("RULE"), on_a_table),
+        (word!("TRIGGER"), |p| on_a_table(p, "a trigger name")),
+        (word!("POLICY"), |p| on_a_table(p, "a policy name")),
+        (word!("RULE"), |p| on_a_table(p, "a rule name")),
         (word!("CONSTRAINT"), |p| {
-            refer(p, "a constraint name")?;
+            refer(p, NamePosition::Constraint)?;
             p.expect(word!("ON"))?;
             // A table can be named `domain`.
             if p.at_name_nth(1)? && !p.at_nth(1, word!("IS"))? {
@@ -277,16 +282,20 @@ fn described(p: &mut ParserApi<'_>) -> Parsed {
     if clause_of(p, &own)? {
         return Ok(());
     }
-    for (kind, position) in kinds() {
+    for (kind, called) in kinds() {
         if eat_phrase(p, kind)? {
-            return p.name_path(position);
+            // A reserved word before `IS` was meant as the name, so the error says to quote it.
+            if p.at_nth(1, word!("IS"))? && !p.at(&Terminal::Literal)? {
+                return p.name_path(NamePosition::Table);
+            }
+            return refer_path(p, called);
         }
     }
     Err(p.expected(Expectation::Named("a kind of object".into())))
 }
 
-fn on_a_table(p: &mut ParserApi<'_>) -> Parsed {
-    refer(p, "the name of what is on a table")?;
+fn on_a_table(p: &mut ParserApi<'_>, what: &'static str) -> Parsed {
+    refer(p, what)?;
     p.expect(word!("ON"))?;
     p.name_path(NamePosition::Table)
 }

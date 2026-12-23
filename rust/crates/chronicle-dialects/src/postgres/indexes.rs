@@ -43,7 +43,7 @@ impl SyntaxHook for CreateIndex {
             p.eat(word!("CONCURRENTLY"))?;
             if !p.at(word!("ON"))? {
                 if_not_exists(p)?;
-                define(p, "an index name")?;
+                define(p, NamePosition::Index)?;
             }
             p.expect(word!("ON"))?;
             p.eat(word!("ONLY"))?;
@@ -101,7 +101,7 @@ impl SyntaxHook for DropIndexConcurrently {
         p.wrap(p.node_self(), |p| {
             expect_phrase(p, words!["DROP", "INDEX", "CONCURRENTLY"])?;
             if_exists(p)?;
-            list(p, |p| refer_path(p, "an index name"))?;
+            list(p, |p| refer_path(p, NamePosition::Index))?;
             behavior(p)
         })
     }
@@ -120,17 +120,17 @@ impl SyntaxHook for AlterIndex {
         p.wrap(p.node_self(), |p| {
             expect_phrase(p, words!["ALTER", "INDEX"])?;
             if_exists(p)?;
-            refer_path(p, "an index name")?;
+            refer_path(p, NamePosition::Index)?;
             expect_clause(
                 p,
                 &[
                     (word!("ATTACH"), |p| {
                         p.expect(word!("PARTITION"))?;
-                        refer_path(p, "an index name")
+                        refer_path(p, NamePosition::Index)
                     }),
                     (word!("RENAME"), |p| {
                         p.expect(word!("TO"))?;
-                        define(p, "an index name")
+                        define(p, NamePosition::Index)
                     }),
                     (word!("SET"), |p| {
                         if p.at(word!("TABLESPACE"))? {

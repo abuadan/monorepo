@@ -19,9 +19,9 @@ use crate::operator_form::Symbol;
 use crate::parser::{Parser, is_length, is_literal, is_number, is_string};
 use crate::spec::{NameRole, NameShape, NameSpec};
 use crate::unicode::{DEFAULT_ESCAPE, UnicodeLiteral, unicode_escape_character};
-use crate::{Expectation, NamePosition, ParseError};
+use crate::{Expectation, NamePosition, ParseError, ParseErrorKind};
 use chronicle_language::TypeForm;
-use chronicle_lexer::{Shape, StringQuoting, Token, TokenKind, string_parts};
+use chronicle_lexer::{Shape, StringQuoting, TextRange, Token, TokenKind, string_parts};
 use chronicle_syntax::SyntaxKind;
 
 /// One or more names joined by dots, each a `NameRef`, inside a `Path`.
@@ -29,17 +29,7 @@ pub(super) fn parse_path(
     parser: &mut Parser<'_>,
     position: NamePosition,
 ) -> Result<(), ParseError> {
-    parser.start(SyntaxKind::Path);
-    parse_name_ref(parser, position)?;
-    // A dot only continues the path when a name follows, so `t.*` leaves the dot to the caller.
-    while parser.at_kind(SyntaxKind::Dot)
-        && parser.nth(1).is_some_and(|token| parser.is_name(token))
-        && parser.eat_kind(SyntaxKind::Dot)
-    {
-        parse_name_ref(parser, position)?;
-    }
-    parser.finish();
-    Ok(())
+    parse_names(parser, SyntaxKind::NameRef, position)
 }
 
 /// Like [`parse_path`], but each segment defines something: a `Path` of `Name`s, as in the table a
@@ -48,16 +38,43 @@ pub(super) fn parse_defined_path(
     parser: &mut Parser<'_>,
     position: NamePosition,
 ) -> Result<(), ParseError> {
+    parse_names(parser, SyntaxKind::Name, position)
+}
+
+fn parse_names(
+    parser: &mut Parser<'_>,
+    kind: SyntaxKind,
+    position: NamePosition,
+) -> Result<(), ParseError> {
     parser.start(SyntaxKind::Path);
-    parse_name(parser, position)?;
-    while parser.at_kind(SyntaxKind::Dot)
-        && parser.nth(1).is_some_and(|token| parser.is_name(token))
-        && parser.eat_kind(SyntaxKind::Dot)
-    {
-        parse_name(parser, position)?;
+    parse_name_node(parser, kind, position)?;
+    // The dot of `t.*` is the caller's.
+    while parser.at_kind(SyntaxKind::Dot) && !at_dot_star(parser) {
+        let dot = parser.next_span();
+        parser.eat_kind(SyntaxKind::Dot);
+        if !parser.peek().is_some_and(|token| parser.is_name(token)) {
+            return Err(name_after_dot_error(parser, dot, position));
+        }
+        parse_name_node(parser, kind, position)?;
     }
     parser.finish();
     Ok(())
+}
+
+fn at_dot_star(parser: &Parser<'_>) -> bool {
+    at_symbol_text(parser, 1, Symbol::Star.text())
+}
+
+/// The error where no name follows `dot`. A reserved word directly after it was meant as the name
+/// and must be quoted (`t.order`); one further on is what follows the missing name (`t. FROM`).
+fn name_after_dot_error(parser: &Parser<'_>, dot: TextRange, position: NamePosition) -> ParseError {
+    if parser.next_span().start() == dot.end() {
+        let error = parser.name_error(position);
+        if matches!(error.kind(), ParseErrorKind::ReservedWordAsName { .. }) {
+            return error;
+        }
+    }
+    parser.error(Expectation::NameAfterDot)
 }
 
 /// A name that refers to something.

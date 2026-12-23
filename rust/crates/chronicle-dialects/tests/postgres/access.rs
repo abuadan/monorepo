@@ -31,6 +31,16 @@ fn grant_gives_privileges_on_objects_or_roles() {
         parts("GRANT SELECT ON schema TO r"),
         ["Path \"schema\"", "NameRef \"r\""]
     );
+    // So is every kind of object that is no reserved word, alone, in a list or in a schema.
+    assert_eq!(
+        parts("REVOKE SELECT ON sequence, type.a, domain FROM r"),
+        [
+            "Path \"sequence\"",
+            "Path \"type.a\"",
+            "Path \"domain\"",
+            "NameRef \"r\""
+        ]
+    );
 }
 
 #[test]
@@ -62,6 +72,33 @@ fn a_broken_grant_or_revoke_says_what_it_needed() {
         "1",
     );
     fails("REVOKE SELECT ON t TO r", word("FROM"), "TO");
+    for (kind, what) in [
+        ("SEQUENCE", "a sequence name"),
+        ("DATABASE", "a database name"),
+        ("DOMAIN", "a domain name"),
+        ("FOREIGN DATA WRAPPER", "a foreign data wrapper name"),
+        ("FOREIGN SERVER", "a server name"),
+        ("LANGUAGE", "a language name"),
+        ("PARAMETER", "a parameter name"),
+        ("TABLESPACE", "a tablespace name"),
+        ("TYPE", "a type name"),
+        ("PROCEDURAL LANGUAGE", "a language name"),
+    ] {
+        fails(&format!("GRANT ALL ON {kind} 1 TO r"), named(what), "1");
+        fails(&format!("GRANT ALL ON {kind} a, 1 TO r"), named(what), "1");
+    }
+    let dot = || Expectation::NameAfterDot;
+    fails("GRANT USAGE ON SEQUENCE s., t TO r", dot(), ",");
+    fails(
+        "GRANT ALL ON FUNCTION 1 TO r",
+        Expectation::Name(NamePosition::Function),
+        "1",
+    );
+    fails(
+        "GRANT ALL ON TABLE 1 TO r",
+        Expectation::Name(NamePosition::Table),
+        "1",
+    );
     fails(
         "REVOKE GRANT OPTION SELECT ON t FROM r",
         word("FOR"),

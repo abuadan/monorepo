@@ -172,11 +172,58 @@ fn comment_on_names_any_object() {
         ("COLUMN", NamePosition::Column),
         ("SCHEMA", NamePosition::Schema),
         ("FUNCTION", NamePosition::Function),
+        ("INDEX", NamePosition::Index),
+        ("CONSTRAINT", NamePosition::Constraint),
     ] {
         fails(
             &format!("COMMENT ON {kind} 1"),
             Expectation::Name(position),
             "1",
+        );
+    }
+}
+
+/// What a missing name of each other kind is called.
+#[test]
+fn comment_on_calls_a_missing_name_what_it_names() {
+    for (kind, what) in [
+        ("SEQUENCE", "a sequence name"),
+        ("VIEW", "a view name"),
+        ("MATERIALIZED VIEW", "a materialized view name"),
+        ("FOREIGN DATA WRAPPER", "a foreign data wrapper name"),
+        ("SERVER", "a server name"),
+        ("EXTENSION", "an extension name"),
+        ("TYPE", "a type name"),
+        ("DOMAIN", "a domain name"),
+        ("DATABASE", "a database name"),
+        ("ROLE", "a role name"),
+        ("TABLESPACE", "a tablespace name"),
+        ("LANGUAGE", "a language name"),
+        ("PROCEDURAL LANGUAGE", "a language name"),
+        ("COLLATION", "a collation name"),
+        ("CONVERSION", "a conversion name"),
+        ("STATISTICS", "a statistics name"),
+        ("EVENT TRIGGER", "an event trigger name"),
+        ("TRIGGER", "a trigger name"),
+        ("POLICY", "a policy name"),
+        ("RULE", "a rule name"),
+    ] {
+        fails(&format!("COMMENT ON {kind} 1"), named(what), "1");
+    }
+    fails(
+        "COMMENT ON SEQUENCE s. 'x'",
+        Expectation::NameAfterDot,
+        "'x'",
+    );
+    // A reserved word meant as a name is told to be quoted, whatever it names.
+    for source in [
+        "COMMENT ON VIEW order IS 'x'",
+        "COMMENT ON INDEX order IS 'x'",
+    ] {
+        let error = &parse(source, &postgres::dialect()).errors()[0].clone();
+        assert!(
+            matches!(error.kind(), ParseErrorKind::ReservedWordAsName { .. }),
+            "{source}: {error:?}"
         );
     }
 }
