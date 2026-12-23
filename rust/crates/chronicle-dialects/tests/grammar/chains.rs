@@ -73,35 +73,35 @@ fn a_long_chain_builds_a_shallow_tree() {
 
 #[test]
 fn parentheses_past_the_nesting_limit_are_nesting_too_deep_at_the_parenthesis_too_deep() {
-    let source = format!("SELECT {}1{}", "(".repeat(300), ")".repeat(300));
+    let source = format!("SELECT {}1{}", "(".repeat(MAX_DEPTH), ")".repeat(MAX_DEPTH));
     let error = first_error(&source, &ansi::dialect());
     assert_eq!(
         error.kind(),
         &ParseErrorKind::NestingTooDeep { limit: MAX_DEPTH }
     );
     // The query and the select item's expression take two levels, and each parenthesis two
-    // more; the 128th `(` is consumed at the limit, so the next one is too deep.
-    assert_eq!(error.span(), text_range(7 + 128, 7 + 129));
+    // more; the last `(` that fits is consumed at the limit, so the next one is too deep.
+    let start = 7 + MAX_DEPTH / 2;
+    assert_eq!(error.span(), text_range(start, start + 1));
 }
 
 #[test]
 fn a_postfix_chain_past_the_nesting_limit_is_nesting_too_deep_at_the_operator_too_deep() {
     // Each `IS NULL` wraps everything before it: real nesting, though the parse is a loop.
-    let source = format!("SELECT 1{}", " IS NULL".repeat(300));
+    let source = format!("SELECT 1{}", " IS NULL".repeat(MAX_DEPTH));
     let error = first_error(&source, &ansi::dialect());
     assert_eq!(
         error.kind(),
         &ParseErrorKind::NestingTooDeep { limit: MAX_DEPTH }
     );
-    // Two levels for the query and the expression, then one per `IS NULL`: the 255th `IS` is
-    // the one too deep.
-    let start = 8 + 8 * 254 + 1;
+    // Two levels for the query and the expression, then one per `IS NULL`.
+    let start = 8 + 8 * (MAX_DEPTH - 2) + 1;
     assert_eq!(error.span(), text_range(start, start + 2));
 }
 
 #[test]
 fn array_brackets_past_the_nesting_limit_are_nesting_too_deep() {
-    let source = format!("SELECT CAST(1 AS INTEGER{})", "[]".repeat(300));
+    let source = format!("SELECT CAST(1 AS INTEGER{})", "[]".repeat(MAX_DEPTH));
     let error = first_error(&source, &ansi::dialect());
     assert_eq!(
         error.kind(),

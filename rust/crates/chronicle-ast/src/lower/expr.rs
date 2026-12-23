@@ -5,7 +5,7 @@
 //! syntax tree, which the parser's nesting limit bounds; a chain is read by a loop.
 
 use chronicle_parser::operators::{Assoc, Level, Operand, Position};
-use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
+use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, with_room};
 
 use super::cursor::Cursor;
 use super::{Lowerer, lower_ident, lower_path, significant_tokens, with_parentheses, written};
@@ -18,6 +18,10 @@ use crate::{
 impl Lowerer<'_> {
     /// The expression `node` stands for, without the parentheses around it.
     pub(super) fn expr(&self, node: &SyntaxNode) -> Expr {
+        with_room(|| self.expr_here(node))
+    }
+
+    fn expr_here(&self, node: &SyntaxNode) -> Expr {
         // One expression in parentheses is that expression; more than one is a row.
         if node.kind() == SyntaxKind::ParenthesizedExpression {
             return match self.bracketed(node) {

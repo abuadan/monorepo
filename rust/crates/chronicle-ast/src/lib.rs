@@ -50,6 +50,7 @@
 mod effect;
 mod expr;
 mod lower;
+mod nested;
 mod query;
 mod statement;
 pub mod visit;

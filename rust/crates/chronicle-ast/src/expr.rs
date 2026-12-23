@@ -7,7 +7,7 @@ use crate::{Ident, Loc, NotChecked, ObjectName, Query, SetQuantifier, Wildcard, 
 /// that do not change how the expression reads, so `(a + b)` and `((a) + b)` are both `a + b`,
 /// while `a * (b + c)` keeps its grouping in its structure. Whether two spellings mean the same
 /// is the semantic model's question.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Eq)]
 pub struct Expr {
     /// What kind of expression it is, with its parts.
     pub kind: ExprKind,
@@ -175,7 +175,7 @@ pub enum LiteralKind {
 
 /// Operands joined by operators, in source order: `first op operand op operand ...`. It always
 /// holds at least two operands.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Eq)]
 pub struct Chain<T, Op> {
     pub(crate) first: Box<T>,
     pub(crate) links: Vec<Link<T, Op>>,

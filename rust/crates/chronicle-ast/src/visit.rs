@@ -47,6 +47,8 @@ use crate::{
     WriteTarget,
 };
 
+use chronicle_syntax::with_room;
+
 /// Declares a visitor trait and its walk functions. The two visitors differ only in whether they
 /// borrow the AST mutably, so one body serves both and they cannot drift apart.
 macro_rules! visitor {
@@ -966,23 +968,25 @@ macro_rules! visitor {
             /// The parts of a query.
             pub fn query<V: $Visitor + ?Sized>(v: &mut V, node: $($borrow)+ Query) {
                 let Query { with, body, order_by, limit, loc: _ } = node;
-                if let Some(with) = with {
-                    v.visit_with(with);
-                }
-                v.visit_query_body(body);
-                if let Some(Located { value: items, loc: _ }) = order_by {
-                    for item in items {
-                        v.visit_sort_item(item);
+                with_room(|| {
+                    if let Some(with) = with {
+                        v.visit_with(with);
                     }
-                }
-                if let Some(limit) = limit {
-                    v.visit_limit(limit);
-                }
+                    v.visit_query_body(body);
+                    if let Some(Located { value: items, loc: _ }) = order_by {
+                        for item in items {
+                            v.visit_sort_item(item);
+                        }
+                    }
+                    if let Some(limit) = limit {
+                        v.visit_limit(limit);
+                    }
+                })
             }
 
             /// The parts of a query's body.
             pub fn query_body<V: $Visitor + ?Sized>(v: &mut V, node: $($borrow)+ QueryBody) {
-                match node {
+                with_room(|| match node {
                     QueryBody::Select(select) => v.visit_select(select),
                     QueryBody::SetOperation(chain) => {
                         v.visit_query_body($($borrow)+ chain.first);
@@ -994,7 +998,7 @@ macro_rules! visitor {
                     QueryBody::Values(values) => v.visit_values(values),
                     QueryBody::Table(table) => v.visit_table_name(table),
                     QueryBody::NotChecked(part) => v.visit_not_checked(part),
-                }
+                })
             }
 
             /// The parts of a `WITH` clause.
@@ -1187,7 +1191,7 @@ macro_rules! visitor {
             /// The parts of an expression.
             pub fn expr<V: $Visitor + ?Sized>(v: &mut V, node: $($borrow)+ Expr) {
                 let Expr { kind, loc: _ } = node;
-                match kind {
+                with_room(|| match kind {
                     ExprKind::Column(column) => v.visit_column(column),
                     ExprKind::Literal(literal) => v.visit_literal(literal),
                     ExprKind::Binary(chain) => {
@@ -1277,7 +1281,7 @@ macro_rules! visitor {
                         }
                     }
                     ExprKind::NotChecked(part) => v.visit_not_checked(part),
-                }
+                })
             }
 
             /// The parts of a function call.

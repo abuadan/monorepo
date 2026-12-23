@@ -17,7 +17,7 @@ pub struct Located<T> {
 ///
 /// `ORDER BY` and `LIMIT` belong here, not to a [`Select`], because they apply to the whole result:
 /// in `SELECT 1 UNION SELECT 2 ORDER BY 1` they sort the union.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Eq)]
 pub struct Query {
     /// `WITH`.
     pub with: Option<With>,

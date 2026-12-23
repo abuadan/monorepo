@@ -71,6 +71,18 @@ rust_test(
     ],
 )
 
+# Cargo integration test: tests/nesting.rs (valid SQL parses however deep it nests).
+rust_test(
+    name = "nesting_test",
+    srcs = ["tests/nesting.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle",
+        "//rust/crates/chronicle-dialects",
+    ],
+)
+
 # Cargo integration test: tests/ast/ (how ANSI's SQL lowers into the owned AST).
 rust_test(
     name = "ast_test",

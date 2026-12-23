@@ -8,9 +8,9 @@ use chronicle_authoring::spec::{
     self, Anchor, ClauseSpec, FormSpec, NodeRef, Role, Rule, SourceSpec, Terminal,
 };
 use chronicle_authoring::{
-    Dialect, DialectBuilder, DialectError, Expectation, FoundToken, Help, Keyword, ParseErrorKind,
-    SourceText, SyntaxElement, SyntaxKind, SyntaxNode, TextRange, TextSize, TokenKind, name,
-    node_name, parse, render_parse_error,
+    Dialect, DialectBuilder, DialectError, Expectation, FoundToken, Help, Keyword, MAX_DEPTH,
+    ParseErrorKind, SourceText, SyntaxElement, SyntaxKind, SyntaxNode, TextRange, TextSize,
+    TokenKind, name, node_name, parse, render_parse_error,
 };
 use chronicle_dialects::ansi::{self, OperatorLevel};
 
@@ -30,9 +30,6 @@ mod types;
 mod unicode;
 mod windows_and_calls;
 mod words;
-
-/// How deep the parser nests before it reports `NestingTooDeep`.
-const MAX_DEPTH: usize = 256;
 
 /// A dialect over ANSI, with `lexical` as its lexing.
 fn over_ansi(name: &str, lexical: LexicalConfig) -> DialectBuilder {

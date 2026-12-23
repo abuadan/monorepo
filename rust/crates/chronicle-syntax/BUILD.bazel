@@ -17,6 +17,7 @@ rust_library(
     lint_config = ":lints",
     deps = [
         "@crates//:rowan",
+        "@crates//:stacker",
     ],
 )
 

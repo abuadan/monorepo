@@ -103,7 +103,7 @@ use crate::parser::Parser;
 use crate::spec::{NamePosition, NameRole, NameShape, NameSpec, Terminal};
 use crate::{NoProgress, ParseError};
 use chronicle_lexer::{Token, TokenKind};
-use chronicle_syntax::SyntaxKind;
+use chronicle_syntax::{SyntaxKind, with_room};
 use std::fmt;
 use std::sync::Arc;
 
@@ -548,12 +548,7 @@ impl ParserApi<'_> {
             .parser
             .open_delimiter(Delimiter::Parenthesis)
             .map_err(Reported::new)?;
-        let contents = self.count_nesting().and_then(|()| {
-            let contents = inner(self);
-            self.leave_counted();
-            contents
-        });
-        let contents = contents.map_err(Reported::into_error);
+        let contents = self.one_level_deeper(inner).map_err(Reported::into_error);
         self.parser
             .close_delimiter(opened, contents)
             .map_err(Reported::new)
@@ -674,21 +669,21 @@ impl ParserApi<'_> {
         if !nests {
             return self.build(production);
         }
-        self.count_nesting()?;
-        let result = self.build(production);
-        self.leave_counted();
-        result
+        self.one_level_deeper(|parser| parser.build(production))
     }
 
-    fn count_nesting(&mut self) -> Result<(), Reported> {
+    /// Run `inner` one level deeper. Every way for a hook to come back to itself counts a level, so
+    /// this and [`Parser::nested`] are where the stack grows.
+    fn one_level_deeper<T>(
+        &mut self,
+        inner: impl FnOnce(&mut Self) -> Result<T, Reported>,
+    ) -> Result<T, Reported> {
         self.parser.enter_nesting().map_err(Reported::new)?;
         self.counted += 1;
-        Ok(())
-    }
-
-    fn leave_counted(&mut self) {
+        let result = with_room(|| inner(self));
         self.counted -= 1;
         self.parser.leave_nesting();
+        result
     }
 
     /// Run a production of the grammar. One that fails closes the nodes it left open, so the
@@ -752,10 +747,17 @@ impl ParserApi<'_> {
         if !self.parser.syntax().allocates(kind) {
             return Err(self.not_registered(&format!("{kind:?}")));
         }
-        let counted = self.open_nodes >= UNCOUNTED_NODES;
-        if counted {
-            self.count_nesting()?;
+        if self.open_nodes < UNCOUNTED_NODES {
+            return self.in_node(kind, inner);
         }
+        self.one_level_deeper(|parser| parser.in_node(kind, inner))
+    }
+
+    fn in_node<T>(
+        &mut self,
+        kind: SyntaxKind,
+        inner: impl FnOnce(&mut Self) -> Result<T, Reported>,
+    ) -> Result<T, Reported> {
         self.open_nodes += 1;
         match self.left.take() {
             Some(left) => self.parser.open_at(left, kind),
@@ -773,9 +775,6 @@ impl ParserApi<'_> {
         }
         self.parser.finish();
         self.open_nodes -= 1;
-        if counted {
-            self.leave_counted();
-        }
         result
     }
 

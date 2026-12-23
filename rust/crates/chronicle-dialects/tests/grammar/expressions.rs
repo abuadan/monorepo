@@ -238,10 +238,10 @@ fn nesting_past_the_limit_is_a_typed_error_not_a_stack_overflow() {
     for source in &sources {
         let output = parse(source, &ansi::dialect());
         assert!(
-            output
-                .errors()
-                .iter()
-                .any(|error| matches!(error.kind(), ParseErrorKind::NestingTooDeep { limit: 256 })),
+            output.errors().iter().any(|error| matches!(
+                error.kind(),
+                ParseErrorKind::NestingTooDeep { limit: MAX_DEPTH }
+            )),
             "{:?}",
             output.errors().first()
         );
@@ -255,27 +255,32 @@ fn nesting_past_the_limit_is_a_typed_error_not_a_stack_overflow() {
 
 #[test]
 fn nesting_within_the_limit_still_parses() {
-    let depth = 100;
-    let source = format!("SELECT {}1{}", "(".repeat(depth), ")".repeat(depth));
-    assert!(
-        parse(&source, &ansi::dialect()).into_result().is_ok(),
-        "100 nested parentheses is well within the limit"
-    );
-    let source = format!("SELECT {}1", "NOT ".repeat(200));
-    assert!(parse(&source, &ansi::dialect()).into_result().is_ok());
+    // The query and the expression take a step each, a parenthesis two and a prefix operator one.
+    for (open, close, steps) in [("(", ")", 2), ("NOT ", "", 1)] {
+        let levels = (MAX_DEPTH - 2) / steps;
+        let source = format!("SELECT {}1{}", open.repeat(levels), close.repeat(levels));
+        assert!(parse(&source, &ansi::dialect()).into_result().is_ok());
+    }
 }
 
 #[test]
-fn the_nesting_error_has_its_own_code_and_help() {
-    let source = format!("SELECT {}1", "NOT ".repeat(300));
+fn the_nesting_error_names_chronicle_s_limit_and_not_a_rule_of_sql() {
+    let source = format!("SELECT {}1", "NOT ".repeat(MAX_DEPTH));
     let output = parse(&source, &ansi::dialect());
     let error = &output.errors()[0];
     assert_eq!(
         error.code().to_string(),
         "chronicle::parse::nesting_too_deep"
     );
-    assert!(error.to_string().contains("256"), "{error}");
-    assert!(error.help().is_some());
+    assert_eq!(
+        error.to_string(),
+        "this SQL is nested more deeply than Chronicle can follow"
+    );
+    assert_eq!(
+        error.help().unwrap().to_string(),
+        "this is a limit of Chronicle, not of the database; to check this SQL, move its inner \
+         levels into a view or a CTE"
+    );
 }
 
 // Names, paths and aliases.

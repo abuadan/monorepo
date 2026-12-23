@@ -69,8 +69,10 @@ pub enum ParseErrorKind {
     OperatorNeedsCall {
         operator: Form,
     },
-    /// Constructs are nested more deeply than the parser will follow, which protects its stack.
+    /// Constructs are nested more deeply than the parser follows. A limit of Chronicle's, not of any
+    /// database: the SQL may be valid.
     NestingTooDeep {
+        /// [`MAX_DEPTH`](crate::MAX_DEPTH), in the parser's steps, not in levels of SQL.
         limit: usize,
     },
     SourceTooLarge {
@@ -625,7 +627,8 @@ impl ParseError {
             kind: ParseErrorKind::NestingTooDeep { limit },
             span,
             help: Some(Help::Static(
-                "simplify the query, for example by splitting a deeply nested part into a CTE",
+                "this is a limit of Chronicle, not of the database; to check this SQL, move its inner \
+                 levels into a view or a CTE",
             )),
             related: None,
             misread: None,
@@ -877,8 +880,8 @@ impl fmt::Display for ParseError {
                 clause,
                 must_precede,
             } => write!(f, "the `{clause}` clause must come before `{must_precede}`"),
-            ParseErrorKind::NestingTooDeep { limit } => {
-                write!(f, "nesting is deeper than the supported limit of {limit}")
+            ParseErrorKind::NestingTooDeep { .. } => {
+                f.write_str("this SQL is nested more deeply than Chronicle can follow")
             }
             ParseErrorKind::SourceTooLarge { len } => {
                 write!(

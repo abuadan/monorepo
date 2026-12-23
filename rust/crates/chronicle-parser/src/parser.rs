@@ -8,7 +8,7 @@ use crate::error::Delimiter;
 use crate::input::TreeKind;
 use crate::{Event, Expectation, Input, NamePosition, ParseError};
 use chronicle_lexer::{LexError, NumberShape, Shape, TextRange, TextSize, Token, TokenKind};
-use chronicle_syntax::SyntaxKind;
+use chronicle_syntax::{SyntaxKind, with_room};
 
 pub(crate) struct Parser<'a> {
     input: &'a Input<'a>,
@@ -25,12 +25,24 @@ pub(crate) struct Parser<'a> {
     /// How many parenthesised constructs ([`delimited`](Self::delimited)) enclose the cursor, so
     /// recovery knows whether a `)` closes something or is just junk.
     parens: usize,
+    /// The brackets open at the cursor.
+    brackets: OpenBrackets,
 }
 
-/// The brackets open at a point of the source, outermost first: what recovery needs to tell a comma
-/// inside a failed item from the comma after it.
+/// The brackets consumed and not closed yet, outermost first: what recovery needs to tell a comma
+/// inside a failed item from the comma after it. Kept as tokens are consumed, so that each of
+/// thousands of nested constructs that fail together finds its own without reading them again.
 #[derive(Debug, Default)]
-struct OpenBrackets(Vec<Bracket>);
+struct OpenBrackets(Vec<OpenBracket>);
+
+#[derive(Debug, Clone, Copy)]
+struct OpenBracket {
+    bracket: Bracket,
+    /// The position of its token.
+    position: usize,
+    /// The position of the innermost `(` open here, this one included.
+    paren: Option<usize>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Bracket {
@@ -39,26 +51,46 @@ enum Bracket {
 }
 
 impl OpenBrackets {
-    /// Take in the next token. A `)` also closes every `[` opened since its `(`, so a `[` that is
-    /// never closed ends with the brackets around it; a `]` closes only a `[` directly inside.
-    fn see(&mut self, token: TokenKind) {
+    /// Take in the token at `position`. A `)` also closes every `[` opened since its `(`, so a `[`
+    /// that is never closed ends with the brackets around it; a `]` closes only a `[` directly
+    /// inside.
+    fn see(&mut self, token: TokenKind, position: usize) {
         match token {
-            TokenKind::LParen => self.0.push(Bracket::Round),
-            TokenKind::LBracket => self.0.push(Bracket::Square),
-            TokenKind::RParen => while self.0.pop() == Some(Bracket::Square) {},
-            TokenKind::RBracket if self.0.last() == Some(&Bracket::Square) => {
-                self.0.pop();
+            TokenKind::LParen => self.0.push(OpenBracket {
+                bracket: Bracket::Round,
+                position,
+                paren: Some(position),
+            }),
+            TokenKind::LBracket => self.0.push(OpenBracket {
+                bracket: Bracket::Square,
+                position,
+                paren: self.0.last().and_then(|around| around.paren),
+            }),
+            TokenKind::RParen => while self.pop() == Some(Bracket::Square) {},
+            TokenKind::RBracket
+                if self.0.last().map(|open| open.bracket) == Some(Bracket::Square) =>
+            {
+                self.pop();
             }
             _ => {}
         }
     }
 
-    fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    fn pop(&mut self) -> Option<Bracket> {
+        self.0.pop().map(|open| open.bracket)
     }
 
-    fn has_paren(&self) -> bool {
-        self.0.iter().rev().any(|open| *open == Bracket::Round)
+    /// Whether a bracket opened at `position` or after it is still open.
+    fn any_since(&self, position: usize) -> bool {
+        self.0.last().is_some_and(|open| open.position >= position)
+    }
+
+    /// Whether a `(` opened at `position` or after it is still open.
+    fn paren_since(&self, position: usize) -> bool {
+        self.0
+            .last()
+            .and_then(|open| open.paren)
+            .is_some_and(|paren| paren >= position)
     }
 }
 
@@ -90,10 +122,14 @@ pub(crate) enum Recover {
     Statement,
 }
 
-/// The deepest nesting the parser follows: parentheses, subqueries and chained prefix or
-/// right-associative operators each count. Recursive descent uses the thread's stack, so input
-/// nested without limit would overflow it and abort the process. Real queries stay far below this.
-pub(crate) const MAX_DEPTH: usize = 256;
+/// The deepest nesting the parser follows, counted in its own steps: a parenthesis takes two, a
+/// prefix operator one, `a IN (SELECT .. WHERE ..)` five. The constructs measured all nest at least
+/// 1,000 levels deep.
+///
+/// It says nothing about SQL. The stack grows with the nesting (`chronicle_syntax::with_room`), and
+/// what bounds it is what cannot grow: rowan frees a tree by recursion when a `SyntaxNode` outlives
+/// its [`Parse`](crate::Parse).
+pub const MAX_DEPTH: usize = 5_120;
 
 impl<'a> Parser<'a> {
     pub(crate) fn new(input: &'a Input<'a>) -> Self {
@@ -106,6 +142,7 @@ impl<'a> Parser<'a> {
             open: 0,
             depth: 0,
             parens: 0,
+            brackets: OpenBrackets::default(),
         }
     }
 
@@ -116,7 +153,7 @@ impl<'a> Parser<'a> {
         inner: impl FnOnce(&mut Self) -> Result<T, ParseError>,
     ) -> Result<T, ParseError> {
         self.enter_nesting()?;
-        let result = inner(self);
+        let result = with_room(|| inner(self));
         self.leave_nesting();
         result
     }
@@ -385,8 +422,9 @@ impl<'a> Parser<'a> {
     }
 
     pub(crate) fn bump_as(&mut self, kind: SyntaxKind) {
-        if self.peek().is_some() {
+        if let Some(token) = self.peek() {
             self.events.push(Event::Token { kind });
+            self.brackets.see(token.kind(), self.pos);
             self.pos += 1;
         }
     }
@@ -554,35 +592,24 @@ impl<'a> Parser<'a> {
     ) {
         self.report(error);
         self.finish_down_to(mark.open);
-        let unclosed = self.unclosed_since(mark.position);
-        let no_progress = self.pos == mark.position;
-        self.recover_to(mode, next_item, stop, unclosed, no_progress);
-    }
-
-    /// The brackets consumed since the position `before` that are not closed yet.
-    fn unclosed_since(&self, before: usize) -> OpenBrackets {
-        let mut open = OpenBrackets::default();
-        for token in (before..self.pos).filter_map(|index| self.input.nth(index)) {
-            open.see(token.kind());
-        }
-        open
+        self.recover_to(mode, next_item, stop, mark.position);
     }
 
     /// Skip tokens into one `Error` node up to a token `stop` accepts, or `next_item` outside the
-    /// `unclosed` brackets the failed production left open. A nested `(` ... `)` is skipped whole
-    /// when `mode` tracks parentheses. A `)` that closes one of the `unclosed` is skipped too; any
-    /// other unmatched `)` ends the skip, since it closes something the caller is inside, even if a
-    /// `[` is still open.
-    /// `no_progress` forces the first token to be skipped even if it is a stop token, for modes
-    /// that must advance.
+    /// brackets left open by the failed production, which began at the position `start`. A nested
+    /// `(` ... `)` is skipped whole when `mode` tracks parentheses. A `)` that closes one of the
+    /// production's own is skipped too; any other unmatched `)` ends the skip, since it closes
+    /// something the caller is inside, even if a `[` is still open.
+    /// A production that consumed nothing forces the first token to be skipped even if it is a stop
+    /// token, for modes that must advance.
     fn recover_to(
         &mut self,
         mode: Recover,
         next_item: impl Fn(&Self) -> bool,
         stop: impl Fn(&Self) -> bool,
-        mut unclosed: OpenBrackets,
-        no_progress: bool,
+        start: usize,
     ) {
+        let no_progress = self.pos == start;
         let track_parens = mode != Recover::Statement;
         let force_first = no_progress && mode != Recover::Item;
         let mut parens = 0_usize;
@@ -592,8 +619,9 @@ impl<'a> Parser<'a> {
             let closes_enclosing = track_parens
                 && self.parens > 0
                 && token.kind() == TokenKind::RParen
-                && !unclosed.has_paren();
-            let item_ends = closes_enclosing || (unclosed.is_empty() && next_item(self));
+                && !self.brackets.paren_since(start);
+            let item_ends =
+                closes_enclosing || (!self.brackets.any_since(start) && next_item(self));
             if !forced && parens == 0 && (item_ends || stop(self)) {
                 break;
             }
@@ -613,7 +641,6 @@ impl<'a> Parser<'a> {
                     TokenKind::RParen => parens = parens.saturating_sub(1),
                     _ => {}
                 }
-                unclosed.see(token.kind());
             }
             self.bump_skipped();
         }

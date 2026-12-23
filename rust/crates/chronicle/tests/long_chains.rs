@@ -102,11 +102,6 @@ fn every_layer(source: &str, dialect: &Dialect) {
     let parsed = parse(source, dialect);
     let root = parsed.syntax();
     assert_eq!(root.text().len(), chronicle::TextSize::of(source));
-    assert!(
-        tree_depth(&root) < 1_000,
-        "tree depth {}",
-        tree_depth(&root)
-    );
     // Typed views: every operator of a binary expression stands between two of its parts, and
     // every part is an operand, a subquery included (`x IN (SELECT 1)`), except the data type of
     // `x::int`.
@@ -167,6 +162,11 @@ fn runs_clean(source: &str) {
             "{}: {:?}",
             dialect.label(),
             parsed.errors().first()
+        );
+        let depth = tree_depth(&parsed.syntax());
+        assert!(
+            depth < 1_000,
+            "a chain is flat, but this tree is {depth} deep"
         );
         every_layer(source, &dialect);
     }

@@ -21,7 +21,7 @@ pub use error::CliError;
 
 use args::{CheckArgs, Command, CommandLine, Input};
 use chronicle::{
-    Dialect, FileId, SyntaxElement, SyntaxNode, diagnostics, parse, render_parse_errors,
+    Dialect, FileId, SyntaxElement, SyntaxNode, WalkEvent, diagnostics, parse, render_parse_errors,
 };
 use chronicle_ast::lower;
 use chronicle_binder::bind;
@@ -270,7 +270,7 @@ impl<'a> Run<'a> {
     ) -> io::Result<()> {
         writeln!(self.console.out(), "==> {source_name}")?;
         match parse(source, dialect).into_result() {
-            Ok(parsed) => print_tree(self.console.out(), &parsed.syntax(), 0),
+            Ok(parsed) => print_tree(self.console.out(), &parsed.syntax()),
             Err(errors) => {
                 self.note(Outcome::SqlProblems);
                 self.print_report(&render_parse_errors(&errors, source_name, source))
@@ -452,21 +452,29 @@ fn check_project(input: &Input, dialect: &Dialect) -> Result<CheckedProject, Cli
     })
 }
 
-fn print_tree(out: &mut dyn Write, node: &SyntaxNode, depth: usize) -> io::Result<()> {
-    let indent = "  ".repeat(depth);
-    writeln!(out, "{indent}{:?}", node.kind())?;
-    for child in node.children_with_tokens() {
-        match child {
-            SyntaxElement::Node(child_node) => print_tree(out, &child_node, depth + 1)?,
+/// Prints a tree, one node or token a line, in a loop: a tree may be too deep to recurse over.
+fn print_tree(out: &mut dyn Write, root: &SyntaxNode) -> io::Result<()> {
+    let mut depth = 0_usize;
+    for event in root.preorder_with_tokens() {
+        let element = match event {
+            WalkEvent::Enter(element) => element,
+            WalkEvent::Leave(_) => {
+                depth = depth.saturating_sub(1);
+                continue;
+            }
+        };
+        let indent = "  ".repeat(depth);
+        match element {
+            SyntaxElement::Node(node) => writeln!(out, "{indent}{:?}", node.kind())?,
             SyntaxElement::Token(token) => writeln!(
                 out,
-                "{}{:?} {:?} {:?}",
-                "  ".repeat(depth + 1),
+                "{indent}{:?} {:?} {:?}",
                 token.kind(),
                 token.text(),
                 token.text_range()
             )?,
         }
+        depth += 1;
     }
     Ok(())
 }
@@ -656,6 +664,37 @@ mod tests {
                 let ran = ran(|run| run.execute(&args, &registry));
                 assert_eq!(ran.outcome, outcome, "{mode} on input {index}");
             }
+        }
+    }
+
+    /// Hardening-03: SQL the parser follows goes through every mode, on the test-thread stack.
+    #[test]
+    fn every_mode_follows_sql_as_deep_as_the_parser_does() {
+        let nested = |open: &str, core: &str, close: &str, levels: usize| {
+            format!(
+                "SELECT {}{core}{}",
+                open.repeat(levels),
+                close.repeat(levels)
+            )
+        };
+        let registry = Registry::builtin();
+        for source in [
+            nested("(", "1", ")", 1_000),
+            nested("(SELECT ", "1", ")", 1_000),
+            nested("* FROM (SELECT ", "1", ") x", 1_000),
+            nested("CASE WHEN a THEN ", "1", " END", 1_000),
+            nested("f(", "1", ")", 1_000),
+            // The query and the expression take a step each, and every `NOT` one.
+            nested("NOT ", "1", "", chronicle::MAX_DEPTH - 2),
+        ] {
+            for mode in ["parse", "check"] {
+                let args = command(&[mode, "--sql", &source]);
+                let ran = ran(|run| run.execute(&args, &registry));
+                assert_eq!(ran.outcome, Outcome::Clean, "{mode}: {source:.40}");
+            }
+            // The columns are unknown to `project`, which must still end.
+            let args = command(&["project", "--sql", &source]);
+            ran(|run| run.execute(&args, &registry));
         }
     }
 

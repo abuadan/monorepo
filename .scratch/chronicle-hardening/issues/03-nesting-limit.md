@@ -1,7 +1,7 @@
 # Hardening-03 Nesting: valid SQL parses, however deep
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: none
 
 ## Goal
@@ -61,3 +61,18 @@ Tests first (conventions.md).
 2. A loop for the CLI's `print_tree` (after 05). Files: `chronicle-cli`
 
 **To verify, not assumed**: the drop cost for each step and not each SQL level, with a construct that takes one step a level (5,120 deep) and a hook that opens its `UNCOUNTED_NODES` at every level, and a lower limit if either does not fit; that only inputs that were too deep parse differently (the M20 parser comparison); the ceiling and the 1,000 levels for all 42 constructs plus `MERGE`, `INSERT`, `UPDATE` and column defaults on a 2 MB thread; that ordinary queries parse no slower (Criterion, on a quiet machine; over 10% needs the user's ruling); that `stacker` builds under Bazel.
+
+## Answer
+
+**Part 1.** As designed: one limit of 5,120 parser steps, a stack that grows, and an error that says it is Chronicle's limit. `Lowerer::query` and `walk::query` also grow the stack, which the design had missed: a CTE inside a CTE passes neither `query_operand` nor `query_body`.
+
+Two costs that the limit of 256 had hidden, both fixed here:
+
+- recovery read again every token of a failed construct to find its open brackets, so thousands of nested constructs that fail together each read the whole source. The parser now keeps the open brackets as it consumes tokens
+- rowan's node cache walks everything below each of its nodes whenever its table grows. `tree.rs` puts the green tree together itself and shares only tokens. 1 MB of statements nested 5,000 deep, all different, parses in 0.29 s instead of 13.9 s
+
+**Part 2.** `print_tree` is a loop.
+
+**Known.** A `SyntaxNode` that outlives its `Parse` is freed by rowan's recursion, which overflows a 2 MB stack in an unoptimised build once the tree is thousands of nodes deep; dev and release builds free it safely.
+
+**Checks**, on `8349b7d`: 39,705 inputs in four dialects give the same trees and errors as before; parsing the real SQL among them (1.1 MB) takes 1% to 4% longer. 893 Cargo tests, clippy, docs and formatting clean, 42 of 42 Bazel targets.

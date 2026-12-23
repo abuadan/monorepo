@@ -85,8 +85,8 @@ pub use chronicle_lexer::{
 };
 pub use chronicle_parser::{
     AddedConstruct, CheckedContent, Code, Construct, Delimiter, Diagnostic, DialectForm,
-    EmptyErrorList, Expectation, FoundToken, Help, KeywordClass, NamePosition, NoProgress, Parse,
-    ParseError, ParseErrorKind, ParseErrors, RelatedKind, added_constructs,
+    EmptyErrorList, Expectation, FoundToken, Help, KeywordClass, MAX_DEPTH, NamePosition,
+    NoProgress, Parse, ParseError, ParseErrorKind, ParseErrors, RelatedKind, added_constructs,
 };
 pub use chronicle_parser::{Syntax, SyntaxError};
 pub use dialect::{Dialect, DialectBuilder, DialectError, parse};
@@ -99,7 +99,9 @@ pub use chronicle_parser::{
 pub use chronicle_source::{
     FileId, LineCol, LineIndex, SourceFile, SourceMap, SourceMapError, Span, Utf16LineCol,
 };
-pub use chronicle_syntax::{GreenNode, Sql, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
+pub use chronicle_syntax::{
+    GreenNode, Sql, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, WalkEvent,
+};
 /// Typed, read-only views over the syntax tree.
 pub use chronicle_views as views;
 

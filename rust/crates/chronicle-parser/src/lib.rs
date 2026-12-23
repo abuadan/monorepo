@@ -48,10 +48,12 @@ pub use error::{
 };
 use event::Event;
 use input::Input;
+pub use parser::MAX_DEPTH;
 pub use syntax::{Construct, Syntax, SyntaxBuilder, SyntaxError};
 
 use chronicle_lexer::{Lexer, Shape, SourceText, SourceTooLarge};
-use chronicle_syntax::{GreenNode, SyntaxKind, SyntaxNode, SyntaxToken};
+use chronicle_syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
+use tree::Tree;
 
 /// The result of parsing: a lossless tree plus every error found.
 ///
@@ -61,7 +63,7 @@ use chronicle_syntax::{GreenNode, SyntaxKind, SyntaxNode, SyntaxToken};
 #[must_use]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parse {
-    green: GreenNode,
+    tree: Tree,
     errors: Vec<ParseError>,
     /// The syntax that produced the tree: it names the dialect's private node kinds and lexes a
     /// token again for its shape.
@@ -69,9 +71,9 @@ pub struct Parse {
 }
 
 impl Parse {
-    fn new(green: GreenNode, errors: Vec<ParseError>, syntax: &Syntax) -> Self {
+    fn new(tree: Tree, errors: Vec<ParseError>, syntax: &Syntax) -> Self {
         Self {
-            green,
+            tree,
             errors,
             syntax: syntax.clone(),
         }
@@ -137,7 +139,7 @@ impl Parse {
 
     /// The root of the tree. It always exists and always reproduces the source text.
     pub fn syntax(&self) -> SyntaxNode {
-        SyntaxNode::new_root(self.green.clone())
+        SyntaxNode::new_root(self.tree.root().clone())
     }
 
     /// Every lexical and syntax error, in source order of discovery. Empty if the source is valid.
@@ -156,7 +158,7 @@ impl Parse {
 
     /// An empty `Root` plus the one error explaining why nothing was parsed.
     fn source_too_large(error: SourceTooLarge, syntax: &Syntax) -> Self {
-        Self::new(tree::empty_root(), vec![ParseError::from(error)], syntax)
+        Self::new(Tree::empty(), vec![ParseError::from(error)], syntax)
     }
 }
 
@@ -185,6 +187,6 @@ pub fn parse(source: &str, syntax: &Syntax) -> Parse {
     };
     let input = Input::new(source, syntax);
     let (events, errors) = grammar::parse_events(&input);
-    let green = tree::build_tree(events, &input);
-    Parse::new(green, errors, syntax)
+    let tree = tree::build_tree(events, &input);
+    Parse::new(tree, errors, syntax)
 }

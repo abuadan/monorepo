@@ -4,7 +4,7 @@
 //! its own location.
 
 use chronicle_lexer::TextRange;
-use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
+use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, with_room};
 use chronicle_views::{self as views, AstNode};
 
 use super::cursor::{Cursor, is_trivia};
@@ -49,17 +49,16 @@ fn set_operator_kind(word: &str) -> SetOperatorKind {
 impl Lowerer<'_> {
     /// The query of a `Query` node, reported at `loc` (its brackets included, where it has any).
     pub(super) fn query(&self, node: &SyntaxNode, loc: Loc) -> Query {
-        self.query_parts(node, loc.clone())
-            .unwrap_or_else(|| Query {
-                with: None,
-                body: QueryBody::NotChecked(crate::NotChecked {
-                    loc: loc.clone(),
-                    ..self.not_checked(NotCheckedReason::Other, node)
-                }),
-                order_by: None,
-                limit: None,
-                loc,
-            })
+        with_room(|| self.query_parts(node, loc.clone())).unwrap_or_else(|| Query {
+            with: None,
+            body: QueryBody::NotChecked(crate::NotChecked {
+                loc: loc.clone(),
+                ..self.not_checked(NotCheckedReason::Other, node)
+            }),
+            order_by: None,
+            limit: None,
+            loc,
+        })
     }
 
     /// The query of a node that holds a query in its brackets, reported with the brackets.
@@ -122,7 +121,7 @@ impl Lowerer<'_> {
     }
 
     fn query_operand(&self, node: &SyntaxNode) -> Option<Operand> {
-        match node.kind() {
+        with_room(|| match node.kind() {
             SyntaxKind::Select => Some(self.select(node)),
             SyntaxKind::ParenthesizedQuery => Some(self.bracketed_query(node)),
             SyntaxKind::SetOperation => self.set_operation(node),
@@ -132,7 +131,7 @@ impl Lowerer<'_> {
                 tail: Tail::default(),
                 range: node.text_range(),
             }),
-        }
+        })
     }
 
     /// Brackets around a query with nothing of its own beside the body change nothing.

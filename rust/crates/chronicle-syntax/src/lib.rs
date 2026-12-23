@@ -207,7 +207,24 @@ impl Language for Sql {
 pub type SyntaxNode = rowan::SyntaxNode<Sql>;
 pub type SyntaxToken = rowan::SyntaxToken<Sql>;
 pub type SyntaxElement = rowan::SyntaxElement<Sql>;
-pub use rowan::{GreenNode, GreenNodeBuilder};
+pub use rowan::{
+    GreenNode, GreenNodeBuilder, GreenNodeData, GreenToken, GreenTokenData, NodeOrToken, WalkEvent,
+};
+
+/// The stack one step of a recursion may use before the next [`with_room`]. The largest step
+/// measured, in an unoptimised build, takes about a sixth of it.
+const ROOM: usize = 100 * 1024;
+
+/// How much stack is added at a time.
+const ADDED: usize = 1024 * 1024;
+
+/// Runs `step`, one level of a recursion as deep as the SQL nests, on more stack if little is
+/// left. SQL may nest deeper than a thread's stack allows, and an overflow aborts the process, so
+/// every recursion over nested SQL comes through here once per level.
+#[inline]
+pub fn with_room<T>(step: impl FnOnce() -> T) -> T {
+    stacker::maybe_grow(ROOM, ADDED, step)
+}
 
 #[cfg(test)]
 mod tests {
