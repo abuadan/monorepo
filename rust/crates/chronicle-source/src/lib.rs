@@ -1,5 +1,5 @@
-//! Where text comes from: source sets, source files, `FileId`s, line/column positions, and the
-//! way back from produced text to the original.
+//! Where text comes from: text proven to fit its offsets, source sets, source files, `FileId`s,
+//! line/column positions, and the way back from produced text to the original.
 //!
 //! - [`SourceSet`] is how the base reads text (decisions.md D38): [`DiskSources`] for files,
 //!   [`InMemorySources`] for fixtures and generated files.
@@ -28,14 +28,16 @@
 mod cause;
 mod mapped;
 mod set;
+mod text;
 
 pub use cause::IoCause;
-pub use mapped::{Extent, MappedSpan, Piece, on_characters};
+pub use mapped::{Extent, MappedSpan, Piece};
 pub use set::{DiskSources, InMemorySources, Listing, SourceSet, SourceSetError};
+pub use text::{SourceText, SourceTooLarge, TextRange, TextSize};
 
-use chronicle_lexer::{SourceText, SourceTooLarge, TextRange, TextSize};
 use mapped::Origin;
 use std::{collections::BTreeMap, error::Error, fmt};
+use text::{OwnedSourceText, to_u32};
 
 /// Identifies one file in a [`SourceMap`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -88,75 +90,69 @@ impl WideChar {
     }
 }
 
-fn to_u32(n: usize) -> u32 {
-    // `SourceText` guarantees every offset fits, so saturating never changes a real result.
-    u32::try_from(n).unwrap_or(u32::MAX)
-}
-
 /// Maps byte offsets to lines and columns for one text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// The default is the index of an empty text, which has one empty line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LineIndex {
-    /// Offset of the first byte of each line. Always starts with 0.
-    line_starts: Vec<TextSize>,
+    /// Offset of the first byte of each line after the first, which starts at 0.
+    later_lines: Vec<TextSize>,
     /// Non-ASCII characters by line, in order.
     wide: BTreeMap<u32, Vec<WideChar>>,
     len: TextSize,
 }
 
-impl Default for LineIndex {
-    /// The index of an empty text, which has one empty line.
-    fn default() -> Self {
-        Self {
-            line_starts: vec![TextSize::from(0)],
-            wide: BTreeMap::new(),
-            len: TextSize::from(0),
-        }
-    }
-}
-
 impl LineIndex {
     pub fn new(text: SourceText<'_>) -> Self {
-        let text = text.as_str();
-        let mut line_starts = vec![TextSize::from(0)];
-        let mut wide: BTreeMap<u32, Vec<WideChar>> = BTreeMap::new();
+        let mut index = Self::default();
         let mut line = 0_u32;
-        let mut line_start = 0_usize;
-        for (index, ch) in text.char_indices() {
+        let mut line_start = TextSize::from(0);
+        for ch in text.as_str().chars() {
+            let start = index.len;
+            index.len += TextSize::of(ch);
             if ch == '\n' {
-                line_start = index + 1;
-                line_starts.push(TextSize::from(to_u32(line_start)));
-                line = line.saturating_add(1);
+                line_start = index.len;
+                index.later_lines.push(line_start);
+                line += 1;
             } else if !ch.is_ascii() {
-                let start = to_u32(index - line_start);
-                wide.entry(line).or_default().push(WideChar {
-                    start,
-                    end: start + to_u32(ch.len_utf8()),
+                index.wide.entry(line).or_default().push(WideChar {
+                    start: u32::from(start - line_start),
+                    end: u32::from(index.len - line_start),
                 });
             }
         }
-        Self {
-            line_starts,
-            wide,
-            len: TextSize::from(to_u32(text.len())),
-        }
+        index
     }
 
     /// Number of lines. A text ending in `\n` has an empty last line.
     pub fn line_count(&self) -> usize {
-        self.line_starts.len()
+        self.later_lines.len() + 1
     }
 
-    /// Line and byte column of `offset`. An offset past the end of the text is clamped to the end.
-    pub fn line_col(&self, offset: TextSize) -> LineCol {
+    /// Line and byte column of `offset`, or `None` if it is past the end of the text.
+    pub fn line_col(&self, offset: TextSize) -> Option<LineCol> {
+        (offset <= self.len).then(|| self.nearest_line_col(offset))
+    }
+
+    /// Line and byte column of `offset`, or of the end of the text if `offset` is past it: for
+    /// showing a position that may be wrong.
+    pub fn nearest_line_col(&self, offset: TextSize) -> LineCol {
         let offset = offset.min(self.len);
-        let line = self
-            .line_starts
-            .partition_point(|&start| start <= offset)
-            .saturating_sub(1);
-        let start = self.line_starts.get(line).copied().unwrap_or_default();
+        let line = self.later_lines.partition_point(|&start| start <= offset);
+        // When no later line has begun, this is the first line, which starts at 0.
+        let start = self.later_lines[..line].last().copied();
         LineCol {
+            // One line feed per line, so there are no more of them than bytes.
             line: to_u32(line),
-            col: u32::from(offset - start),
+            col: u32::from(offset - start.unwrap_or(TextSize::from(0))),
+        }
+    }
+
+    /// Where `line` starts, or `None` if there is no such line.
+    fn line_start(&self, line: usize) -> Option<TextSize> {
+        match line.checked_sub(1) {
+            None => Some(TextSize::from(0)),
+            Some(later) => self.later_lines.get(later).copied(),
         }
     }
 
@@ -187,7 +183,7 @@ impl LineIndex {
     /// not exist, a column past the end of its line, or a column in the middle of a surrogate pair.
     pub fn offset(&self, position: Utf16LineCol) -> Option<TextSize> {
         let line = usize::try_from(position.line).ok()?;
-        let start = u32::from(*self.line_starts.get(line)?);
+        let start = u32::from(self.line_start(line)?);
         let mut added = 0_u32;
         for wide in self.wide_on_line(position.line) {
             let wide_start = wide.start - added;
@@ -202,7 +198,7 @@ impl LineIndex {
         let offset = start.checked_add(position.col.checked_add(added)?)?;
         // A position stays within its own line, terminator included. Only the last line may end at
         // the end of the text; otherwise that offset belongs to the next line.
-        let in_line = match self.line_starts.get(line + 1) {
+        let in_line = match self.later_lines.get(line) {
             Some(&next) => offset < u32::from(next),
             None => offset <= u32::from(self.len),
         };
@@ -214,7 +210,7 @@ impl LineIndex {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceFile {
     name: Box<str>,
-    text: Box<str>,
+    text: OwnedSourceText,
     line_index: LineIndex,
     origin: Origin,
 }
@@ -225,7 +221,12 @@ impl SourceFile {
     }
 
     pub fn text(&self) -> &str {
-        &self.text
+        self.source_text().as_str()
+    }
+
+    /// [`text`](Self::text), with the proof that it fits `u32` offsets.
+    pub fn source_text(&self) -> SourceText<'_> {
+        self.text.as_source_text()
     }
 
     pub fn line_index(&self) -> &LineIndex {
@@ -286,18 +287,19 @@ impl SourceMap {
 
     /// Register a file and index its lines.
     pub fn add(&mut self, name: &str, text: impl Into<Box<str>>) -> Result<FileId, SourceMapError> {
-        self.register(name, text.into(), Origin::Added)
+        let text =
+            OwnedSourceText::try_from(text.into()).map_err(SourceMapError::SourceTooLarge)?;
+        self.register(name, text, Origin::Added)
     }
 
     fn register(
         &mut self,
         name: &str,
-        text: Box<str>,
+        text: OwnedSourceText,
         origin: Origin,
     ) -> Result<FileId, SourceMapError> {
         let id = FileId(u32::try_from(self.files.len()).map_err(|_| SourceMapError::TooManyFiles)?);
-        let source = SourceText::try_from(&*text).map_err(SourceMapError::SourceTooLarge)?;
-        let line_index = LineIndex::new(source);
+        let line_index = LineIndex::new(text.as_source_text());
         self.files.push(SourceFile {
             name: name.into(),
             text,
@@ -311,13 +313,12 @@ impl SourceMap {
         self.files.get(usize::try_from(id.0).ok()?)
     }
 
-    /// The position of the start of `span`, or `None` if its file is unknown.
+    /// The position of the start of `span`, or `None` if its file is unknown or `span` starts
+    /// past the end of it.
     pub fn line_col(&self, span: Span) -> Option<LineCol> {
-        Some(
-            self.file(span.file)?
-                .line_index
-                .line_col(span.range.start()),
-        )
+        self.file(span.file)?
+            .line_index
+            .line_col(span.range.start())
     }
 
     pub fn len(&self) -> usize {
@@ -353,11 +354,11 @@ mod tests {
     fn lines_end_at_line_feed_and_the_last_line_may_be_empty() {
         let index = index("ab\ncd\n");
         assert_eq!(index.line_count(), 3);
-        assert_eq!(index.line_col(at(0)), lc(0, 0));
-        assert_eq!(index.line_col(at(2)), lc(0, 2));
-        assert_eq!(index.line_col(at(3)), lc(1, 0));
-        assert_eq!(index.line_col(at(5)), lc(1, 2));
-        assert_eq!(index.line_col(at(6)), lc(2, 0));
+        assert_eq!(index.line_col(at(0)), Some(lc(0, 0)));
+        assert_eq!(index.line_col(at(2)), Some(lc(0, 2)));
+        assert_eq!(index.line_col(at(3)), Some(lc(1, 0)));
+        assert_eq!(index.line_col(at(5)), Some(lc(1, 2)));
+        assert_eq!(index.line_col(at(6)), Some(lc(2, 0)));
     }
 
     #[test]
@@ -365,28 +366,41 @@ mod tests {
         let index = index("ab\r\ncd");
         assert_eq!(index.line_count(), 2);
         // The `\r` belongs to the line it ends.
-        assert_eq!(index.line_col(at(2)), lc(0, 2));
-        assert_eq!(index.line_col(at(3)), lc(0, 3));
-        assert_eq!(index.line_col(at(4)), lc(1, 0));
+        assert_eq!(index.line_col(at(2)), Some(lc(0, 2)));
+        assert_eq!(index.line_col(at(3)), Some(lc(0, 3)));
+        assert_eq!(index.line_col(at(4)), Some(lc(1, 0)));
     }
 
     #[test]
     fn a_lone_carriage_return_does_not_end_a_line() {
         let index = index("a\rb");
         assert_eq!(index.line_count(), 1);
-        assert_eq!(index.line_col(at(2)), lc(0, 2));
+        assert_eq!(index.line_col(at(2)), Some(lc(0, 2)));
     }
 
     #[test]
-    fn empty_text_and_offsets_past_the_end_are_clamped_not_panics() {
+    fn an_empty_text_has_one_empty_line() {
         let empty = index("");
         assert_eq!(empty.line_count(), 1);
         assert_eq!(empty, LineIndex::default());
-        assert_eq!(empty.line_col(at(0)), lc(0, 0));
-        assert_eq!(empty.line_col(at(99)), lc(0, 0));
-        assert_eq!(index("ab\ncd").line_col(at(1_000)), lc(1, 2));
+        assert_eq!(empty.line_col(at(0)), Some(lc(0, 0)));
         assert_eq!(empty.offset(u16lc(0, 0)), Some(at(0)));
         assert_eq!(empty.offset(u16lc(0, 1)), None);
+    }
+
+    #[test]
+    fn an_offset_past_the_end_has_no_position_and_the_end_is_nearest_to_it() {
+        let index = index("ab\ncd");
+        assert_eq!(index.line_col(at(5)), Some(lc(1, 2)));
+        for past in [6, 1_000, u32::MAX] {
+            assert_eq!(index.line_col(at(past)), None, "{past}");
+            assert_eq!(index.nearest_line_col(at(past)), lc(1, 2), "{past}");
+        }
+        for inside in 0..=5 {
+            let position = index.nearest_line_col(at(inside));
+            assert_eq!(index.line_col(at(inside)), Some(position), "{inside}");
+        }
+        assert_eq!(LineIndex::default().line_col(at(1)), None);
     }
 
     #[test]
@@ -395,7 +409,7 @@ mod tests {
         let text = "SELECT 'é', x";
         let index = index(text);
         let x = at(u32::try_from(text.find('x').unwrap()).unwrap());
-        assert_eq!(index.line_col(x), lc(0, 13));
+        assert_eq!(index.line_col(x), Some(lc(0, 13)));
         assert_eq!(index.to_utf16(lc(0, 13)), u16lc(0, 12));
         assert_eq!(index.offset(u16lc(0, 12)), Some(x));
     }
@@ -405,7 +419,7 @@ mod tests {
         let text = "a😀b";
         let index = index(text);
         // `😀` occupies bytes 1..5 and UTF-16 units 1..3.
-        assert_eq!(index.line_col(at(5)), lc(0, 5));
+        assert_eq!(index.line_col(at(5)), Some(lc(0, 5)));
         assert_eq!(index.to_utf16(lc(0, 5)), u16lc(0, 3));
         assert_eq!(index.offset(u16lc(0, 3)), Some(at(5)));
         assert_eq!(index.offset(u16lc(0, 1)), Some(at(1)));
@@ -438,7 +452,7 @@ mod tests {
         let index = index(text);
         for offset in (0..=text.len()).filter(|&o| text.is_char_boundary(o)) {
             let offset = at(u32::try_from(offset).unwrap());
-            let utf8 = index.line_col(offset);
+            let utf8 = index.line_col(offset).unwrap();
             let utf16 = index.to_utf16(utf8);
             assert_eq!(
                 index.offset(utf16),
@@ -479,6 +493,11 @@ mod tests {
             }),
             None
         );
+        let past_the_end = Span {
+            file: a,
+            range: TextRange::empty(at(16)),
+        };
+        assert_eq!(map.line_col(past_the_end), None);
     }
 
     #[test]

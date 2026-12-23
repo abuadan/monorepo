@@ -1,7 +1,7 @@
 # Hardening-13 Source ids, offsets and decimal types
 
 Type: task
-Status: open
+Status: in progress (part 1 of 2 done)
 Blocked by: none
 
 ## Goal
@@ -16,6 +16,11 @@ The lowest crates admit no invalid value (R5).
 - `chronicle-diagnostics` and `chronicle-source` depend on the lexer only for text types. Move those types down; the crate map (D27) changes first
 - `chronicle-types`: a scale without a precision is allowed and `Display` drops it, and `with_time_zone` is a bool. Nested enums, kept small, since M23 replaces the closed `DataType` (D4)
 
+## Parts
+
+1. Text types, offsets and lines (`chronicle-source`, `chronicle-lexer`, `chronicle-diagnostics`)
+2. `FileId`, decimal and timestamp types, after M20-28, which changes the same files
+
 ## Done when
 
 Tests first (conventions.md).
@@ -27,3 +32,14 @@ Tests first (conventions.md).
 ## Docs
 
 - design.md crate map and dependency diagram
+
+## Answer (part 1; part 2 is open)
+
+Built on 23 December 2026.
+
+- **No new crate.** The crate map already gave `SourceText` to `chronicle-source`; the code had it in the lexer. It moved there with `SourceTooLarge`, `TextRange` and `TextSize`, and the dependency turned round: the lexer depends on source, and `chronicle-diagnostics` no longer depends on the lexer. The lexer re-exports the four, because its own signatures use them.
+- **Offsets do not saturate.** `LineIndex::new` adds up `TextSize`s and converts nothing. The other conversions start from a `SourceText`, whose size is proven, so there is no new error: `SourceMap::produce` turns places into offsets only once the whole text is known to fit, and one that does not is `SourceTooLarge`, as before. `SourceFile` holds the proven text and gives it as `source_text`.
+- **`on_characters`** is a method of `SourceText`, no longer a function of any `&str`.
+- **`LineIndex::line_col`** returns `None` past the end of the text, where it used to give the end. So does `SourceMap::line_col`. The renderer shows wrong spans at the end on purpose, and asks for that by name: `nearest_line_col`. Rendered output is unchanged.
+
+**Speed**, before and after, three alternating rounds over the benchmark's 34 cases: lexing and parsing both 0.2% faster, which is noise.

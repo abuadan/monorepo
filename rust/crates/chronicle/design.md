@@ -26,7 +26,7 @@ The only place crate responsibilities are fixed (D27). A row comes before a crat
 
 | Crate | Category | Aim | Owns | Must not | Core aim served | Status |
 |---|---|---|---|---|---|---|
-| `chronicle-source` | core (base) | give every byte of input a file and a position | `FileId`, `SourceText`, line index, spans, mapped spans (D72, D57); the source-set interface (D38) | read git; know about SQL | understand | exists; editor buffers over disk planned (M30) |
+| `chronicle-source` | core (base) | give every byte of input a file and a position | `FileId`, `SourceText` (text proven to fit `u32` offsets), `TextRange` and `TextSize`, line index, spans, mapped spans (D72, D57); the source-set interface (D38) | read git; know about SQL | understand | exists; editor buffers over disk planned (M30) |
 | `chronicle-lexer` | core (base) | cut text into tokens | scanner, `Token`, `TokenKind`, `Shape` (the form each token matched, D91), lexical errors, `LexicalConfig` (with each declared prefix's content kind and escape rule) and its validation (`LexicalConfig::check`, `LexicalConfigError`), the common lexical set (D91) | decide keywords (the dialect does); hold symbols, tables or defaults beyond the common lexical set; know a specific token form such as a stage (it runs declared token shapes only); pass unclassified tokens on (D91) | understand | exists |
 | `chronicle-syntax` | core (base) | name the shapes of the CST | `SyntaxKind`, the Rowan language, `with_room` (the stack that grows for a recursion over a tree) | hold grammar | understand | exists |
 | `chronicle-diagnostics` | core (base) | one way to describe and render a problem | `Diagnostic`, labels, help, rendering (D85), in the original file for text produced from other text (D72) | decide what is a problem | expose | exists |
@@ -83,15 +83,15 @@ Declarations from ingestion, schema dumps and upstream projects are SQL, so they
 
 ### Crate dependencies
 
-An arrow means "depends on". Solid boxes exist today (each crate's `Cargo.toml`, 22 December 2026); dashed boxes are planned. One arrow is wrong today and is marked: the binder depends on the catalog, which D29 and D30 reverse.
+An arrow means "depends on". Solid boxes exist today (each crate's `Cargo.toml`, 23 December 2026); dashed boxes are planned. One arrow is wrong today and is marked: the binder depends on the catalog, which D29 and D30 reverse.
 
 ```mermaid
 flowchart BT
-    lexer[chronicle-lexer]
+    source[chronicle-source]
     syntax[chronicle-syntax]
     types[chronicle-types]
-    source[chronicle-source] --> lexer
-    diagnostics[chronicle-diagnostics] --> lexer & source
+    lexer[chronicle-lexer] --> source
+    diagnostics[chronicle-diagnostics] --> source
     language[chronicle-language] --> lexer & types
     parser[chronicle-parser] --> language & lexer & syntax & types & diagnostics
     views[chronicle-views] --> language & lexer & syntax & types

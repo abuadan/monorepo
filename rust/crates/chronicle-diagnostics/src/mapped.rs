@@ -4,7 +4,7 @@ use crate::{
     Diagnostic, Edit, Label, Suggestion,
     render::{View, excerpt, gutter_for, header, render, render_short, render_suggestion},
 };
-use chronicle_lexer::TextRange;
+use chronicle_source::TextRange;
 use chronicle_source::{Extent, FileId, MappedSpan, SourceFile, SourceMap, Span};
 use std::{
     fmt::{self, Write as _},
@@ -199,7 +199,7 @@ mod tests {
         Applicability, Code, Diagnostic, Edit, Label, Suggestion, render, render_mapped,
         render_mapped_short, render_short,
     };
-    use chronicle_lexer::TextRange;
+    use chronicle_source::TextRange;
     use chronicle_source::{FileId, Piece, SourceMap, Span};
 
     fn range(start: u32, end: u32) -> TextRange {

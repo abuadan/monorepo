@@ -1,7 +1,9 @@
 //! Text produced from other text, and the way back to the original (decisions.md D72).
 
-use crate::{FileId, SourceFile, SourceMap, SourceMapError, Span};
-use chronicle_lexer::{TextRange, TextSize};
+use crate::{
+    FileId, SourceFile, SourceMap, SourceMapError, Span, TextRange, TextSize,
+    text::{OwnedSourceText, offset},
+};
 use std::ops::Range;
 
 /// One part of a source to [produce](SourceMap::produce).
@@ -72,22 +74,6 @@ impl Origin {
     }
 }
 
-/// `range` as text of `text`: what lies past the end is moved to the end, and a character that is
-/// split is taken whole. An empty range stays empty.
-pub fn on_characters(text: &str, range: TextRange) -> TextRange {
-    let start = text.floor_char_boundary(usize::from(range.start()));
-    let end = if range.is_empty() {
-        start
-    } else {
-        text.ceil_char_boundary(usize::from(range.end()))
-    };
-    TextRange::new(size(start), size(end))
-}
-
-fn size(offset: usize) -> TextSize {
-    TextSize::from(crate::to_u32(offset))
-}
-
 impl SourceMap {
     /// Registers a source made of `pieces`, in order. The map copies the text itself and
     /// remembers where each piece came from, so that [`resolve`](Self::resolve) can go back.
@@ -105,16 +91,20 @@ impl SourceMap {
                     let mut start = text.len();
                     text.push_str(self.text_of(piece)?);
                     for original in self.written_at(piece) {
-                        copies.push(Copied {
-                            start: size(start),
-                            original,
-                        });
+                        copies.push((start, original));
                         start += usize::from(original.range.len());
                     }
                 }
             }
         }
-        self.register(name, text.into_boxed_str(), Origin::Produced(copies))
+        // Only once the whole text is known to fit are the places in it offsets.
+        let text = OwnedSourceText::try_from(text.into_boxed_str())
+            .map_err(SourceMapError::SourceTooLarge)?;
+        let copies = copies.into_iter().map(|(start, original)| Copied {
+            start: offset(start),
+            original,
+        });
+        self.register(name, text, Origin::Produced(copies.collect()))
     }
 
     /// The places the text of `piece` was first written, in order: the copies its file is made
@@ -169,7 +159,7 @@ impl SourceMap {
     pub fn resolve(&self, span: Span) -> Option<MappedSpan> {
         let file = self.file(span.file)?;
         let copies = file.origin.copies();
-        let range = on_characters(file.text(), span.range);
+        let range = file.source_text().on_characters(span.range);
         if range.is_empty() {
             return Some(MappedSpan {
                 span: self
@@ -220,8 +210,9 @@ impl SourceMap {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Extent, FileId, LineCol, MappedSpan, Piece, SourceMap, SourceMapError, Span};
-    use chronicle_lexer::TextRange;
+    use crate::{
+        Extent, FileId, LineCol, MappedSpan, Piece, SourceMap, SourceMapError, Span, TextRange,
+    };
     use std::ops::Range;
 
     fn span(file: FileId, start: u32, end: u32) -> Span {

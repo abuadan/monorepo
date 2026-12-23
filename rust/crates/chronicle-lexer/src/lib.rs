@@ -32,7 +32,8 @@ pub use symbol::{InvalidSymbol, Symbol};
 use std::borrow::Cow;
 use std::fmt;
 
-pub use rowan::{TextRange, TextSize};
+// In this crate's own signatures.
+pub use chronicle_source::{SourceText, SourceTooLarge, TextRange, TextSize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LexErrorKind {
@@ -81,58 +82,6 @@ impl fmt::Display for LexError {
 }
 
 impl std::error::Error for LexError {}
-
-/// The source text is longer than Rowan's `u32` offsets can address.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SourceTooLarge {
-    /// Length of the rejected source in bytes.
-    pub len: usize,
-}
-
-impl fmt::Display for SourceTooLarge {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "source is {} bytes, which exceeds the supported maximum of {} bytes",
-            self.len,
-            SourceText::MAX_LEN
-        )
-    }
-}
-
-impl std::error::Error for SourceTooLarge {}
-
-/// Source text proven to fit Rowan's `u32` offsets.
-///
-/// Building one is the only place the size is checked, so every span the lexer produces is
-/// representable and `Lexer` needs no fallible offset conversion.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SourceText<'src>(&'src str);
-
-impl<'src> SourceText<'src> {
-    /// Largest source, in bytes, that Chronicle can index.
-    pub const MAX_LEN: usize = u32::MAX as usize;
-
-    /// The validated source text.
-    pub fn as_str(self) -> &'src str {
-        self.0
-    }
-
-    fn with_limit(source: &'src str, limit: usize) -> Result<Self, SourceTooLarge> {
-        if source.len() > limit {
-            return Err(SourceTooLarge { len: source.len() });
-        }
-        Ok(Self(source))
-    }
-}
-
-impl<'src> TryFrom<&'src str> for SourceText<'src> {
-    type Error = SourceTooLarge;
-
-    fn try_from(source: &'src str) -> Result<Self, SourceTooLarge> {
-        Self::with_limit(source, Self::MAX_LEN)
-    }
-}
 
 /// Raw category produced directly from source, independent of the parser,
 /// dialect, and Rowan tree.
@@ -771,26 +720,13 @@ pub(crate) fn test_config() -> LexicalConfig {
 #[cfg(test)]
 mod tests {
     use super::{
-        LexError, LexErrorKind, Lexer, RawKind, Scanner, SourceText, SourceTooLarge, TextRange,
-        TextSize, TokenKind, test_config,
+        LexError, LexErrorKind, Lexer, RawKind, Scanner, SourceText, TextRange, TextSize,
+        TokenKind, test_config,
     };
 
     /// Single construction point for test lexers, under the named test configuration.
     fn lex(source: &str) -> Lexer<'_> {
         Lexer::new(SourceText::try_from(source).unwrap(), test_config())
-    }
-
-    #[test]
-    fn source_text_rejects_input_over_the_limit_without_allocating_it() {
-        assert!(SourceText::with_limit("abcd", 4).is_ok());
-        assert_eq!(
-            SourceText::with_limit("abcde", 4),
-            Err(SourceTooLarge { len: 5 })
-        );
-        assert_eq!(
-            SourceText::try_from("select 1").unwrap().as_str(),
-            "select 1"
-        );
     }
 
     #[test]
@@ -805,7 +741,6 @@ mod tests {
         );
         let boxed: Box<dyn std::error::Error + Send + Sync> = Box::new(error);
         assert!(boxed.source().is_none());
-        assert!(SourceTooLarge { len: 9 }.to_string().contains("9 bytes"));
     }
 
     #[test]

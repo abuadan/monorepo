@@ -94,7 +94,7 @@ The test, from D91. A dialect contradicts an item when, under its default settin
 
 | Type | Crate | Why it exists |
 |---|---|---|
-| `SourceText`, `SourceTooLarge` | lexer | prove once that the source fits Rowan's `u32` offsets |
+| `SourceText`, `SourceTooLarge` | source, re-exported by the lexer | prove once that the source fits Rowan's `u32` offsets |
 | `Scanner` (private), `RawToken`, `RawKind` (crate-private) | lexer | an extent without a kind: where a token ends |
 | `Token`, `TokenKind`, `LexError`, `LexErrorKind` | lexer | the kind of an exact slice, and any lexical error |
 | `LexicalConfig` and its option types (module `config`) | lexer | the lexical choices a dialect declares; re-exported by `chronicle-authoring`, not redefined (D90) |

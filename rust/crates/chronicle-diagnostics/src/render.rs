@@ -15,15 +15,15 @@
 //!   its own is marked at the character it is drawn on, and a line ending just after the line.
 
 use crate::{Diagnostic, Label, LabelRole, Suggestion};
-use chronicle_lexer::{SourceText, TextRange, TextSize};
-use chronicle_source::{LineCol, LineIndex, SourceFile, on_characters};
+use chronicle_source::{LineCol, LineIndex, SourceFile, SourceText, TextRange, TextSize};
 use std::fmt::{self, Write as _};
 use unicode_width::UnicodeWidthStr as _;
 
 /// One line per diagnostic, `file:line:column: severity[code]: message`, for scripts and
 /// terminals that want no excerpt. A diagnostic with no label is placed at the start of the file.
 pub fn render_short(diagnostics: &[Diagnostic], name: &str, source: &str) -> String {
-    let (source, lines) = indexed(source);
+    let source = SourceText::start_of(source);
+    let lines = LineIndex::new(source);
     let view = View::new(name, source, &lines);
     fmt::from_fn(|f| {
         for diagnostic in diagnostics {
@@ -38,7 +38,8 @@ pub fn render_short(diagnostics: &[Diagnostic], name: &str, source: &str) -> Str
 /// A full report for each diagnostic: header, location, the source lines the labels are on with
 /// each label underlined (`^` for the primary one, `-` for context), notes, and fixes.
 pub fn render(diagnostics: &[Diagnostic], name: &str, source: &str) -> String {
-    let (source, lines) = indexed(source);
+    let source = SourceText::start_of(source);
+    let lines = LineIndex::new(source);
     let view = View::new(name, source, &lines);
     fmt::from_fn(|f| {
         for diagnostic in diagnostics {
@@ -48,14 +49,6 @@ pub fn render(diagnostics: &[Diagnostic], name: &str, source: &str) -> String {
         Ok(())
     })
     .to_string()
-}
-
-/// `source` and its lines. Of a source too large to index, the part that spans can point into.
-fn indexed(source: &str) -> (&str, LineIndex) {
-    let end = source.floor_char_boundary(SourceText::MAX_LEN);
-    let source = source.get(..end).unwrap_or(source);
-    let lines = SourceText::try_from(source).map(LineIndex::new);
-    (source, lines.unwrap_or_default())
 }
 
 fn render_one(f: &mut fmt::Formatter<'_>, diagnostic: &Diagnostic, view: View<'_>) -> fmt::Result {
@@ -101,18 +94,18 @@ pub(crate) fn gutter_for(last_line: Option<u32>) -> usize {
 #[derive(Clone, Copy)]
 pub(crate) struct View<'s> {
     name: &'s str,
-    source: &'s str,
+    source: SourceText<'s>,
     lines: &'s LineIndex,
 }
 
 impl<'s> From<&'s SourceFile> for View<'s> {
     fn from(file: &'s SourceFile) -> Self {
-        Self::new(file.name(), file.text(), file.line_index())
+        Self::new(file.name(), file.source_text(), file.line_index())
     }
 }
 
 impl<'s> View<'s> {
-    fn new(name: &'s str, source: &'s str, lines: &'s LineIndex) -> Self {
+    fn new(name: &'s str, source: SourceText<'s>, lines: &'s LineIndex) -> Self {
         Self {
             name,
             source,
@@ -121,11 +114,11 @@ impl<'s> View<'s> {
     }
 
     fn mark<'a>(self, label: &'a Label) -> Mark<'a> {
-        let range = on_characters(self.source, label.span);
+        let range = self.source.on_characters(label.span);
         Mark {
             label,
             range,
-            at: self.lines.line_col(range.start()),
+            at: self.lines.nearest_line_col(range.start()),
         }
     }
 
@@ -136,8 +129,8 @@ impl<'s> View<'s> {
 
     /// `file:line:column` of the start of `span`.
     pub(crate) fn location(self, span: TextRange) -> impl fmt::Display + 's {
-        let start = on_characters(self.source, span).start();
-        let (line, column) = self.lines.line_col(start).one_based();
+        let start = self.source.on_characters(span).start();
+        let (line, column) = self.lines.nearest_line_col(start).one_based();
         fmt::from_fn(move |f| write!(f, "{}:{line}:{column}", self.name))
     }
 }
@@ -188,7 +181,7 @@ pub(crate) fn excerpt(
         if previous.is_some_and(|before| number > before.saturating_add(1)) {
             writeln!(f, "{pad}...")?;
         }
-        let rest = view.source.get(usize::from(first.line_start())..);
+        let rest = view.source.as_str().get(usize::from(first.line_start())..);
         let text = first_line(rest.unwrap_or_default());
         writeln!(f, "{number:>gutter$} | {}", drawn(text))?;
         for mark in on_line {
@@ -243,10 +236,11 @@ fn first_line_fixed(suggestion: &Suggestion, view: View<'_>) -> Option<String> {
     let last = usize::from(spans().map(TextRange::end).max()?);
     // Only the lines the edits touch are fixed: the text before them stays as it is, so the line
     // the first edit starts on starts where it did.
-    let rest = view.source.get(last..)?;
-    let start = first - TextSize::from(view.lines.line_col(first).col);
+    let source = view.source.as_str();
+    let rest = source.get(last..)?;
+    let start = first - TextSize::from(view.lines.line_col(first)?.col);
     let end = last + rest.find('\n').map_or(rest.len(), |index| index + 1);
-    let fixed = suggestion.apply_within(view.source, usize::from(start)..end)?;
+    let fixed = suggestion.apply_within(source, usize::from(start)..end)?;
     #[cfg(test)]
     BYTES_FIXED.set(BYTES_FIXED.get() + fixed.len());
     Some(drawn(first_line(&fixed)))

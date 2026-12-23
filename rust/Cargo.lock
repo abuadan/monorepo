@@ -225,7 +225,6 @@ dependencies = [
 name = "chronicle-diagnostics"
 version = "0.1.0"
 dependencies = [
- "chronicle-lexer",
  "chronicle-source",
  "unicode-width",
 ]
@@ -259,7 +258,7 @@ dependencies = [
 name = "chronicle-lexer"
 version = "0.1.0"
 dependencies = [
- "rowan",
+ "chronicle-source",
  "unicode-properties",
 ]
 
@@ -278,7 +277,7 @@ dependencies = [
 name = "chronicle-source"
 version = "0.1.0"
 dependencies = [
- "chronicle-lexer",
+ "rowan",
 ]
 
 [[package]]

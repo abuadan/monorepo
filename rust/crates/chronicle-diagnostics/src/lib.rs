@@ -21,7 +21,7 @@ pub use mapped::{render_mapped, render_mapped_short};
 pub use render::{render, render_short};
 pub use suggest::{Spellings, closest_match};
 
-use chronicle_lexer::{TextRange, TextSize};
+use chronicle_source::{TextRange, TextSize};
 use std::fmt;
 use std::ops::Range;
 
