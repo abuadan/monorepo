@@ -63,7 +63,7 @@ fn build() -> Dialect {
         .set_quantifiers([Keyword::All, Keyword::Distinct])
         .unicode_escape_word(Keyword::Uescape)
         .clause_words(words::clause_words());
-    let builder = types::declare(words::declare(builder));
+    let builder = words::declare_literal_words(types::declare(words::declare(builder)));
     operators::declare(builder)
         .query(Query)
         .query_term(Select)

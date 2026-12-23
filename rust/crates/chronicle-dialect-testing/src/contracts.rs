@@ -7,7 +7,8 @@
 //! What a contract does not say:
 //!
 //! - **Order.** The typed views find a child by its kind, so only presence and number are checked.
-//! - **Keywords and punctuation.** They are the dialect's spelling. Literals and names are checked.
+//! - **Keywords and punctuation.** They are the dialect's spelling. Literals and names are checked,
+//!   and so is the one word of a literal word's node (`NULL`).
 //! - **A dialect's own nodes.** Only the dialect knows what one means, so it may stand anywhere,
 //!   and it may be the part a core node needs (`WHERE <a dialect's expression>`). The core nodes
 //!   inside it are checked like any other.
@@ -252,6 +253,10 @@ fn contract(kind: SyntaxKind) -> Option<Contract> {
         K::PrefixExpression | K::PostfixExpression => Parts(vec![exprs(One)]),
         K::TernaryExpression => Parts(vec![exprs(Between(3, 3))]),
         K::CallExpr => Parts(vec![one(&[K::Path]), one(&[K::ArgList])]),
+        // The word is all there is, so it is counted though it is a keyword.
+        K::NullLiteral | K::TrueLiteral | K::FalseLiteral | K::BareCallExpr => {
+            Parts(vec![one(&[K::Keyword])])
+        }
         K::ArgList => Parts(vec![part(What::ExpressionOr(&[K::Query]), Any)]),
         K::CastExpr => Parts(vec![exprs(One), one(&[K::DataType])]),
         K::CaseExpr => Parts(vec![exprs(Between(0, 2)), some(&[K::WhenBranch])]),
@@ -693,6 +698,7 @@ mod tests {
             "SELECT a + b - c, NOT a, -a, a IS NULL, a BETWEEN 1 AND 2, (a, b) IN ((1, 2)), a IN (1)",
             "SELECT a FROM t WHERE a GROUP BY a, b HAVING c WINDOW w AS (PARTITION BY a ORDER BY b \
              ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) ORDER BY a DESC NULLS LAST, b LIMIT 1 OFFSET 2",
+            "SELECT NULL, TRUE, FALSE, CURRENT_DATE",
             "SELECT f(*), f(), f(DISTINCT a, 1), f(SELECT 1), sum(a) OVER (), sum(a) OVER w",
             "SELECT CAST(a AS DECIMAL(10, 2)), CASE a WHEN 1 THEN 2 ELSE 3 END, CASE WHEN a THEN b END",
             "SELECT CAST(a AS my.type), CAST(a AS INT[3]), CAST(a AS ARRAY<INT>)",

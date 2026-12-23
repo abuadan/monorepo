@@ -18,11 +18,21 @@ pub struct Expr {
 /// The kinds of [`Expr`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ExprKind {
-    /// A column, `a` or `t.a`. The grammar reads `NULL`, `TRUE` and `CURRENT_DATE` as names too,
-    /// so they are columns here.
+    /// A column, `a` or `t.a`. A word the dialect declares a literal word (`NULL`, `TRUE`,
+    /// `CURRENT_DATE`) is no column unless it is quoted or part of a longer name.
     Column(ObjectName),
-    /// A literal or a parameter.
+    /// A number, a string or a parameter.
     Literal(Literal),
+    /// The null value, `NULL`.
+    Null,
+    /// A truth value, `TRUE` or `FALSE`.
+    Boolean(bool),
+    /// A function called without brackets, `CURRENT_DATE`. That the word calls a function is a fact
+    /// about how the dialect is parsed; the function itself is not looked up here.
+    BareCall {
+        /// The function's name, upper-cased.
+        function: String,
+    },
     /// Operands joined by infix operators. A chain of same-level, left-associative operators
     /// (`a + b - c`) is one flat value, so its depth does not grow with its length.
     Binary(Chain<Expr, BinaryOp>),

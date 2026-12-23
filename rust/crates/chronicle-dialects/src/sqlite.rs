@@ -11,7 +11,9 @@
 //! - `PRAGMA [schema.]name [= value | (value)]`, parsed by the [`PragmaStatement`] syntax hook,
 //!   where a value is a literal, a signed number, or a word such as `ON` or `WAL`.
 //!
-//! It reserves `LIMIT` and `RETURNING`, which `ansi` lets be names.
+//! It reserves `LIMIT` and `RETURNING`, which `ansi` lets be names. Its literal words are those
+//! its documentation calls a `literal-value`: `NULL`, `TRUE`, `FALSE`, `CURRENT_DATE`,
+//! `CURRENT_TIME` and `CURRENT_TIMESTAMP`.
 //!
 //! Its lexing starts from the common lexical set and shares nothing with `ansi`'s (D74, D91): it
 //! is stated in full in [`lexical`], each choice from the classification matrix in
@@ -117,6 +119,18 @@ fn build() -> Dialect {
         .extends(&crate::ansi::dialect())
         // `LIMIT` and `RETURNING` are no names: `parse.y` has neither in its `%fallback ID` list.
         .reserve([word("PRAGMA"), word("LIMIT"), word("RETURNING")])
+        // Not in the `literal-value` of SQLite's documentation (lang_expr.html), so names.
+        .without_literal_words([
+            Keyword::Localtime,
+            Keyword::Localtimestamp,
+            Keyword::CurrentUser,
+            Keyword::SessionUser,
+            Keyword::SystemUser,
+            Keyword::CurrentRole,
+            Keyword::CurrentCatalog,
+            Keyword::CurrentSchema,
+            Keyword::CurrentPath,
+        ])
         // `main` is the default database; there is no catalog level above schema.
         .default_schema("main")
         .name_parts(2)

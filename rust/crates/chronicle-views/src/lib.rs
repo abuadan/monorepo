@@ -177,6 +177,22 @@ node!(
 );
 node!(ColumnRef = ColumnRef);
 node!(CallExpr = CallExpr);
+node!(
+    /// `NULL`, where it stands as a value.
+    NullLiteral = NullLiteral
+);
+node!(
+    /// `TRUE`, where it stands as a value.
+    TrueLiteral = TrueLiteral
+);
+node!(
+    /// `FALSE`, where it stands as a value.
+    FalseLiteral = FalseLiteral
+);
+node!(
+    /// A function called without brackets, by a word that does nothing else: `CURRENT_DATE`.
+    BareCallExpr = BareCallExpr
+);
 node!(ArgList = ArgList);
 node!(CastExpr = CastExpr);
 node!(CaseExpr = CaseExpr);
@@ -236,7 +252,8 @@ node_enum!(
 );
 
 node_enum!(
-    /// A node that stands as an expression. A literal is a token, not a node; see [`Operand`].
+    /// A node that stands as an expression. A number, a string or a parameter is a token, not a
+    /// node; see [`Operand`].
     Expr {
         Binary(BinaryExpr),
         Prefix(PrefixExpr),
@@ -246,6 +263,10 @@ node_enum!(
         Subquery(SubqueryExpr),
         Column(ColumnRef),
         Call(CallExpr),
+        Null(NullLiteral),
+        True(TrueLiteral),
+        False(FalseLiteral),
+        BareCall(BareCallExpr),
         Cast(CastExpr),
         Case(CaseExpr),
         Extract(ExtractExpr),

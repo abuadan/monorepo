@@ -2,6 +2,7 @@
 //!
 //! - unquoted names fold to lower case ([`Fold::Lower`]), so `Orders` and `orders` are one table,
 //! - `LIMIT`, `RETURNING` and `TABLE` are reserved (its documentation, Appendix C),
+//! - it has every literal word of `ansi`'s but `CURRENT_PATH`,
 //! - `$1`, `$2` parameters,
 //! - `$tag$...$tag$` and `$$...$$` strings,
 //! - the `!=` comparison,
@@ -76,7 +77,8 @@ use chronicle_authoring::lexical::{
 use chronicle_authoring::operator_form::{Symbol, Word};
 use chronicle_authoring::operators::Operator;
 use chronicle_authoring::{
-    Dialect, DollarQuotes, Fold, IdentifierQuote, LexicalConfig, ParameterStyles, StringPrefix,
+    Dialect, DollarQuotes, Fold, IdentifierQuote, Keyword, LexicalConfig, ParameterStyles,
+    StringPrefix,
 };
 use std::sync::LazyLock;
 
@@ -165,6 +167,8 @@ fn build() -> Dialect {
     words::declare(builder)
         // `TABLE t` is a query, so `(table)` cannot be a column in brackets.
         .reserve(["LIMIT", "RETURNING", "TABLE"].map(Word::other))
+        // Reserved by the standard, but no word of PostgreSQL's (its documentation, Appendix C).
+        .without_literal_words([Keyword::CurrentPath])
         .fold(Fold::Lower)
         .default_schema("public")
         .operator(OperatorLevel::Comparison, Operator::infix(Symbol::BangEq))

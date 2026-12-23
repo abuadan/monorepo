@@ -1,12 +1,12 @@
 //! `ansi`'s words: the reserved words of SQL:2023 (every [`Keyword`]), its non-reserved words, the
-//! few words outside the standard that `ansi`'s forms need, and which of them cannot be bare names
-//! (D82).
+//! few words outside the standard that `ansi`'s forms need, which of them cannot be bare names
+//! (D82), and which are a value (D73).
 
 use super::non_reserved::NON_RESERVED;
 use super::word;
 use chronicle_authoring::AsName;
 use chronicle_authoring::operator_form::Word;
-use chronicle_authoring::{DialectBuilder, Keyword, KeywordClass};
+use chronicle_authoring::{DialectBuilder, Keyword, KeywordClass, LiteralMeaning};
 
 /// The words `ansi` blocks as bare names, because a clause or statement begins with them (D82).
 ///
@@ -120,6 +120,33 @@ pub(super) fn declare(builder: DialectBuilder) -> DialectBuilder {
         };
         builder.word(keyword, KeywordClass::Reserved, as_name)
     })
+}
+
+/// The functions SQL:2023 calls without brackets. `USER` and `VALUE` are values of the standard too,
+/// but both may be names here (D82), so they stay columns.
+const BARE_CALLS: [Keyword; 12] = [
+    Keyword::CurrentDate,
+    Keyword::CurrentTime,
+    Keyword::CurrentTimestamp,
+    Keyword::Localtime,
+    Keyword::Localtimestamp,
+    Keyword::CurrentUser,
+    Keyword::SessionUser,
+    Keyword::SystemUser,
+    Keyword::CurrentRole,
+    Keyword::CurrentCatalog,
+    Keyword::CurrentSchema,
+    Keyword::CurrentPath,
+];
+
+/// Declare the words that are a value and not a name (D73). `UNKNOWN` is none of them: it is a word
+/// of `IS UNKNOWN` alone.
+pub(super) fn declare_literal_words(builder: DialectBuilder) -> DialectBuilder {
+    builder
+        .literal_words(LiteralMeaning::Null, [Keyword::Null])
+        .literal_words(LiteralMeaning::True, [Keyword::True])
+        .literal_words(LiteralMeaning::False, [Keyword::False])
+        .literal_words(LiteralMeaning::Call, BARE_CALLS)
 }
 
 /// Words that begin the clauses and joins of a query, for spotting a misspelling the grammar read

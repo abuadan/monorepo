@@ -85,8 +85,9 @@ pub use chronicle_lexer::{
 };
 pub use chronicle_parser::{
     AddedConstruct, CheckedContent, Code, Construct, Delimiter, Diagnostic, DialectForm,
-    EmptyErrorList, Expectation, FoundToken, Help, KeywordClass, MAX_DEPTH, NamePosition,
-    NoProgress, Parse, ParseError, ParseErrorKind, ParseErrors, RelatedKind, added_constructs,
+    EmptyErrorList, Expectation, FoundToken, Help, KeywordClass, LiteralMeaning, MAX_DEPTH,
+    NamePosition, NoProgress, Parse, ParseError, ParseErrorKind, ParseErrors, RelatedKind,
+    added_constructs,
 };
 pub use chronicle_parser::{Syntax, SyntaxError};
 pub use dialect::{Dialect, DialectBuilder, DialectError, parse};

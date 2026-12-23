@@ -1,14 +1,15 @@
 //! What the parser holds below its public surface: its input, its events, and which grammar module
 //! owns each node kind.
 
-use super::{Event, Input, SourceText, Syntax, grammar, parse};
+use super::{Event, Input, LiteralMeaning, SourceText, Syntax, grammar, parse};
 use crate::input::TreeKind;
 use crate::names::NodeName;
 use crate::operator_form::{Symbol, Word};
 use crate::spec::{self, Anchor, ClauseSpec, NodeRef, Role, SourceSpec};
 use crate::test_dialect::TestDialect;
 use crate::test_sql as sql;
-use crate::{name, node_name};
+use crate::{DialectLabel, Keyword, name, node_name};
+use chronicle_language::Words;
 use chronicle_lexer::{LexicalConfig, TextRange, TextSize, TokenKind};
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
 
@@ -300,9 +301,12 @@ fn every_node_kind_the_grammar_emits_has_exactly_one_owning_module() {
         "SELECT x FROM )",
     ];
     let mut emitted = BTreeSet::new();
-    let dialect = sql::syntax();
-    for source in fixtures {
-        let input = Input::new(src(source), &dialect);
+    let plain = sql::syntax();
+    let literal_words = literal_words();
+    let fixtures = fixtures.map(|source| (source, &plain));
+    let literal = ("SELECT NULL, TRUE, FALSE, CURRENT_DATE", &literal_words);
+    for (source, dialect) in fixtures.into_iter().chain([literal]) {
+        let input = Input::new(src(source), dialect);
         let (events, _) = grammar::parse_events(&input);
         for event in events {
             // The kinds a dialect's hooks build belong to the dialect, not to a grammar module.
@@ -367,4 +371,109 @@ fn the_parser_input_passes_the_lexers_prefixed_word_through_unchanged() {
             (TokenKind::Word, "stage", TreeKind::Word),
         ]
     );
+}
+
+/// The test grammar with a literal word of each meaning.
+fn literal_words() -> Syntax {
+    literal_words_in(sql::words())
+}
+
+fn literal_words_in(words: Words) -> Syntax {
+    Syntax::builder(DialectLabel::new("literal-words"), sql::lexical())
+        .extends(&sql::syntax())
+        .literal_words(LiteralMeaning::Null, [Keyword::Null])
+        .literal_words(LiteralMeaning::True, [Keyword::True])
+        .literal_words(LiteralMeaning::False, [Keyword::False])
+        .literal_words(LiteralMeaning::Call, [Keyword::CurrentDate])
+        .build(words, sql::type_spellings())
+        .unwrap()
+}
+
+/// The nodes that hold `sql`'s select items, by kind and text.
+fn items(sql: &str, syntax: &Syntax) -> Vec<String> {
+    let parsed = parse(sql, syntax);
+    assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
+    parsed
+        .syntax()
+        .descendants()
+        .filter(|node| node.kind() == SyntaxKind::SelectItem)
+        .filter_map(|item| item.first_child())
+        .map(|node| format!("{:?}({})", node.kind(), node.text()))
+        .collect()
+}
+
+#[test]
+fn a_literal_word_has_a_node_of_its_meaning_around_one_keyword() {
+    let syntax = literal_words();
+    assert_eq!(
+        items("SELECT null, TRUE, False, current_date", &syntax),
+        [
+            "NullLiteral(null)",
+            "TrueLiteral(TRUE)",
+            "FalseLiteral(False)",
+            "BareCallExpr(current_date)"
+        ]
+    );
+    let tree = parse("SELECT null", &syntax).syntax();
+    let node = tree
+        .descendants()
+        .find(|node| node.kind() == SyntaxKind::NullLiteral);
+    let kinds: Vec<_> = node
+        .unwrap()
+        .children_with_tokens()
+        .map(|child| child.kind())
+        .collect();
+    assert_eq!(kinds, [SyntaxKind::Keyword]);
+}
+
+/// The parser names no SQL word: without a table, each is a name.
+#[test]
+fn a_dialect_without_literal_words_reads_them_as_columns() {
+    assert_eq!(
+        items("SELECT NULL, TRUE, CURRENT_DATE", &sql::syntax()),
+        [
+            "ColumnRef(NULL)",
+            "ColumnRef(TRUE)",
+            "ColumnRef(CURRENT_DATE)"
+        ]
+    );
+}
+
+#[test]
+fn a_literal_word_is_a_name_when_quoted_dotted_or_called_and_wherever_a_name_stands() {
+    let syntax = literal_words();
+    assert_eq!(
+        items(
+            "SELECT \"null\", null.a, null /* c */ . a, true(1), true (1), a AS true",
+            &syntax
+        ),
+        [
+            "ColumnRef(\"null\")",
+            "ColumnRef(null.a)",
+            "ColumnRef(null /* c */ . a)",
+            "CallExpr(true(1))",
+            "CallExpr(true (1))",
+            "ColumnRef(a)"
+        ]
+    );
+    assert_eq!(
+        items("SELECT a IS NULL, NULL IS NULL, NOT NULL", &syntax),
+        [
+            "PostfixExpression(a IS NULL)",
+            "PostfixExpression(NULL IS NULL)",
+            "PrefixExpression(NOT NULL)"
+        ]
+    );
+}
+
+/// Whether a word is reserved says where it may be a name, not whether it is a value.
+#[test]
+fn a_reserved_literal_word_is_a_value_too() {
+    let words = Words::builder().extends(&sql::words());
+    let syntax = literal_words_in(words.reserve([Keyword::Null]).build().unwrap());
+    assert_eq!(
+        items("SELECT NULL, 1 + NULL", &syntax),
+        ["NullLiteral(NULL)", "BinaryExpression(1 + NULL)"]
+    );
+    assert!(!parse("SELECT a AS NULL", &syntax).errors().is_empty());
 }

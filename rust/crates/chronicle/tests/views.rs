@@ -87,6 +87,18 @@ mod tree {
     }
 
     #[test]
+    fn a_literal_word_is_an_expression_of_its_own_kind() {
+        let of = |word: &str| only_expression(&format!("SELECT {word}"));
+        assert!(matches!(of("null"), Some(Operand::Expr(Expr::Null(_)))));
+        assert!(matches!(of("true"), Some(Operand::Expr(Expr::True(_)))));
+        assert!(matches!(of("false"), Some(Operand::Expr(Expr::False(_)))));
+        assert!(matches!(
+            of("current_date"),
+            Some(Operand::Expr(Expr::BareCall(_)))
+        ));
+    }
+
+    #[test]
     fn a_chain_is_one_binary_expression_with_every_operand_and_operator_in_order() {
         let Some(Operand::Expr(Expr::Binary(chain))) =
             only_expression("SELECT a + 1 - b IS DISTINCT FROM c")

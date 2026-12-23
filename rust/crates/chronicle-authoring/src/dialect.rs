@@ -44,7 +44,7 @@ use chronicle_parser::names::{ClauseKey, Name};
 use chronicle_parser::operator_form::{Form, Symbol, Word};
 use chronicle_parser::operators::{Level, LevelPlacement, Operator, SetPlacement};
 use chronicle_parser::spec::{ClauseSpec, FormSpec, Role, Separator, SourceSpec};
-use chronicle_parser::{Parse, Syntax, SyntaxBuilder, SyntaxError};
+use chronicle_parser::{LiteralMeaning, Parse, Syntax, SyntaxBuilder, SyntaxError};
 use std::{error::Error, fmt, sync::Arc};
 
 pub use chronicle_parser::Construct;
@@ -224,6 +224,14 @@ pub enum DialectError {
     NotACoreKind { hook: String },
     /// A rule names an extension that was not registered.
     UnknownExtension { name: String },
+    /// A literal word was declared with two meanings, by the dialect or by it and its base.
+    ConflictingLiteralWord {
+        word: Word,
+        first: LiteralMeaning,
+        second: LiteralMeaning,
+    },
+    /// A dialect drops a literal word it does not inherit, or drops one twice.
+    UnknownLiteralWord { word: Word },
     /// A clause was added to the slot set of a hook type the dialect does not register. `owner` is
     /// its type name.
     UnknownSlotOwner { owner: String },
@@ -307,6 +315,20 @@ impl fmt::Display for DialectError {
             Self::UnknownExtension { name } => write!(
                 f,
                 "a rule uses the extension `{name}`, which was not registered with `extension`"
+            ),
+            Self::ConflictingLiteralWord {
+                word,
+                first,
+                second,
+            } => write!(
+                f,
+                "the literal word `{}` is declared both as {first} and as {second}; a word has one meaning, and an inherited one must be dropped with `without_literal_words` first",
+                word.text()
+            ),
+            Self::UnknownLiteralWord { word } => write!(
+                f,
+                "the literal word `{}` cannot be dropped: it is not inherited, or it is dropped twice",
+                word.text()
             ),
             Self::UnknownLevel { level } => write!(f, "there is no operator level named `{level}`"),
             Self::UnknownSetOperator { operator } => {
@@ -477,6 +499,27 @@ impl DialectBuilder {
     /// that an error can say which one was meant.
     pub fn clause_words<W: Into<Word>>(mut self, words: impl IntoIterator<Item = W>) -> Self {
         self.syntax = self.syntax.clause_words(words);
+        self
+    }
+
+    /// Declare literal words: where an operand begins, each is what `meaning` says and not a name,
+    /// unless it is quoted or a `.` or `(` follows it (D73). A dialect that extends another has its
+    /// literal words too.
+    pub fn literal_words<W: Into<Word>>(
+        mut self,
+        meaning: LiteralMeaning,
+        words: impl IntoIterator<Item = W>,
+    ) -> Self {
+        self.syntax = self.syntax.literal_words(meaning, words);
+        self
+    }
+
+    /// Drop literal words of the base that this dialect does not have: they are names here.
+    pub fn without_literal_words<W: Into<Word>>(
+        mut self,
+        words: impl IntoIterator<Item = W>,
+    ) -> Self {
+        self.syntax = self.syntax.without_literal_words(words);
         self
     }
 
@@ -760,6 +803,16 @@ impl From<SyntaxError> for DialectError {
             SyntaxError::NotACoreKind { hook } => Self::NotACoreKind { hook },
             SyntaxError::UnknownExtension { name } => Self::UnknownExtension { name },
             SyntaxError::UnknownSlotOwner { owner } => Self::UnknownSlotOwner { owner },
+            SyntaxError::ConflictingLiteralWord {
+                word,
+                first,
+                second,
+            } => Self::ConflictingLiteralWord {
+                word,
+                first,
+                second,
+            },
+            SyntaxError::UnknownLiteralWord { word } => Self::UnknownLiteralWord { word },
         }
     }
 }
@@ -768,7 +821,7 @@ impl From<SyntaxError> for DialectError {
 /// (R3), so their `Display` is written out again here, and this pins the two to each other.
 #[cfg(test)]
 mod display_parity {
-    use super::{Construct, DialectError, SyntaxError};
+    use super::{Construct, DialectError, LiteralMeaning, SyntaxError};
     use chronicle_language::{Keyword, NameRulesError, TypeSpellingsError, Word, WordsError};
     use chronicle_lexer::{
         Escapes, LexicalConfigError, StringContent, StringPrefix, StringPrefixConflict, Symbol,
@@ -925,6 +978,14 @@ mod display_parity {
             SyntaxError::UnknownExtension {
                 name: "variable".into(),
             },
+            SyntaxError::ConflictingLiteralWord {
+                word: Keyword::Null.into(),
+                first: LiteralMeaning::Null,
+                second: LiteralMeaning::Call,
+            },
+            SyntaxError::UnknownLiteralWord {
+                word: Keyword::Null.into(),
+            },
         ];
         for error in &errors {
             match error {
@@ -952,7 +1013,9 @@ mod display_parity {
                 | SyntaxError::SecondQueryHook { .. }
                 | SyntaxError::NotACoreKind { .. }
                 | SyntaxError::UnknownSlotOwner { .. }
-                | SyntaxError::UnknownExtension { .. } => {}
+                | SyntaxError::UnknownExtension { .. }
+                | SyntaxError::ConflictingLiteralWord { .. }
+                | SyntaxError::UnknownLiteralWord { .. } => {}
             }
         }
         errors

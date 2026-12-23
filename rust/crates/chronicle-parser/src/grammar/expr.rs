@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! expr     = prefix_operator expr | atom { infix_operator expr | postfix_operator }
-//! atom     = path [ arguments ] | literal | a form or a hook of the dialect
+//! atom     = path [ arguments ] | literal | literal_word | a form or a hook of the dialect
 //! arguments = "(" [ "*" | query | [ set_quantifier ] expr { "," expr } ] ")"
 //! ```
 //!
@@ -10,6 +10,9 @@
 //! operators by level; this module asks it which operator begins at the next tokens (the longest
 //! form wins, so `IS DISTINCT FROM` beats `IS`) and how tightly it binds, and loops accordingly.
 //! A dialect that adds a level or an operator changes how expressions parse without any change here.
+//!
+//! A literal word (`NULL`, `TRUE`, `CURRENT_DATE`) is one the dialect says is a value (D73). It is
+//! one only unquoted and with no `.` or `(` after it: `true.x` is a name and `true(1)` a call.
 //!
 //! The tree: an operator wraps its operands in `BinaryExpression`, `PrefixExpression` or
 //! `PostfixExpression` (or a private kind the operator names). What a bracket holds, a row, a value
@@ -22,15 +25,14 @@
 
 use super::hooks::OperatorHook;
 use super::{engine, hooks, name, query};
-use crate::Syntax;
 use crate::error::Delimiter;
 use crate::hook::Entry;
 use crate::operator_form::{Form, Part};
 use crate::operators::{Binding, MAX_FORM_LEN, OpKind, Operand, Operator, Position};
 use crate::parser::{Parser, is_literal, is_quoted_or_literal};
 use crate::spec::NodeRef;
-use crate::{Expectation, NamePosition, ParseError};
-use chronicle_lexer::TextRange;
+use crate::{Expectation, LiteralMeaning, NamePosition, ParseError, Syntax};
+use chronicle_lexer::{TextRange, TokenKind};
 use chronicle_syntax::SyntaxKind;
 
 pub(super) fn parse_expr(parser: &mut Parser<'_>) -> Result<(), ParseError> {
@@ -50,6 +52,7 @@ pub(super) fn parse_operand(parser: &mut Parser<'_>, power: u8) -> Result<(), Pa
 pub(super) fn at_expr_start(parser: &Parser<'_>) -> bool {
     let token = parser.peek();
     token.is_some_and(|token| parser.is_name_or_literal(token))
+        || literal_word_at(parser).is_some()
         || operator_at(parser, parser.syntax(), OpKind::Prefix).is_some()
         || engine::expression_form_at(parser).is_some()
 }
@@ -354,6 +357,12 @@ fn prefix_or_atom(
     if let Some(form) = form {
         return form.parse(parser);
     }
+    if let Some(meaning) = literal_word_at(parser) {
+        parser.start(meaning.node_kind());
+        parser.bump_keyword();
+        parser.finish();
+        return Ok(());
+    }
     match parser.peek() {
         Some(token) if parser.is_name(token) => {
             // A name is a column, or the name of a function if arguments follow.
@@ -372,6 +381,19 @@ fn prefix_or_atom(
         }
         _ => Err(parser.error(Expectation::Expression)),
     }
+}
+
+/// What the next token stands for if it is a literal word of the dialect, whether or not the
+/// dialect reserves it. A `.` after it makes it a name, and a `(` the name of a function.
+fn literal_word_at(parser: &Parser<'_>) -> Option<LiteralMeaning> {
+    let word = parser
+        .peek()
+        .filter(|token| token.kind() == TokenKind::Word && token.error().is_none())?;
+    let meaning = parser.syntax().literal_meaning(word.text)?;
+    let is_name = parser
+        .nth(1)
+        .is_some_and(|next| matches!(next.kind(), TokenKind::Dot | TokenKind::LParen));
+    (!is_name).then_some(meaning)
 }
 
 /// `( [ set_quantifier ] expr {, expr} )`, `( * )`, `( query )` or `()`.

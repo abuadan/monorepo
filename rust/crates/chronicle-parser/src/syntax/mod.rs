@@ -1,12 +1,12 @@
 //! A dialect's syntax: everything the parser reads to parse it (D90).
 //!
-//! A [`Syntax`] holds the dialect's grammar (operator levels, set operators, slot sets, table
-//! sources, expression, join and statement forms, statement separators, token forms, extensions and
-//! hooks) with the parts
-//! of the dialect the grammar is checked against and parsed with: its [`Words`] (dispatch and the
-//! reserved-word checks), its [`LexicalConfig`] (lexing), its [`TypeSpellings`] (the `data_type`
-//! grammar) and its [`DialectLabel`] (a parse names its dialect). They are shared, not copied, so
-//! [`parse`](crate::parse) takes a `&Syntax` and nothing else.
+//! A [`Syntax`] holds the dialect's grammar (operator levels, set operators, literal words, slot
+//! sets, table sources, expression, join and statement forms, statement separators, token forms,
+//! extensions and hooks) with the parts of the dialect the grammar is checked against and parsed
+//! with: its [`Words`] (dispatch and the reserved-word checks), its [`LexicalConfig`] (lexing), its
+//! [`TypeSpellings`] (the `data_type` grammar) and its [`DialectLabel`] (a parse names its
+//! dialect). They are shared, not copied, so [`parse`](crate::parse) takes a `&Syntax` and nothing
+//! else.
 //!
 //! A `Syntax` is built with [`Syntax::builder`], which validates the grammar against the words and
 //! the lexing: a typo fails when the dialect is built, not in the middle of a parse. Dialect
@@ -17,10 +17,12 @@ mod builder_tests;
 mod compile;
 #[cfg(test)]
 mod hook_tests;
+mod literal_words;
 
 use compile::Grammar;
 use compile::GrammarInput;
 pub(crate) use compile::Structure;
+pub use literal_words::LiteralMeaning;
 
 use crate::extension::{ExtensionSlot, ParserExtension};
 use crate::hook::{HookPlace, HookSlot, HookType, SlotOwner, SlotPlace, SyntaxHook};
@@ -119,6 +121,12 @@ impl Syntax {
     /// The expression operators, by precedence level.
     pub fn operators(&self) -> &OperatorTable {
         &self.0.grammar.operators
+    }
+
+    /// What `word`, written unquoted (ASCII case-insensitive), stands for where an operand begins,
+    /// or `None` if the dialect does not declare it a literal word.
+    pub fn literal_meaning(&self, word: &str) -> Option<LiteralMeaning> {
+        self.0.grammar.literal_words.meaning(word)
     }
 
     /// The clause slots of the set `Owner` owns, in order; empty if it owns none:
@@ -331,6 +339,30 @@ impl SyntaxBuilder {
     /// that an error can say which one was meant.
     pub fn clause_words<W: Into<Word>>(mut self, words: impl IntoIterator<Item = W>) -> Self {
         self.input.clause_words = Some(words.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// Declare `words` literal words: where an operand begins, each is what `meaning` says and not a
+    /// name, unless it is quoted or a `.` or `(` follows it. Each must be a word of the dialect,
+    /// reserved or not, and have one meaning.
+    pub fn literal_words<W: Into<Word>>(
+        mut self,
+        meaning: LiteralMeaning,
+        words: impl IntoIterator<Item = W>,
+    ) -> Self {
+        let words = words.into_iter().map(|word| (word.into(), meaning));
+        self.input.literal_words.extend(words);
+        self
+    }
+
+    /// Drop literal words of the base, which are then names here. This comes before the words the
+    /// dialect declares with [`literal_words`](Self::literal_words), whatever the order of the calls.
+    pub fn without_literal_words<W: Into<Word>>(
+        mut self,
+        words: impl IntoIterator<Item = W>,
+    ) -> Self {
+        let words = words.into_iter().map(Into::into);
+        self.input.dropped_literal_words.extend(words);
         self
     }
 
@@ -612,6 +644,14 @@ pub enum SyntaxError {
     UnknownSlotOwner { owner: String },
     /// A rule names an extension that was not registered.
     UnknownExtension { name: String },
+    /// A literal word was declared with two meanings, by the dialect or by it and its base.
+    ConflictingLiteralWord {
+        word: Word,
+        first: LiteralMeaning,
+        second: LiteralMeaning,
+    },
+    /// A dialect drops a literal word it does not inherit, or drops one twice.
+    UnknownLiteralWord { word: Word },
 }
 
 impl From<LexicalConfigError> for SyntaxError {
@@ -672,6 +712,20 @@ impl fmt::Display for SyntaxError {
             Self::UnknownExtension { name } => write!(
                 f,
                 "a rule uses the extension `{name}`, which was not registered with `extension`"
+            ),
+            Self::ConflictingLiteralWord {
+                word,
+                first,
+                second,
+            } => write!(
+                f,
+                "the literal word `{}` is declared both as {first} and as {second}; a word has one meaning, and an inherited one must be dropped with `without_literal_words` first",
+                word.text()
+            ),
+            Self::UnknownLiteralWord { word } => write!(
+                f,
+                "the literal word `{}` cannot be dropped: it is not inherited, or it is dropped twice",
+                word.text()
             ),
             Self::UnknownLevel { level } => write!(f, "there is no operator level named `{level}`"),
             Self::UnknownSetOperator { operator } => {

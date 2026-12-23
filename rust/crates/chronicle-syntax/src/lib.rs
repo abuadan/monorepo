@@ -147,6 +147,10 @@ core_kinds! {
     Wildcard,
     WildcardExcept,
     WildcardReplace,
+    NullLiteral,
+    TrueLiteral,
+    FalseLiteral,
+    BareCallExpr,
 }
 
 impl SyntaxKind {

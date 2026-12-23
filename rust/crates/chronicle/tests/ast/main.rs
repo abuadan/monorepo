@@ -16,6 +16,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 mod built;
 mod equality;
+mod literal_words;
 mod nodes;
 mod queries;
 mod shapes;

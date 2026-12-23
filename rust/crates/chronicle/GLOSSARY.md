@@ -77,6 +77,10 @@ The ordered clauses one construct accepts, each at most once, keyed by the hook 
 **Query term**:
 What can stand as the body of a query, on its own or on either side of a set operator: a `SELECT`, a query in brackets, or a form a dialect adds.
 
+**Literal word**:
+An unquoted word that is a value and not a name: `NULL`, `TRUE`, `FALSE`, or a function called without brackets, such as `CURRENT_DATE`. A dialect declares each with one meaning (`LiteralMeaning`). With a `.` or `(` after it, the word is a name.
+_Avoid_: constant
+
 **Shape contract**:
 What the conformance harness requires of a core node kind, whichever dialect built the node: which children it has and how many of each.
 

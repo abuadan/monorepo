@@ -267,11 +267,13 @@ macro_rules! visitor {
             fn visit_expr(&mut self, expr: $($borrow)+ Expr) {
                 $walk::expr(self, expr);
             }
-            /// A function call, over a window or not.
+            /// A function call, over a window or not. A call without brackets, `CURRENT_DATE`, does
+            /// not reach it: that is an [`ExprKind::BareCall`], seen in `visit_expr`.
             fn visit_call(&mut self, call: $($borrow)+ Call) {
                 $walk::call(self, call);
             }
-            /// A literal or a parameter.
+            /// A number, a string or a parameter. `NULL`, `TRUE` and `FALSE` do not reach it: they
+            /// are an [`ExprKind::Null`] or [`ExprKind::Boolean`], seen in `visit_expr`.
             fn visit_literal(&mut self, _literal: $($borrow)+ Literal) {}
             /// A data type: a cast's, a column's or a function's.
             fn visit_type_name(&mut self, _data_type: $($borrow)+ TypeName) {}
@@ -1194,6 +1196,7 @@ macro_rules! visitor {
                 with_room(|| match kind {
                     ExprKind::Column(column) => v.visit_column(column),
                     ExprKind::Literal(literal) => v.visit_literal(literal),
+                    ExprKind::Null | ExprKind::Boolean(_) | ExprKind::BareCall { function: _ } => {}
                     ExprKind::Binary(chain) => {
                         v.visit_expr($($borrow)+ chain.first);
                         for Link { operator: _, operand } in $($borrow)+ chain.links {

@@ -21,7 +21,7 @@
 //! | `grammar.rs` | `Root` (and `Error`, from `Parser::guard`) |
 //! | `statement.rs` | the statement list; a statement's node is its hook's or its form's |
 //! | `query.rs` | `SetOperation` |
-//! | `expr.rs` | `BinaryExpression`, `PrefixExpression`, `PostfixExpression`, `TernaryExpression`, `ColumnRef`, `CallExpr`, `ArgList` |
+//! | `expr.rs` | `BinaryExpression`, `PrefixExpression`, `PostfixExpression`, `TernaryExpression`, `ColumnRef`, `CallExpr`, `ArgList`, `NullLiteral`, `TrueLiteral`, `FalseLiteral`, `BareCallExpr` |
 //! | `from.rs` | `TableReference` |
 //! | `name.rs` | `Path`, `NameRef`, `Name`, `Alias`, `DataType`, `UescapeClause` |
 //! | `engine.rs` | none of its own: the node a dialect's rule names, by role or private name |
@@ -67,6 +67,10 @@ pub(crate) const NODE_KIND_OWNERS: &[(&str, &[SyntaxKind])] = &[
             SyntaxKind::ColumnRef,
             SyntaxKind::CallExpr,
             SyntaxKind::ArgList,
+            SyntaxKind::NullLiteral,
+            SyntaxKind::TrueLiteral,
+            SyntaxKind::FalseLiteral,
+            SyntaxKind::BareCallExpr,
         ],
     ),
     ("from.rs", &[SyntaxKind::TableReference]),

@@ -179,7 +179,7 @@ A dialect is assembled in `chronicle-authoring` from parts, each owned by the la
 pub struct Dialect {
     name: DialectName,
     language: LanguageData,     // chronicle-language: Words, NameRules, TypeSpellings, BindingOptions (+ the lexer's LexicalConfig)
-    syntax: Syntax,             // chronicle-parser: syntax hooks, slot sets, operator levels, set operators, separators, kinds;
+    syntax: Syntax,             // chronicle-parser: syntax hooks, slot sets, operator levels, set operators, literal words, separators, kinds;
                                 // shares the Words, LexicalConfig, TypeSpellings and DialectLabel it is read with
     lowering: Lowering,         // chronicle-ast: node kind → LowerHook
     declarations: Declarations, // read above authoring: Extension binding needs, statement effects, built-ins, kinds, retrieval queries
@@ -199,7 +199,7 @@ let flux = Dialect::builder("flux", flux_lexical()) // its whole LexicalConfig: 
 |---|---|---|---|
 | lexical options (dollar quoting included) | data | `chronicle-lexer` (`LexicalConfig`) | lexer; binder for quoting suggestions |
 | words, name rules (D75), type spellings, binding options (D21) | **language data**: separate validated types | `chronicle-language` | parser, views, lowering, catalog, binder, each only the types it needs |
-| statements, clauses at a slot, expression atoms and prefix forms, infix and postfix forms the table cannot express, table factors, joins, query terms; operator levels, set operators, statement separators | `SyntaxHook` code plus tables, together the **`Syntax`** | `chronicle-parser` | the parser engine |
+| statements, clauses at a slot, expression atoms and prefix forms, infix and postfix forms the table cannot express, table factors, joins, query terms; operator levels, set operators, literal words, statement separators | `SyntaxHook` code plus tables, together the **`Syntax`** | `chronicle-parser` | the parser engine |
 | meaning of new syntax | `LowerHook` code, together the **`Lowering`**: to core AST constructs or an `Extension` | `chronicle-ast` | lowering |
 | what binding needs for an `Extension`, statement effects (D23), built-ins (D11), dialect object kinds (D11), retrieval queries (D30) | **dialect declarations** | `chronicle-authoring` | binder, type checker, catalog |
 

@@ -8,7 +8,7 @@ use chronicle_authoring::spec::{
 };
 use chronicle_authoring::{
     Construct, Dialect, DialectBuilder, DialectError, DollarQuotes, Fold, Keyword, KeywordClass,
-    QuotedName, SyntaxKind, name, node_name,
+    LiteralMeaning, QuotedName, SyntaxKind, name, node_name,
 };
 use chronicle_dialects::ansi::{self, OperatorLevel};
 
@@ -1220,4 +1220,43 @@ fn a_dialect_is_cheap_to_clone_and_crosses_threads() {
     .join()
     .unwrap();
     assert_eq!(name, "ansi");
+}
+
+/// A dialect that extends `ansi` has its literal words, and says of each what it means or drops it.
+#[test]
+fn literal_word_mistakes_are_rejected_with_a_message_that_names_them() {
+    let over_ansi = |change: fn(DialectBuilder) -> DialectBuilder| {
+        let ansi = ansi::dialect();
+        change(Dialect::builder("x", ansi.lexical().clone()).extends(&ansi)).build()
+    };
+    let error = |change| over_ansi(change).unwrap_err();
+
+    let undeclared = error(|b| b.literal_words(LiteralMeaning::Null, [Word::other("NOTHING")]));
+    assert_eq!(
+        undeclared,
+        DialectError::UndeclaredWord {
+            word: Word::other("NOTHING"),
+            used_by: "a literal word".to_owned(),
+        }
+    );
+    let conflict = error(|b| b.literal_words(LiteralMeaning::Call, [Keyword::Null]));
+    assert_eq!(
+        conflict,
+        DialectError::ConflictingLiteralWord {
+            word: Keyword::Null.into(),
+            first: LiteralMeaning::Null,
+            second: LiteralMeaning::Call,
+        }
+    );
+    assert!(conflict.to_string().contains("`NULL`"), "{conflict}");
+    let unknown = error(|b| b.without_literal_words([Keyword::User]));
+    assert_eq!(
+        unknown,
+        DialectError::UnknownLiteralWord {
+            word: Keyword::User.into(),
+        }
+    );
+    assert!(unknown.to_string().contains("`USER`"), "{unknown}");
+
+    assert!(over_ansi(|b| b.without_literal_words([Keyword::CurrentPath])).is_ok());
 }

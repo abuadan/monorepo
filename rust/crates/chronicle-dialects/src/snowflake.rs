@@ -2,7 +2,7 @@
 //! `QUALIFY` (a clause after `HAVING`), declares `@` a word prefix so that `@stage` is one token,
 //! a stage reference usable as a table in `FROM`, and reads `$$...$$` as a string. Each addition
 //! is covered by the fixture (`tests/snowflake.sql`). It also blocks `LIMIT` as a bare name, which
-//! `ansi` does not.
+//! `ansi` does not, and calls without brackets only the six functions its documentation shows so.
 //!
 //! Its lexing is stated in full in [`lexical`], each choice from the classification matrix in
 //! `research-q2-sql-clause-5.md` §3 and the Snowflake corroboration. A choice that rests only on
@@ -19,8 +19,8 @@ use chronicle_authoring::operator_form::{Symbol, Word};
 use chronicle_authoring::operators::Operator;
 use chronicle_authoring::spec::{self, Anchor, ClauseSpec, NodeRef, Role, SourceSpec};
 use chronicle_authoring::{
-    AsName, Dialect, DollarQuotes, IdentifierQuote, KeywordClass, LexicalConfig, ParameterStyles,
-    StringPrefix, name, node_name,
+    AsName, Dialect, DollarQuotes, IdentifierQuote, Keyword, KeywordClass, LexicalConfig,
+    ParameterStyles, StringPrefix, name, node_name,
 };
 use std::sync::LazyLock;
 
@@ -118,6 +118,16 @@ fn build() -> Dialect {
             KeywordClass::NonReserved,
             AsName::Reserved,
         )
+        // `CURRENT_ROLE()` and `CURRENT_SCHEMA()` need their brackets (Snowflake's documentation of
+        // each); it documents no function by the other four names.
+        .without_literal_words([
+            Keyword::SessionUser,
+            Keyword::SystemUser,
+            Keyword::CurrentRole,
+            Keyword::CurrentCatalog,
+            Keyword::CurrentSchema,
+            Keyword::CurrentPath,
+        ])
         .operator(OperatorLevel::Comparison, Operator::infix(Symbol::BangEq))
         .default_schema("PUBLIC")
         // `@stage`, one token by the lexing above, is a stage: usable as a table in FROM.

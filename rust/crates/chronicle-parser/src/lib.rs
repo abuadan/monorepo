@@ -49,7 +49,7 @@ pub use error::{
 use event::Event;
 use input::Input;
 pub use parser::MAX_DEPTH;
-pub use syntax::{Construct, Syntax, SyntaxBuilder, SyntaxError};
+pub use syntax::{Construct, LiteralMeaning, Syntax, SyntaxBuilder, SyntaxError};
 
 use chronicle_lexer::{Lexer, Shape, SourceText, SourceTooLarge};
 use chronicle_syntax::{SyntaxKind, SyntaxNode, SyntaxToken};

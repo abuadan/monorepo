@@ -1,8 +1,9 @@
-//! Compiles a dialect's grammar (operators, clause slots, table sources, token forms, hooks and
-//! private node kinds) from a base plus a dialect's additions, validating it against the dialect's
-//! words and lexing as it goes.
+//! Compiles a dialect's grammar (operators, literal words, clause slots, table sources, token
+//! forms, hooks and private node kinds) from a base plus a dialect's additions, validating it
+//! against the dialect's words and lexing as it goes.
 
-use super::{Construct, SyntaxError};
+use super::literal_words::LiteralWords;
+use super::{Construct, LiteralMeaning, SyntaxError};
 use crate::extension::ExtensionSlot;
 use crate::hook::{HookKind, HookPlace, HookSlot, HookType, SlotPlace};
 use crate::names::{Name, NodeName};
@@ -23,6 +24,7 @@ use std::collections::BTreeSet;
 pub(crate) struct Grammar {
     pub(crate) operators: OperatorTable,
     pub(crate) set_operators: SetOperators,
+    pub(crate) literal_words: LiteralWords,
     /// The ordered clauses of each construct that has some, keyed by the type that owns them.
     pub(crate) slot_sets: Vec<SlotSet>,
     pub(crate) sources: Vec<SourceSlot>,
@@ -107,6 +109,7 @@ impl Grammar {
         Self {
             operators: OperatorTable::new(Vec::new()),
             set_operators: SetOperators::new(Vec::new()),
+            literal_words: LiteralWords::default(),
             slot_sets: Vec::new(),
             sources: Vec::new(),
             forms: Vec::new(),
@@ -158,6 +161,8 @@ pub(crate) struct GrammarInput {
     pub(crate) level_inserts: Vec<(Level, LevelPlacement)>,
     pub(crate) operator_adds: Vec<(Name, Operator)>,
     pub(crate) set_operator_adds: Vec<(Word, SetPlacement)>,
+    pub(crate) literal_words: Vec<(Word, LiteralMeaning)>,
+    pub(crate) dropped_literal_words: Vec<Word>,
     /// The clauses rules describe, each with the owner of its slot set.
     pub(crate) clauses: Vec<(HookType, ClauseSpec)>,
     pub(crate) sources: Vec<SourceSpec>,
@@ -320,6 +325,10 @@ pub(crate) fn compile(
             }
         }
     }
+
+    config
+        .literal_words
+        .change(input.dropped_literal_words, input.literal_words, words)?;
 
     // The clauses rules describe, placed in order.
     for (owner, clause) in input.clauses {

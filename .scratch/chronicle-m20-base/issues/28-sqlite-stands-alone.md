@@ -14,7 +14,7 @@ SQLite has exactly the constructs it lists (D74), so a construct `ansi` gains ne
 
 ## Touches
 
-- SQLite's words come from SQLite's published keyword list; its operators, set operators, name rules, type spellings and separator are stated in `sqlite.rs`, not inherited. The `SCAFFOLD(M20-28)` marker there goes
+- SQLite's words come from SQLite's published keyword list; its operators, set operators, name rules, type spellings, literal words (the six it keeps of `ansi`'s, M20-29) and separator are stated in `sqlite.rs`, not inherited. The `SCAFFOLD(M20-28)` marker there goes
 - the ANSI constructs SQLite has are registered as hooks (`.query(ansi::Query)`, `.query_term(ansi::Select)`, `.statement(ansi::Create)`, ...), its clauses with `.clause::<ansi::Select>(..)`
 - a `SELECT` clause `OFFSET .. ROWS FETCH FIRST .. ROWS ONLY` in `ansi`, a hook like the others, with its views, its contract and its place in lowering (a field of the AST, or counted as not checked)
 - what SQLite then rejects that it accepts today is intended (D74): `EXTRACT(.. FROM ..)`, `INTERVAL '1' DAY`, `ARRAY[..]`, `STRUCT(..)`, `MERGE`, `x::type`, typed literals and whatever else the list turns up. Each is checked against SQLite's documentation and listed in the Answer with a test
