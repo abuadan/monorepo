@@ -36,7 +36,7 @@ These are not rules but fallbacks, used to check that a change stays consistent 
 
 ## Writing documents and tickets
 
-- **Cite decisions by number** (D1 to D92), not by date.
+- **Cite decisions by number** (D1 to D93), not by date.
 - **Point at code by name, never by line number.** Cite the function, struct, enum, trait or impl (`lower_select` in `chronicle-ast/src/lower.rs`, `impl PartialEq for Syntax`), and a document by its section (README.md, "Today"). Line numbers shift with every edit, so a `file:line` in a document or ticket goes stale. Example diagnostic output, which prints locations, is not a citation.
 - **One purpose per document.** decisions.md says what is decided, design.md how it is built and why, roadmap.md when and what state (verification results included), GLOSSARY.md what words mean, the README what Chronicle is and what runs today. A crate doc (`chronicle-lexer/LEXING.md`, a crate README) explains how that crate applies the decisions. It records no decisions and no open work, and its "Where the code is today" points to tickets. Only the roadmap and tickets say what is open.
 - **Rewrite, don't patch** (D44): a document that has drifted from the decisions is rewritten from them, not corrected section by section. There are no length targets; remove what is stale or wrong.

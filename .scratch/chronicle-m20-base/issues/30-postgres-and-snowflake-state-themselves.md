@@ -39,8 +39,8 @@ Tests first (conventions.md).
 
 ## Out of scope
 
-- new Postgres syntax (20); lowering (07, 21); making the parsing functions public (03)
-- telling "not supported yet" from "wrong" in a message (roadmap.md, Q5)
+- new Postgres syntax (20, 32); lowering (07, 21); making the parsing functions public (03)
+- telling "not supported yet" from "wrong" in a message (31, D93)
 
 ## Docs
 

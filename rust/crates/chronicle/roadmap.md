@@ -35,6 +35,7 @@ Re-run before quoting these counts.
 | a word is blocked as a name everywhere or nowhere, except those a dialect gives to `query_words_as_names` | a dialect says where each word may be a name (D73, D82) | M20 (28 for SQLite, 30) |
 | no list of SQL that must stay rejected, nor of SQL accepted wrongly | both kept as data, one of each per dialect (D86) | M20 (30) |
 | the parsing functions `ansi`'s hooks are built from are private to `chronicle-dialects` | public, for a dialect in any crate (D74) | M20 (03) |
+| valid SQL a dialect is known not to read is reported as a syntax error | reported as not supported yet (D93) | M20 (31) |
 | there is no `Lowering`: lowering has no dialect hooks | `Lowering` in the AST layer, owned by dialect hooks (D21, D90) | M20 (07) |
 | missing name levels filled from dialect defaults (`public`, `main`) or `Qualifier::SessionDefault` | a stated, layered resolution context; nothing assumed (D46, D48, D50) | M21 |
 | `chronicle project` takes one file or `--sql` text; no folders, no project description | `chronicle.toml` and one environment per run (D49, D52) | M21 |
@@ -140,10 +141,6 @@ The checks mechanism and the language server have rows in the crate map but no c
 ### Q4. The second dialect (before M31)
 
 Which full dialect follows Postgres.
-
-### Q5. Valid SQL that is not supported yet (before M20 ends)
-
-Whether a message may say that Chronicle does not read a construct yet, where today it reports a syntax error in valid SQL. On 23 December 2026, 540 of the 1,945 statements of the frozen Postgres corpus were rejected.
 
 ## Known gaps
 

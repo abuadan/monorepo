@@ -6,7 +6,7 @@ Blocked by: chronicle-m20-base/03 (10 and 17 are resolved and archived: `chronic
 
 ## Goal
 
-Dialect syntax lowers into the owned AST through the same hook that parses it, so nothing a dialect adds stays unchecked by default (D21, D23, D90). Lowering is where dialect differences end: everything above it is written once for every dialect. This ticket builds the mechanism with one tracer. Postgres's constructs are 19 to 21. Split on 14 December 2026.
+Dialect syntax lowers into the owned AST through the same hook that parses it, so nothing a dialect adds stays unchecked by default (D21, D23, D90). Lowering is where dialect differences end: everything above it is written once for every dialect. This ticket builds the mechanism with one tracer. Postgres's constructs are 19, 20, 32 and 21. Split on 14 December 2026.
 
 ## Slice
 
@@ -33,7 +33,7 @@ Tests first (conventions.md).
 
 ## Out of scope
 
-- Postgres's constructs (19, 20, 21)
+- Postgres's constructs (19, 20, 32, 21)
 - Snowflake `@stage` and the content of relation-producing `Extension` declarations: when the first dialect needs one
 - binding what an `Extension` declares (M22); function bodies and dynamic SQL (later)
 

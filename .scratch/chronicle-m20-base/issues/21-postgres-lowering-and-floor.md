@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m20-base/07, chronicle-m20-base/20 (19 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/19-postgres-statement-hooks.md`)
+Blocked by: chronicle-m20-base/07, chronicle-m20-base/32 (19 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/19-postgres-statement-hooks.md`)
 
 ## Goal
 
@@ -14,7 +14,7 @@ Every statement of the frozen corpus (18) that parses lowers with no `DialectSyn
 
 ## Touches
 
-- a `LowerHook` for each Postgres hook from 19, 20 and 30 whose node kind is Postgres's own (07): to a core building block or statement node (17's, such as `GRANT` or `VALUES`), a function or operator call resolved later against the catalog, or a declared `Extension` (D23)
+- a `LowerHook` for each Postgres hook from 19, 20, 30 and 32 whose node kind is Postgres's own (07): to a core building block or statement node (17's, such as `GRANT` or `VALUES`), a function or operator call resolved later against the catalog, or a declared `Extension` (D23)
 - statement-effect declarations for the Postgres statements (07's mechanism)
 - whatever the remaining failing statements need, until the floor is met
 

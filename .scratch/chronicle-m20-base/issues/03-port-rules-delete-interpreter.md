@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m20-base/30 (11, 12 and 27 are resolved and archived: `chronicle-archive/chronicle-m20-base/issues/11-engine-places-and-building-blocks.md`, `chronicle-archive/chronicle-m20-base/issues/12-ansi-as-a-dialect.md`, `chronicle-archive/chronicle-m20-base/issues/27-ansi-word-data.md`)
+Blocked by: chronicle-m20-base/31 (11, 12 and 27 are resolved and archived: `chronicle-archive/chronicle-m20-base/issues/11-engine-places-and-building-blocks.md`, `chronicle-archive/chronicle-m20-base/issues/12-ansi-as-a-dialect.md`, `chronicle-archive/chronicle-m20-base/issues/27-ansi-word-data.md`)
 
 ## Goal
 
@@ -23,7 +23,7 @@ A dialect author adds a statement, a clause at a slot and an infix form, each wi
 
 ## Notes
 
-- Parsing only. Every dialect construct stays reported as `DialectSyntax` until it is lowered (07 for the mechanism, 21 for Postgres); list them in this ticket's Answer so 20 and 21 know what to parse and lower.
+- Parsing only. Every dialect construct stays reported as `DialectSyntax` until it is lowered (07 for the mechanism, 21 for Postgres); list them in this ticket's Answer so 20, 32 and 21 know what to parse and lower.
 - The `IF [NOT] EXISTS` guards also leak into ANSI; they move with the guard rules in M26, not here.
 - Reshaped by 09: the engine's places (11) and ANSI's port (12) were split out of this ticket.
 
@@ -38,7 +38,7 @@ Tests first (conventions.md).
 
 ## Out of scope
 
-- lowering and declarations (07, 21); Postgres's own syntax (19, 20)
+- lowering and declarations (07, 21); Postgres's own syntax (19, 20, 32)
 - built-in function declarations (M23)
 
 ## Docs
