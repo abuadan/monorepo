@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m20-base/28
+Blocked by: none (28 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/28-sqlite-stands-alone.md`)
 
 ## Goal
 

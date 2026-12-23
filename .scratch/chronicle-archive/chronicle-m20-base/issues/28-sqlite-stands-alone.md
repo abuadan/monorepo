@@ -1,7 +1,7 @@
 # M20-28 SQLite stands alone, and `FETCH FIRST`
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: none (27 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/27-ansi-word-data.md`)
 
 ## Goal
