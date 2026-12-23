@@ -120,8 +120,8 @@ fn uescape_needs_a_string_after_it() {
 }
 
 #[test]
-fn a_type_size_written_as_a_unicode_string_has_its_escapes_checked() {
-    let errors = parse(r"SELECT CAST(a AS VARCHAR(U&'\00zz'))", &ansi::dialect())
+fn a_unicode_string_in_an_unknown_types_brackets_has_its_escapes_checked() {
+    let errors = parse(r"SELECT CAST(a AS geometry(U&'\00zz'))", &ansi::dialect())
         .into_result()
         .unwrap_err();
     assert_eq!(

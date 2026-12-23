@@ -4,7 +4,9 @@
 //! In the common set: `1`, `1.5` and `1.5E3`, with `e` in either case. Every other form is declared
 //! in [`NumberForms`].
 
-use crate::config::{DigitSeparators, LengthMultipliers, NumberForms, PointNumbers, RadixIntegers};
+use crate::config::{
+    DigitLedRun, DigitSeparators, LengthMultipliers, NumberForms, PointNumbers, RadixIntegers,
+};
 use crate::shape::{Multiplier, NumberShape, Radix};
 
 /// The length in bytes of the longest number `text` starts with, or 0 if it starts with none.
@@ -76,6 +78,54 @@ pub(crate) fn number_scan(text: &str, forms: NumberForms) -> Option<NumberScan> 
     })
 }
 
+/// Every number form a dialect can declare. The forms do not clash: text that is one clean number in
+/// some dialect is read the same way here.
+const EVERY_FORM: NumberForms = NumberForms {
+    leading_point: PointNumbers::Number,
+    trailing_point: PointNumbers::Number,
+    radix_integers: RadixIntegers::HexOctalBinary,
+    digit_separators: DigitSeparators::Underscore,
+    length_multipliers: LengthMultipliers::Present,
+    digit_led_run: DigitLedRun::Error,
+};
+
+/// Why text is not a whole number a `u64` holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WholeNumberError {
+    /// It has a point, an exponent or a length's multiplier, or is no number at all.
+    NotWhole,
+    /// It is larger than [`u64::MAX`].
+    TooLarge,
+}
+
+/// The value of a whole number as written, in any form a dialect can declare: `10`, `1_000`,
+/// `0x1F`.
+pub fn whole_number(text: &str) -> Result<u64, WholeNumberError> {
+    let scan = number_scan(text, EVERY_FORM).filter(|scan| scan.len == text.len());
+    let (digits, base) = match scan.map(|scan| scan.shape) {
+        Some(NumberShape::Decimal) => (text, 10),
+        Some(NumberShape::Radix(radix)) => (
+            &text[2..],
+            match radix {
+                Radix::Binary => 2,
+                Radix::Octal => 8,
+                Radix::Hex => 16,
+            },
+        ),
+        Some(NumberShape::Length(_)) | None => return Err(WholeNumberError::NotWhole),
+    };
+    let mut value: u64 = 0;
+    for digit in digits.chars().filter(|ch| *ch != '_') {
+        // A point, an exponent or its sign is no digit.
+        let digit = digit.to_digit(base).ok_or(WholeNumberError::NotWhole)?;
+        value = value
+            .checked_mul(base.into())
+            .and_then(|value| value.checked_add(digit.into()))
+            .ok_or(WholeNumberError::TooLarge)?;
+    }
+    Ok(value)
+}
+
 /// The length and base of a `0x`, `0o` or `0b` integer at the start of `bytes`, if the dialect
 /// declares it and digits follow the prefix.
 fn radix_integer_len(bytes: &[u8], forms: NumberForms) -> Option<(usize, Radix)> {
@@ -139,7 +189,7 @@ fn digits_len(bytes: &[u8], start: usize, radix: Base, separators: DigitSeparato
 
 #[cfg(test)]
 mod tests {
-    use super::number_len;
+    use super::{EVERY_FORM, WholeNumberError, number_len, whole_number};
     use crate::config::{
         DigitLedRun, DigitSeparators, LengthMultipliers, NumberForms, PointNumbers, RadixIntegers,
     };
@@ -150,15 +200,6 @@ mod tests {
         radix_integers: RadixIntegers::Absent,
         digit_separators: DigitSeparators::Absent,
         length_multipliers: LengthMultipliers::Absent,
-        digit_led_run: DigitLedRun::Error,
-    };
-
-    const EVERY_FORM: NumberForms = NumberForms {
-        leading_point: PointNumbers::Number,
-        trailing_point: PointNumbers::Number,
-        radix_integers: RadixIntegers::HexOctalBinary,
-        digit_separators: DigitSeparators::Underscore,
-        length_multipliers: LengthMultipliers::Present,
         digit_led_run: DigitLedRun::Error,
     };
 
@@ -220,5 +261,35 @@ mod tests {
         assert_eq!(number_len("0x1F", hex), 4);
         assert_eq!(number_len("0o17", hex), 1);
         assert_eq!(number_len("0b1", hex), 1);
+    }
+
+    #[test]
+    fn a_whole_number_is_read_in_every_form() {
+        use WholeNumberError::{NotWhole, TooLarge};
+        let cases = [
+            ("0", Ok(0)),
+            ("007", Ok(7)),
+            ("1_000", Ok(1_000)),
+            ("0x1F", Ok(31)),
+            ("0X_f_f", Ok(255)),
+            ("0o17", Ok(15)),
+            ("0B1_01", Ok(5)),
+            ("18446744073709551615", Ok(u64::MAX)),
+            ("18446744073709551616", Err(TooLarge)),
+            ("0x1_0000_0000_0000_0000", Err(TooLarge)),
+            ("1.5", Err(NotWhole)),
+            (".5", Err(NotWhole)),
+            ("5.", Err(NotWhole)),
+            ("1e3", Err(NotWhole)),
+            ("10K", Err(NotWhole)),
+            ("", Err(NotWhole)),
+            ("0x", Err(NotWhole)),
+            ("1__0", Err(NotWhole)),
+            ("-1", Err(NotWhole)),
+            ("'1'", Err(NotWhole)),
+        ];
+        for (text, value) in cases {
+            assert_eq!(whole_number(text), value, "{text}");
+        }
     }
 }

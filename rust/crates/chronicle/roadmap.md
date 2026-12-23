@@ -17,7 +17,7 @@ When each part of Chronicle gets built, and where things stand. What Chronicle i
 **Verification** (the rule is in [conventions.md](conventions.md)) was met in the real repository workspace with Rust 1.100.1 (checked 23 December 2026):
 
 - `cargo build --locked --all-targets`: no warnings; `rust/Cargo.lock` is current.
-- `cargo test --locked`, and again with `-p chronicle-types`, which the workspace's default members leave out: 958 tests in 60 test binaries (unit, integration and doc tests) pass.
+- `cargo test --locked`, and again with `-p chronicle-types`, which the workspace's default members leave out: 963 tests in 60 test binaries (unit, integration and doc tests) pass.
 - `cargo clippy --locked --all-targets -- -D warnings`: clean, with the workspace lints inherited.
 - `cargo doc --locked --no-deps`: no warnings.
 - `bazel test //rust/crates/...`: 43 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
@@ -149,7 +149,8 @@ Current behaviour that is wrong and not settled by a decision.
 | A `U&` escape that names a surrogate is an error in every dialect, but Postgres accepts a surrogate pair (`U&'\D83D\DE00'`) as one character, so that is a false error in Postgres. | not yet planned (needs a ruling: a declared choice) |
 | Where a dialect declares `[` both as a name quote and as a symbol, the lexer decides by the character before it: a subscript after a name, digit, quote, `)` or `]`, a quote elsewhere. So `SELECT[Name]` reads a subscript, `1[x]` reads a subscript where it means a renamed column, and `arr [1]` reads a quote. No built-in dialect declares both (SQLite only quotes; Postgres and Snowflake only subscript). The fix needs the grammar to decide, because only it knows keyword from name (D91). | not yet planned (before a dialect declares both) |
 | The shared type catalog reaches every dialect and a dialect cannot remove a type: Postgres and Snowflake accept `BLOB` (`BLOB` was added for M20-24; `BYTEA`, `TEXT` and `BOOL` leak the same way). A test pins it. | M20 (with 'A dialect cannot remove an ANSI expression form' below) |
-| A size argument takes a large-object length (`10K`) for any type: `INTEGER(10K)` and `VARCHAR(10K)` parse (they did before M20-24, which narrowed only value positions). Needs a per-type size rule. | M23 |
+| A size argument takes a large-object length (`10K`) for any type: `INTEGER(10K)` and `VARCHAR(10K)` parse (they did before M20-24, which narrowed only value positions). Every known type also takes two sizes (`VARCHAR(10, 2)`), because SQLite allows it, and any number (`NUMERIC(1.5)`). `DataType::logical` reports these for decimal and text types, but nothing the user runs calls it yet. Needs a per-type size rule. | M23 |
+| `Display`, `Clone`, `==`, `Hash` and `Debug` of a logical type (`chronicle_types::DataType`) overflow the stack when it nests about 5,000 levels deep. Reading it from the tree and freeing it are safe, and no command calls the rest. | M23 (the type is rewritten) |
 | The ANSI grammar accepts `IF [NOT] EXISTS` guards in every dialect; they are not ANSI SQL (Postgres calls them an extension; checked 14 December 2026). | M26 (each dialect declares its guard forms) |
 | `ansi` accepts `LIMIT` and `RETURNING`, which are not ANSI SQL. | M20-03 |
 | A dialect cannot remove an ANSI expression form (`STRUCT(..)`, `DATE '..'`). | M20 |

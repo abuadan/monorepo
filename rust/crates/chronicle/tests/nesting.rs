@@ -8,6 +8,7 @@ use chronicle::catalog::{Completeness, InMemoryCatalog};
 use chronicle::dialects::{Registry, ansi};
 use chronicle::hook::{FirstWords, ParserApi, Reported, SyntaxHook, UNCOUNTED_NODES};
 use chronicle::operator_form::Word;
+use chronicle::views::{AstNode, DataType};
 use chronicle::{Dialect, FileId, MAX_DEPTH, Parse, ParseErrorKind};
 use std::{
     fmt::{self, Write as _},
@@ -101,6 +102,8 @@ const EXPRESSIONS: &[Construct] = &[
     ansi("SELECT ", "a BETWEEN 1 AND (", "1", ")", ""),
     ansi("SELECT ", "a IN (1, ", "1", ")", ""),
     ansi("SELECT CAST(a AS INT", "", "", "[]", ")"),
+    ansi("SELECT CAST(a AS ", "ARRAY<", "INT", ">", ")"),
+    ansi("SELECT CAST(a AS ", "STRUCT<a ", "INT", ">", ")"),
     ansi("SELECT a FROM t WHERE ", "(a AND ", "b", ")", ""),
 ];
 
@@ -313,6 +316,11 @@ fn every_layer(parsed: &Parse, dialect: &Dialect) {
     assert!(copy == statements);
     assert_eq!(hash_of(&copy), hash_of(&statements));
     write!(Nowhere, "{copy:?}").unwrap();
+    let outermost = parsed.syntax().descendants().find_map(DataType::cast);
+    if let Some(data_type) = outermost {
+        // Reading and freeing it; its other traits recurse without room until M23.
+        drop(data_type.logical(dialect.type_spellings()).unwrap());
+    }
     let catalog = InMemoryCatalog::new(Completeness::Complete);
     let _ = bind(
         &statements,

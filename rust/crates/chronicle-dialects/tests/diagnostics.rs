@@ -329,3 +329,61 @@ fn a_bracket_never_closed_is_reported_beside_the_mistake_in_it() {
         assert_eq!(found[..expected.len()], expected, "{source}");
     }
 }
+
+/// What a catalogued type takes in its brackets, whichever type it is: one or two numbers. A type
+/// the dialect does not know may take anything (`geometry('POINT', 4326)`).
+#[test]
+fn a_known_type_takes_one_or_two_numbers() {
+    let no_size = |sql: &str, found: FoundToken, start: usize, end: usize| {
+        assert_eq!(
+            errors(sql, &sqlite::dialect()),
+            [(
+                ParseErrorKind::UnexpectedToken {
+                    found,
+                    expected: Expectation::TypeSize,
+                },
+                range(start, end)
+            )],
+            "{sql}"
+        );
+    };
+    no_size("SELECT CAST(a AS VARCHAR('q'))", FoundToken::String, 25, 28);
+    no_size(
+        "SELECT CAST(a AS VARCHAR(?))",
+        FoundToken::Parameter,
+        25,
+        26,
+    );
+    no_size(
+        "SELECT CAST(a AS DECIMAL(1, 'q'))",
+        FoundToken::String,
+        28,
+        31,
+    );
+    no_size("SELECT CAST(a AS INTEGER('q'))", FoundToken::String, 25, 28);
+
+    let source = "SELECT CAST(a AS DECIMAL(1,2,3,4))";
+    assert_eq!(
+        errors(source, &ansi::dialect()),
+        [(
+            ParseErrorKind::UnexpectedToken {
+                found: FoundToken::Symbol(Symbol::Comma),
+                expected: Expectation::Symbol(Symbol::RParen),
+            },
+            range(28, 29)
+        )]
+    );
+    let source = "SELECT CAST(a AS DECIMAL(1, 2,))";
+    assert_eq!(errors(source, &ansi::dialect())[0].1, range(29, 30));
+
+    for valid in [
+        "SELECT CAST(a AS DECIMAL(10))",
+        "SELECT CAST(a AS DECIMAL(10, 2))",
+        // SQLite takes two sizes for any type.
+        "SELECT CAST(a AS VARCHAR(10, 2))",
+        "SELECT CAST(a AS TIMESTAMP(3))",
+        "SELECT CAST(a AS geometry('POINT', 4326, 1))",
+    ] {
+        assert_eq!(errors(valid, &sqlite::dialect()), [], "{valid}");
+    }
+}

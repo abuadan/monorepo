@@ -22,6 +22,7 @@ pub use config::{
     NumberForms, ParameterStyles, PointNumbers, RadixIntegers, Repertoire, StringContent,
     StringContinuation, StringPrefix, StringPrefixConflict, Whitespace, WordPrefixConflict,
 };
+pub use number::{WholeNumberError, whole_number};
 pub use shape::{
     MissingCloser, Multiplier, NumberShape, ParameterStyle, PrefixedWordShape,
     QuotedIdentifierShape, Radix, Shape, StringParts, StringQuoting, StringShape,

@@ -1,7 +1,7 @@
 # Hardening-07 Wrong type sizes and unclear errors
 
 Type: task
-Status: open
+Status: in progress (part 1 of 3 done)
 Blocked by: none
 
 ## Goal
@@ -31,3 +31,13 @@ Tests first (conventions.md), by kind and span (R11).
 ## Out of scope
 
 - Postgres rejecting `NUMERIC(1000,-2)`, and Snowflake's `NUMBER(38,0)` having no logical type: both reproduced, both need M23's open types (D4). Listed in 21
+
+## Answer
+
+**Part 1, type sizes.** Both findings were real.
+
+- `DataType::logical` returns `Result<_, DataTypeError>`, with a kind and a span: `SizeNotWhole`, `SizeTooLarge`, `TooManySizes`, `MissingElementType` (`ARRAY`) and `MissingFields` (`STRUCT`, which became a struct with no fields). A size is read by `whole_number` in `chronicle-lexer`, which uses the lexer's own number scan, so `1_0`, `0x10`, `0o2` and `0b1010` have their values. `chronicle-views` now depends on `chronicle-lexer`.
+- The parser takes one or two numbers after a type the dialect's catalog names, whichever type it is; `VARCHAR('q')`, `VARCHAR(?)` and `DECIMAL(1,2,3,4)` are errors. A type the dialect does not know still takes any literals (`geometry('POINT', 4326)`).
+- `VARCHAR(10, 2)` and `NUMERIC(1.5)` still parse. SQLite allows two sizes for any type, so a lower limit needs the type declarations of M23. `logical` reports both, but only tests call it today (roadmap.md, "Known gaps").
+- Found on the way: `logical` overflowed the stack on a deeply nested type. It now goes through `with_room`, and `tests/nesting.rs` covers `ARRAY<..>` and `STRUCT<..>`.
+- Left: `Display`, `Clone`, `==`, `Hash` and `Debug` of `chronicle_types::DataType` recurse without room. Unoptimised, on a 2 MB stack, they overflow at about 5,000 nested structs (`Display` for arrays too); freeing the type does not. No command reaches them. M23 rewrites that type (roadmap.md, "Known gaps").

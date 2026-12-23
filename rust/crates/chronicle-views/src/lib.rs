@@ -15,6 +15,7 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 mod data_type;
+pub use data_type::{DataTypeError, DataTypeErrorKind};
 
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 
@@ -575,6 +576,13 @@ impl InfixOperator {
     }
 }
 
+fn is_trivia(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::Whitespace | SyntaxKind::LineComment | SyntaxKind::BlockComment
+    )
+}
+
 /// The operators in `node`: each run of tokens between two of its parts, trivia left out. A part
 /// is a child node or an operand token (`is_operand`), so a part that is not an operand, such as
 /// the data type of `x::int`, still ends an operator's run.
@@ -591,10 +599,7 @@ fn infix_operators(
                 runs.push(InfixOperator(std::mem::take(&mut run)));
             }
         } else if let SyntaxElement::Token(token) = element
-            && !matches!(
-                token.kind(),
-                SyntaxKind::Whitespace | SyntaxKind::LineComment | SyntaxKind::BlockComment
-            )
+            && !is_trivia(token.kind())
         {
             run.push(token);
         }

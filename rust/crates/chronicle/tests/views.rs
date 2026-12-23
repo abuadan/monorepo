@@ -207,14 +207,21 @@ mod tree {
 mod data_types {
     use chronicle::parse;
     use chronicle::views::*;
-    use chronicle::{DataType as Logical, FloatWidth, IntWidth};
-    use chronicle_dialects::ansi;
+    use chronicle::{DataType as Logical, Dialect, FloatWidth, IntWidth, TextRange};
+    use chronicle_dialects::{ansi, sqlite};
 
     /// The logical type of the first `DataType` node in `CAST(a AS <ty>)`.
     fn logical_of(ty: &str) -> Logical {
-        let dialect = ansi::dialect();
+        logical_in(ty, &ansi::dialect())
+    }
+
+    fn logical_in(ty: &str, dialect: &Dialect) -> Logical {
+        read(ty, dialect).unwrap()
+    }
+
+    fn read(ty: &str, dialect: &Dialect) -> Result<Logical, DataTypeError> {
         let sql = format!("SELECT CAST(a AS {ty})");
-        let tree = parse(&sql, &dialect).into_result().unwrap().syntax();
+        let tree = parse(&sql, dialect).into_result().unwrap().syntax();
         let node = tree
             .descendants()
             .find_map(DataType::cast)
@@ -246,6 +253,62 @@ mod data_types {
                 with_time_zone: true
             }
         );
+    }
+
+    #[test]
+    fn sizes_are_read_in_every_form_a_dialect_writes_whole_numbers_in() {
+        let decimal = |precision, scale| Logical::Decimal { precision, scale };
+        assert_eq!(logical_of("NUMERIC(1_0,2)"), decimal(Some(10), Some(2)));
+        assert_eq!(
+            logical_of("NUMERIC(0b1010, 0o2)"),
+            decimal(Some(10), Some(2))
+        );
+        assert_eq!(
+            logical_in("NUMERIC(0x10, 0X_f)", &sqlite::dialect()),
+            decimal(Some(16), Some(15))
+        );
+        assert_eq!(
+            logical_of("VARCHAR(2_0)"),
+            Logical::String { max_len: Some(20) }
+        );
+    }
+
+    /// The error of `ty`, with the part of `ty` it points at and where that begins.
+    #[track_caller]
+    fn fails(ty: &str, kind: DataTypeErrorKind, at: usize, text: &str) {
+        let error = read(ty, &ansi::dialect()).expect_err(ty);
+        let start = "SELECT CAST(a AS ".len() + at;
+        let span = TextRange::at(start.try_into().unwrap(), text.len().try_into().unwrap());
+        assert_eq!((error.kind(), error.span()), (kind, span), "{ty}");
+        assert_eq!(&ty[at..at + text.len()], text);
+    }
+
+    #[test]
+    fn a_size_that_cannot_be_read_is_an_error_at_that_size() {
+        use DataTypeErrorKind::{SizeNotWhole, SizeTooLarge, TooManySizes};
+        fails("NUMERIC(10, 1.5)", SizeNotWhole, 12, "1.5");
+        fails("NUMERIC(1e1)", SizeNotWhole, 8, "1e1");
+        fails("VARCHAR(10K)", SizeNotWhole, 8, "10K");
+        let max = u64::from(u32::MAX);
+        fails("NUMERIC(4294967296)", SizeTooLarge { max }, 8, "4294967296");
+        let max = u64::MAX;
+        fails(
+            "VARCHAR(18446744073709551616)",
+            SizeTooLarge { max },
+            8,
+            "18446744073709551616",
+        );
+        fails("VARCHAR(10, 2)", TooManySizes { max: 1 }, 12, "2");
+        fails("ARRAY<STRUCT<a INT, b CHAR(.5)>>", SizeNotWhole, 27, ".5");
+        fails("CHAR(1.5)[]", SizeNotWhole, 5, "1.5");
+    }
+
+    #[test]
+    fn a_type_that_does_not_say_what_it_holds_is_an_error_where_that_belongs() {
+        use DataTypeErrorKind::{MissingElementType, MissingFields};
+        fails("ARRAY", MissingElementType, 5, "");
+        fails("STRUCT", MissingFields, 6, "");
+        fails("ARRAY<ARRAY >", MissingElementType, 11, "");
     }
 
     #[test]
@@ -336,7 +399,7 @@ mod statements {
                 .data_type()
                 .unwrap()
                 .logical(ansi::dialect().type_spellings()),
-            Logical::Int(IntWidth::W64)
+            Ok(Logical::Int(IntWidth::W64))
         );
         assert_eq!(columns[0].constraints().count(), 1);
         let Statement::Insert(insert) = &all[1] else {
@@ -378,7 +441,7 @@ mod array_suffixes {
         let once = Logical::array_of(Logical::Int(IntWidth::W64));
         assert_eq!(
             ty.logical(dialect.type_spellings()),
-            Logical::array_of(once)
+            Ok(Logical::array_of(once))
         );
     }
 }

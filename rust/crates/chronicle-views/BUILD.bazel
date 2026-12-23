@@ -17,6 +17,7 @@ rust_library(
     lint_config = ":lints",
     deps = [
         "//rust/crates/chronicle-language",
+        "//rust/crates/chronicle-lexer",
         "//rust/crates/chronicle-syntax",
         "//rust/crates/chronicle-types",
     ],

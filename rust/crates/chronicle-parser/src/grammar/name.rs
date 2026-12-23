@@ -5,7 +5,7 @@
 //! name_ref = identifier                       a name that refers to something (a column, a table)
 //! name     = identifier                       a name that defines something (an alias, a CTE)
 //! alias    = [ alias_word ] name                the word is the dialect's
-//! data_type = path [ "(" number { "," number } ")" ]
+//! data_type = path [ "(" literal { "," literal } ")" ]
 //! ```
 //!
 //! The two node kinds for a name keep semantic code simple: every `NameRef` is a use to resolve and
@@ -16,7 +16,7 @@ use super::engine;
 use crate::CheckedContent;
 use crate::error::Delimiter;
 use crate::operator_form::Symbol;
-use crate::parser::{Parser, is_length, is_literal, is_string};
+use crate::parser::{Parser, is_length, is_literal, is_number, is_string};
 use crate::spec::{NameRole, NameShape, NameSpec};
 use crate::unicode::{DEFAULT_ESCAPE, UnicodeLiteral, unicode_escape_character};
 use crate::{Expectation, NamePosition, ParseError};
@@ -215,7 +215,7 @@ pub(super) fn parse_opt_alias(parser: &mut Parser<'_>) -> Result<(), ParseError>
 ///
 /// ```text
 /// data_type = catalog_type | path [ "(" literal {"," literal} ")" ]
-/// catalog_type = words [ "(" literal {"," literal} ")" ]       Fixed, Decimal, Text
+/// catalog_type = words [ "(" number ["," number] ")" ]         Fixed, Decimal, Text
 ///              | "ARRAY" [ "<" data_type ">" ]                 Array
 ///              | "STRUCT" [ "<" field {"," field} ">" ]        Struct
 /// field = [ name ] data_type
@@ -260,7 +260,7 @@ fn parse_base_type(parser: &mut Parser<'_>) -> Result<(), ParseError> {
                 }
                 match form {
                     TypeForm::Fixed(_) | TypeForm::Decimal | TypeForm::Text => {
-                        parse_size_args(parser)?;
+                        parse_size_args(parser, SizeArgs::OneOrTwoNumbers)?;
                     }
                     TypeForm::Array => {
                         if at_symbol_text(parser, 0, "<") {
@@ -276,7 +276,7 @@ fn parse_base_type(parser: &mut Parser<'_>) -> Result<(), ParseError> {
             }
             None => {
                 parse_path(parser, NamePosition::DataType)?;
-                parse_size_args(parser)?;
+                parse_size_args(parser, SizeArgs::AnyLiterals)?;
             }
         }
         parser.finish();
@@ -317,25 +317,52 @@ fn at_symbol_text(parser: &Parser<'_>, offset: usize, text: &str) -> bool {
     })
 }
 
-/// `( literal {, literal} )`, if the next token opens one.
-fn parse_size_args(parser: &mut Parser<'_>) -> Result<(), ParseError> {
+/// What the brackets after a type may hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SizeArgs {
+    /// A type of the dialect's catalog. How many of the two the type has, and how large they may
+    /// be, is not known here.
+    OneOrTwoNumbers,
+    /// A type only its database knows: `geometry('POINT', 4326)`.
+    AnyLiterals,
+}
+
+impl SizeArgs {
+    fn accepts(self, token: Token<'_>) -> bool {
+        // A number, or a large-object length (`BLOB(10K)`).
+        is_number(token)
+            || is_length(token)
+            || match self {
+                Self::OneOrTwoNumbers => false,
+                Self::AnyLiterals => is_literal(token),
+            }
+    }
+
+    fn max(self) -> usize {
+        match self {
+            Self::OneOrTwoNumbers => 2,
+            Self::AnyLiterals => usize::MAX,
+        }
+    }
+}
+
+/// `( size {, size} )`, if the next token opens one.
+fn parse_size_args(parser: &mut Parser<'_>, args: SizeArgs) -> Result<(), ParseError> {
     if !parser.at_kind(SyntaxKind::LParen) {
         return Ok(());
     }
     parser.delimited(Delimiter::Parenthesis, |parser| {
-        loop {
-            // A size is a value, or a large-object length (`BLOB(10K)`).
-            if !parser
-                .peek()
-                .is_some_and(|token| is_literal(token) || is_length(token))
-            {
+        for after in (0..args.max()).rev() {
+            if !parser.peek().is_some_and(|token| args.accepts(token)) {
                 return Err(parser.error(Expectation::TypeSize));
             }
             bump_literal(parser);
-            if !parser.eat_kind(SyntaxKind::Comma) {
-                return Ok(());
+            // The comma after the last size there may be is left, where a `)` belongs.
+            if after == 0 || !parser.eat_kind(SyntaxKind::Comma) {
+                break;
             }
         }
+        Ok(())
     })
 }
 

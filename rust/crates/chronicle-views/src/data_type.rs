@@ -1,19 +1,84 @@
 //! From the syntax of a data type to its logical type.
 
-use crate::{AstNode, DataType, Name, children};
+use crate::{AstNode, DataType, Name, children, is_trivia};
 use chronicle_language::{TypeForm, TypeSpellings};
-use chronicle_syntax::{SyntaxElement, SyntaxKind};
+use chronicle_lexer::{TextRange, WholeNumberError, whole_number};
+use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxToken, with_room};
 use chronicle_types as logical;
+use std::{error::Error, fmt};
+
+/// Why a data type has no logical type: what is wrong ([`kind`](Self::kind)) and where
+/// ([`span`](Self::span)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DataTypeError {
+    kind: DataTypeErrorKind,
+    span: TextRange,
+}
+
+/// What is wrong with a data type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataTypeErrorKind {
+    /// A size is not a whole number: `NUMERIC(1.5)`, `VARCHAR(10K)`.
+    SizeNotWhole,
+    /// A size is larger than Chronicle holds for this type.
+    SizeTooLarge { max: u64 },
+    /// A size after the last one this type has: the `2` of `VARCHAR(10, 2)`.
+    TooManySizes { max: usize },
+    /// An array that does not say what it holds: `ARRAY`.
+    MissingElementType,
+    /// A struct that does not say what it holds: `STRUCT`.
+    MissingFields,
+}
+
+impl DataTypeError {
+    pub fn kind(&self) -> DataTypeErrorKind {
+        self.kind
+    }
+
+    /// The size that is wrong, or where the missing part belongs.
+    pub fn span(&self) -> TextRange {
+        self.span
+    }
+}
+
+impl fmt::Display for DataTypeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.kind {
+            DataTypeErrorKind::SizeNotWhole => f.write_str("a type size must be a whole number"),
+            DataTypeErrorKind::SizeTooLarge { max } => {
+                write!(f, "a type size is too large: the limit is {max}")
+            }
+            DataTypeErrorKind::TooManySizes { max: 1 } => f.write_str("this type takes one size"),
+            DataTypeErrorKind::TooManySizes { max } => {
+                write!(f, "this type takes at most {max} sizes")
+            }
+            DataTypeErrorKind::MissingElementType => {
+                f.write_str("this array does not say what type it holds")
+            }
+            DataTypeErrorKind::MissingFields => {
+                f.write_str("this struct does not say what fields it has")
+            }
+        }
+    }
+}
+
+impl Error for DataTypeError {}
 
 impl DataType {
     /// What this type means under `spellings`, a dialect's type spellings: the logical type its
     /// spelling names there. A type the spellings do not name (a user-defined one) is
     /// [`logical::DataType::Other`] with the name as written, upper-cased.
-    pub fn logical(&self, spellings: &TypeSpellings) -> logical::DataType {
+    ///
+    /// # Errors
+    ///
+    /// The first part of the type, as written, that a logical type cannot hold or that is missing.
+    pub fn logical(&self, spellings: &TypeSpellings) -> Result<logical::DataType, DataTypeError> {
+        with_room(|| self.logical_here(spellings))
+    }
+
+    fn logical_here(&self, spellings: &TypeSpellings) -> Result<logical::DataType, DataTypeError> {
         let words: Vec<String> = self
-            .0
-            .children_with_tokens()
-            .filter_map(SyntaxElement::into_token)
+            .tokens()
             .filter(|token| token.kind() == SyntaxKind::Keyword)
             .map(|token| token.text().to_ascii_uppercase())
             .collect();
@@ -21,7 +86,7 @@ impl DataType {
         if words.is_empty()
             && let Some(element) = children::<DataType>(&self.0).next()
         {
-            return logical::DataType::array_of(element.logical(spellings));
+            return Ok(logical::DataType::array_of(element.logical(spellings)?));
         }
         let spec = spellings.iter().find(|spec| {
             !words.is_empty()
@@ -32,25 +97,23 @@ impl DataType {
                     .eq(words.iter().map(String::as_str))
         });
         let Some(spec) = spec else {
-            return logical::DataType::Other(self.spelling());
+            return Ok(logical::DataType::Other(self.spelling()));
         };
         match &spec.form {
-            TypeForm::Fixed(data_type) => data_type.clone(),
+            TypeForm::Fixed(data_type) => Ok(data_type.clone()),
             TypeForm::Decimal => {
-                let mut sizes = self.sizes();
-                let precision = sizes.next().and_then(|n| u32::try_from(n).ok());
-                let scale = sizes.next().and_then(|n| u32::try_from(n).ok());
-                logical::DataType::Decimal { precision, scale }
+                let [precision, scale] = self.sizes()?;
+                Ok(logical::DataType::Decimal { precision, scale })
             }
-            TypeForm::Text => logical::DataType::String {
-                max_len: self.sizes().next(),
-            },
+            TypeForm::Text => {
+                let [max_len] = self.sizes()?;
+                Ok(logical::DataType::String { max_len })
+            }
             TypeForm::Array => {
-                let element = children::<DataType>(&self.0).next().map_or_else(
-                    || logical::DataType::Other("UNKNOWN".into()),
-                    |t| t.logical(spellings),
-                );
-                logical::DataType::array_of(element)
+                let element = children::<DataType>(&self.0)
+                    .next()
+                    .ok_or_else(|| self.missing(DataTypeErrorKind::MissingElementType))?;
+                Ok(logical::DataType::array_of(element.logical(spellings)?))
             }
             TypeForm::Struct => {
                 let mut fields = Vec::new();
@@ -61,26 +124,82 @@ impl DataType {
                     } else if let Some(member) = DataType::cast(child) {
                         fields.push(logical::Field {
                             name: pending.take(),
-                            data_type: member.logical(spellings),
+                            data_type: member.logical(spellings)?,
                         });
                     }
                 }
-                logical::DataType::Struct(fields)
+                if fields.is_empty() {
+                    return Err(self.missing(DataTypeErrorKind::MissingFields));
+                }
+                Ok(logical::DataType::Struct(fields))
             }
         }
     }
 
-    /// The numbers written in parentheses, such as `10` and `2` in `NUMERIC(10, 2)`.
-    fn sizes(&self) -> impl Iterator<Item = u64> + use<> {
+    /// The sizes written in parentheses, such as `10` and `2` in `NUMERIC(10, 2)`, for a type that
+    /// has at most `N`: each in its place, `None` where fewer are written.
+    fn sizes<T: Size, const N: usize>(&self) -> Result<[Option<T>; N], DataTypeError> {
+        let mut sizes = [None; N];
+        let literals = self.tokens().filter(|token| {
+            matches!(
+                token.kind(),
+                SyntaxKind::Number | SyntaxKind::String | SyntaxKind::Parameter
+            )
+        });
+        for (index, literal) in literals.enumerate() {
+            let error = |kind| DataTypeError {
+                kind,
+                span: literal.text_range(),
+            };
+            let too_large = || error(DataTypeErrorKind::SizeTooLarge { max: T::MAX });
+            let size = sizes
+                .get_mut(index)
+                .ok_or_else(|| error(DataTypeErrorKind::TooManySizes { max: N }))?;
+            let value = whole_number(literal.text()).map_err(|reason| match reason {
+                WholeNumberError::NotWhole => error(DataTypeErrorKind::SizeNotWhole),
+                WholeNumberError::TooLarge => too_large(),
+            })?;
+            *size = Some(T::try_from(value).map_err(|_| too_large())?);
+        }
+        Ok(sizes)
+    }
+
+    /// An error where something belongs that is not there: after the last token.
+    fn missing(&self, kind: DataTypeErrorKind) -> DataTypeError {
+        let end = self
+            .tokens()
+            .filter(|token| !is_trivia(token.kind()))
+            .last()
+            .map_or(self.0.text_range().start(), |token| {
+                token.text_range().end()
+            });
+        DataTypeError {
+            kind,
+            span: TextRange::empty(end),
+        }
+    }
+
+    fn tokens(&self) -> impl Iterator<Item = SyntaxToken> + use<> {
         self.0
             .children_with_tokens()
             .filter_map(SyntaxElement::into_token)
-            .filter(|token| token.kind() == SyntaxKind::Number)
-            .filter_map(|token| token.text().parse().ok())
     }
 
     /// The type name as written, for a type the catalog does not spell.
     fn spelling(&self) -> String {
         self.0.text().to_string().trim().to_ascii_uppercase()
     }
+}
+
+/// An integer that holds a size.
+trait Size: Copy + TryFrom<u64> {
+    const MAX: u64;
+}
+
+impl Size for u32 {
+    const MAX: u64 = u32::MAX as u64;
+}
+
+impl Size for u64 {
+    const MAX: u64 = u64::MAX;
 }
