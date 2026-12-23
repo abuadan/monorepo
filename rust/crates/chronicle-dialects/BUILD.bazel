@@ -56,6 +56,20 @@ rust_test(
     ],
 )
 
+# Cargo integration test: tests/postgres/ (Postgres's own statements and query terms, M20-19).
+rust_test(
+    name = "postgres_test",
+    srcs = glob(["tests/postgres/*.rs"]),
+    crate_root = "tests/postgres/main.rs",
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle-dialects",
+        "//rust/crates/chronicle-authoring",
+        "//rust/crates/chronicle-dialect-testing",
+    ],
+)
+
 # Cargo integration test: tests/diagnostics.rs (the fixes a diagnostic offers).
 rust_test(
     name = "diagnostics_test",

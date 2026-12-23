@@ -22,13 +22,13 @@ mod expressions;
 mod lexical;
 mod non_reserved;
 mod operators;
-mod parts;
+pub(crate) mod parts;
 mod query;
 mod schema_statements;
 mod tables;
 mod types;
 mod window;
-mod words;
+pub(crate) mod words;
 
 pub use clauses::{From, GroupBy, Having, Limit, OrderBy, Where};
 pub use data_statements::{Delete, Insert, Merge, Update};

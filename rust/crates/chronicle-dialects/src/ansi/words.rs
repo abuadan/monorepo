@@ -78,11 +78,11 @@ const OUTSIDE_THE_STANDARD: [&str; 12] = [
 ];
 
 /// Whether `text` is one of `ansi`'s words that is no [`Keyword`], in a constant: `word!` asks it.
-pub(super) const fn is_declared(text: &str) -> bool {
+pub(crate) const fn is_declared(text: &str) -> bool {
     contains(&NON_RESERVED, text) || contains(&OUTSIDE_THE_STANDARD, text)
 }
 
-const fn contains(words: &[&str], text: &str) -> bool {
+pub(crate) const fn contains(words: &[&str], text: &str) -> bool {
     let mut index = 0;
     while index < words.len() {
         if same(words[index].as_bytes(), text.as_bytes()) {
@@ -93,7 +93,7 @@ const fn contains(words: &[&str], text: &str) -> bool {
     false
 }
 
-const fn same(left: &[u8], right: &[u8]) -> bool {
+pub(crate) const fn same(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
     }

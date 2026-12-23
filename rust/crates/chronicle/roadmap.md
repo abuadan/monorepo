@@ -12,15 +12,15 @@ When each part of Chronicle gets built, and where things stand. What Chronicle i
 - the owned AST of queries and of the statements `ansi` parses, with a node and an effect for the other core statements, visitors and written equality; every part of a query no analysis reads is counted as not checked, and so is every other statement but `CREATE TABLE`, which is bound in part;
 - the first catalog and binder: table references in one file or piece of SQL resolve against the tables it creates, with `ObjectKey`s, names compared by folded parts, and "did you mean" help.
 
-**Parse coverage** is partial. Measured on 22 December 2026 over the sqlparser-rs corpus (D86), a statement being accepted when it parses without a diagnostic: Postgres 20 of 207 (`postgres`), Snowflake 29 of 278 (`snowflake`), and, parsed with `ansi` until they have dialects, BigQuery 2 of 40, Databricks 5 of 45 and Hive 6 of 45; 62 of 615 in all. Over the frozen corpus of real-world Postgres (M20-18), 780 of 1,945 statements parse (40.1%), M20's starting point; its floor is 95%. `ON CONFLICT`, `DISTINCT ON`, `ILIKE` and `RETURNING *` do not parse in Postgres yet. [conventions.md](conventions.md) ("Verify") has the command that measures these again.
+**Parse coverage** is partial. Measured on 23 December 2026 over the sqlparser-rs corpus (D86), a statement being accepted when it parses without a diagnostic: Postgres 81 of 207 (`postgres`), Snowflake 29 of 278 (`snowflake`), and, parsed with `ansi` until they have dialects, BigQuery 2 of 40, Databricks 5 of 45 and Hive 6 of 45; 123 of 615 in all. Over the frozen corpus of real-world Postgres (M20-18), 1,405 of 1,945 statements parse (72.2%), up from M20's starting point of 780 (40.1%); its floor is 95%. `ON CONFLICT`, `DISTINCT ON`, `ILIKE` and `RETURNING *` do not parse in Postgres yet. [conventions.md](conventions.md) ("Verify") has the command that measures these again.
 
 **Verification** (the rule is in [conventions.md](conventions.md)) was met in the real repository workspace with Rust 1.100.1 (checked 23 December 2026):
 
 - `cargo build --locked --all-targets`: no warnings; `rust/Cargo.lock` is current.
-- `cargo test --locked`, and again with `-p chronicle-types`, which the workspace's default members leave out: 898 tests in 59 test binaries (unit, integration and doc tests) pass.
+- `cargo test --locked`, and again with `-p chronicle-types`, which the workspace's default members leave out: 958 tests in 60 test binaries (unit, integration and doc tests) pass.
 - `cargo clippy --locked --all-targets -- -D warnings`: clean, with the workspace lints inherited.
 - `cargo doc --locked --no-deps`: no warnings.
-- `bazel test //rust/crates/...`: 42 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
+- `bazel test //rust/crates/...`: 43 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
 
 Known gap: Bazel's clippy check does not cover `cargo_build_script` targets (`chronicle-language/build.rs`); `cargo clippy` does.
 

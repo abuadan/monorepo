@@ -24,16 +24,16 @@ Chronicle is the bottom layer: it understands SQL, and other tools are built on 
 
 ## Today
 
-The parser builds a lossless syntax tree, recovers from errors and lets a dialect add syntax through typed hooks at ten places, as its ANSI dialect does for its constructs, beside tables for operators and types, but it accepts only part of real SQL. Measured on 22 December 2026 over 615 statements harvested from sqlparser-rs's test suites, counting a statement as accepted when it parses without a diagnostic:
+The parser builds a lossless syntax tree, recovers from errors and lets a dialect add syntax through typed hooks at ten places, as its ANSI dialect does for its constructs, beside tables for operators and types, but it accepts only part of real SQL. Measured on 23 December 2026 over 615 statements harvested from sqlparser-rs's test suites, counting a statement as accepted when it parses without a diagnostic:
 
 | Upstream file | Parsed with | Accepted |
 |---|---|---|
-| Postgres | `postgres` | 20 of 207 |
+| Postgres | `postgres` | 81 of 207 |
 | Snowflake | `snowflake` | 29 of 278 |
 | BigQuery | `ansi` (no dialect yet) | 2 of 40 |
 | Databricks | `ansi` (no dialect yet) | 5 of 45 |
 | Hive | `ansi` (no dialect yet) | 6 of 45 |
-| All | | 62 of 615 |
+| All | | 123 of 615 |
 
 Everyday Postgres such as `ON CONFLICT`, `DISTINCT ON`, `ILIKE` and `RETURNING *` does not parse yet. [conventions.md](conventions.md) ("Verify") has the command that measures these again.
 

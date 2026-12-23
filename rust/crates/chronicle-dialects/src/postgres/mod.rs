@@ -1,26 +1,70 @@
-//! PostgreSQL, minimal: what the first model and migration checks need, not all of PostgreSQL.
-//!
-//! What it adds to ANSI:
+//! PostgreSQL: what it adds to ANSI, in part.
 //!
 //! - unquoted names fold to lower case ([`Fold::Lower`]), so `Orders` and `orders` are one table,
-//! - `LIMIT` and `RETURNING` are reserved (its documentation, Appendix C),
+//! - `LIMIT`, `RETURNING` and `TABLE` are reserved (its documentation, Appendix C),
 //! - `$1`, `$2` parameters,
 //! - `$tag$...$tag$` and `$$...$$` strings,
-//! - the `!=` comparison.
+//! - the `!=` comparison,
+//! - statements and query terms, one hook per construct, each a public type here:
+//!
+//! | Module | What it holds |
+//! |---|---|
+//! | `queries` | [`Values`] and [`Table`], which stand where a `SELECT` does |
+//! | `indexes` | [`CreateIndex`], [`DropIndexConcurrently`], [`AlterIndex`] |
+//! | `routines` | [`CreateFunction`], [`DropFunction`], [`Do`], [`Call`] |
+//! | `triggers` | [`CreateTrigger`], [`DropTrigger`] |
+//! | `sequences` | [`CreateSequence`], [`AlterSequence`] |
+//! | `objects` | [`CreateSchema`], [`CreateExtension`], [`CreateMaterializedView`], [`CreateType`], [`CreateDomain`], [`CommentOn`] |
+//! | `access` | [`Grant`], [`Revoke`], [`CreatePolicy`] |
+//! | `settings`, `transactions` | [`Set`], [`Show`]; [`Begin`], [`Commit`], [`Rollback`], [`Savepoint`] |
+//! | `tables`, `explain` | [`Truncate`], [`Analyze`], [`Copy`](struct@Copy); [`Explain`] |
+//! | `words`, `parts` | the words they read, and what several of them share |
+//!
+//! The body of a function or a `DO` is one string that nothing reads yet (D80), and none of these
+//! constructs is lowered yet: each counts as syntax of the dialect that is not checked.
 //!
 //! Its lexing is stated in full in [`lexical`], each choice from the classification matrix in
 //! `research-q2-sql-clause-5.md` §3 (sources PG-LEX, PostgreSQL 19 §4.1, and PG-SCAN, `scan.l`).
 //!
 //! The ANSI grammar already reads `x::type` casts, PostgreSQL type names such as `bigserial`,
 //! `timestamptz` and `jsonb`, `DROP ... IF EXISTS` and `CREATE OR REPLACE VIEW`; the fixture
-//! (`tests/postgres.sql`) holds that to account. Not covered yet: `E'..'` strings, functions and
-//! procedural bodies, and `pg_dump` output.
+//! (`tests/postgres.sql`) holds that to account. Not covered yet: what Postgres adds inside `ansi`'s
+//! statements (`ON CONFLICT`, `ALTER TABLE ... OWNER TO`, array subscripts), procedures, and the rows
+//! after `COPY ... FROM stdin` in a dump.
 //!
 //! ```
 //! let postgres = chronicle_dialects::postgres::dialect();
 //! let parsed = chronicle_authoring::parse("SELECT $$it's$$, a::int FROM t WHERE id = $1", &postgres);
 //! assert!(parsed.errors().is_empty());
 //! ```
+
+mod access;
+mod explain;
+mod indexes;
+mod objects;
+mod parts;
+mod queries;
+mod routines;
+mod sequences;
+mod settings;
+mod tables;
+mod transactions;
+mod triggers;
+mod words;
+
+pub use access::{CreatePolicy, Grant, Revoke};
+pub use explain::Explain;
+pub use indexes::{AlterIndex, CreateIndex, DropIndexConcurrently};
+pub use objects::{
+    CommentOn, CreateDomain, CreateExtension, CreateMaterializedView, CreateSchema, CreateType,
+};
+pub use queries::{Table, Values};
+pub use routines::{Call, CreateFunction, Do, DropFunction};
+pub use sequences::{AlterSequence, CreateSequence};
+pub use settings::{Set, Show};
+pub use tables::{Analyze, Copy, Truncate};
+pub use transactions::{Begin, Commit, Rollback, Savepoint};
+pub use triggers::{CreateTrigger, DropTrigger};
 
 use crate::ansi::OperatorLevel;
 use chronicle_authoring::lexical::{
@@ -117,12 +161,45 @@ pub fn lexical() -> LexicalConfig {
 }
 
 fn build() -> Dialect {
-    Dialect::builder("postgres", lexical())
-        .extends(&crate::ansi::dialect())
-        .reserve(["LIMIT", "RETURNING"].map(Word::other))
+    let builder = Dialect::builder("postgres", lexical()).extends(&crate::ansi::dialect());
+    words::declare(builder)
+        // `TABLE t` is a query, so `(table)` cannot be a column in brackets.
+        .reserve(["LIMIT", "RETURNING", "TABLE"].map(Word::other))
         .fold(Fold::Lower)
         .default_schema("public")
         .operator(OperatorLevel::Comparison, Operator::infix(Symbol::BangEq))
+        .query_term(Values)
+        .query_term(Table)
+        .statement(CreateIndex)
+        .statement(DropIndexConcurrently)
+        .statement(AlterIndex)
+        .statement(CreateFunction)
+        .statement(DropFunction)
+        .statement(Do)
+        .statement(Call)
+        .statement(CreateTrigger)
+        .statement(DropTrigger)
+        .statement(CreateSequence)
+        .statement(AlterSequence)
+        .statement(CreateSchema)
+        .statement(CreateExtension)
+        .statement(CreateMaterializedView)
+        .statement(CreateType)
+        .statement(CreateDomain)
+        .statement(CommentOn)
+        .statement(Grant)
+        .statement(Revoke)
+        .statement(CreatePolicy)
+        .statement(Set)
+        .statement(Show)
+        .statement(Begin)
+        .statement(Commit)
+        .statement(Rollback)
+        .statement(Savepoint)
+        .statement(Truncate)
+        .statement(Analyze)
+        .statement(Copy)
+        .statement(Explain)
         .build()
         .unwrap_or_else(|error| unreachable!("the postgres dialect is valid: {error}"))
 }

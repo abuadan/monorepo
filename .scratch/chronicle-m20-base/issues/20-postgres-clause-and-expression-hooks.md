@@ -12,9 +12,17 @@ Postgres syntax inside the core statements parses through hooks at the places 11
 
 `x::type`, `DISTINCT ON`, `ILIKE`, `RETURNING *` (`RETURNING` with expressions already parses), `ON CONFLICT`, array subscripts, and `ALTER TABLE ONLY ... ADD CONSTRAINT` and `... OWNER TO` parse with `--dialect postgres`.
 
+Also, found by 19:
+
+- `INSERT`, `UPDATE` and `DELETE` inside `WITH` (67 frozen cases hold one; decided by the user on 19's plan)
+- `name.*` as an expression: `CREATE TRIGGER .. WHEN (OLD.* IS DISTINCT FROM NEW.*) ..`. No corpus case has it
+- column aliases after a table in `FROM`: `(VALUES (1)) AS x (a)`
+- `timestamp without time zone`, as `pg_dump` writes the type
+- `COLLATE` and `&` inside an expression, which with array subscripts are all that stops six `CREATE INDEX` cases
+
 ## Touches
 
-- `chronicle-dialects/src/postgres.rs`: hooks at the clause, expression, infix and postfix places, and table entries where the operator table can say it; the exact list comes from the frozen corpus (18) and 03's Answer
+- `chronicle-dialects/src/postgres/` (a folder since 19, one module per kind of construct; its words are in `words.rs`): hooks at the clause, expression, infix and postfix places, and table entries where the operator table can say it; the exact list comes from the frozen corpus (18) and 03's Answer
 - `ALTER TABLE` forms extend the core statement form; each that shares first words with a core form has a dispatch test
 - lowering is 21: until then each construct is counted as `DialectSyntax`
 
@@ -27,7 +35,7 @@ Tests first (conventions.md).
 
 ## Out of scope
 
-- statements with new first words (19); lowering (21)
+- statements with new first words (19; its Answer lists what it left out); lowering (21)
 
 ## Docs
 

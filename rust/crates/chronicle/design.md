@@ -253,7 +253,7 @@ How the guarantees are kept. Every `ParserApi` call that reads or consumes input
 
 At build, what a hook begins with must be there to read: a word the dialect declares, a symbol its lexing reads, or a prefixed word (`@stage`) it declares; a hook may begin in several ways (`ANY`, `ALL` or `SOME`). Only what a hook begins with is checked: a word it reads later is matched by its text, declared or not. It must not clash with what its place already holds: of two constructs that begin alike the longer beginning wins, and two that begin the same are refused. A query is chosen by its first word alone, so a query term must not share that word with a statement, an expression or a prefix form, which would hide it or be hidden. After a table come joins, clauses and set operators, each chosen by its first word, so a join hook must not share its first word with a clause of a query term or a set operator, nor such a clause with a set operator. A query term or a query hook that begins with a word begins with one that cannot be a name in the dialect (`QueryTermNotReserved`; that the standard reserves it is not enough), because a column of that name in brackets, `(series)`, would be read as a query. A level or neighbour a hook names must exist, and so must the hook that owns a slot set. A hook type is registered once, whatever the place. Hook kinds are numbered after the dialect's private kinds and named after the hook's type.
 
-Where the code is today (M20-12). `SyntaxHook`, `ParserApi` and `Expectation` are in the parser, and a hook is lent the parser itself: `ParserApi` holds it for the length of the construct, and the hook's `Reported` carries the `ParseError` it failed with. The engine holds no SQL words. ANSI is a dialect in `chronicle_dialects::ansi`, one hook per construct, each a public type; Postgres, Snowflake and SQLite extend it. SQLite stops in M20-28, when it registers the ANSI constructs it has one by one (D74). Snowflake's `QUALIFY` and `@stage` still go through the `Rule` interpreter, so a slot holds a rule or a hook until M20-03 ports them and deletes it. The place after a star is not built yet; M20-03 adds it with Snowflake's `EXCLUDE`. ANSI's words are its own data in `chronicle-dialects/src/ansi/` (M20-27): the non-reserved words of SQL:2023, and the few words outside the standard its forms need. The only word list in `chronicle-language` is the vocabulary, `Keyword`. A hook of `ansi` that names a word `ansi` does not declare does not compile.
+Where the code is today (M20-12). `SyntaxHook`, `ParserApi` and `Expectation` are in the parser, and a hook is lent the parser itself: `ParserApi` holds it for the length of the construct, and the hook's `Reported` carries the `ParseError` it failed with. The engine holds no SQL words. ANSI is a dialect in `chronicle_dialects::ansi`, one hook per construct, each a public type; Postgres, Snowflake and SQLite extend it. Postgres is a folder too (M20-19): one public hook type per statement it adds, grouped by kind, and the query terms `VALUES` and `TABLE t`; its words are its own data, checked at compile time as `ansi`'s are. SQLite stops in M20-28, when it registers the ANSI constructs it has one by one (D74). Snowflake's `QUALIFY` and `@stage` still go through the `Rule` interpreter, so a slot holds a rule or a hook until M20-03 ports them and deletes it. The place after a star is not built yet; M20-03 adds it with Snowflake's `EXCLUDE`. ANSI's words are its own data in `chronicle-dialects/src/ansi/` (M20-27): the non-reserved words of SQL:2023, and the few words outside the standard its forms need. The only word list in `chronicle-language` is the vocabulary, `Keyword`. A hook of `ansi` that names a word `ansi` does not declare does not compile.
 
 ### Operator precedence
 
@@ -280,17 +280,17 @@ A dialect says how unquoted names fold (upper, lower or none, ASCII only). Equal
 
 ### Where dialects live (D74)
 
-A dialect is not limited to one file. Built-in dialects live in `chronicle-dialects`, each as its own module, usually a folder, written against `chronicle-authoring`; a large one may become its own crate. ANSI is a folder; the others are single files today, and full dialects grow into folders:
+A dialect is not limited to one file. Built-in dialects live in `chronicle-dialects`, each as its own module, usually a folder, written against `chronicle-authoring`; a large one may become its own crate. ANSI and Postgres are folders; the others are single files today, and full dialects grow into folders:
 
 ```text
 chronicle-dialects/src/
   lib.rs, registry.rs   name → fn() -> Dialect
   ansi/                 ANSI, a dialect like the others; most dialects extend it: its data (lexical, words,
                         types, operators) and one public hook type per construct
-  postgres/             mod.rs, syntax hooks, lowering, functions, types (today postgres.rs)
+  postgres/             mod.rs, its words and one public hook type per construct; lowering, functions and types to come
   snowflake/
   sqlite.rs             the small example to copy
-chronicle-dialects/tests/  ANSI's grammar tests (grammar/) and each dialect's fixture
+chronicle-dialects/tests/  ANSI's grammar tests (grammar/), Postgres's (postgres/) and each dialect's fixture
 ```
 
 A built-in and a user's dialect are written against the same API: built-ins import `chronicle_authoring`, a user's dialect, most likely its own crate, imports the same items through `chronicle`'s re-export. `chronicle-dialects` depends on `chronicle-authoring`, never the reverse, so the parser knows no particular dialect, and `chronicle` can sit above the built-ins.

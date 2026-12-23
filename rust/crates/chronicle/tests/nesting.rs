@@ -67,6 +67,19 @@ const fn ansi(
     }
 }
 
+const fn postgres(
+    head: &'static str,
+    open: &'static str,
+    core: &'static str,
+    close: &'static str,
+    tail: &'static str,
+) -> Construct {
+    Construct {
+        dialect: "postgres",
+        ..ansi(head, open, core, close, tail)
+    }
+}
+
 const EXPRESSIONS: &[Construct] = &[
     ansi("SELECT ", "(", "1", ")", ""),
     ansi("SELECT ", "(1, ", "1", ")", ""),
@@ -176,10 +189,7 @@ const STATEMENTS_AND_DIALECTS: &[Construct] = &[
         " ON 1 = 1 WHEN MATCHED THEN DELETE",
     ),
     ansi("CREATE TABLE t (a INT DEFAULT ", "(", "1", ")", ")"),
-    Construct {
-        dialect: "postgres",
-        ..ansi("SELECT ", "", "a", "::INT", "")
-    },
+    postgres("SELECT ", "", "a", "::INT", ""),
     Construct {
         dialect: "snowflake",
         ..ansi(
@@ -190,6 +200,61 @@ const STATEMENTS_AND_DIALECTS: &[Construct] = &[
             "",
         )
     },
+];
+
+/// What Postgres's own statements and query terms hold.
+const POSTGRES: &[Construct] = &[
+    postgres("VALUES (", "(VALUES (", "1", "))", ")"),
+    postgres("", "(", "TABLE t", ")", ""),
+    postgres("CREATE MATERIALIZED VIEW v AS ", "(", "SELECT 1", ")", ""),
+    postgres("EXPLAIN ", "(", "SELECT 1", ")", ""),
+    postgres("EXPLAIN INSERT INTO t VALUES (", "(SELECT ", "1", ")", ")"),
+    postgres("EXPLAIN UPDATE t SET a = ", "(SELECT ", "1", ")", ""),
+    postgres(
+        "EXPLAIN DELETE FROM t WHERE ",
+        "a IN (SELECT a FROM t WHERE ",
+        "a = 1",
+        ")",
+        "",
+    ),
+    postgres(
+        "EXPLAIN MERGE INTO t USING ",
+        "(SELECT * FROM ",
+        "u",
+        ") x",
+        " ON 1 = 1 WHEN MATCHED THEN DELETE",
+    ),
+    postgres("EXPLAIN CREATE TABLE t AS ", "(", "SELECT 1", ")", ""),
+    postgres("COPY (", "(", "SELECT 1", ")", ") TO STDOUT"),
+    postgres(
+        "COPY (DELETE FROM t WHERE ",
+        "a IN (SELECT a FROM t WHERE ",
+        "a = 1",
+        ")",
+        ") TO STDOUT",
+    ),
+    postgres("CREATE INDEX i ON t (", "(", "a", ")", ")"),
+    postgres("CREATE INDEX i ON t (a) WHERE ", "(", "a", ")", ""),
+    postgres(
+        "CREATE FUNCTION f(a INT DEFAULT ",
+        "(",
+        "1",
+        ")",
+        ") RETURNS INT LANGUAGE sql AS 'x'",
+    ),
+    postgres(
+        "CREATE TRIGGER g BEFORE INSERT ON t WHEN (",
+        "(",
+        "a",
+        ")",
+        ") EXECUTE FUNCTION f()",
+    ),
+    postgres("CREATE POLICY p ON t USING (", "(", "a", ")", ")"),
+    postgres("CREATE POLICY p ON t WITH CHECK (", "(", "a", ")", ")"),
+    postgres("CREATE DOMAIN d AS INT DEFAULT ", "(", "1", ")", ""),
+    postgres("CREATE DOMAIN d AS INT CHECK (", "(", "a", ")", ")"),
+    postgres("CALL p(", "(", "a", ")", ")"),
+    postgres("CREATE TYPE t AS (a INT", "", "", "[]", ")"),
 ];
 
 /// Runs `job` on a thread with [`STACK`] bytes.
@@ -316,6 +381,11 @@ fn every_query_nests_a_thousand_levels_and_is_safe_as_deep_as_it_parses() {
 #[test]
 fn every_other_construct_nests_a_thousand_levels_and_is_safe_as_deep_as_it_parses() {
     nests(STATEMENTS_AND_DIALECTS);
+}
+
+#[test]
+fn every_postgres_construct_nests_a_thousand_levels_and_is_safe_as_deep_as_it_parses() {
+    nests(POSTGRES);
 }
 
 /// Freeing and comparing a deep tree takes a loop of our own, and has to give what rowan's does.
