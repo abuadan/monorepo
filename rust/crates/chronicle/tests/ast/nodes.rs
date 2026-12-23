@@ -283,7 +283,10 @@ fn a_merge_into_a_subquery_is_kept_whole() {
     };
     assert_eq!(
         part.reason,
-        NotCheckedReason::StatementKind(StatementKind::Merge)
+        NotCheckedReason::UnexpectedShape(UnexpectedShape {
+            node: SyntaxKind::MergeStatement,
+            expected: ExpectedPart::Node(SyntaxKind::Path),
+        })
     );
     assert_eq!(
         statement.effect(),
@@ -438,14 +441,22 @@ fn a_views_query_is_the_query_on_its_own() {
 /// with constraints.
 #[test]
 fn a_view_with_no_query_or_with_constraints_is_kept_whole() {
-    for sql in [
-        "CREATE VIEW v (a)",
-        "CREATE VIEW v (a, PRIMARY KEY (a)) AS SELECT 1",
+    for (sql, expected) in [
+        ("CREATE VIEW v (a)", ExpectedPart::Word("AS")),
+        (
+            "CREATE VIEW v (a, PRIMARY KEY (a)) AS SELECT 1",
+            ExpectedPart::Node(SyntaxKind::ColumnDef),
+        ),
     ] {
         let statement = one(sql);
-        assert!(
-            matches!(&statement, Statement::NotChecked(part) if part.reason == NotCheckedReason::View),
-            "{sql}: {statement:?}"
+        let Statement::NotChecked(part) = &statement else {
+            panic!("{sql}: {statement:?}");
+        };
+        let node = SyntaxKind::CreateStatement;
+        assert_eq!(
+            part.reason,
+            NotCheckedReason::UnexpectedShape(UnexpectedShape { node, expected }),
+            "{sql}"
         );
     }
 }
@@ -578,6 +589,23 @@ fn what_a_dialect_adds_to_a_core_statement_is_kept_beside_it() {
         matches!(&constraint.kind, ColumnConstraintKind::References(r) if r.table.written == "u")
     );
     assert_eq!(kept(&constraint.not_checked), ["SOMEHOWX"]);
+    let looked_for = |part: &NotChecked| match part.reason {
+        NotCheckedReason::UnexpectedShape(shape) => (shape.node, shape.expected),
+        _ => panic!("{part:?}"),
+    };
+    let makes = ExpectedPart::OneOf(&["TABLE", "VIEW"]);
+    assert_eq!(
+        looked_for(&create.not_checked[0]),
+        (SyntaxKind::CreateStatement, makes)
+    );
+    assert_eq!(
+        looked_for(&create.not_checked[1]),
+        (SyntaxKind::CreateStatement, ExpectedPart::End)
+    );
+    assert_eq!(
+        looked_for(&constraint.not_checked[0]),
+        (SyntaxKind::Constraint, ExpectedPart::End)
+    );
 }
 
 /// A core node without a part its kind needs is kept whole as that kind of statement.
@@ -615,7 +643,10 @@ fn a_create_table_without_a_name_is_kept_whole_as_not_checked() {
     };
     assert_eq!(
         part.reason,
-        NotCheckedReason::StatementKind(StatementKind::CreateTable)
+        NotCheckedReason::UnexpectedShape(UnexpectedShape {
+            node: SyntaxKind::CreateStatement,
+            expected: ExpectedPart::Node(SyntaxKind::Path),
+        })
     );
     assert_eq!(text(sql, &part.loc), sql);
     assert_eq!(part.tokens, ["CREATE", "NAMELESSX", "TABLE"]);

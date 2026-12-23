@@ -8,13 +8,13 @@ use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, with_room};
 use chronicle_views::{self as views, AstNode};
 
 use super::cursor::{Cursor, is_trivia};
-use super::{Lowerer, lower_path, written};
+use super::{Lowered, Lowerer, lower_path};
 use crate::{
-    Chain, Cte, Expr, FrameBound, FrameSide, FrameUnits, FromItem, Ident, Join, JoinCondition,
-    JoinKind, Limit, Link, Loc, Located, Materialization, NamedWindow, NotCheckedReason,
-    NullsPlacement, Query, QueryBody, Replacement, Select, SelectItem, SelectQuantifier,
-    SetOperator, SetOperatorKind, SortDirection, SortItem, TableRef, TableSource, Wildcard,
-    WindowFrame, WindowSpec, With,
+    Chain, Cte, ExpectedPart, Expr, FrameBound, FrameSide, FrameUnits, FromItem, Ident, Join,
+    JoinCondition, JoinKind, Limit, Link, Loc, Located, Materialization, NamedWindow,
+    NotCheckedReason, NullsPlacement, Query, QueryBody, Replacement, Select, SelectItem,
+    SelectQuantifier, SetOperator, SetOperatorKind, SortDirection, SortItem, TableRef, TableSource,
+    UnexpectedShape, Wildcard, WindowFrame, WindowSpec, With,
 };
 
 /// A query body with the `ORDER BY` and `LIMIT` that apply to it.
@@ -49,11 +49,11 @@ fn set_operator_kind(word: &str) -> SetOperatorKind {
 impl Lowerer<'_> {
     /// The query of a `Query` node, reported at `loc` (its brackets included, where it has any).
     pub(super) fn query(&self, node: &SyntaxNode, loc: Loc) -> Query {
-        with_room(|| self.query_parts(node, loc.clone())).unwrap_or_else(|| Query {
+        with_room(|| self.query_parts(node, loc.clone())).unwrap_or_else(|shape| Query {
             with: None,
             body: QueryBody::NotChecked(crate::NotChecked {
                 loc: loc.clone(),
-                ..self.not_checked(NotCheckedReason::Other, node)
+                ..self.unknown(shape, node)
             }),
             order_by: None,
             limit: None,
@@ -71,13 +71,15 @@ impl Lowerer<'_> {
         }
     }
 
-    fn query_parts(&self, node: &SyntaxNode, loc: Loc) -> Option<Query> {
+    fn query_parts(&self, node: &SyntaxNode, loc: Loc) -> Lowered<Query> {
         let mut cursor = Cursor::over(node);
         let with = match cursor.node(SyntaxKind::WithClause) {
             Some(with) => Some(self.with(&with)?),
             None => None,
         };
-        let body = cursor.any_node()?;
+        let body = cursor
+            .any_node()
+            .ok_or_else(|| cursor.unexpected(ExpectedPart::QueryBody))?;
         let mut tail = Tail::default();
         if let Some(clause) = cursor.node(SyntaxKind::OrderByClause) {
             tail.order_by = Some(self.order_by(&clause)?);
@@ -88,16 +90,16 @@ impl Lowerer<'_> {
         cursor.finish()?;
         // Brackets around the whole query change nothing: `((SELECT 1))` is `SELECT 1`.
         if with.is_none() && tail.is_empty() && body.kind() == SyntaxKind::ParenthesizedQuery {
-            return Some(Query {
+            return Ok(Query {
                 loc,
                 ..self.subquery(&body)
             });
         }
-        let mut operand = self.query_operand(&body)?;
+        let mut operand = self.query_operand(&body, node.kind())?;
         if tail.is_empty() {
             tail = std::mem::take(&mut operand.tail);
         }
-        Some(Query {
+        Ok(Query {
             with,
             body: self.nested(operand),
             order_by: tail.order_by,
@@ -120,17 +122,24 @@ impl Lowerer<'_> {
         }))
     }
 
-    fn query_operand(&self, node: &SyntaxNode) -> Option<Operand> {
+    /// The query term `node`, a child of a node of kind `parent`.
+    fn query_operand(&self, node: &SyntaxNode, parent: SyntaxKind) -> Lowered<Operand> {
         with_room(|| match node.kind() {
-            SyntaxKind::Select => Some(self.select(node)),
-            SyntaxKind::ParenthesizedQuery => Some(self.bracketed_query(node)),
+            SyntaxKind::Select => Ok(self.select(node)),
+            SyntaxKind::ParenthesizedQuery => Ok(self.bracketed_query(node)),
             SyntaxKind::SetOperation => self.set_operation(node),
             // A dialect's query term: a body of no known shape, beside whatever surrounds it.
-            kind => Some(Operand {
-                body: QueryBody::NotChecked(self.not_checked(self.dialect.reason(kind)?, node)),
-                tail: Tail::default(),
-                range: node.text_range(),
-            }),
+            kind => {
+                let reason = self.dialect.reason(kind).ok_or(UnexpectedShape {
+                    node: parent,
+                    expected: ExpectedPart::QueryBody,
+                })?;
+                Ok(Operand {
+                    body: QueryBody::NotChecked(self.not_checked(reason, node)),
+                    tail: Tail::default(),
+                    range: node.text_range(),
+                })
+            }
         })
     }
 
@@ -150,14 +159,20 @@ impl Lowerer<'_> {
 
     /// A chain of set operations. The grammar gives an `ORDER BY` or `LIMIT` at the end of the chain
     /// to the last `SELECT`, but it applies to the whole result, so it is handed up.
-    fn set_operation(&self, node: &SyntaxNode) -> Option<Operand> {
+    fn set_operation(&self, node: &SyntaxNode) -> Lowered<Operand> {
         let mut cursor = Cursor::over(node);
-        let mut before = self.query_operand(&cursor.any_node()?)?;
+        let term = |cursor: &mut Cursor| {
+            let term = cursor
+                .any_node()
+                .ok_or_else(|| cursor.unexpected(ExpectedPart::QueryBody))?;
+            self.query_operand(&term, node.kind())
+        };
+        let mut before = term(&mut cursor)?;
         let mut operators = Vec::new();
         let mut bodies = Vec::new();
         while !cursor.is_empty() {
             operators.push(self.set_operator(&mut cursor)?);
-            let next = self.query_operand(&cursor.any_node()?)?;
+            let next = term(&mut cursor)?;
             bodies.push(self.nested(std::mem::replace(&mut before, next)));
         }
         let tail = std::mem::take(&mut before.tail);
@@ -167,12 +182,13 @@ impl Lowerer<'_> {
             .children()
             .next()
             .is_some_and(|child| child.kind() == SyntaxKind::ParenthesizedQuery);
-        let first = bodies.next()?;
+        let no_operator = || cursor.unexpected(ExpectedPart::AnyWord);
+        let first = bodies.next().ok_or_else(no_operator)?;
         let mut links = operators
             .into_iter()
             .zip(bodies)
             .map(|(operator, operand)| Link { operator, operand });
-        let second = links.next()?;
+        let second = links.next().ok_or_else(no_operator)?;
         // As for expressions, brackets around the start of a chain change nothing.
         let chain = match first {
             QueryBody::SetOperation(mut inner)
@@ -188,7 +204,7 @@ impl Lowerer<'_> {
             }
             first => Chain::new(first, second, links),
         };
-        Some(Operand {
+        Ok(Operand {
             body: QueryBody::SetOperation(chain),
             tail,
             range: node.text_range(),
@@ -206,32 +222,35 @@ impl Lowerer<'_> {
         level(one).is_some_and(|binding| level(other) == Some(binding))
     }
 
-    fn set_operator(&self, cursor: &mut Cursor) -> Option<SetOperator> {
-        let kind = set_operator_kind(&cursor.word()?);
+    fn set_operator(&self, cursor: &mut Cursor) -> Lowered<SetOperator> {
+        let word = cursor
+            .word()
+            .ok_or_else(|| cursor.unexpected(ExpectedPart::AnyWord))?;
+        let kind = set_operator_kind(&word);
         let quantifier = self.set_quantifier(cursor);
-        Some(SetOperator { kind, quantifier })
+        Ok(SetOperator { kind, quantifier })
     }
 
-    fn with(&self, node: &SyntaxNode) -> Option<With> {
+    fn with(&self, node: &SyntaxNode) -> Lowered<With> {
         let mut cursor = Cursor::over(node);
         cursor.expect("WITH")?;
         let recursive = cursor.eat("RECURSIVE");
         let mut ctes = Vec::new();
         loop {
-            ctes.push(self.cte(&cursor.node(SyntaxKind::CommonTableExpression)?)?);
+            ctes.push(self.cte(&cursor.expect_node(SyntaxKind::CommonTableExpression)?)?);
             if !cursor.eat(",") {
                 break;
             }
         }
         cursor.finish()?;
-        Some(With {
+        Ok(With {
             recursive,
             ctes,
             loc: self.loc(node),
         })
     }
 
-    fn cte(&self, node: &SyntaxNode) -> Option<Cte> {
+    fn cte(&self, node: &SyntaxNode) -> Lowered<Cte> {
         let mut cursor = Cursor::over(node);
         let name = self.name(&mut cursor)?;
         let columns = match cursor.node(SyntaxKind::CteColumnList) {
@@ -247,9 +266,9 @@ impl Lowerer<'_> {
         } else {
             None
         };
-        let query = self.subquery(&cursor.node(SyntaxKind::ParenthesizedQuery)?);
+        let query = self.subquery(&cursor.expect_node(SyntaxKind::ParenthesizedQuery)?);
         cursor.finish()?;
-        Some(Cte {
+        Ok(Cte {
             name,
             columns,
             materialization,
@@ -259,20 +278,23 @@ impl Lowerer<'_> {
     }
 
     /// `(a, b)`, to the end of `cursor`.
-    fn names_in_brackets(&self, cursor: &mut Cursor) -> Option<Vec<Ident>> {
+    fn names_in_brackets(&self, cursor: &mut Cursor) -> Lowered<Vec<Ident>> {
         let names = self.bracketed_names(cursor)?;
-        cursor.is_empty().then_some(names)
+        match cursor.is_empty() {
+            true => Ok(names),
+            false => Err(cursor.unexpected(ExpectedPart::End)),
+        }
     }
 
     /// `(a, b)`.
-    pub(super) fn bracketed_names(&self, cursor: &mut Cursor) -> Option<Vec<Ident>> {
+    pub(super) fn bracketed_names(&self, cursor: &mut Cursor) -> Lowered<Vec<Ident>> {
         cursor.expect("(")?;
         let mut names = vec![self.name(cursor)?];
         while cursor.eat(",") {
             names.push(self.name(cursor)?);
         }
         cursor.expect(")")?;
-        Some(names)
+        Ok(names)
     }
 
     /// A `SELECT`, with the `ORDER BY` and `LIMIT` the grammar puts in it. The walk is over the
@@ -295,6 +317,10 @@ impl Lowerer<'_> {
             not_checked: Vec::new(),
             loc: self.loc(node),
         });
+        let shape = |expected| UnexpectedShape {
+            node: node.kind(),
+            expected,
+        };
         let mut tail = Tail::default();
         let mut seen = Vec::new();
         for element in node.children_with_tokens() {
@@ -306,11 +332,8 @@ impl Lowerer<'_> {
                         "DISTINCT" => SelectQuantifier::Distinct,
                         _ if is_trivia(token.kind()) => continue,
                         _ => {
-                            select.not_checked.push(crate::NotChecked {
-                                reason: NotCheckedReason::Other,
-                                tokens: vec![written(&token)],
-                                loc: self.loc_at(token.text_range()),
-                            });
+                            let part = self.unknown_word(shape(ExpectedPart::Clause), &token);
+                            select.not_checked.push(part);
                             continue;
                         }
                     };
@@ -324,14 +347,13 @@ impl Lowerer<'_> {
             };
             // A clause's place holds one: a second of its kind, which only a dialect's hook builds,
             // is kept beside the first, not put over it.
-            let again = seen.contains(&child.kind());
+            let placed = match seen.contains(&child.kind()) {
+                true => Err(shape(ExpectedPart::OnlyOne(child.kind()))),
+                false => self.clause(&child, &mut select, &mut tail),
+            };
             seen.push(child.kind());
-            if again || self.clause(&child, &mut select, &mut tail).is_none() {
-                let reason = self
-                    .dialect
-                    .reason(child.kind())
-                    .unwrap_or(NotCheckedReason::Other);
-                select.not_checked.push(self.not_checked(reason, &child));
+            if let Err(shape) = placed {
+                select.not_checked.push(self.unknown(shape, &child));
             }
         }
         Operand {
@@ -341,14 +363,18 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Puts one clause in its place. `None` for a dialect's clause, and for one of a shape this
-    /// does not expect.
-    fn clause(&self, node: &SyntaxNode, select: &mut Select, tail: &mut Tail) -> Option<()> {
+    /// Puts one clause in its place. A dialect's clause has none, nor has one of a shape this does
+    /// not expect.
+    fn clause(&self, node: &SyntaxNode, select: &mut Select, tail: &mut Tail) -> Lowered<()> {
+        let no_place = UnexpectedShape {
+            node: SyntaxKind::Select,
+            expected: ExpectedPart::Clause,
+        };
         if self.dialect.reason(node.kind()).is_some() {
-            return None;
+            return Err(no_place);
         }
         match node.kind() {
-            SyntaxKind::SelectList => select.items = self.select_list(node),
+            SyntaxKind::SelectList => self.select_list(node, select),
             SyntaxKind::FromClause => self.from(node, select),
             SyntaxKind::WhereClause => {
                 select.where_clause = Some(self.condition(node, "WHERE")?);
@@ -358,30 +384,30 @@ impl Lowerer<'_> {
             SyntaxKind::WindowClause => select.windows = Some(self.windows(node)?),
             SyntaxKind::OrderByClause => tail.order_by = Some(self.order_by(node)?),
             SyntaxKind::LimitClause => tail.limit = Some(self.limit(node)?),
-            _ => return None,
+            _ => return Err(no_place),
         }
-        Some(())
+        Ok(())
     }
 
-    fn group_by(&self, node: &SyntaxNode) -> Option<Located<Vec<Expr>>> {
+    fn group_by(&self, node: &SyntaxNode) -> Lowered<Located<Vec<Expr>>> {
         let mut cursor = Cursor::over(node);
         cursor.expect("GROUP")?;
         cursor.expect("BY")?;
         let keys = self.expr_list(&mut cursor)?;
         cursor.finish()?;
-        Some(self.located(node, keys))
+        Ok(self.located(node, keys))
     }
 
-    fn windows(&self, node: &SyntaxNode) -> Option<Located<Vec<NamedWindow>>> {
+    fn windows(&self, node: &SyntaxNode) -> Lowered<Located<Vec<NamedWindow>>> {
         let mut cursor = Cursor::over(node);
         cursor.expect("WINDOW")?;
         let mut windows = Vec::new();
         loop {
-            let window = cursor.node(SyntaxKind::NamedWindow)?;
+            let window = cursor.expect_node(SyntaxKind::NamedWindow)?;
             let mut parts = Cursor::over(&window);
             let name = self.name(&mut parts)?;
             parts.expect("AS")?;
-            let spec = self.window_spec(&parts.node(SyntaxKind::WindowSpec)?)?;
+            let spec = self.window_spec(&parts.expect_node(SyntaxKind::WindowSpec)?)?;
             parts.finish()?;
             windows.push(NamedWindow { name, spec });
             if !cursor.eat(",") {
@@ -389,7 +415,7 @@ impl Lowerer<'_> {
             }
         }
         cursor.finish()?;
-        Some(self.located(node, windows))
+        Ok(self.located(node, windows))
     }
 
     pub(super) fn located<T>(&self, node: &SyntaxNode, value: T) -> Located<T> {
@@ -400,68 +426,84 @@ impl Lowerer<'_> {
     }
 
     /// `word condition`.
-    pub(super) fn condition(&self, node: &SyntaxNode, word: &str) -> Option<Located<Expr>> {
+    pub(super) fn condition(
+        &self,
+        node: &SyntaxNode,
+        word: &'static str,
+    ) -> Lowered<Located<Expr>> {
         let mut cursor = Cursor::over(node);
         cursor.expect(word)?;
         let condition = self.operand(&mut cursor)?;
         cursor.finish()?;
-        Some(self.located(node, condition))
+        Ok(self.located(node, condition))
     }
 
-    pub(super) fn expr_list(&self, cursor: &mut Cursor) -> Option<Vec<Expr>> {
+    pub(super) fn expr_list(&self, cursor: &mut Cursor) -> Lowered<Vec<Expr>> {
         let mut items = vec![self.operand(cursor)?];
         while cursor.eat(",") {
             items.push(self.operand(cursor)?);
         }
-        Some(items)
+        Ok(items)
     }
 
-    fn select_list(&self, node: &SyntaxNode) -> Located<Vec<SelectItem>> {
-        let items = node
-            .children()
-            .map(|item| {
-                self.select_item(&item).unwrap_or_else(|| SelectItem::Expr {
-                    expr: self.expr_not_checked(&item),
-                    alias: None,
-                })
-            })
-            .collect();
-        self.located(node, items)
+    /// The items of the select list. A word between them that is no comma is kept beside them.
+    fn select_list(&self, node: &SyntaxNode, select: &mut Select) {
+        let mut cursor = Cursor::over(node);
+        let shape = cursor.unexpected(ExpectedPart::Node(SyntaxKind::SelectItem));
+        let mut items = Vec::new();
+        while let Some(element) = cursor.any() {
+            match element {
+                SyntaxElement::Node(item) => items.push(self.select_item(&item).unwrap_or_else(
+                    |shape| SelectItem::Expr {
+                        expr: self.expr_not_checked(shape, &item),
+                        alias: None,
+                    },
+                )),
+                SyntaxElement::Token(token) if token.kind() == SyntaxKind::Comma => {}
+                SyntaxElement::Token(token) => {
+                    select.not_checked.push(self.unknown_word(shape, &token));
+                }
+            }
+        }
+        select.items = self.located(node, items);
     }
 
-    fn select_item(&self, node: &SyntaxNode) -> Option<SelectItem> {
+    fn select_item(&self, node: &SyntaxNode) -> Lowered<SelectItem> {
         if node.kind() != SyntaxKind::SelectItem {
-            return None;
+            return Err(UnexpectedShape {
+                node: SyntaxKind::SelectList,
+                expected: ExpectedPart::Node(SyntaxKind::SelectItem),
+            });
         }
         let mut cursor = Cursor::over(node);
-        let item = match cursor.peek_kind()? {
-            SyntaxKind::Star | SyntaxKind::QualifiedStar | SyntaxKind::Wildcard => {
+        let item = match cursor.peek_kind() {
+            Some(SyntaxKind::Star | SyntaxKind::QualifiedStar | SyntaxKind::Wildcard) => {
                 SelectItem::Wildcard(self.star(node, &mut cursor)?)
             }
             _ => self.expr_item(&mut cursor)?,
         };
         cursor.finish()?;
-        Some(item)
+        Ok(item)
     }
 
-    fn expr_item(&self, cursor: &mut Cursor) -> Option<SelectItem> {
+    fn expr_item(&self, cursor: &mut Cursor) -> Lowered<SelectItem> {
         let expr = self.operand(cursor)?;
         let alias = match cursor.node(SyntaxKind::Alias) {
             Some(alias) => Some(self.alias(&alias)?.value),
             None => None,
         };
-        Some(SelectItem::Expr { expr, alias })
+        Ok(SelectItem::Expr { expr, alias })
     }
 
     /// `*`, `t.*` or a dialect's spelling, as the select item `node`.
-    fn star(&self, node: &SyntaxNode, cursor: &mut Cursor) -> Option<Wildcard> {
+    fn star(&self, node: &SyntaxNode, cursor: &mut Cursor) -> Lowered<Wildcard> {
         if let Some(spelled) = cursor.node(SyntaxKind::Wildcard) {
             return self.wildcard(&spelled);
         }
         let qualifier = match cursor.node(SyntaxKind::QualifiedStar) {
             Some(star) => {
                 let mut parts = Cursor::over(&star);
-                let path = views::Path::cast(parts.node(SyntaxKind::Path)?)?;
+                let path = parts.expect_node(SyntaxKind::Path)?;
                 parts.expect(".")?;
                 parts.expect("*")?;
                 parts.finish()?;
@@ -472,7 +514,7 @@ impl Lowerer<'_> {
                 None
             }
         };
-        Some(Wildcard {
+        Ok(Wildcard {
             qualifier,
             except: Vec::new(),
             replace: Vec::new(),
@@ -482,7 +524,7 @@ impl Lowerer<'_> {
 
     /// A dialect's spelling of `*`. The words between the parts are the dialect's own; what the
     /// parts mean is said by their node kinds.
-    pub(super) fn wildcard(&self, node: &SyntaxNode) -> Option<Wildcard> {
+    pub(super) fn wildcard(&self, node: &SyntaxNode) -> Lowered<Wildcard> {
         let mut cursor = Cursor::over(node);
         cursor.expect("*")?;
         let mut except = Vec::new();
@@ -507,7 +549,7 @@ impl Lowerer<'_> {
             }
         }
         cursor.finish()?;
-        Some(Wildcard {
+        Ok(Wildcard {
             qualifier: None,
             except,
             replace,
@@ -515,17 +557,28 @@ impl Lowerer<'_> {
         })
     }
 
-    fn alias(&self, node: &SyntaxNode) -> Option<Located<Ident>> {
+    fn alias(&self, node: &SyntaxNode) -> Lowered<Located<Ident>> {
         let mut cursor = Cursor::over(node);
         cursor.eat("AS");
         let name = self.name(&mut cursor)?;
         cursor.finish()?;
-        Some(self.located(node, name))
+        Ok(self.located(node, name))
     }
 
     /// The tables and joins of `FROM`. A dialect's own join is kept as not checked.
     fn from(&self, node: &SyntaxNode, select: &mut Select) {
-        for child in node.children() {
+        let mut cursor = Cursor::over(node);
+        let shape = cursor.unexpected(ExpectedPart::Table);
+        cursor.eat("FROM");
+        while let Some(element) = cursor.any() {
+            let child = match element {
+                SyntaxElement::Node(child) => child,
+                SyntaxElement::Token(token) if token.kind() == SyntaxKind::Comma => continue,
+                SyntaxElement::Token(token) => {
+                    select.not_checked.push(self.unknown_word(shape, &token));
+                    continue;
+                }
+            };
             match child.kind() {
                 SyntaxKind::TableReference => select.from.push(FromItem {
                     table: self.table_ref(&child),
@@ -534,55 +587,54 @@ impl Lowerer<'_> {
                 SyntaxKind::JoinClause if self.dialect.reason(child.kind()).is_none() => {
                     self.push_join(&child, select);
                 }
-                kind => {
-                    let reason = self.dialect.reason(kind).unwrap_or(NotCheckedReason::Other);
-                    select.not_checked.push(self.not_checked(reason, &child));
-                }
+                _ => select.not_checked.push(self.unknown(shape, &child)),
             }
         }
     }
 
     /// Puts a join after the table it follows.
     fn push_join(&self, node: &SyntaxNode, select: &mut Select) {
-        match (self.join(node), select.from.last_mut()) {
-            (Some(join), Some(item)) => item.joins.push(join),
-            _ => select
-                .not_checked
-                .push(self.not_checked(NotCheckedReason::Other, node)),
-        }
+        let no_table = UnexpectedShape {
+            node: SyntaxKind::FromClause,
+            expected: ExpectedPart::Node(SyntaxKind::TableReference),
+        };
+        let shape = match (self.join(node), select.from.last_mut()) {
+            (Ok(join), Some(item)) => return item.joins.push(join),
+            (Ok(_), None) => no_table,
+            (Err(shape), _) => shape,
+        };
+        select.not_checked.push(self.unknown(shape, node));
     }
 
     /// A table with its alias. A part this does not expect makes the whole reference not checked.
     pub(super) fn table_ref(&self, node: &SyntaxNode) -> TableRef {
         let loc = self.loc(node);
         self.table_ref_parts(node, loc.clone())
-            .unwrap_or_else(|| TableRef {
+            .unwrap_or_else(|shape| TableRef {
                 lateral: false,
-                source: self.table_not_checked(node),
+                source: self.table_not_checked(shape, node),
                 alias: None,
                 loc,
             })
     }
 
-    fn table_ref_parts(&self, node: &SyntaxNode, loc: Loc) -> Option<TableRef> {
+    fn table_ref_parts(&self, node: &SyntaxNode, loc: Loc) -> Lowered<TableRef> {
         let mut cursor = Cursor::over(node);
-        let table = cursor.any_node()?;
+        let shape = cursor.unexpected(ExpectedPart::Table);
+        let table = cursor.any_node().ok_or(shape)?;
         let source = match table.kind() {
-            SyntaxKind::Path => {
-                let path = views::Path::cast(table)?;
-                TableSource::Name(lower_path(&path, self.dialect, self.file)?)
-            }
+            SyntaxKind::Path => TableSource::Name(lower_path(&table, self.dialect, self.file)?),
             SyntaxKind::ParenthesizedQuery => {
                 TableSource::Subquery(Box::new(self.subquery(&table)))
             }
-            _ => self.table_not_checked(&table),
+            _ => self.table_not_checked(shape, &table),
         };
         let alias = match cursor.node(SyntaxKind::Alias) {
             Some(alias) => Some(self.alias(&alias)?),
             None => None,
         };
         cursor.finish()?;
-        Some(TableRef {
+        Ok(TableRef {
             lateral: false,
             source,
             alias,
@@ -591,17 +643,17 @@ impl Lowerer<'_> {
     }
 
     /// A source of no known shape, reported whole. If it holds dialect syntax, that is the reason.
-    fn table_not_checked(&self, node: &SyntaxNode) -> TableSource {
+    fn table_not_checked(&self, shape: UnexpectedShape, node: &SyntaxNode) -> TableSource {
         let reason = self
             .dialect
             .outermost_reason(node)
-            .unwrap_or(NotCheckedReason::Other);
+            .unwrap_or(NotCheckedReason::UnexpectedShape(shape));
         TableSource::NotChecked(self.not_checked(reason, node))
     }
 
-    fn join(&self, node: &SyntaxNode) -> Option<Join> {
+    fn join(&self, node: &SyntaxNode) -> Lowered<Join> {
         let mut cursor = Cursor::over(node);
-        let words = cursor.words()?;
+        let words = cursor.expect_words()?;
         let (natural, kind) = match words.strip_prefix("NATURAL ") {
             Some(kind) => (true, kind),
             None => (false, words.as_str()),
@@ -614,7 +666,7 @@ impl Lowerer<'_> {
             "CROSS JOIN" => JoinKind::Cross,
             other => JoinKind::Dialect(other.to_owned()),
         };
-        let table = self.table_ref(&cursor.node(SyntaxKind::TableReference)?);
+        let table = self.table_ref(&cursor.expect_node(SyntaxKind::TableReference)?);
         let condition = if let Some(on) = cursor.node(SyntaxKind::JoinOn) {
             Some(JoinCondition::On(self.condition(&on, "ON")?.value))
         } else if let Some(using) = cursor.node(SyntaxKind::JoinUsing) {
@@ -625,7 +677,7 @@ impl Lowerer<'_> {
             None
         };
         cursor.finish()?;
-        Some(Join {
+        Ok(Join {
             natural,
             kind,
             table,
@@ -634,22 +686,22 @@ impl Lowerer<'_> {
         })
     }
 
-    fn order_by(&self, node: &SyntaxNode) -> Option<Located<Vec<SortItem>>> {
+    fn order_by(&self, node: &SyntaxNode) -> Lowered<Located<Vec<SortItem>>> {
         let mut cursor = Cursor::over(node);
         cursor.expect("ORDER")?;
         cursor.expect("BY")?;
         let mut items = Vec::new();
         loop {
-            items.push(self.sort_item(&cursor.node(SyntaxKind::SortItem)?)?);
+            items.push(self.sort_item(&cursor.expect_node(SyntaxKind::SortItem)?)?);
             if !cursor.eat(",") {
                 break;
             }
         }
         cursor.finish()?;
-        Some(self.located(node, items))
+        Ok(self.located(node, items))
     }
 
-    fn sort_item(&self, node: &SyntaxNode) -> Option<SortItem> {
+    fn sort_item(&self, node: &SyntaxNode) -> Lowered<SortItem> {
         let mut cursor = Cursor::over(node);
         let expr = self.operand(&mut cursor)?;
         let direction = if cursor.eat("ASC") {
@@ -668,14 +720,14 @@ impl Lowerer<'_> {
             Some(NullsPlacement::Last)
         };
         cursor.finish()?;
-        Some(SortItem {
+        Ok(SortItem {
             expr,
             direction,
             nulls,
         })
     }
 
-    fn limit(&self, node: &SyntaxNode) -> Option<Limit> {
+    fn limit(&self, node: &SyntaxNode) -> Lowered<Limit> {
         let mut cursor = Cursor::over(node);
         let count = match cursor.eat("LIMIT") {
             true => Some(self.boxed_operand(&mut cursor)?),
@@ -686,14 +738,14 @@ impl Lowerer<'_> {
             false => None,
         };
         cursor.finish()?;
-        Some(Limit {
+        Ok(Limit {
             count,
             offset,
             loc: self.loc(node),
         })
     }
 
-    pub(super) fn window_spec(&self, node: &SyntaxNode) -> Option<WindowSpec> {
+    pub(super) fn window_spec(&self, node: &SyntaxNode) -> Lowered<WindowSpec> {
         let mut cursor = Cursor::over(node);
         cursor.expect("(")?;
         let partition_by = match cursor.eat("PARTITION") {
@@ -713,7 +765,7 @@ impl Lowerer<'_> {
         };
         cursor.expect(")")?;
         cursor.finish()?;
-        Some(WindowSpec {
+        Ok(WindowSpec {
             partition_by,
             order_by,
             frame,
@@ -721,13 +773,16 @@ impl Lowerer<'_> {
         })
     }
 
-    fn window_frame(&self, node: &SyntaxNode) -> Option<WindowFrame> {
+    fn window_frame(&self, node: &SyntaxNode) -> Lowered<WindowFrame> {
         let mut cursor = Cursor::over(node);
-        let units = match cursor.word()?.as_str() {
-            "ROWS" => FrameUnits::Rows,
-            "RANGE" => FrameUnits::Range,
-            "GROUPS" => FrameUnits::Groups,
-            _ => return None,
+        let units = match cursor.word().as_deref() {
+            Some("ROWS") => FrameUnits::Rows,
+            Some("RANGE") => FrameUnits::Range,
+            Some("GROUPS") => FrameUnits::Groups,
+            _ => {
+                let units = &["ROWS", "RANGE", "GROUPS"];
+                return Err(cursor.unexpected(ExpectedPart::OneOf(units)));
+            }
         };
         let between = cursor.eat("BETWEEN");
         let start = self.frame_bound(&mut cursor)?;
@@ -739,23 +794,23 @@ impl Lowerer<'_> {
             false => None,
         };
         cursor.finish()?;
-        Some(WindowFrame { units, start, end })
+        Ok(WindowFrame { units, start, end })
     }
 
-    fn frame_bound(&self, cursor: &mut Cursor) -> Option<FrameBound> {
-        let side = |cursor: &mut Cursor| match cursor.word()?.as_str() {
-            "PRECEDING" => Some(FrameSide::Preceding),
-            "FOLLOWING" => Some(FrameSide::Following),
-            _ => None,
+    fn frame_bound(&self, cursor: &mut Cursor) -> Lowered<FrameBound> {
+        let side = |cursor: &mut Cursor| match cursor.word().as_deref() {
+            Some("PRECEDING") => Ok(FrameSide::Preceding),
+            Some("FOLLOWING") => Ok(FrameSide::Following),
+            _ => Err(cursor.unexpected(ExpectedPart::OneOf(&["PRECEDING", "FOLLOWING"]))),
         };
         if cursor.eat("CURRENT") {
             cursor.expect("ROW")?;
-            return Some(FrameBound::CurrentRow);
+            return Ok(FrameBound::CurrentRow);
         }
         if cursor.eat("UNBOUNDED") {
-            return Some(FrameBound::Unbounded(side(cursor)?));
+            return Ok(FrameBound::Unbounded(side(cursor)?));
         }
         let offset = Box::new(self.operand(cursor)?);
-        Some(FrameBound::Offset(offset, side(cursor)?))
+        Ok(FrameBound::Offset(offset, side(cursor)?))
     }
 }

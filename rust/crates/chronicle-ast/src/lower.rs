@@ -6,13 +6,20 @@ use chronicle_source::{FileId, Span};
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 use chronicle_views::{self as views, AstNode};
 
-use crate::{Ident, Loc, NotChecked, NotCheckedReason, ObjectName, Quote, Statement};
+use crate::{
+    ExpectedPart, Ident, Loc, NotChecked, NotCheckedReason, ObjectName, Quote, Statement,
+    UnexpectedShape,
+};
 
 mod cursor;
 mod expr;
 mod ownership;
 mod query;
 mod statement;
+
+/// A node's value, or why the node has none: it is of a shape lowering does not know. Whoever holds
+/// the smallest part that can be kept whole turns the reason into a [`NotChecked`].
+type Lowered<T> = Result<T, UnexpectedShape>;
 
 /// What lowering needs: how to read the dialect's nodes and names, and the file locations point into.
 struct Lowerer<'a> {
@@ -39,16 +46,37 @@ impl Lowerer<'_> {
             loc: self.loc(node),
         }
     }
+
+    /// `node`, kept whole because of `shape`. If the dialect added its kind, that is the reason.
+    fn unknown(&self, shape: UnexpectedShape, node: &SyntaxNode) -> NotChecked {
+        let reason = self
+            .dialect
+            .reason(node.kind())
+            .unwrap_or(NotCheckedReason::UnexpectedShape(shape));
+        self.not_checked(reason, node)
+    }
+
+    /// One word of the syntax tree, kept because of `shape`.
+    fn unknown_word(&self, shape: UnexpectedShape, token: &SyntaxToken) -> NotChecked {
+        NotChecked {
+            reason: NotCheckedReason::UnexpectedShape(shape),
+            tokens: vec![written(token)],
+            loc: self.loc_at(token.text_range()),
+        }
+    }
 }
 
 /// Lower every statement of `parse`, reading quoted names with the dialect's `name_rules`. Never
-/// fails: a broken statement becomes
-/// [`Statement::Error`] and the statements around it still lower.
+/// fails: a broken statement becomes [`Statement::Error`], one of a shape lowering does not know
+/// [`Statement::NotChecked`], and the statements around it still lower.
 ///
-/// A statement is broken when a parse error is attributed to it or when its subtree holds an error
-/// node. A parse error belongs to a statement when it starts
+/// A statement is broken when a parse error is attributed to it or, in a parse with errors, when its
+/// subtree holds an error node. A parse error belongs to a statement when it starts
 /// inside it, or after it with only whitespace and comments in between; an error with anything
 /// else in between (a `;`, say) belongs to no statement and marks none as broken.
+///
+/// [`Statement::Error`] always stands for a syntax error: a parse without errors has none, whatever
+/// nodes a dialect's hook built.
 pub fn lower(parse: &Parse, name_rules: &NameRules, file: FileId) -> Vec<Statement> {
     let dialect = DialectNodes::of(parse, name_rules);
     let lowerer = Lowerer {
@@ -56,20 +84,19 @@ pub fn lower(parse: &Parse, name_rules: &NameRules, file: FileId) -> Vec<Stateme
         file,
     };
     let root = parse.syntax();
-    let Some(root) = views::Root::cast(root) else {
-        return Vec::new();
-    };
-    let nodes: Vec<views::Statement> = root.statements().collect();
-    let statements: Vec<TextRange> = nodes.iter().map(|n| n.syntax().text_range()).collect();
+    let has_errors = !parse.errors().is_empty();
+    // Every node is a statement but the text recovery skipped.
+    let is_skipped = |node: &SyntaxNode| has_errors && node.kind() == SyntaxKind::Error;
+    let nodes: Vec<SyntaxNode> = root.children().filter(|node| !is_skipped(node)).collect();
+    let statements: Vec<TextRange> = nodes.iter().map(SyntaxNode::text_range).collect();
     let errors = parse.errors().iter().map(|error| error.span().start());
-    let tokens = significant_tokens(root.syntax()).map(|token| token.text_range());
+    let tokens = significant_tokens(&root).map(|token| token.text_range());
     let broken = ownership::broken_statements(&statements, tokens, errors);
-    let mut lowered = nodes.iter().zip(broken).map(|(statement, broken)| {
-        let loc = loc_of(statement.syntax(), file);
-        if broken || has_error_node(statement.syntax()) {
-            return Statement::Error(loc);
+    let mut lowered = nodes.iter().zip(broken).map(|(node, broken)| {
+        if broken || (has_errors && has_error_node(node)) {
+            return Statement::Error(lowerer.loc(node));
         }
-        lowerer.statement(statement)
+        lowerer.statement(node)
     });
     let mut out = Vec::with_capacity(nodes.len());
     let mut stray: Option<TextRange> = None;
@@ -78,22 +105,25 @@ pub fn lower(parse: &Parse, name_rules: &NameRules, file: FileId) -> Vec<Stateme
             out.push(Statement::Error(Loc(Span { file, range })));
         }
     };
-    for element in root.syntax().children_with_tokens() {
+    for element in root.children_with_tokens() {
         match element {
-            SyntaxElement::Node(node) if views::Statement::cast(node.clone()).is_some() => {
+            SyntaxElement::Node(node) if !is_skipped(&node) => {
                 flush(&mut stray, &mut out);
                 out.extend(lowered.next());
             }
-            SyntaxElement::Token(token)
-                if matches!(
-                    token.kind(),
-                    SyntaxKind::Whitespace | SyntaxKind::LineComment | SyntaxKind::BlockComment
-                ) => {}
+            SyntaxElement::Token(token) if cursor::is_trivia(token.kind()) => {}
             SyntaxElement::Token(token) if parse.is_separator(&token) => {
                 flush(&mut stray, &mut out);
             }
-            other => {
-                let range = other.text_range();
+            SyntaxElement::Token(token) if !has_errors => {
+                let shape = UnexpectedShape {
+                    node: root.kind(),
+                    expected: ExpectedPart::Statement,
+                };
+                out.push(Statement::NotChecked(lowerer.unknown_word(shape, &token)));
+            }
+            skipped => {
+                let range = skipped.text_range();
                 stray = Some(stray.map_or(range, |so_far| so_far.cover(range)));
             }
         }
@@ -196,29 +226,32 @@ fn with_parentheses(node: &SyntaxNode) -> TextRange {
     }
 }
 
-fn lower_path(path: &views::Path, dialect: &DialectNodes<'_>, file: FileId) -> Option<ObjectName> {
-    let segments: Vec<views::NameRef> = path.segments().collect();
-    let names: Vec<(String, SyntaxNode)> = if segments.is_empty() {
-        path.defined_segments()
-            .map(|name| Some((name.text()?, name.syntax().clone())))
-            .collect::<Option<Vec<_>>>()?
-    } else {
-        segments
-            .iter()
-            .map(|name| Some((name.text()?, name.syntax().clone())))
-            .collect::<Option<Vec<_>>>()?
+/// The name in a `Path` node: names that refer to something or, in a definition, ones that define it.
+fn lower_path(path: &SyntaxNode, dialect: &DialectNodes<'_>, file: FileId) -> Lowered<ObjectName> {
+    let no_name = |node: &SyntaxNode| UnexpectedShape {
+        node: node.kind(),
+        expected: ExpectedPart::Name,
     };
-    let parts: Vec<Ident> = names
-        .into_iter()
-        .flat_map(|(text, node)| lower_name_part(text, &node, dialect, file))
+    let mut names: Vec<(Option<String>, SyntaxNode)> = views::children::<views::NameRef>(path)
+        .map(|name| (name.text(), name.syntax().clone()))
         .collect();
-    if parts.is_empty() {
-        return None;
+    if names.is_empty() {
+        names = views::children::<views::Name>(path)
+            .map(|name| (name.text(), name.syntax().clone()))
+            .collect();
     }
-    Some(ObjectName {
+    let mut parts: Vec<Ident> = Vec::with_capacity(names.len());
+    for (text, node) in names {
+        let text = text.ok_or_else(|| no_name(&node))?;
+        parts.extend(lower_name_part(text, &node, dialect, file));
+    }
+    if parts.is_empty() {
+        return Err(no_name(path));
+    }
+    Ok(ObjectName {
         parts,
-        written: written_text(path.syntax()),
-        loc: loc_of(path.syntax(), file),
+        written: written_text(path),
+        loc: loc_of(path, file),
     })
 }
 

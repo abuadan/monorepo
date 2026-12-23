@@ -1,6 +1,8 @@
 //! Turning parts that are not analysed yet into note-level diagnostics.
 
-use chronicle_ast::{Clause, DialectForm, NotChecked, NotCheckedReason, StatementKind};
+use chronicle_ast::{
+    Clause, DialectForm, ExpectedPart, NotChecked, NotCheckedReason, StatementKind, UnexpectedShape,
+};
 use chronicle_diagnostics::{Code, Diagnostic, Label, Severity};
 use chronicle_source::Span;
 
@@ -61,7 +63,7 @@ fn message(reason: &NotCheckedReason) -> String {
             construct,
             form,
         } => dialect_message(dialect, construct, *form),
-        NotCheckedReason::Other => "this part of the SQL is not checked yet".to_owned(),
+        NotCheckedReason::UnexpectedShape(shape) => shape_message(*shape),
     }
 }
 
@@ -97,6 +99,34 @@ fn dialect_message(dialect: &str, construct: &str, form: DialectForm) -> String 
     format!("{dialect} `{name}` {noun} is not checked: the dialect declares no lowering for it")
 }
 
+/// "this part of the SQL is not checked: Chronicle does not know this form of `InsertStatement` (it
+/// looked for `INTO`)". It says what Chronicle lacks, never that the SQL is wrong.
+fn shape_message(UnexpectedShape { node, expected }: UnexpectedShape) -> String {
+    let looked_for = match expected {
+        ExpectedPart::Word(word) => format!("`{word}`"),
+        ExpectedPart::OneOf(words) => {
+            let words: Vec<String> = words.iter().map(|word| format!("`{word}`")).collect();
+            format!("one of {}", words.join(", "))
+        }
+        ExpectedPart::AnyWord => "a keyword or symbol".to_owned(),
+        ExpectedPart::Node(kind) => format!("a `{kind:?}`"),
+        ExpectedPart::OnlyOne(kind) => format!("only one `{kind:?}`"),
+        ExpectedPart::Statement => "a statement".to_owned(),
+        ExpectedPart::QueryBody => "a query".to_owned(),
+        ExpectedPart::Clause => "a clause of a `SELECT`".to_owned(),
+        ExpectedPart::Table => "a table or a join".to_owned(),
+        ExpectedPart::ColumnOrConstraint => "a column or a constraint".to_owned(),
+        ExpectedPart::Expression => "an expression".to_owned(),
+        ExpectedPart::Literal => "a number, a string or a parameter".to_owned(),
+        ExpectedPart::Name => "a name".to_owned(),
+        ExpectedPart::End => "nothing more".to_owned(),
+    };
+    format!(
+        "this part of the SQL is not checked: Chronicle does not know this form of `{node:?}` \
+         (it looked for {looked_for})"
+    )
+}
+
 fn statement_word(kind: StatementKind) -> &'static str {
     match kind {
         StatementKind::Insert => "`INSERT`",
@@ -106,7 +136,6 @@ fn statement_word(kind: StatementKind) -> &'static str {
         StatementKind::Alter => "`ALTER`",
         StatementKind::Drop => "`DROP`",
         StatementKind::Truncate => "`TRUNCATE`",
-        StatementKind::CreateTable => "`CREATE TABLE`",
         StatementKind::CreateSchema => "`CREATE SCHEMA`",
         StatementKind::CreateIndex => "`CREATE INDEX`",
         StatementKind::CreateSequence => "`CREATE SEQUENCE`",
@@ -150,5 +179,36 @@ mod tests {
         assert_eq!(diagnostic.severity, Severity::Note);
         assert_eq!(diagnostic.code.as_str(), "chronicle::bind::not_checked");
         assert_eq!(diagnostic.message, "`WITH` queries are not checked yet");
+    }
+
+    /// It says what Chronicle lacks, never that the SQL is wrong.
+    #[test]
+    fn a_part_of_an_unknown_shape_says_what_lowering_looked_for() {
+        use chronicle_ast::SyntaxKind;
+        let looked_for = |expected| {
+            message(&NotCheckedReason::UnexpectedShape(UnexpectedShape {
+                node: SyntaxKind::InsertStatement,
+                expected,
+            }))
+        };
+        assert_eq!(
+            looked_for(ExpectedPart::Word("INTO")),
+            "this part of the SQL is not checked: Chronicle does not know this form of \
+             `InsertStatement` (it looked for `INTO`)"
+        );
+        for (expected, text) in [
+            (
+                ExpectedPart::OneOf(&["ROWS", "RANGE"]),
+                "one of `ROWS`, `RANGE`",
+            ),
+            (ExpectedPart::Node(SyntaxKind::Path), "a `Path`"),
+            (ExpectedPart::End, "nothing more"),
+        ] {
+            let message = looked_for(expected);
+            assert!(
+                message.ends_with(&format!("(it looked for {text})")),
+                "{message}"
+            );
+        }
     }
 }

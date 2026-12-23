@@ -93,6 +93,10 @@ fn check(sql: &str, dialect: &Dialect) -> bool {
         return false;
     }
     let statements = chronicle::ast::lower(&parsed, dialect.name_rules(), FileId(0));
+    let is_error = |statement: &chronicle::ast::Statement| {
+        matches!(statement, chronicle::ast::Statement::Error(_))
+    };
+    assert!(!statements.iter().any(is_error), "`{sql}`: {statements:?}");
     // The model holds what the CLI counts: every table bound, and every part not checked.
     let model = chronicle::binder::bind(
         &statements,

@@ -1417,7 +1417,10 @@ fn a_use_or_comment_with_a_part_not_checked_is_one_part() {
     };
     let left_over = || {
         vec![NotChecked {
-            reason: NotCheckedReason::Other,
+            reason: NotCheckedReason::UnexpectedShape(chronicle_ast::UnexpectedShape {
+                node: chronicle_ast::SyntaxKind::Path,
+                expected: chronicle_ast::ExpectedPart::End,
+            }),
             tokens: vec!["X".to_owned()],
             loc: no_loc(),
         }]

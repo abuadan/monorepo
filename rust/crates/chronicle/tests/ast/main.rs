@@ -18,7 +18,7 @@ mod built;
 mod equality;
 mod nodes;
 mod queries;
-
+mod shapes;
 mod statements;
 
 /// A dialect over ANSI, with `lexical` as its lexing.

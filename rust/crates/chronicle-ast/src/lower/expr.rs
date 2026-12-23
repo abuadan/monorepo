@@ -6,13 +6,16 @@
 
 use chronicle_parser::operators::{Assoc, Level, Operand, Position};
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, with_room};
+use chronicle_views::AstNode;
 
-use super::cursor::Cursor;
-use super::{Lowerer, lower_ident, lower_path, significant_tokens, with_parentheses, written};
+use super::cursor::{Cursor, is_literal};
+use super::{
+    Lowered, Lowerer, lower_ident, lower_path, significant_tokens, with_parentheses, written,
+};
 use crate::{
-    Arg, BinaryOp, Call, CallPart, CastStyle, Chain, Expr, ExprKind, Ident, InSet, IsTest, Link,
-    Literal, LiteralKind, Loc, Located, NotCheckedReason, ObjectName, Over, Quantifier, Query,
-    SetQuantifier, StructField, TypeName, UnaryOp, WhenBranch, Wildcard,
+    Arg, BinaryOp, Call, CallPart, CastStyle, Chain, ExpectedPart, Expr, ExprKind, Ident, InSet,
+    IsTest, Link, Literal, LiteralKind, Loc, Located, ObjectName, Over, Quantifier, Query,
+    SetQuantifier, StructField, TypeName, UnaryOp, UnexpectedShape, WhenBranch, Wildcard,
 };
 
 impl Lowerer<'_> {
@@ -25,14 +28,14 @@ impl Lowerer<'_> {
         // One expression in parentheses is that expression; more than one is a row.
         if node.kind() == SyntaxKind::ParenthesizedExpression {
             return match self.bracketed(node) {
-                Some(mut items) if items.len() == 1 => items.remove(0),
-                Some(items) => self.at(node, ExprKind::Row(items)),
-                None => self.expr_not_checked(node),
+                Ok(mut items) if items.len() == 1 => items.remove(0),
+                Ok(items) => self.at(node, ExprKind::Row(items)),
+                Err(shape) => self.expr_not_checked(shape, node),
             };
         }
         match self.expr_kind(node) {
-            Some(kind) => self.at(node, kind),
-            None => self.expr_not_checked(node),
+            Ok(kind) => self.at(node, kind),
+            Err(shape) => self.expr_not_checked(shape, node),
         }
     }
 
@@ -43,44 +46,54 @@ impl Lowerer<'_> {
         }
     }
 
-    /// `node`, where an expression stands, kept as not checked.
-    pub(super) fn expr_not_checked(&self, node: &SyntaxNode) -> Expr {
-        let reason = self
-            .dialect
-            .reason(node.kind())
-            .unwrap_or(NotCheckedReason::Other);
-        self.at(node, ExprKind::NotChecked(self.not_checked(reason, node)))
+    /// `node`, where an expression stands, kept as not checked because of `shape`.
+    pub(super) fn expr_not_checked(&self, shape: UnexpectedShape, node: &SyntaxNode) -> Expr {
+        self.at(node, ExprKind::NotChecked(self.unknown(shape, node)))
+    }
+
+    /// As [`Self::operand`], when one comes next.
+    fn optional_operand(&self, cursor: &mut Cursor) -> Lowered<Option<Expr>> {
+        let next = cursor.peek_kind();
+        match next.is_some_and(|kind| is_literal(kind) || chronicle_views::Expr::can_cast(kind)) {
+            true => self.operand(cursor).map(Some),
+            false => Ok(None),
+        }
     }
 
     /// The next operand: an expression node or a literal token.
-    pub(super) fn operand(&self, cursor: &mut Cursor) -> Option<Expr> {
+    pub(super) fn operand(&self, cursor: &mut Cursor) -> Lowered<Expr> {
         if let Some(node) = cursor.expr_node() {
-            return Some(self.expr(&node));
+            return Ok(self.expr(&node));
+        }
+        if !cursor.peek_kind().is_some_and(is_literal) {
+            return Err(cursor.unexpected(ExpectedPart::Expression));
         }
         let (literal, loc) = self.literal(cursor)?;
-        Some(Expr {
+        Ok(Expr {
             kind: ExprKind::Literal(literal),
             loc,
         })
     }
 
     /// The next operand at its location as written, with the brackets around it.
-    pub(super) fn operand_as_written(&self, cursor: &mut Cursor) -> Option<Located<Expr>> {
+    pub(super) fn operand_as_written(&self, cursor: &mut Cursor) -> Lowered<Located<Expr>> {
         if let Some(node) = cursor.expr_node() {
-            return Some(self.located(&node, self.expr(&node)));
+            return Ok(self.located(&node, self.expr(&node)));
         }
         let value = self.operand(cursor)?;
         let loc = value.loc.clone();
-        Some(Located { value, loc })
+        Ok(Located { value, loc })
     }
 
-    pub(super) fn boxed_operand(&self, cursor: &mut Cursor) -> Option<Box<Expr>> {
+    pub(super) fn boxed_operand(&self, cursor: &mut Cursor) -> Lowered<Box<Expr>> {
         self.operand(cursor).map(Box::new)
     }
 
     /// The next literal, with the `UESCAPE` clause that may follow it.
-    fn literal(&self, cursor: &mut Cursor) -> Option<(Literal, Loc)> {
-        let token = cursor.literal()?;
+    fn literal(&self, cursor: &mut Cursor) -> Lowered<(Literal, Loc)> {
+        let token = cursor
+            .literal()
+            .ok_or_else(|| cursor.unexpected(ExpectedPart::Literal))?;
         let kind = match token.kind() {
             SyntaxKind::Number => LiteralKind::Number,
             SyntaxKind::Parameter => LiteralKind::Parameter,
@@ -90,7 +103,11 @@ impl Lowerer<'_> {
         let uescape = match cursor.node(SyntaxKind::UescapeClause) {
             Some(clause) => {
                 range = range.cover(clause.text_range());
-                Some(string_in(&clause)?.text().to_owned())
+                let escape = string_in(&clause).ok_or(UnexpectedShape {
+                    node: clause.kind(),
+                    expected: ExpectedPart::Literal,
+                })?;
+                Some(escape.text().to_owned())
             }
             None => None,
         };
@@ -99,18 +116,19 @@ impl Lowerer<'_> {
             written: token.text().to_owned(),
             uescape,
         };
-        Some((literal, self.loc_at(range)))
+        Ok((literal, self.loc_at(range)))
     }
 
-    /// `None` when the node has a shape this does not expect.
+    /// The value of an expression node of a kind of its own.
     ///
     /// Only a dispatch: this is on the stack once per nesting level, and an unoptimised build gives
     /// every arm's values room in its frame, so each construct is read in a method of its own.
-    fn expr_kind(&self, node: &SyntaxNode) -> Option<ExprKind> {
-        if self.dialect.reason(node.kind()).is_some() {
-            return None;
-        }
+    fn expr_kind(&self, node: &SyntaxNode) -> Lowered<ExprKind> {
         let mut cursor = Cursor::over(node);
+        let unknown = cursor.unexpected(ExpectedPart::Expression);
+        if self.dialect.reason(node.kind()).is_some() {
+            return Err(unknown);
+        }
         let kind = match node.kind() {
             SyntaxKind::ColumnRef => self.column(&mut cursor),
             SyntaxKind::BinaryExpression => self.infix(node, &mut cursor),
@@ -129,107 +147,109 @@ impl Lowerer<'_> {
             SyntaxKind::TypedLiteralExpr => self.typed_literal(&mut cursor),
             SyntaxKind::ArrayExpr => self.array(&mut cursor),
             SyntaxKind::StructExpr => self.structure(&mut cursor),
-            _ => None,
-        };
+            _ => Err(unknown),
+        }?;
         cursor.finish()?;
-        kind
+        Ok(kind)
     }
 
     /// `-x`, `NOT x`.
-    fn prefix(&self, cursor: &mut Cursor) -> Option<ExprKind> {
-        let op = match cursor.words()?.as_str() {
+    fn prefix(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
+        let op = match cursor.expect_words()?.as_str() {
             "+" => UnaryOp::Plus,
             "-" => UnaryOp::Minus,
             "NOT" => UnaryOp::Not,
             other => UnaryOp::DialectPrefix(other.to_owned()),
         };
         let operand = self.boxed_operand(cursor)?;
-        Some(ExprKind::Unary { op, operand })
+        Ok(ExprKind::Unary { op, operand })
     }
 
-    fn postfix(&self, cursor: &mut Cursor) -> Option<ExprKind> {
+    fn postfix(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
         let operand = self.boxed_operand(cursor)?;
-        Some(postfix(operand, &cursor.words()?))
+        Ok(postfix(operand, &cursor.expect_words()?))
     }
 
-    fn scalar_subquery(&self, node: &SyntaxNode, cursor: &mut Cursor) -> Option<ExprKind> {
+    fn scalar_subquery(&self, node: &SyntaxNode, cursor: &mut Cursor) -> Lowered<ExprKind> {
         cursor.expect("(")?;
-        let query = Box::new(self.query(&cursor.node(SyntaxKind::Query)?, self.loc(node)));
+        let query = Box::new(self.query(&cursor.expect_node(SyntaxKind::Query)?, self.loc(node)));
         cursor.expect(")")?;
-        Some(ExprKind::Subquery(query))
+        Ok(ExprKind::Subquery(query))
     }
 
-    fn window_call(&self, cursor: &mut Cursor) -> Option<ExprKind> {
-        let call = self.call(&mut Cursor::over(&cursor.node(SyntaxKind::CallExpr)?))?;
+    fn window_call(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
+        let call = self.call(&mut Cursor::over(
+            &cursor.expect_node(SyntaxKind::CallExpr)?,
+        ))?;
         cursor.expect("OVER")?;
         let over = match cursor.node(SyntaxKind::WindowSpec) {
             Some(spec) => Over::Spec(Box::new(self.window_spec(&spec)?)),
             None => Over::Name(self.name(cursor)?),
         };
-        Some(ExprKind::WindowCall { call, over })
+        Ok(ExprKind::WindowCall { call, over })
     }
 
-    fn cast(&self, cursor: &mut Cursor) -> Option<ExprKind> {
+    fn cast(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
         cursor.expect("CAST")?;
         cursor.expect("(")?;
         let operand = self.boxed_operand(cursor)?;
         cursor.expect("AS")?;
-        let data_type = self.type_name(&cursor.node(SyntaxKind::DataType)?);
+        let data_type = self.type_name(&cursor.expect_node(SyntaxKind::DataType)?);
         cursor.expect(")")?;
-        Some(ExprKind::Cast {
+        Ok(ExprKind::Cast {
             operand,
             data_type,
             style: CastStyle::Function,
         })
     }
 
-    fn extract(&self, cursor: &mut Cursor) -> Option<ExprKind> {
+    fn extract(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
         cursor.expect("EXTRACT")?;
         cursor.expect("(")?;
         let field = self.name(cursor)?;
         cursor.expect("FROM")?;
         let source = self.boxed_operand(cursor)?;
         cursor.expect(")")?;
-        Some(ExprKind::Extract { field, source })
+        Ok(ExprKind::Extract { field, source })
     }
 
-    fn quantified(&self, cursor: &mut Cursor) -> Option<ExprKind> {
-        let quantifier = match cursor.word()?.as_str() {
-            "ANY" => Quantifier::Any,
-            "ALL" => Quantifier::All,
-            "SOME" => Quantifier::Some,
-            _ => return None,
+    fn quantified(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
+        let quantifier = match cursor.word().as_deref() {
+            Some("ANY") => Quantifier::Any,
+            Some("ALL") => Quantifier::All,
+            Some("SOME") => Quantifier::Some,
+            _ => return Err(cursor.unexpected(ExpectedPart::OneOf(&["ANY", "ALL", "SOME"]))),
         };
         cursor.expect("(")?;
         let operand = Box::new(self.query_or_operand(cursor)?);
         cursor.expect(")")?;
-        Some(ExprKind::Quantified {
+        Ok(ExprKind::Quantified {
             quantifier,
             operand,
         })
     }
 
-    fn interval(&self, cursor: &mut Cursor) -> Option<ExprKind> {
+    fn interval(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
         cursor.expect("INTERVAL")?;
         let (value, _) = self.literal(cursor)?;
         let unit = cursor.words();
-        Some(ExprKind::Interval { value, unit })
+        Ok(ExprKind::Interval { value, unit })
     }
 
-    fn typed_literal(&self, cursor: &mut Cursor) -> Option<ExprKind> {
-        let type_name = cursor.words()?;
+    fn typed_literal(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
+        let type_name = cursor.expect_words()?;
         let (value, _) = self.literal(cursor)?;
-        Some(ExprKind::TypedLiteral { type_name, value })
+        Ok(ExprKind::TypedLiteral { type_name, value })
     }
 
-    fn array(&self, cursor: &mut Cursor) -> Option<ExprKind> {
+    fn array(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
         cursor.expect("ARRAY")?;
         cursor.expect("[")?;
         let items = self.list_until(cursor, "]", |cursor| self.operand(cursor))?;
-        Some(ExprKind::Array(items))
+        Ok(ExprKind::Array(items))
     }
 
-    fn structure(&self, cursor: &mut Cursor) -> Option<ExprKind> {
+    fn structure(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
         cursor.expect("STRUCT")?;
         cursor.expect("(")?;
         let fields = self.list_until(cursor, ")", |cursor| {
@@ -238,55 +258,58 @@ impl Lowerer<'_> {
                 true => Some(self.name(cursor)?),
                 false => None,
             };
-            Some(StructField { expr, name })
+            Ok(StructField { expr, name })
         })?;
-        Some(ExprKind::Struct(fields))
+        Ok(ExprKind::Struct(fields))
     }
 
     /// The items of a comma-separated list, up to and with the token `close`; possibly none.
     pub(super) fn list_until<T>(
         &self,
         cursor: &mut Cursor,
-        close: &str,
-        mut item: impl FnMut(&mut Cursor) -> Option<T>,
-    ) -> Option<Vec<T>> {
+        close: &'static str,
+        mut item: impl FnMut(&mut Cursor) -> Lowered<T>,
+    ) -> Lowered<Vec<T>> {
         let mut items = Vec::new();
         if cursor.eat(close) {
-            return Some(items);
+            return Ok(items);
         }
         loop {
             items.push(item(cursor)?);
             if !cursor.eat(",") {
                 cursor.expect(close)?;
-                return Some(items);
+                return Ok(items);
             }
         }
     }
 
     /// The expressions between the parentheses of a `ParenthesizedExpression`.
-    fn bracketed(&self, node: &SyntaxNode) -> Option<Vec<Expr>> {
+    fn bracketed(&self, node: &SyntaxNode) -> Lowered<Vec<Expr>> {
         let mut cursor = Cursor::over(node);
         cursor.expect("(")?;
         let items = self.list_until(&mut cursor, ")", |cursor| self.operand(cursor))?;
         cursor.finish()?;
-        Some(items)
+        Ok(items)
     }
 
     /// A column's name. Each segment is one part, whatever its quote.
-    fn column(&self, cursor: &mut Cursor) -> Option<ExprKind> {
-        let name = self.column_path(&cursor.node(SyntaxKind::Path)?)?;
-        Some(ExprKind::Column(name))
+    fn column(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
+        let name = self.column_path(&cursor.expect_node(SyntaxKind::Path)?)?;
+        Ok(ExprKind::Column(name))
     }
 
     /// The name of a column, in a `Path` node.
-    pub(super) fn column_path(&self, node: &SyntaxNode) -> Option<ObjectName> {
+    pub(super) fn column_path(&self, node: &SyntaxNode) -> Lowered<ObjectName> {
         let parts = chronicle_views::children::<chronicle_views::NameRef>(node)
-            .map(|name| self.ident(chronicle_views::AstNode::syntax(&name)))
-            .collect::<Option<Vec<_>>>()?;
+            .map(|name| self.ident(name.syntax()))
+            .collect::<Lowered<Vec<_>>>()?;
         if parts.is_empty() {
-            return None;
+            return Err(UnexpectedShape {
+                node: node.kind(),
+                expected: ExpectedPart::Name,
+            });
         }
-        Some(ObjectName {
+        Ok(ObjectName {
             parts,
             written: super::written_text(node),
             loc: self.loc(node),
@@ -294,15 +317,22 @@ impl Lowerer<'_> {
     }
 
     /// The next name, one that refers to something or one that defines it.
-    pub(super) fn name(&self, cursor: &mut Cursor) -> Option<Ident> {
-        let node = cursor
+    pub(super) fn name(&self, cursor: &mut Cursor) -> Lowered<Ident> {
+        self.optional_name(cursor)?
+            .ok_or_else(|| cursor.unexpected(ExpectedPart::Name))
+    }
+
+    /// As [`Self::name`], when one comes next.
+    pub(super) fn optional_name(&self, cursor: &mut Cursor) -> Lowered<Option<Ident>> {
+        cursor
             .node(SyntaxKind::Name)
-            .or_else(|| cursor.node(SyntaxKind::NameRef))?;
-        self.ident(&node)
+            .or_else(|| cursor.node(SyntaxKind::NameRef))
+            .map(|node| self.ident(&node))
+            .transpose()
     }
 
     /// The name in a `Name` or `NameRef` node.
-    pub(super) fn ident(&self, node: &SyntaxNode) -> Option<Ident> {
+    pub(super) fn ident(&self, node: &SyntaxNode) -> Lowered<Ident> {
         let token = node
             .children_with_tokens()
             .filter_map(SyntaxElement::into_token)
@@ -311,8 +341,12 @@ impl Lowerer<'_> {
                     token.kind(),
                     SyntaxKind::Identifier | SyntaxKind::QuotedIdentifier
                 )
+            })
+            .ok_or(UnexpectedShape {
+                node: node.kind(),
+                expected: ExpectedPart::Name,
             })?;
-        Some(lower_ident(
+        Ok(lower_ident(
             token.text().to_owned(),
             node,
             self.dialect,
@@ -322,22 +356,22 @@ impl Lowerer<'_> {
 
     /// `a op b op c`, one flat chain, or the operators whose right side is not one more operand:
     /// `x::type`, `x IN (...)` and `x LIKE pattern`.
-    fn infix(&self, node: &SyntaxNode, cursor: &mut Cursor) -> Option<ExprKind> {
+    fn infix(&self, node: &SyntaxNode, cursor: &mut Cursor) -> Lowered<ExprKind> {
         let first = self.boxed_operand(cursor)?;
-        let words = cursor.words()?;
+        let words = cursor.expect_words()?;
         let negated = words.starts_with("NOT ");
         match words.as_str() {
-            "::" => Some(ExprKind::Cast {
+            "::" => Ok(ExprKind::Cast {
                 operand: first,
-                data_type: self.type_name(&cursor.node(SyntaxKind::DataType)?),
+                data_type: self.type_name(&cursor.expect_node(SyntaxKind::DataType)?),
                 style: CastStyle::DoubleColon,
             }),
-            "IN" | "NOT IN" => Some(ExprKind::In {
+            "IN" | "NOT IN" => Ok(ExprKind::In {
                 operand: first,
                 negated,
                 set: self.in_set(cursor)?,
             }),
-            "LIKE" | "NOT LIKE" => Some(ExprKind::Like {
+            "LIKE" | "NOT LIKE" => Ok(ExprKind::Like {
                 operand: first,
                 negated,
                 pattern: self.boxed_operand(cursor)?,
@@ -356,7 +390,7 @@ impl Lowerer<'_> {
         first: Expr,
         words: &str,
         cursor: &mut Cursor,
-    ) -> Option<ExprKind> {
+    ) -> Lowered<ExprKind> {
         let mut links = vec![self.link(words, cursor)?];
         while let Some(words) = cursor.words() {
             links.push(self.link(&words, cursor)?);
@@ -372,7 +406,7 @@ impl Lowerer<'_> {
                 .zip(operator(&links))
                 .is_some_and(|(before, after)| self.join_one_chain(&before, &after))
         };
-        Some(ExprKind::Binary(match first {
+        Ok(ExprKind::Binary(match first {
             Expr {
                 kind: ExprKind::Binary(mut inner),
                 ..
@@ -387,8 +421,8 @@ impl Lowerer<'_> {
         }))
     }
 
-    fn link(&self, words: &str, cursor: &mut Cursor) -> Option<Link<Expr, BinaryOp>> {
-        Some(Link {
+    fn link(&self, words: &str, cursor: &mut Cursor) -> Lowered<Link<Expr, BinaryOp>> {
+        Ok(Link {
             operator: BinaryOp::from_words(words),
             operand: self.operand(cursor)?,
         })
@@ -409,46 +443,42 @@ impl Lowerer<'_> {
         })
     }
 
-    fn in_set(&self, cursor: &mut Cursor) -> Option<InSet> {
-        match cursor.peek_kind()? {
-            SyntaxKind::ParenthesizedExpression => {
-                let list = cursor.any_node()?;
-                Some(InSet::List(self.bracketed(&list)?))
-            }
-            SyntaxKind::SubqueryExpr => {
-                let query = cursor.any_node()?;
-                Some(InSet::Subquery(Box::new(self.subquery(&query))))
-            }
-            _ => Some(InSet::Expr(self.boxed_operand(cursor)?)),
+    fn in_set(&self, cursor: &mut Cursor) -> Lowered<InSet> {
+        if let Some(list) = cursor.node(SyntaxKind::ParenthesizedExpression) {
+            return Ok(InSet::List(self.bracketed(&list)?));
         }
+        if let Some(query) = cursor.node(SyntaxKind::SubqueryExpr) {
+            return Ok(InSet::Subquery(Box::new(self.subquery(&query))));
+        }
+        Ok(InSet::Expr(self.boxed_operand(cursor)?))
     }
 
-    fn ternary(&self, cursor: &mut Cursor) -> Option<ExprKind> {
+    fn ternary(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
         let operand = self.boxed_operand(cursor)?;
-        let words = cursor.words()?;
+        let words = cursor.expect_words()?;
         let negated = words.starts_with("NOT ");
         let second = self.boxed_operand(cursor)?;
-        let separator = cursor.words()?;
+        let separator = cursor.expect_words()?;
         let third = self.boxed_operand(cursor)?;
         match (words.as_str(), separator.as_str()) {
-            ("BETWEEN" | "NOT BETWEEN", "AND") => Some(ExprKind::Between {
+            ("BETWEEN" | "NOT BETWEEN", "AND") => Ok(ExprKind::Between {
                 operand,
                 negated,
                 low: second,
                 high: third,
             }),
-            ("LIKE" | "NOT LIKE", "ESCAPE") => Some(ExprKind::Like {
+            ("LIKE" | "NOT LIKE", "ESCAPE") => Ok(ExprKind::Like {
                 operand,
                 negated,
                 pattern: second,
                 escape: Some(third),
             }),
-            _ => None,
+            _ => Err(cursor.unexpected(ExpectedPart::OneOf(&["BETWEEN", "LIKE"]))),
         }
     }
 
     /// A call, or `EXISTS (query)`, which the grammar reads as a call of a function named `EXISTS`.
-    fn call_or_exists(&self, cursor: &mut Cursor) -> Option<ExprKind> {
+    fn call_or_exists(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
         let mut call = self.call(cursor)?;
         let is_exists = call.quantifier.is_none()
             && matches!(call.function.parts.as_slice(), [name]
@@ -458,32 +488,31 @@ impl Lowerer<'_> {
                 Some(Arg::Expr(Expr {
                     kind: ExprKind::Subquery(query),
                     ..
-                })) => return Some(ExprKind::Exists(query)),
+                })) => return Ok(ExprKind::Exists(query)),
                 other => call.args.extend(other),
             }
         }
-        Some(ExprKind::Call(call))
+        Ok(ExprKind::Call(call))
     }
 
-    fn call(&self, cursor: &mut Cursor) -> Option<Call> {
-        let path = chronicle_views::AstNode::cast(cursor.node(SyntaxKind::Path)?)?;
+    fn call(&self, cursor: &mut Cursor) -> Lowered<Call> {
+        let path = cursor.expect_node(SyntaxKind::Path)?;
         let function = lower_path(&path, self.dialect, self.file)?;
-        let mut args = Cursor::over(&cursor.node(SyntaxKind::ArgList)?);
+        let mut args = Cursor::over(&cursor.expect_node(SyntaxKind::ArgList)?);
         args.expect("(")?;
         let quantifier = self.set_quantifier(&mut args);
         let arguments = self.list_until(&mut args, ")", |cursor| self.arg(cursor))?;
         args.finish()?;
-        Some(Call {
+        Ok(Call {
             function,
             quantifier,
             args: arguments,
         })
     }
 
-    fn arg(&self, cursor: &mut Cursor) -> Option<Arg> {
-        if cursor.peek_kind() == Some(SyntaxKind::Star) {
-            let range = cursor.star()?;
-            return Some(Arg::Wildcard(Wildcard {
+    fn arg(&self, cursor: &mut Cursor) -> Lowered<Arg> {
+        if let Some(range) = cursor.star() {
+            return Ok(Arg::Wildcard(Wildcard {
                 qualifier: None,
                 except: Vec::new(),
                 replace: Vec::new(),
@@ -491,19 +520,19 @@ impl Lowerer<'_> {
             }));
         }
         if let Some(node) = cursor.node(SyntaxKind::Wildcard) {
-            return Some(Arg::Wildcard(self.wildcard(&node)?));
+            return Ok(Arg::Wildcard(self.wildcard(&node)?));
         }
-        Some(Arg::Expr(self.query_or_operand(cursor)?))
+        Ok(Arg::Expr(self.query_or_operand(cursor)?))
     }
 
     /// An operand, or a query whose brackets are the call's own, as in `EXISTS (SELECT 1)`.
-    fn query_or_operand(&self, cursor: &mut Cursor) -> Option<Expr> {
+    fn query_or_operand(&self, cursor: &mut Cursor) -> Lowered<Expr> {
         let Some(node) = cursor.node(SyntaxKind::Query) else {
             return self.operand(cursor);
         };
         let loc = self.loc_at(with_parentheses(&node));
         let query: Query = self.query(&node, loc.clone());
-        Some(Expr {
+        Ok(Expr {
             kind: ExprKind::Subquery(Box::new(query)),
             loc,
         })
@@ -520,25 +549,30 @@ impl Lowerer<'_> {
     }
 
     /// `TRIM(LEADING 'x' FROM a)`: a word, then keywords and arguments in brackets.
-    fn keyword_call(&self, cursor: &mut Cursor) -> Option<ExprKind> {
-        let function = cursor.word()?;
+    fn keyword_call(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
+        let word = |cursor: &mut Cursor| {
+            cursor
+                .word()
+                .ok_or_else(|| cursor.unexpected(ExpectedPart::AnyWord))
+        };
+        let function = word(cursor)?;
         cursor.expect("(")?;
         let mut parts = Vec::new();
         while !cursor.eat(")") {
             if cursor.eat(",") {
                 continue;
             }
-            parts.push(match self.operand(cursor) {
+            parts.push(match self.optional_operand(cursor)? {
                 Some(argument) => CallPart::Expr(argument),
-                None => CallPart::Keyword(cursor.word()?),
+                None => CallPart::Keyword(word(cursor)?),
             });
         }
-        Some(ExprKind::KeywordCall { function, parts })
+        Ok(ExprKind::KeywordCall { function, parts })
     }
 
-    fn case(&self, cursor: &mut Cursor) -> Option<ExprKind> {
+    fn case(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
         cursor.expect("CASE")?;
-        let operand = self.boxed_operand(cursor);
+        let operand = self.optional_operand(cursor)?.map(Box::new);
         let mut branches = Vec::new();
         while let Some(node) = cursor.node(SyntaxKind::WhenBranch) {
             let mut branch = Cursor::over(&node);
@@ -554,7 +588,7 @@ impl Lowerer<'_> {
             false => None,
         };
         cursor.expect("END")?;
-        Some(ExprKind::Case {
+        Ok(ExprKind::Case {
             operand,
             branches,
             otherwise,

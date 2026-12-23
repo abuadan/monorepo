@@ -43,7 +43,10 @@ fn data_type(written: &str) -> TypeName {
 
 fn part(text: &str) -> NotChecked {
     NotChecked {
-        reason: NotCheckedReason::Other,
+        reason: NotCheckedReason::UnexpectedShape(UnexpectedShape {
+            node: SyntaxKind::Path,
+            expected: ExpectedPart::End,
+        }),
         tokens: vec![text.to_owned()],
         loc: loc(),
     }

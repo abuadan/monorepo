@@ -1,22 +1,23 @@
 //! Lowering statements, and the constraints of a column list.
 //!
-//! `None` means a part is missing or has a shape this does not expect; the statement, the action or
-//! the constraint is then kept whole as not checked. Words and nodes left over after the parts it
+//! An [`UnexpectedShape`](crate::UnexpectedShape) means a part is missing or has a shape this does not
+//! expect; the statement, the action or the constraint is then kept whole as not checked, with that
+//! reason. Words and nodes left over after the parts it
 //! knows go into its `not_checked` ([`Lowerer::leftover`]), so an option a dialect adds at the end
 //! hides nothing else.
 
-use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
+use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode};
 use chronicle_views::{self as views, AstNode};
 
 use super::cursor::Cursor;
-use super::{Lowerer, lower_path, written};
+use super::{Lowered, Lowerer, lower_path, written};
 use crate::{
     AlterAction, AlterTable, Assignment, ColumnConstraint, ColumnConstraintKind, ColumnDef,
-    CreateTable, CreateView, Delete, Drop, DropBehavior, Expr, FromItem, Ident, Insert,
-    InsertSource, Located, Merge, MergeAction, MergeInsertSource, MergeSide, MergeWhen, NotChecked,
-    NotCheckedReason, ObjectKind, ObjectName, ObjectRef, Query, QueryBody, References, SelectItem,
-    Statement, StatementKind, TableBody, TableConstraint, TableConstraintKind, TableSource, Update,
-    ValueOrDefault, Values, WriteTarget,
+    CreateTable, CreateView, Delete, Drop, DropBehavior, ExpectedPart, Expr, FromItem, Ident,
+    Insert, InsertSource, Located, Merge, MergeAction, MergeInsertSource, MergeSide, MergeWhen,
+    NotChecked, NotCheckedReason, ObjectKind, ObjectName, ObjectRef, Query, QueryBody, References,
+    SelectItem, Statement, StatementKind, TableBody, TableConstraint, TableConstraintKind,
+    TableSource, UnexpectedShape, Update, ValueOrDefault, Values, WriteTarget,
 };
 
 /// The words between `CREATE` and the name of what it makes.
@@ -44,47 +45,36 @@ struct Elements {
     not_checked: Vec<NotChecked>,
 }
 
-fn kind(kind: StatementKind) -> NotCheckedReason {
-    NotCheckedReason::StatementKind(kind)
-}
-
 impl Lowerer<'_> {
-    /// The statement `node` holds; kept whole when it lacks a part it needs.
-    pub(super) fn statement(&self, statement: &views::Statement) -> Statement {
+    /// The statement `node` stands for; kept whole when it lacks a part it needs, or is no statement.
+    pub(super) fn statement(&self, node: &SyntaxNode) -> Statement {
         use views::Statement as S;
-        let node = statement.syntax();
-        let (lowered, reason) = match statement {
-            S::Query(_) => {
-                let query = self.query(node, self.loc(node));
-                return Statement::Query(Box::new(query));
+        let lowered = match S::cast(node.clone()) {
+            Some(S::Query(_)) => Ok(Statement::Query(Box::new(self.query(node, self.loc(node))))),
+            Some(S::Create(_)) => self.create(node),
+            Some(S::Insert(_)) => self.insert(node),
+            Some(S::Update(_)) => self.update(node),
+            Some(S::Delete(_)) => self.delete(node),
+            Some(S::Merge(_)) => self.merge(node),
+            Some(S::Alter(_)) => self.alter_table(node),
+            Some(S::Drop(_)) => self.drop_objects(node),
+            Some(S::Other(_)) => {
+                let other = NotCheckedReason::StatementKind(StatementKind::Other);
+                let reason = self.dialect.reason(node.kind()).unwrap_or(other);
+                return Statement::NotChecked(self.not_checked(reason, node));
             }
-            S::Create(create) => (
-                self.create(node),
-                match create.kind() {
-                    Some(views::CreateKind::View) => NotCheckedReason::View,
-                    Some(views::CreateKind::Table) => kind(StatementKind::CreateTable),
-                    None => kind(StatementKind::Other),
-                },
-            ),
-            S::Insert(_) => (self.insert(node), kind(StatementKind::Insert)),
-            S::Update(_) => (self.update(node), kind(StatementKind::Update)),
-            S::Delete(_) => (self.delete(node), kind(StatementKind::Delete)),
-            S::Merge(_) => (self.merge(node), kind(StatementKind::Merge)),
-            S::Alter(_) => (self.alter_table(node), kind(StatementKind::Alter)),
-            S::Drop(_) => (self.drop_objects(node), kind(StatementKind::Drop)),
-            S::Other(_) => (
-                None,
-                self.dialect
-                    .reason(node.kind())
-                    .unwrap_or(kind(StatementKind::Other)),
-            ),
+            None => Err(UnexpectedShape {
+                node: SyntaxKind::Root,
+                expected: ExpectedPart::Statement,
+            }),
         };
-        lowered.unwrap_or_else(|| Statement::NotChecked(self.not_checked(reason, node)))
+        lowered.unwrap_or_else(|shape| Statement::NotChecked(self.unknown(shape, node)))
     }
 
     /// Everything `cursor` still holds, as parts that are not checked: each node on its own, and
     /// each run of words between them.
     fn leftover(&self, mut cursor: Cursor) -> Vec<NotChecked> {
+        let shape = cursor.unexpected(ExpectedPart::End);
         let mut parts = Vec::new();
         let mut run: Option<NotChecked> = None;
         while let Some(element) = cursor.any() {
@@ -94,15 +84,11 @@ impl Lowerer<'_> {
                         run.tokens.push(written(&token));
                         run.loc = self.loc_at(run.loc.0.range.cover(token.text_range()));
                     }
-                    None => run = Some(self.word_not_checked(&token)),
+                    None => run = Some(self.unknown_word(shape, &token)),
                 },
                 SyntaxElement::Node(node) => {
                     parts.extend(run.take());
-                    let reason = self
-                        .dialect
-                        .reason(node.kind())
-                        .unwrap_or(NotCheckedReason::Other);
-                    parts.push(self.not_checked(reason, &node));
+                    parts.push(self.unknown(shape, &node));
                 }
             }
         }
@@ -110,24 +96,19 @@ impl Lowerer<'_> {
         parts
     }
 
-    fn word_not_checked(&self, token: &SyntaxToken) -> NotChecked {
-        NotChecked {
-            reason: NotCheckedReason::Other,
-            tokens: vec![written(token)],
-            loc: self.loc_at(token.text_range()),
-        }
-    }
-
-    fn path(&self, cursor: &mut Cursor) -> Option<ObjectName> {
-        let path = views::Path::cast(cursor.node(SyntaxKind::Path)?)?;
-        lower_path(&path, self.dialect, self.file)
+    fn path(&self, cursor: &mut Cursor) -> Lowered<ObjectName> {
+        lower_path(
+            &cursor.expect_node(SyntaxKind::Path)?,
+            self.dialect,
+            self.file,
+        )
     }
 
     /// `(a, b)`, when it comes next; empty when it does not.
-    fn optional_names(&self, cursor: &mut Cursor) -> Option<Vec<Ident>> {
+    fn optional_names(&self, cursor: &mut Cursor) -> Lowered<Vec<Ident>> {
         match cursor.at("(") {
             true => self.bracketed_names(cursor),
-            false => Some(Vec::new()),
+            false => Ok(Vec::new()),
         }
     }
 
@@ -143,7 +124,7 @@ impl Lowerer<'_> {
 
     // What changes rows.
 
-    fn insert(&self, node: &SyntaxNode) -> Option<Statement> {
+    fn insert(&self, node: &SyntaxNode) -> Lowered<Statement> {
         let mut cursor = Cursor::over(node);
         cursor.expect("INSERT")?;
         cursor.expect("INTO")?;
@@ -163,10 +144,10 @@ impl Lowerer<'_> {
             cursor.expect("VALUES")?;
             InsertSource::DefaultValues
         } else {
-            let query = cursor.node(SyntaxKind::Query)?;
+            let query = cursor.expect_node(SyntaxKind::Query)?;
             InsertSource::Query(Box::new(self.query(&query, self.loc(&query))))
         };
-        Some(Statement::Insert(Box::new(Insert {
+        Ok(Statement::Insert(Box::new(Insert {
             target: WriteTarget { table, alias: None },
             columns,
             source,
@@ -176,13 +157,13 @@ impl Lowerer<'_> {
         })))
     }
 
-    fn update(&self, node: &SyntaxNode) -> Option<Statement> {
+    fn update(&self, node: &SyntaxNode) -> Lowered<Statement> {
         let mut cursor = Cursor::over(node);
         cursor.expect("UPDATE")?;
         let target = self.write_target(&mut cursor)?;
-        let assignments = self.set_clause(&cursor.node(SyntaxKind::SetClause)?)?;
+        let assignments = self.set_clause(&cursor.expect_node(SyntaxKind::SetClause)?)?;
         let from = self.tables_after("FROM", &mut cursor)?;
-        Some(Statement::Update(Box::new(Update {
+        Ok(Statement::Update(Box::new(Update {
             target,
             assignments,
             from,
@@ -193,13 +174,13 @@ impl Lowerer<'_> {
         })))
     }
 
-    fn delete(&self, node: &SyntaxNode) -> Option<Statement> {
+    fn delete(&self, node: &SyntaxNode) -> Lowered<Statement> {
         let mut cursor = Cursor::over(node);
         cursor.expect("DELETE")?;
         cursor.expect("FROM")?;
         let target = self.write_target(&mut cursor)?;
         let using = self.tables_after("USING", &mut cursor)?;
-        Some(Statement::Delete(Box::new(Delete {
+        Ok(Statement::Delete(Box::new(Delete {
             target,
             using,
             where_clause: self.optional_where(&mut cursor)?,
@@ -209,24 +190,24 @@ impl Lowerer<'_> {
         })))
     }
 
-    fn merge(&self, node: &SyntaxNode) -> Option<Statement> {
+    fn merge(&self, node: &SyntaxNode) -> Lowered<Statement> {
         let mut cursor = Cursor::over(node);
         cursor.expect("MERGE")?;
         cursor.eat("INTO");
-        let target = self.table_ref(&cursor.node(SyntaxKind::TableReference)?);
+        let target = self.table_ref(&cursor.expect_node(SyntaxKind::TableReference)?);
         // The grammar lets any table reference stand here, but only a named table can be changed.
         let TableSource::Name(table) = target.source else {
-            return None;
+            return Err(cursor.unexpected(ExpectedPart::Node(SyntaxKind::Path)));
         };
         cursor.expect("USING")?;
-        let source = self.table_ref(&cursor.node(SyntaxKind::TableReference)?);
+        let source = self.table_ref(&cursor.expect_node(SyntaxKind::TableReference)?);
         cursor.expect("ON")?;
         let on = self.operand(&mut cursor)?;
         let mut whens = Vec::new();
         while let Some(when) = cursor.node(SyntaxKind::MergeWhen) {
             whens.push(self.merge_when(&when)?);
         }
-        Some(Statement::Merge(Box::new(Merge {
+        Ok(Statement::Merge(Box::new(Merge {
             target: WriteTarget {
                 table,
                 alias: target.alias,
@@ -239,7 +220,7 @@ impl Lowerer<'_> {
         })))
     }
 
-    fn merge_when(&self, node: &SyntaxNode) -> Option<MergeWhen> {
+    fn merge_when(&self, node: &SyntaxNode) -> Lowered<MergeWhen> {
         let mut cursor = Cursor::over(node);
         cursor.expect("WHEN")?;
         let negated = cursor.eat("NOT");
@@ -259,7 +240,7 @@ impl Lowerer<'_> {
         cursor.expect("THEN")?;
         let action = self.merge_action(&mut cursor)?;
         cursor.finish()?;
-        Some(MergeWhen {
+        Ok(MergeWhen {
             negated,
             by,
             condition,
@@ -268,13 +249,13 @@ impl Lowerer<'_> {
         })
     }
 
-    fn merge_action(&self, cursor: &mut Cursor) -> Option<MergeAction> {
+    fn merge_action(&self, cursor: &mut Cursor) -> Lowered<MergeAction> {
         if cursor.eat("UPDATE") {
-            let set = cursor.node(SyntaxKind::SetClause)?;
-            return Some(MergeAction::Update(self.set_clause(&set)?));
+            let set = cursor.expect_node(SyntaxKind::SetClause)?;
+            return Ok(MergeAction::Update(self.set_clause(&set)?));
         }
         if cursor.eat("DELETE") {
-            return Some(MergeAction::Delete);
+            return Ok(MergeAction::Delete);
         }
         cursor.expect("INSERT")?;
         let columns = self.optional_names(cursor)?;
@@ -287,56 +268,56 @@ impl Lowerer<'_> {
             cursor.expect("VALUES")?;
             MergeInsertSource::DefaultValues
         };
-        Some(MergeAction::Insert { columns, source })
+        Ok(MergeAction::Insert { columns, source })
     }
 
     /// `t [[AS] alias]`.
-    fn write_target(&self, cursor: &mut Cursor) -> Option<WriteTarget> {
+    fn write_target(&self, cursor: &mut Cursor) -> Lowered<WriteTarget> {
         let table = self.path(cursor)?;
         let word = cursor.take("AS");
-        let alias = match self.name(cursor) {
-            Some(name) => {
-                let own = name.loc.0.range;
-                Some(Located {
-                    loc: self.loc_at(word.map_or(own, |word| word.cover(own))),
-                    value: name,
-                })
-            }
-            None if word.is_some() => return None,
-            None => None,
+        let name = match word {
+            Some(_) => Some(self.name(cursor)?),
+            None => self.optional_name(cursor)?,
         };
-        Some(WriteTarget { table, alias })
+        let alias = name.map(|name| {
+            let own = name.loc.0.range;
+            Located {
+                loc: self.loc_at(word.map_or(own, |word| word.cover(own))),
+                value: name,
+            }
+        });
+        Ok(WriteTarget { table, alias })
     }
 
     /// The tables after `word`, when it comes next.
-    fn tables_after(&self, word: &str, cursor: &mut Cursor) -> Option<Vec<FromItem>> {
+    fn tables_after(&self, word: &str, cursor: &mut Cursor) -> Lowered<Vec<FromItem>> {
         let mut tables = Vec::new();
         if !cursor.eat(word) {
-            return Some(tables);
+            return Ok(tables);
         }
         loop {
             tables.push(FromItem {
-                table: self.table_ref(&cursor.node(SyntaxKind::TableReference)?),
+                table: self.table_ref(&cursor.expect_node(SyntaxKind::TableReference)?),
                 joins: Vec::new(),
             });
             if !cursor.eat(",") {
-                return Some(tables);
+                return Ok(tables);
             }
         }
     }
 
-    /// `None` for a clause of a shape this does not expect; `Some(None)` when there is none.
-    fn optional_where(&self, cursor: &mut Cursor) -> Option<Option<Located<Expr>>> {
+    /// The `WHERE` clause, when it comes next.
+    fn optional_where(&self, cursor: &mut Cursor) -> Lowered<Option<Located<Expr>>> {
         match cursor.node(SyntaxKind::WhereClause) {
             Some(clause) => self.condition(&clause, "WHERE").map(Some),
-            None => Some(None),
+            None => Ok(None),
         }
     }
 
     /// As [`Self::optional_where`], for `RETURNING`.
-    fn returning(&self, cursor: &mut Cursor) -> Option<Option<Located<Vec<SelectItem>>>> {
+    fn returning(&self, cursor: &mut Cursor) -> Lowered<Option<Located<Vec<SelectItem>>>> {
         let Some(node) = cursor.node(SyntaxKind::ReturningClause) else {
-            return Some(None);
+            return Ok(None);
         };
         let mut clause = Cursor::over(&node);
         clause.expect("RETURNING")?;
@@ -346,17 +327,17 @@ impl Lowerer<'_> {
             .map(|expr| SelectItem::Expr { expr, alias: None })
             .collect();
         clause.finish()?;
-        Some(Some(self.located(&node, items)))
+        Ok(Some(self.located(&node, items)))
     }
 
-    fn set_clause(&self, node: &SyntaxNode) -> Option<Vec<Assignment>> {
+    fn set_clause(&self, node: &SyntaxNode) -> Lowered<Vec<Assignment>> {
         let mut cursor = Cursor::over(node);
         cursor.expect("SET")?;
         let mut assignments = Vec::new();
         loop {
-            let assignment = cursor.node(SyntaxKind::Assignment)?;
+            let assignment = cursor.expect_node(SyntaxKind::Assignment)?;
             let mut parts = Cursor::over(&assignment);
-            let column = self.column_path(&parts.node(SyntaxKind::Path)?)?;
+            let column = self.column_path(&parts.expect_node(SyntaxKind::Path)?)?;
             parts.expect("=")?;
             let value = self.value_or_default(&mut parts)?;
             parts.finish()?;
@@ -370,22 +351,22 @@ impl Lowerer<'_> {
             }
         }
         cursor.finish()?;
-        Some(assignments)
+        Ok(assignments)
     }
 
-    fn value_or_default(&self, cursor: &mut Cursor) -> Option<ValueOrDefault> {
+    fn value_or_default(&self, cursor: &mut Cursor) -> Lowered<ValueOrDefault> {
         match cursor.take("DEFAULT") {
-            Some(range) => Some(ValueOrDefault::Default(self.loc_at(range))),
+            Some(range) => Ok(ValueOrDefault::Default(self.loc_at(range))),
             None => self.operand(cursor).map(ValueOrDefault::Expr),
         }
     }
 
-    fn values(&self, node: &SyntaxNode) -> Option<Values> {
+    fn values(&self, node: &SyntaxNode) -> Lowered<Values> {
         let mut cursor = Cursor::over(node);
         cursor.expect("VALUES")?;
         let mut rows = Vec::new();
         loop {
-            let mut row = Cursor::over(&cursor.node(SyntaxKind::ValuesRow)?);
+            let mut row = Cursor::over(&cursor.expect_node(SyntaxKind::ValuesRow)?);
             row.expect("(")?;
             rows.push(self.list_until(&mut row, ")", |row| self.value_or_default(row))?);
             row.finish()?;
@@ -394,7 +375,7 @@ impl Lowerer<'_> {
             }
         }
         cursor.finish()?;
-        Some(Values {
+        Ok(Values {
             rows,
             loc: self.loc(node),
         })
@@ -402,7 +383,7 @@ impl Lowerer<'_> {
 
     // What changes the schema.
 
-    fn create(&self, node: &SyntaxNode) -> Option<Statement> {
+    fn create(&self, node: &SyntaxNode) -> Lowered<Statement> {
         let mut cursor = Cursor::over(node);
         let words = self.create_words(&mut cursor)?;
         let name = self.path(&mut cursor)?;
@@ -411,17 +392,21 @@ impl Lowerer<'_> {
             false => Elements::default(),
         };
         let query = match cursor.eat("AS") {
-            true => Some(cursor.node(SyntaxKind::Query)?),
+            true => Some(cursor.expect_node(SyntaxKind::Query)?),
             false => None,
         };
         let query = query.map(|query| Box::new(self.query(&query, self.loc(&query))));
+        let shape = |expected| UnexpectedShape {
+            node: node.kind(),
+            expected,
+        };
         let mut not_checked = words.not_checked;
         not_checked.extend(list.not_checked);
         not_checked.extend(self.leftover(cursor));
         let (or_replace, temporary, if_not_exists) =
             (words.or_replace, words.temporary, words.if_not_exists);
         let loc = self.loc(node);
-        Some(match (words.makes, query) {
+        Ok(match (words.makes, query) {
             (Makes::Table, query) => Statement::CreateTable(CreateTable {
                 or_replace,
                 temporary,
@@ -447,16 +432,24 @@ impl Lowerer<'_> {
                     loc,
                 }))
             }
-            (Makes::View, _) => return None,
+            // Without the query, or with a constraint.
+            (Makes::View, query) => {
+                return Err(shape(match query {
+                    None => ExpectedPart::Word("AS"),
+                    Some(_) => ExpectedPart::Node(SyntaxKind::ColumnDef),
+                }));
+            }
         })
     }
 
-    fn create_words(&self, cursor: &mut Cursor) -> Option<CreateWords> {
+    fn create_words(&self, cursor: &mut Cursor) -> Lowered<CreateWords> {
         cursor.expect("CREATE")?;
         let or_replace = cursor.eat("OR");
         if or_replace {
             cursor.expect("REPLACE")?;
         }
+        let makes_what =
+            |cursor: &Cursor| cursor.unexpected(ExpectedPart::OneOf(&["TABLE", "VIEW"]));
         let mut temporary = false;
         let mut materialized = false;
         let mut not_checked = Vec::new();
@@ -470,15 +463,16 @@ impl Lowerer<'_> {
             if cursor.eat("TEMPORARY") || cursor.eat("TEMP") {
                 temporary = true;
             } else if cursor.at("MATERIALIZED") {
-                let word = cursor.token()?;
+                let word = cursor.token().ok_or_else(|| makes_what(cursor))?;
                 // Only a view can be materialized; before anything else the word is kept.
                 if cursor.at("VIEW") {
                     materialized = true;
                 } else {
-                    not_checked.push(self.word_not_checked(&word));
+                    not_checked.push(self.unknown_word(makes_what(cursor), &word));
                 }
             } else {
-                not_checked.push(self.word_not_checked(&cursor.token()?));
+                let word = cursor.token().ok_or_else(|| makes_what(cursor))?;
+                not_checked.push(self.unknown_word(makes_what(cursor), &word));
             }
         };
         let if_not_exists = cursor.eat("IF");
@@ -486,7 +480,7 @@ impl Lowerer<'_> {
             cursor.expect("NOT")?;
             cursor.expect("EXISTS")?;
         }
-        Some(CreateWords {
+        Ok(CreateWords {
             makes,
             materialized,
             or_replace,
@@ -497,7 +491,7 @@ impl Lowerer<'_> {
     }
 
     /// The entries of a column list, up to and with its closing bracket.
-    fn column_list(&self, cursor: &mut Cursor) -> Option<Elements> {
+    fn column_list(&self, cursor: &mut Cursor) -> Lowered<Elements> {
         let mut list = Elements::default();
         loop {
             if let Some(column) = cursor.node(SyntaxKind::ColumnDef) {
@@ -505,21 +499,18 @@ impl Lowerer<'_> {
             } else if let Some(constraint) = cursor.node(SyntaxKind::Constraint) {
                 list.constraints.push(self.table_constraint(&constraint));
             } else {
-                let entry = cursor.any_node()?;
-                let reason = self
-                    .dialect
-                    .reason(entry.kind())
-                    .unwrap_or(NotCheckedReason::Other);
-                list.not_checked.push(self.not_checked(reason, &entry));
+                let shape = cursor.unexpected(ExpectedPart::ColumnOrConstraint);
+                let entry = cursor.any_node().ok_or(shape)?;
+                list.not_checked.push(self.unknown(shape, &entry));
             }
             if !cursor.eat(",") {
                 cursor.expect(")")?;
-                return Some(list);
+                return Ok(list);
             }
         }
     }
 
-    fn column_def(&self, node: &SyntaxNode) -> Option<ColumnDef> {
+    fn column_def(&self, node: &SyntaxNode) -> Lowered<ColumnDef> {
         let mut cursor = Cursor::over(node);
         let name = self.name(&mut cursor)?;
         let data_type = cursor
@@ -529,7 +520,7 @@ impl Lowerer<'_> {
         while let Some(constraint) = cursor.node(SyntaxKind::Constraint) {
             constraints.push(self.column_constraint(&constraint));
         }
-        Some(ColumnDef {
+        Ok(ColumnDef {
             name,
             data_type,
             constraints,
@@ -542,43 +533,51 @@ impl Lowerer<'_> {
         let mut cursor = Cursor::over(node);
         let lowered = self
             .constraint_name(&mut cursor)
-            .and_then(|name| Some((name, self.column_constraint_kind(&mut cursor)?)));
+            .and_then(|name| Ok((name, self.column_constraint_kind(&mut cursor)?)));
         let loc = self.loc(node);
         match lowered {
-            Some((name, kind)) => ColumnConstraint {
+            Ok((name, kind)) => ColumnConstraint {
                 name,
                 kind,
                 not_checked: self.leftover(cursor),
                 loc,
             },
-            None => ColumnConstraint {
+            Err(shape) => ColumnConstraint {
                 name: None,
-                kind: ColumnConstraintKind::NotChecked(
-                    self.not_checked(NotCheckedReason::Other, node),
-                ),
+                kind: ColumnConstraintKind::NotChecked(self.unknown(shape, node)),
                 not_checked: Vec::new(),
                 loc,
             },
         }
     }
 
-    fn column_constraint_kind(&self, cursor: &mut Cursor) -> Option<ColumnConstraintKind> {
+    fn column_constraint_kind(&self, cursor: &mut Cursor) -> Lowered<ColumnConstraintKind> {
         use ColumnConstraintKind as Kind;
-        Some(match cursor.word()?.as_str() {
-            "NOT" => {
+        Ok(match cursor.word().as_deref() {
+            Some("NOT") => {
                 cursor.expect("NULL")?;
                 Kind::NotNull
             }
-            "NULL" => Kind::Null,
-            "PRIMARY" => {
+            Some("NULL") => Kind::Null,
+            Some("PRIMARY") => {
                 cursor.expect("KEY")?;
                 Kind::PrimaryKey
             }
-            "UNIQUE" => Kind::Unique,
-            "DEFAULT" => Kind::Default(self.operand_as_written(cursor)?),
-            "CHECK" => Kind::Check(self.check(cursor)?),
-            "REFERENCES" => Kind::References(self.references(cursor)?),
-            _ => return None,
+            Some("UNIQUE") => Kind::Unique,
+            Some("DEFAULT") => Kind::Default(self.operand_as_written(cursor)?),
+            Some("CHECK") => Kind::Check(self.check(cursor)?),
+            Some("REFERENCES") => Kind::References(self.references(cursor)?),
+            _ => {
+                return Err(cursor.unexpected(ExpectedPart::OneOf(&[
+                    "NOT",
+                    "NULL",
+                    "PRIMARY",
+                    "UNIQUE",
+                    "DEFAULT",
+                    "CHECK",
+                    "REFERENCES",
+                ])));
+            }
         })
     }
 
@@ -586,35 +585,33 @@ impl Lowerer<'_> {
         let mut cursor = Cursor::over(node);
         let lowered = self
             .constraint_name(&mut cursor)
-            .and_then(|name| Some((name, self.table_constraint_kind(&mut cursor)?)));
+            .and_then(|name| Ok((name, self.table_constraint_kind(&mut cursor)?)));
         let loc = self.loc(node);
         match lowered {
-            Some((name, kind)) => TableConstraint {
+            Ok((name, kind)) => TableConstraint {
                 name,
                 kind,
                 not_checked: self.leftover(cursor),
                 loc,
             },
-            None => TableConstraint {
+            Err(shape) => TableConstraint {
                 name: None,
-                kind: TableConstraintKind::NotChecked(
-                    self.not_checked(NotCheckedReason::Other, node),
-                ),
+                kind: TableConstraintKind::NotChecked(self.unknown(shape, node)),
                 not_checked: Vec::new(),
                 loc,
             },
         }
     }
 
-    fn table_constraint_kind(&self, cursor: &mut Cursor) -> Option<TableConstraintKind> {
+    fn table_constraint_kind(&self, cursor: &mut Cursor) -> Lowered<TableConstraintKind> {
         use TableConstraintKind as Kind;
-        Some(match cursor.word()?.as_str() {
-            "PRIMARY" => {
+        Ok(match cursor.word().as_deref() {
+            Some("PRIMARY") => {
                 cursor.expect("KEY")?;
                 Kind::PrimaryKey(self.bracketed_names(cursor)?)
             }
-            "UNIQUE" => Kind::Unique(self.bracketed_names(cursor)?),
-            "FOREIGN" => {
+            Some("UNIQUE") => Kind::Unique(self.bracketed_names(cursor)?),
+            Some("FOREIGN") => {
                 cursor.expect("KEY")?;
                 let columns = self.bracketed_names(cursor)?;
                 cursor.expect("REFERENCES")?;
@@ -623,36 +620,40 @@ impl Lowerer<'_> {
                     references: self.references(cursor)?,
                 }
             }
-            "CHECK" => Kind::Check(self.check(cursor)?),
-            _ => return None,
+            Some("CHECK") => Kind::Check(self.check(cursor)?),
+            _ => {
+                return Err(cursor.unexpected(ExpectedPart::OneOf(&[
+                    "PRIMARY", "UNIQUE", "FOREIGN", "CHECK",
+                ])));
+            }
         })
     }
 
-    /// `[CONSTRAINT name]`. `None` when the word has no name after it.
-    fn constraint_name(&self, cursor: &mut Cursor) -> Option<Option<Ident>> {
+    /// `[CONSTRAINT name]`.
+    fn constraint_name(&self, cursor: &mut Cursor) -> Lowered<Option<Ident>> {
         match cursor.eat("CONSTRAINT") {
             true => self.name(cursor).map(Some),
-            false => Some(None),
+            false => Ok(None),
         }
     }
 
     /// `(condition)`.
-    fn check(&self, cursor: &mut Cursor) -> Option<Located<Expr>> {
+    fn check(&self, cursor: &mut Cursor) -> Lowered<Located<Expr>> {
         cursor.expect("(")?;
         let condition = self.operand_as_written(cursor)?;
         cursor.expect(")")?;
-        Some(condition)
+        Ok(condition)
     }
 
     /// What follows `REFERENCES`.
-    fn references(&self, cursor: &mut Cursor) -> Option<References> {
-        Some(References {
+    fn references(&self, cursor: &mut Cursor) -> Lowered<References> {
+        Ok(References {
             table: self.path(cursor)?,
             columns: self.optional_names(cursor)?,
         })
     }
 
-    fn alter_table(&self, node: &SyntaxNode) -> Option<Statement> {
+    fn alter_table(&self, node: &SyntaxNode) -> Lowered<Statement> {
         let mut cursor = Cursor::over(node);
         cursor.expect("ALTER")?;
         cursor.expect("TABLE")?;
@@ -660,15 +661,16 @@ impl Lowerer<'_> {
         let name = self.path(&mut cursor)?;
         let mut actions = Vec::new();
         loop {
-            let action = cursor.node(SyntaxKind::AlterAction)?;
-            actions.push(self.alter_action(&action).unwrap_or_else(|| {
-                AlterAction::NotChecked(self.not_checked(NotCheckedReason::Other, &action))
-            }));
+            let action = cursor.expect_node(SyntaxKind::AlterAction)?;
+            actions.push(
+                self.alter_action(&action)
+                    .unwrap_or_else(|shape| AlterAction::NotChecked(self.unknown(shape, &action))),
+            );
             if !cursor.eat(",") {
                 break;
             }
         }
-        Some(Statement::AlterTable(AlterTable {
+        Ok(Statement::AlterTable(AlterTable {
             if_exists,
             name,
             actions,
@@ -677,20 +679,20 @@ impl Lowerer<'_> {
         }))
     }
 
-    fn alter_action(&self, node: &SyntaxNode) -> Option<AlterAction> {
+    fn alter_action(&self, node: &SyntaxNode) -> Lowered<AlterAction> {
         let mut cursor = Cursor::over(node);
-        let action = match cursor.word()?.as_str() {
-            "ADD" => {
+        let action = match cursor.word().as_deref() {
+            Some("ADD") => {
                 cursor.eat("COLUMN");
                 match cursor.node(SyntaxKind::ColumnDef) {
                     Some(column) => AlterAction::AddColumn(Box::new(self.column_def(&column)?)),
                     None => {
-                        let constraint = cursor.node(SyntaxKind::Constraint)?;
+                        let constraint = cursor.expect_node(SyntaxKind::Constraint)?;
                         AlterAction::AddConstraint(Box::new(self.table_constraint(&constraint)))
                     }
                 }
             }
-            "DROP" => {
+            Some("DROP") => {
                 cursor.eat("COLUMN");
                 AlterAction::DropColumn {
                     if_exists: self.if_exists(&mut cursor)?,
@@ -698,39 +700,47 @@ impl Lowerer<'_> {
                     behavior: self.drop_behavior(&mut cursor),
                 }
             }
-            "RENAME" if cursor.eat("TO") => AlterAction::RenameTable(self.name(&mut cursor)?),
-            "RENAME" => {
+            Some("RENAME") if cursor.eat("TO") => AlterAction::RenameTable(self.name(&mut cursor)?),
+            Some("RENAME") => {
                 cursor.eat("COLUMN");
                 let from = self.name(&mut cursor)?;
                 cursor.expect("TO")?;
                 let to = self.name(&mut cursor)?;
                 AlterAction::RenameColumn { from, to }
             }
-            "ALTER" => {
+            Some("ALTER") => {
                 cursor.eat("COLUMN");
                 let column = self.name(&mut cursor)?;
                 if cursor.eat("SET") {
                     cursor.expect("DATA")?;
                 }
                 cursor.expect("TYPE")?;
-                let data_type = self.type_name(&cursor.node(SyntaxKind::DataType)?);
+                let data_type = self.type_name(&cursor.expect_node(SyntaxKind::DataType)?);
                 AlterAction::SetColumnType { column, data_type }
             }
-            _ => return None,
+            _ => {
+                return Err(
+                    cursor.unexpected(ExpectedPart::OneOf(&["ADD", "DROP", "RENAME", "ALTER"]))
+                );
+            }
         };
         cursor.finish()?;
-        Some(action)
+        Ok(action)
     }
 
-    fn drop_objects(&self, node: &SyntaxNode) -> Option<Statement> {
+    fn drop_objects(&self, node: &SyntaxNode) -> Lowered<Statement> {
         let mut cursor = Cursor::over(node);
         cursor.expect("DROP")?;
-        let kind = match cursor.word()?.as_str() {
-            "TABLE" => ObjectKind::Table,
-            "VIEW" => ObjectKind::View,
-            "SCHEMA" => ObjectKind::Schema,
-            "INDEX" => ObjectKind::Index,
-            _ => return None,
+        let kind = match cursor.word().as_deref() {
+            Some("TABLE") => ObjectKind::Table,
+            Some("VIEW") => ObjectKind::View,
+            Some("SCHEMA") => ObjectKind::Schema,
+            Some("INDEX") => ObjectKind::Index,
+            _ => {
+                return Err(
+                    cursor.unexpected(ExpectedPart::OneOf(&["TABLE", "VIEW", "SCHEMA", "INDEX"]))
+                );
+            }
         };
         let if_exists = self.if_exists(&mut cursor)?;
         let mut objects = Vec::new();
@@ -743,7 +753,7 @@ impl Lowerer<'_> {
                 break;
             }
         }
-        Some(Statement::Drop(Drop {
+        Ok(Statement::Drop(Drop {
             if_exists,
             objects,
             behavior: self.drop_behavior(&mut cursor),
@@ -752,12 +762,12 @@ impl Lowerer<'_> {
         }))
     }
 
-    /// Whether `IF EXISTS` comes next. `None` for an `IF` with something else after it.
-    fn if_exists(&self, cursor: &mut Cursor) -> Option<bool> {
+    /// Whether `IF EXISTS` comes next.
+    fn if_exists(&self, cursor: &mut Cursor) -> Lowered<bool> {
         let written = cursor.eat("IF");
         if written {
             cursor.expect("EXISTS")?;
         }
-        Some(written)
+        Ok(written)
     }
 }

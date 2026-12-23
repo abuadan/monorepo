@@ -4,11 +4,17 @@ use chronicle_lexer::TextRange;
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 use chronicle_views::{AstNode, Expr};
 
+use super::Lowered;
+use crate::{ExpectedPart, UnexpectedShape};
+
 /// The children of a node that count, in order: every node, and every token that is not trivia.
 ///
 /// Lowering takes a node apart through a cursor and ends with [`Cursor::finish`], so a word or a
-/// node it did not expect makes it give up on the node instead of dropping that part silently.
+/// node it did not expect makes it give up on the node instead of dropping that part silently. A
+/// method that returns an `Option` takes something that may be there; one that returns a
+/// [`Lowered`] takes what must be, and says what was missing from which node.
 pub(super) struct Cursor {
+    node: SyntaxKind,
     rest: std::iter::Peekable<std::vec::IntoIter<SyntaxElement>>,
 }
 
@@ -33,6 +39,7 @@ impl Cursor {
             .filter(|element| !is_trivia(element.kind()))
             .collect();
         Self {
+            node: node.kind(),
             rest: children.into_iter().peekable(),
         }
     }
@@ -41,9 +48,20 @@ impl Cursor {
         self.rest.peek().is_none()
     }
 
-    /// `Some` when every child was taken.
-    pub(super) fn finish(mut self) -> Option<()> {
-        self.is_empty().then_some(())
+    /// The node is of a shape lowering does not know: `expected` does not come next.
+    pub(super) fn unexpected(&self, expected: ExpectedPart) -> UnexpectedShape {
+        UnexpectedShape {
+            node: self.node,
+            expected,
+        }
+    }
+
+    /// Checks that every child was taken.
+    pub(super) fn finish(mut self) -> Lowered<()> {
+        match self.is_empty() {
+            true => Ok(()),
+            false => Err(self.unexpected(ExpectedPart::End)),
+        }
     }
 
     /// Takes the next child, whatever it is.
@@ -73,8 +91,11 @@ impl Cursor {
     }
 
     /// Takes the word or symbol `text`, or gives up.
-    pub(super) fn expect(&mut self, text: &str) -> Option<()> {
-        self.eat(text).then_some(())
+    pub(super) fn expect(&mut self, text: &'static str) -> Lowered<()> {
+        match self.eat(text) {
+            true => Ok(()),
+            false => Err(self.unexpected(ExpectedPart::Word(text))),
+        }
     }
 
     /// Takes the next child if it is a node of this kind.
@@ -82,6 +103,12 @@ impl Cursor {
         self.rest
             .next_if(|element| element.as_node().is_some() && element.kind() == kind)
             .and_then(SyntaxElement::into_node)
+    }
+
+    /// Takes the next child, a node of this kind, or gives up.
+    pub(super) fn expect_node(&mut self, kind: SyntaxKind) -> Lowered<SyntaxNode> {
+        self.node(kind)
+            .ok_or_else(|| self.unexpected(ExpectedPart::Node(kind)))
     }
 
     /// Takes the next child if it is any node.
@@ -133,6 +160,12 @@ impl Cursor {
             words.push_str(&word);
         }
         Some(words)
+    }
+
+    /// As [`Self::words`], where there must be some.
+    pub(super) fn expect_words(&mut self) -> Lowered<String> {
+        self.words()
+            .ok_or_else(|| self.unexpected(ExpectedPart::AnyWord))
     }
 
     /// The kind of the next child.

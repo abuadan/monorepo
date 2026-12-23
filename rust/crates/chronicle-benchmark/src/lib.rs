@@ -535,9 +535,9 @@ mod tests {
     }
 
     /// Every case lowers without a panic, the ones the dialect rejects included, and a visitor walks
-    /// the result. In a case the dialect accepts, lowering knows the shape of every statement and of
-    /// every part of one: no statement is kept whole as not checked for its kind or as a view, and no
-    /// part is of an unknown shape. Only what a dialect added may be kept as not checked.
+    /// the result. In a case the dialect accepts, no statement is a syntax error, and lowering knows
+    /// the shape of every statement and of every part of one: only what a dialect added may be kept as
+    /// not checked.
     #[test]
     fn every_corpus_case_lowers() {
         use chronicle::FileId;
@@ -547,9 +547,7 @@ mod tests {
             fn visit_not_checked(&mut self, part: &NotChecked) {
                 if matches!(
                     part.reason,
-                    NotCheckedReason::Other
-                        | NotCheckedReason::StatementKind(_)
-                        | NotCheckedReason::View
+                    NotCheckedReason::UnexpectedShape(_) | NotCheckedReason::StatementKind(_)
                 ) {
                     self.0.push(part.clone());
                 }
@@ -564,6 +562,7 @@ mod tests {
         let own = [
             (chronicle_dialects::ansi::dialect(), ansi_cases()),
             (chronicle_dialects::postgres::dialect(), postgres_cases()),
+            (chronicle_dialects::snowflake::dialect(), snowflake_cases()),
         ];
         for (dialect, cases) in own.into_iter().chain(upstream) {
             let mut queries = 0_usize;
@@ -571,6 +570,10 @@ mod tests {
                 let parsed = parse(&case.sql, &dialect);
                 let mut unknown = UnknownShapes(Vec::new());
                 for statement in lower(&parsed, dialect.name_rules(), FileId(0)) {
+                    if parsed.errors().is_empty() {
+                        let is_error = matches!(statement, Statement::Error(_));
+                        assert!(!is_error, "{}: {statement:?}", case.id);
+                    }
                     unknown.visit_statement(&statement);
                     queries += usize::from(matches!(statement, Statement::Query(_)));
                 }
