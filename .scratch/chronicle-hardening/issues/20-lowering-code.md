@@ -1,7 +1,7 @@
 # Hardening-20 Lowering reads kinds, not text
 
 Type: task
-Status: in progress (part 1 of 3 done)
+Status: in progress (parts 1 and 3 of 3 done; part 2 is open)
 Blocked by: none (17 and 29 are resolved and archived: `chronicle-archive/chronicle-m20-base/issues/17-owned-ast-statements-and-effects.md`, `chronicle-archive/chronicle-m20-base/issues/29-literal-words.md`)
 
 ## Goal
@@ -30,7 +30,7 @@ Lowering compares keywords and node kinds, never spelling (D73, D90).
 - lowering holds no SQL word as a string
 - only snapshots with `EXISTS` change, each shown to the user first
 
-## Answer (part 1; parts 2 and 3 are open)
+## Answer (part 1)
 
 Built on 23 December 2026. Both name bugs were real.
 
@@ -39,3 +39,16 @@ Built on 23 December 2026. Both name bugs were real.
 - `ObjectKey::relation` returns `RelationNameError`, which has both ways a name can lack a key.
 
 **Left.** No built-in dialect reads a quote as a path, so only a user's own dialect meets the second bug. As with too many parts, the names of statements that are not bound yet are not checked (M22). An empty quoted name that is one part (`""`) is not reported: databases differ, and no dialect declares its rule.
+
+## Answer (part 3; part 2 is open)
+
+Built on 24 December 2026. No snapshot changed.
+
+- **Words are types.** `chronicle-ast/src/token.rs` has `KnownToken`: a `Keyword`, a `KnownWord` (the 29 words the AST has a place for that SQL:2023 does not reserve, such as `KEY` and `LIMIT`) or a `Symbol`. The cursor takes these, so a misspelt word does not compile. A word's spelling is written once, where `KnownWord` is declared.
+- `ExpectedPart::Word(&str)` is now `ExpectedPart::Token(KnownToken)`, and `OneOf` holds `KnownToken`s. The messages are the same.
+- **Operators and joins** are read as the parser's `Form` and matched by `Part`. Whether two operators share a level compares the declared form itself, no longer its text.
+- **Sort direction.** This was a real gap: the views read `ASCENDING` and `DESCENDING`, and lowering kept the whole query as not checked. Both now read `SortDirection::written`. No built-in dialect spells the words out, so only a user's own dialect meets it.
+- **Tidy-ups.** The name functions are methods of `Lowerer`, `loc_of` is gone, and functions that never used `self` are free functions or methods of `Cursor`. No `match` on a bool is left in lowering.
+- A set operator that is a symbol, which only a hook could build, is now `UnexpectedShape` and no longer a dialect's operator.
+
+**Left.** `EXISTS` is still recognised by its name, as a `Keyword` and not as text, until part 2 gives it a node kind.

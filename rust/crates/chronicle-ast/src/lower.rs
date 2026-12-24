@@ -29,7 +29,7 @@ struct Lowerer<'a> {
 
 impl Lowerer<'_> {
     fn loc(&self, node: &SyntaxNode) -> Loc {
-        loc_of(node, self.file)
+        self.loc_at(node.text_range())
     }
 
     fn loc_at(&self, range: TextRange) -> Loc {
@@ -102,7 +102,7 @@ pub fn lower(parse: &Parse, name_rules: &NameRules, file: FileId) -> Vec<Stateme
     let mut stray: Option<TextRange> = None;
     let flush = |stray: &mut Option<TextRange>, out: &mut Vec<Statement>| {
         if let Some(range) = stray.take() {
-            out.push(Statement::Error(Loc(Span { file, range })));
+            out.push(Statement::Error(lowerer.loc_at(range)));
         }
     };
     for element in root.children_with_tokens() {
@@ -169,13 +169,6 @@ impl<'p> DialectNodes<'p> {
     }
 }
 
-fn loc_of(node: &SyntaxNode, file: FileId) -> Loc {
-    Loc(Span {
-        file,
-        range: node.text_range(),
-    })
-}
-
 fn has_error_node(node: &SyntaxNode) -> bool {
     node.descendants().any(|n| n.kind() == SyntaxKind::Error)
 }
@@ -226,32 +219,133 @@ fn with_parentheses(node: &SyntaxNode) -> TextRange {
     }
 }
 
-/// The name in a `Path` node: names that refer to something or, in a definition, ones that define it.
-fn lower_path(path: &SyntaxNode, dialect: &DialectNodes<'_>, file: FileId) -> Lowered<ObjectName> {
-    let no_name = |node: &SyntaxNode| UnexpectedShape {
-        node: node.kind(),
-        expected: ExpectedPart::Name,
-    };
-    let mut names: Vec<(Option<String>, SyntaxNode)> = views::children::<views::NameRef>(path)
-        .map(|name| (name.text(), name.syntax().clone()))
-        .collect();
-    if names.is_empty() {
-        names = views::children::<views::Name>(path)
+/// Reading names.
+impl Lowerer<'_> {
+    /// The name in a `Path` node: names that refer to something or, in a definition, ones that define it.
+    fn object_name(&self, path: &SyntaxNode) -> Lowered<ObjectName> {
+        let no_name = |node: &SyntaxNode| UnexpectedShape {
+            node: node.kind(),
+            expected: ExpectedPart::Name,
+        };
+        let mut names: Vec<(Option<String>, SyntaxNode)> = views::children::<views::NameRef>(path)
             .map(|name| (name.text(), name.syntax().clone()))
             .collect();
+        if names.is_empty() {
+            names = views::children::<views::Name>(path)
+                .map(|name| (name.text(), name.syntax().clone()))
+                .collect();
+        }
+        let mut parts: Vec<Ident> = Vec::with_capacity(names.len());
+        for (text, node) in names {
+            let text = text.ok_or_else(|| no_name(&node))?;
+            parts.extend(self.name_parts(text, &node)?);
+        }
+        let name = parts.pop().ok_or_else(|| no_name(path))?;
+        Ok(ObjectName {
+            qualifiers: parts,
+            name,
+            written: written_text(path),
+            loc: self.loc(path),
+        })
     }
-    let mut parts: Vec<Ident> = Vec::with_capacity(names.len());
-    for (text, node) in names {
-        let text = text.ok_or_else(|| no_name(&node))?;
-        parts.extend(lower_name_part(text, &node, dialect, file)?);
+
+    /// One written name part: a single [`Ident`], or several when the dialect reads the text inside
+    /// its quote as a dotted path (every part has the whole token's location). A part between two dots
+    /// may be empty, as written: the binder reports it.
+    fn name_parts(&self, text: String, node: &SyntaxNode) -> Lowered<Vec<Ident>> {
+        let ident = self.identifier(text, node)?;
+        let Quote::Delimited(quote) = ident.quote else {
+            return Ok(vec![ident]);
+        };
+        Ok(match self.dialect.names.quoted_name(quote) {
+            QuotedName::OnePart => vec![ident],
+            QuotedName::Path => ident
+                .value
+                .split('.')
+                .map(|segment| Ident {
+                    value: segment.to_owned(),
+                    quote: ident.quote,
+                    loc: ident.loc.clone(),
+                })
+                .collect(),
+        })
     }
-    let name = parts.pop().ok_or_else(|| no_name(path))?;
-    Ok(ObjectName {
-        qualifiers: parts,
-        name,
-        written: written_text(path),
-        loc: loc_of(path, file),
-    })
+
+    /// A name that is always one part (a column's): a quoted name keeps its quote, anything else is
+    /// unquoted.
+    fn identifier(&self, text: String, node: &SyntaxNode) -> Lowered<Ident> {
+        let (quote, value) = match self.read_name(&text, node) {
+            NameText::Unquoted => (Quote::Unquoted, text),
+            NameText::Quoted { quote, value } => (Quote::Delimited(quote), value),
+            NameText::Undecodable => {
+                return Err(UnexpectedShape {
+                    node: node.kind(),
+                    expected: ExpectedPart::Name,
+                });
+            }
+        };
+        Ok(Ident {
+            value,
+            quote,
+            loc: self.loc(node),
+        })
+    }
+
+    /// Read the name `text`, written in the name node `node`. A prefixed name (`U&".."` in `ansi`) is
+    /// read by the content its prefix declared: a name with Unicode escapes is decoded with the escape
+    /// character its `UESCAPE` clause names, or `\`, and a plain-text one is what is between its quotes.
+    fn read_name(&self, text: &str, node: &SyntaxNode) -> NameText {
+        if let Some(name) = unquote_identifier(text) {
+            return NameText::Quoted {
+                quote: name.quote,
+                value: name.value.into_owned(),
+            };
+        }
+        let token = node
+            .children_with_tokens()
+            .filter_map(SyntaxElement::into_token)
+            .find(|token| token.kind() == SyntaxKind::QuotedIdentifier);
+        let Some(token) = token else {
+            return NameText::Unquoted;
+        };
+        match self.prefixed_name(&token, node) {
+            Some((quote, value)) => NameText::Quoted { quote, value },
+            None => NameText::Undecodable,
+        }
+    }
+
+    /// The quote and the value of the prefixed name `token`, or `None` if it cannot be decoded.
+    fn prefixed_name(
+        &self,
+        token: &SyntaxToken,
+        node: &SyntaxNode,
+    ) -> Option<(IdentifierQuote, String)> {
+        // The prefix and its content are read from the token's shape, never from its text.
+        let shape = self.dialect.parse.shape(token)?;
+        if let Shape::QuotedIdentifier(name) = shape
+            && name.content() == IdentifierContent::Text
+        {
+            let prefix_len = name.prefix(token.text()).map_or(0, str::len);
+            let name = unquote_identifier(&token.text()[prefix_len..])?;
+            return Some((name.quote, name.value.into_owned()));
+        }
+        let unicode = UnicodeLiteral::identifier(token.text(), shape)?;
+        let escape = match node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::UescapeClause)
+        {
+            Some(clause) => {
+                let value = clause
+                    .children_with_tokens()
+                    .filter_map(SyntaxElement::into_token)
+                    .find(|token| token.kind() == SyntaxKind::String)?;
+                unicode_escape_character(value.text()).ok()?
+            }
+            None => DEFAULT_ESCAPE,
+        };
+        let value = unicode.decode(escape).ok()?;
+        Some((IdentifierQuote::DoubleQuote, value))
+    }
 }
 
 /// The tokens of `node` in source order, whitespace and comments left out.
@@ -259,58 +353,6 @@ fn written_text(node: &SyntaxNode) -> String {
     significant_tokens(node)
         .map(|token| token.text().to_owned())
         .collect()
-}
-
-/// One written name part: a single [`Ident`], or several when the dialect reads the text inside
-/// its quote as a dotted path (every part has the whole token's location). A part between two dots
-/// may be empty, as written: the binder reports it.
-fn lower_name_part(
-    text: String,
-    node: &SyntaxNode,
-    dialect: &DialectNodes<'_>,
-    file: FileId,
-) -> Lowered<Vec<Ident>> {
-    let ident = lower_ident(text, node, dialect, file)?;
-    let Quote::Delimited(quote) = ident.quote else {
-        return Ok(vec![ident]);
-    };
-    Ok(match dialect.names.quoted_name(quote) {
-        QuotedName::OnePart => vec![ident],
-        QuotedName::Path => ident
-            .value
-            .split('.')
-            .map(|segment| Ident {
-                value: segment.to_owned(),
-                quote: ident.quote,
-                loc: ident.loc.clone(),
-            })
-            .collect(),
-    })
-}
-
-/// A name that is always one part (a column's): a quoted name keeps its quote, anything else is
-/// unquoted.
-fn lower_ident(
-    text: String,
-    node: &SyntaxNode,
-    dialect: &DialectNodes<'_>,
-    file: FileId,
-) -> Lowered<Ident> {
-    let (quote, value) = match read_name(&text, node, dialect) {
-        NameText::Unquoted => (Quote::Unquoted, text),
-        NameText::Quoted { quote, value } => (Quote::Delimited(quote), value),
-        NameText::Undecodable => {
-            return Err(UnexpectedShape {
-                node: node.kind(),
-                expected: ExpectedPart::Name,
-            });
-        }
-    };
-    Ok(Ident {
-        value,
-        quote,
-        loc: loc_of(node, file),
-    })
 }
 
 /// How a name is written.
@@ -324,60 +366,4 @@ enum NameText {
     /// Quoted, with escapes that stand for no text. The parser reports such a name, unless a
     /// dialect's hook took it with `ParserApi::bump_name`, which does not read escapes.
     Undecodable,
-}
-
-/// Read the name `text`, written in the name node `node`. A prefixed name (`U&".."` in `ansi`) is
-/// read by the content its prefix declared: a name with Unicode escapes is decoded with the escape
-/// character its `UESCAPE` clause names, or `\`, and a plain-text one is what is between its quotes.
-fn read_name(text: &str, node: &SyntaxNode, dialect: &DialectNodes<'_>) -> NameText {
-    if let Some(name) = unquote_identifier(text) {
-        return NameText::Quoted {
-            quote: name.quote,
-            value: name.value.into_owned(),
-        };
-    }
-    let token = node
-        .children_with_tokens()
-        .filter_map(SyntaxElement::into_token)
-        .find(|token| token.kind() == SyntaxKind::QuotedIdentifier);
-    let Some(token) = token else {
-        return NameText::Unquoted;
-    };
-    match prefixed_name(&token, node, dialect) {
-        Some((quote, value)) => NameText::Quoted { quote, value },
-        None => NameText::Undecodable,
-    }
-}
-
-/// The quote and the value of the prefixed name `token`, or `None` if it cannot be decoded.
-fn prefixed_name(
-    token: &SyntaxToken,
-    node: &SyntaxNode,
-    dialect: &DialectNodes<'_>,
-) -> Option<(IdentifierQuote, String)> {
-    // The prefix and its content are read from the token's shape, never from its text.
-    let shape = dialect.parse.shape(token)?;
-    if let Shape::QuotedIdentifier(name) = shape
-        && name.content() == IdentifierContent::Text
-    {
-        let prefix_len = name.prefix(token.text()).map_or(0, str::len);
-        let name = unquote_identifier(&token.text()[prefix_len..])?;
-        return Some((name.quote, name.value.into_owned()));
-    }
-    let unicode = UnicodeLiteral::identifier(token.text(), shape)?;
-    let escape = match node
-        .children()
-        .find(|child| child.kind() == SyntaxKind::UescapeClause)
-    {
-        Some(clause) => {
-            let value = clause
-                .children_with_tokens()
-                .filter_map(SyntaxElement::into_token)
-                .find(|token| token.kind() == SyntaxKind::String)?;
-            unicode_escape_character(value.text()).ok()?
-        }
-        None => DEFAULT_ESCAPE,
-    };
-    let value = unicode.decode(escape).ok()?;
-    Some((IdentifierQuote::DoubleQuote, value))
 }

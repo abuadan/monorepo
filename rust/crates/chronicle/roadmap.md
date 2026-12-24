@@ -17,7 +17,7 @@ When each part of Chronicle gets built, and where things stand. What Chronicle i
 **Verification** (the rule is in [conventions.md](conventions.md)) was met in the real repository workspace with Rust 1.100.1 (checked 23 December 2026):
 
 - `cargo build --locked --all-targets`: no warnings; `rust/Cargo.lock` is current.
-- `cargo test --locked`: 1,132 tests in 67 test binaries (unit, integration and doc tests) pass.
+- `cargo test --locked`: 1,135 tests in 67 test binaries (unit, integration and doc tests) pass.
 - `cargo clippy --locked --all-targets -- -D warnings`: clean, with the workspace lints inherited.
 - `cargo doc --locked --no-deps`: no warnings.
 - `bazel test //rust/crates/...`: 50 test targets pass, with clippy and the same lints. They cover everything Cargo runs.

@@ -4,18 +4,19 @@
 //! word, becomes [`ExprKind::NotChecked`] at the node's own location. It recurses as deep as the
 //! syntax tree, which the parser's nesting limit bounds; a chain is read by a loop.
 
+use chronicle_lexer::Symbol;
+use chronicle_parser::operator_form::{Form, Part};
 use chronicle_parser::operators::{Assoc, Level, Operand, Position};
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, with_room};
 use chronicle_views::AstNode;
 
 use super::cursor::{Cursor, is_literal};
-use super::{
-    Lowered, Lowerer, lower_ident, lower_path, significant_tokens, with_parentheses, written,
-};
+use super::{Lowered, Lowerer, significant_tokens, with_parentheses, written};
 use crate::{
     Arg, BinaryOp, Call, CallPart, CastStyle, Chain, ExpectedPart, Expr, ExprKind, Ident, InSet,
-    IntervalUnit, IsTest, Link, Literal, LiteralKind, Loc, Located, ObjectName, Over, Quantifier,
-    Query, SetQuantifier, StructField, TypeName, UnaryOp, UnexpectedShape, WhenBranch, Wildcard,
+    IntervalUnit, IsTest, Keyword, KnownToken, KnownWord, Link, Literal, LiteralKind, Loc, Located,
+    ObjectName, Over, Quantifier, Query, SetQuantifier, StructField, TypeName, UnaryOp,
+    UnexpectedShape, WhenBranch, Wildcard, Word,
 };
 
 impl Lowerer<'_> {
@@ -54,9 +55,10 @@ impl Lowerer<'_> {
     /// As [`Self::operand`], when one comes next.
     fn optional_operand(&self, cursor: &mut Cursor) -> Lowered<Option<Expr>> {
         let next = cursor.peek_kind();
-        match next.is_some_and(|kind| is_literal(kind) || chronicle_views::Expr::can_cast(kind)) {
-            true => self.operand(cursor).map(Some),
-            false => Ok(None),
+        if next.is_some_and(|kind| is_literal(kind) || chronicle_views::Expr::can_cast(kind)) {
+            self.operand(cursor).map(Some)
+        } else {
+            Ok(None)
         }
     }
 
@@ -163,11 +165,12 @@ impl Lowerer<'_> {
 
     /// `-x`, `NOT x`.
     fn prefix(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
-        let op = match cursor.expect_words()?.as_str() {
-            "+" => UnaryOp::Plus,
-            "-" => UnaryOp::Minus,
-            "NOT" => UnaryOp::Not,
-            other => UnaryOp::DialectPrefix(other.to_owned()),
+        let form = cursor.expect_form()?;
+        let op = match form.parts() {
+            [Part::Symbol(Symbol::Plus)] => UnaryOp::Plus,
+            [Part::Symbol(Symbol::Minus)] => UnaryOp::Minus,
+            [Part::Word(Word::Keyword(Keyword::Not))] => UnaryOp::Not,
+            _ => UnaryOp::DialectPrefix(form.to_string()),
         };
         let operand = self.boxed_operand(cursor)?;
         Ok(ExprKind::Unary { op, operand })
@@ -175,13 +178,13 @@ impl Lowerer<'_> {
 
     fn postfix(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
         let operand = self.boxed_operand(cursor)?;
-        Ok(postfix(operand, &cursor.expect_words()?))
+        Ok(postfix(operand, &cursor.expect_form()?))
     }
 
     fn scalar_subquery(&self, node: &SyntaxNode, cursor: &mut Cursor) -> Lowered<ExprKind> {
-        cursor.expect("(")?;
+        cursor.expect(&Symbol::LParen)?;
         let query = Box::new(self.query(&cursor.expect_node(SyntaxKind::Query)?, self.loc(node)));
-        cursor.expect(")")?;
+        cursor.expect(&Symbol::RParen)?;
         Ok(ExprKind::Subquery(query))
     }
 
@@ -189,7 +192,7 @@ impl Lowerer<'_> {
         let call = self.call(&mut Cursor::over(
             &cursor.expect_node(SyntaxKind::CallExpr)?,
         ))?;
-        cursor.expect("OVER")?;
+        cursor.expect(Keyword::Over)?;
         let over = match cursor.node(SyntaxKind::WindowSpec) {
             Some(spec) => Over::Spec(Box::new(self.window_spec(&spec)?)),
             None => Over::Name(self.name(cursor)?),
@@ -198,12 +201,12 @@ impl Lowerer<'_> {
     }
 
     fn cast(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
-        cursor.expect("CAST")?;
-        cursor.expect("(")?;
+        cursor.expect(Keyword::Cast)?;
+        cursor.expect(&Symbol::LParen)?;
         let operand = self.boxed_operand(cursor)?;
-        cursor.expect("AS")?;
+        cursor.expect(Keyword::As)?;
         let data_type = self.type_name(&cursor.expect_node(SyntaxKind::DataType)?);
-        cursor.expect(")")?;
+        cursor.expect(&Symbol::RParen)?;
         Ok(ExprKind::Cast {
             operand,
             data_type,
@@ -212,25 +215,31 @@ impl Lowerer<'_> {
     }
 
     fn extract(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
-        cursor.expect("EXTRACT")?;
-        cursor.expect("(")?;
+        cursor.expect(Keyword::Extract)?;
+        cursor.expect(&Symbol::LParen)?;
         let field = self.name(cursor)?;
-        cursor.expect("FROM")?;
+        cursor.expect(Keyword::From)?;
         let source = self.boxed_operand(cursor)?;
-        cursor.expect(")")?;
+        cursor.expect(&Symbol::RParen)?;
         Ok(ExprKind::Extract { field, source })
     }
 
     fn quantified(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
-        let quantifier = match cursor.word().as_deref() {
-            Some("ANY") => Quantifier::Any,
-            Some("ALL") => Quantifier::All,
-            Some("SOME") => Quantifier::Some,
-            _ => return Err(cursor.unexpected(ExpectedPart::OneOf(&["ANY", "ALL", "SOME"]))),
+        let quantifier = match cursor.known_word() {
+            Some(KnownToken::Keyword(Keyword::Any)) => Quantifier::Any,
+            Some(KnownToken::Keyword(Keyword::All)) => Quantifier::All,
+            Some(KnownToken::Keyword(Keyword::Some)) => Quantifier::Some,
+            _ => {
+                return Err(cursor.unexpected(ExpectedPart::OneOf(&[
+                    KnownToken::Keyword(Keyword::Any),
+                    KnownToken::Keyword(Keyword::All),
+                    KnownToken::Keyword(Keyword::Some),
+                ])));
+            }
         };
-        cursor.expect("(")?;
+        cursor.expect(&Symbol::LParen)?;
         let operand = Box::new(self.query_or_operand(cursor)?);
-        cursor.expect(")")?;
+        cursor.expect(&Symbol::RParen)?;
         Ok(ExprKind::Quantified {
             quantifier,
             operand,
@@ -238,11 +247,11 @@ impl Lowerer<'_> {
     }
 
     fn interval(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
-        cursor.expect("INTERVAL")?;
+        cursor.expect(Keyword::Interval)?;
         let (value, _) = self.literal(cursor)?;
         let unit = match cursor.keyword() {
             None => None,
-            Some(from) if cursor.eat("TO") => {
+            Some(from) if cursor.eat(Keyword::To) => {
                 let to = cursor.expect_keyword()?;
                 Some(IntervalUnit::Range { from, to })
             }
@@ -258,51 +267,32 @@ impl Lowerer<'_> {
     }
 
     fn array(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
-        cursor.expect("ARRAY")?;
-        cursor.expect("[")?;
-        let items = self.list_until(cursor, "]", |cursor| self.operand(cursor))?;
+        cursor.expect(Keyword::Array)?;
+        cursor.expect(&Symbol::LBracket)?;
+        let items = cursor.list_until(&Symbol::RBracket, |cursor| self.operand(cursor))?;
         Ok(ExprKind::Array(items))
     }
 
     fn structure(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
-        cursor.expect("STRUCT")?;
-        cursor.expect("(")?;
-        let fields = self.list_until(cursor, ")", |cursor| {
+        cursor.expect(KnownWord::Struct)?;
+        cursor.expect(&Symbol::LParen)?;
+        let fields = cursor.list_until(&Symbol::RParen, |cursor| {
             let expr = self.operand(cursor)?;
-            let name = match cursor.eat("AS") {
-                true => Some(self.name(cursor)?),
-                false => None,
+            let name = if cursor.eat(Keyword::As) {
+                Some(self.name(cursor)?)
+            } else {
+                None
             };
             Ok(StructField { expr, name })
         })?;
         Ok(ExprKind::Struct(fields))
     }
 
-    /// The items of a comma-separated list, up to and with the token `close`; possibly none.
-    pub(super) fn list_until<T>(
-        &self,
-        cursor: &mut Cursor,
-        close: &'static str,
-        mut item: impl FnMut(&mut Cursor) -> Lowered<T>,
-    ) -> Lowered<Vec<T>> {
-        let mut items = Vec::new();
-        if cursor.eat(close) {
-            return Ok(items);
-        }
-        loop {
-            items.push(item(cursor)?);
-            if !cursor.eat(",") {
-                cursor.expect(close)?;
-                return Ok(items);
-            }
-        }
-    }
-
     /// The expressions between the parentheses of a `ParenthesizedExpression`.
     fn bracketed(&self, node: &SyntaxNode) -> Lowered<Vec<Expr>> {
         let mut cursor = Cursor::over(node);
-        cursor.expect("(")?;
-        let items = self.list_until(&mut cursor, ")", |cursor| self.operand(cursor))?;
+        cursor.expect(&Symbol::LParen)?;
+        let items = cursor.list_until(&Symbol::RParen, |cursor| self.operand(cursor))?;
         cursor.finish()?;
         Ok(items)
     }
@@ -360,33 +350,36 @@ impl Lowerer<'_> {
                 node: node.kind(),
                 expected: ExpectedPart::Name,
             })?;
-        lower_ident(token.text().to_owned(), node, self.dialect, self.file)
+        self.identifier(token.text().to_owned(), node)
     }
 
     /// `a op b op c`, one flat chain, or the operators whose right side is not one more operand:
     /// `x::type`, `x IN (...)` and `x LIKE pattern`.
     fn infix(&self, node: &SyntaxNode, cursor: &mut Cursor) -> Lowered<ExprKind> {
         let first = self.boxed_operand(cursor)?;
-        let words = cursor.expect_words()?;
-        let negated = words.starts_with("NOT ");
-        match words.as_str() {
-            "::" => Ok(ExprKind::Cast {
+        let form = cursor.expect_form()?;
+        if form.parts() == [Part::Symbol(Symbol::DoubleColon)] {
+            return Ok(ExprKind::Cast {
                 operand: first,
                 data_type: self.type_name(&cursor.expect_node(SyntaxKind::DataType)?),
                 style: CastStyle::DoubleColon,
-            }),
-            "IN" | "NOT IN" => Ok(ExprKind::In {
+            });
+        }
+        let words = keywords(form.parts());
+        let (negated, words) = without_not(&words);
+        match words {
+            [Keyword::In] => Ok(ExprKind::In {
                 operand: first,
                 negated,
                 set: self.in_set(cursor)?,
             }),
-            "LIKE" | "NOT LIKE" => Ok(ExprKind::Like {
+            [Keyword::Like] => Ok(ExprKind::Like {
                 operand: first,
                 negated,
                 pattern: self.boxed_operand(cursor)?,
                 escape: None,
             }),
-            _ => self.chain(node, *first, &words, cursor),
+            _ => self.chain(node, *first, &form, cursor),
         }
     }
 
@@ -397,12 +390,12 @@ impl Lowerer<'_> {
         &self,
         node: &SyntaxNode,
         first: Expr,
-        words: &str,
+        form: &Form,
         cursor: &mut Cursor,
     ) -> Lowered<ExprKind> {
-        let mut links = vec![self.link(words, cursor)?];
-        while let Some(words) = cursor.words() {
-            links.push(self.link(&words, cursor)?);
+        let mut links = vec![self.link(form, cursor)?];
+        while let Some(form) = cursor.form() {
+            links.push(self.link(&form, cursor)?);
         }
         let bracketed = node
             .children()
@@ -430,9 +423,9 @@ impl Lowerer<'_> {
         }))
     }
 
-    fn link(&self, words: &str, cursor: &mut Cursor) -> Lowered<Link<Expr, BinaryOp>> {
+    fn link(&self, form: &Form, cursor: &mut Cursor) -> Lowered<Link<Expr, BinaryOp>> {
         Ok(Link {
-            operator: BinaryOp::from_words(words),
+            operator: BinaryOp::written(form),
             operand: self.operand(cursor)?,
         })
     }
@@ -444,7 +437,7 @@ impl Lowerer<'_> {
             level.operators.iter().any(|declared| {
                 declared.position == Position::Infix(Operand::Expression)
                     && declared.node.is_none()
-                    && BinaryOp::from_words(&declared.form.to_string().to_ascii_uppercase()) == *op
+                    && BinaryOp::written(&declared.form) == *op
             })
         };
         self.dialect.parse.operators().levels().iter().any(|level| {
@@ -464,25 +457,28 @@ impl Lowerer<'_> {
 
     fn ternary(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
         let operand = self.boxed_operand(cursor)?;
-        let words = cursor.expect_words()?;
-        let negated = words.starts_with("NOT ");
+        let words = keywords(cursor.expect_form()?.parts());
+        let (negated, words) = without_not(&words);
         let second = self.boxed_operand(cursor)?;
-        let separator = cursor.expect_words()?;
+        let separator = keywords(cursor.expect_form()?.parts());
         let third = self.boxed_operand(cursor)?;
-        match (words.as_str(), separator.as_str()) {
-            ("BETWEEN" | "NOT BETWEEN", "AND") => Ok(ExprKind::Between {
+        match (words, separator.as_slice()) {
+            ([Keyword::Between], [Keyword::And]) => Ok(ExprKind::Between {
                 operand,
                 negated,
                 low: second,
                 high: third,
             }),
-            ("LIKE" | "NOT LIKE", "ESCAPE") => Ok(ExprKind::Like {
+            ([Keyword::Like], [Keyword::Escape]) => Ok(ExprKind::Like {
                 operand,
                 negated,
                 pattern: second,
                 escape: Some(third),
             }),
-            _ => Err(cursor.unexpected(ExpectedPart::OneOf(&["BETWEEN", "LIKE"]))),
+            _ => Err(cursor.unexpected(ExpectedPart::OneOf(&[
+                KnownToken::Keyword(Keyword::Between),
+                KnownToken::Keyword(Keyword::Like),
+            ]))),
         }
     }
 
@@ -493,7 +489,7 @@ impl Lowerer<'_> {
         let is_exists = call.quantifier.is_none()
             && function.qualifiers.is_empty()
             && function.name.quote == crate::Quote::Unquoted
-            && function.name.value.eq_ignore_ascii_case("EXISTS");
+            && Keyword::from_word(&function.name.value) == Some(Keyword::Exists);
         if is_exists && call.args.len() == 1 {
             match call.args.pop() {
                 Some(Arg::Expr(Expr {
@@ -508,11 +504,11 @@ impl Lowerer<'_> {
 
     fn call(&self, cursor: &mut Cursor) -> Lowered<Call> {
         let path = cursor.expect_node(SyntaxKind::Path)?;
-        let function = lower_path(&path, self.dialect, self.file)?;
+        let function = self.object_name(&path)?;
         let mut args = Cursor::over(&cursor.expect_node(SyntaxKind::ArgList)?);
-        args.expect("(")?;
-        let quantifier = self.set_quantifier(&mut args);
-        let arguments = self.list_until(&mut args, ")", |cursor| self.arg(cursor))?;
+        args.expect(&Symbol::LParen)?;
+        let quantifier = set_quantifier(&mut args);
+        let arguments = args.list_until(&Symbol::RParen, |cursor| self.arg(cursor))?;
         args.finish()?;
         Ok(Call {
             function,
@@ -549,23 +545,13 @@ impl Lowerer<'_> {
         })
     }
 
-    pub(super) fn set_quantifier(&self, cursor: &mut Cursor) -> Option<SetQuantifier> {
-        if cursor.eat("ALL") {
-            Some(SetQuantifier::All)
-        } else if cursor.eat("DISTINCT") {
-            Some(SetQuantifier::Distinct)
-        } else {
-            None
-        }
-    }
-
     /// `TRIM(LEADING 'x' FROM a)`: a word, then keywords and arguments in brackets.
     fn keyword_call(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
         let function = cursor.expect_keyword()?;
-        cursor.expect("(")?;
+        cursor.expect(&Symbol::LParen)?;
         let mut parts = Vec::new();
-        while !cursor.eat(")") {
-            if cursor.eat(",") {
+        while !cursor.eat(&Symbol::RParen) {
+            if cursor.eat(&Symbol::Comma) {
                 continue;
             }
             parts.push(match self.optional_operand(cursor)? {
@@ -577,23 +563,24 @@ impl Lowerer<'_> {
     }
 
     fn case(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
-        cursor.expect("CASE")?;
+        cursor.expect(Keyword::Case)?;
         let operand = self.optional_operand(cursor)?.map(Box::new);
         let mut branches = Vec::new();
         while let Some(node) = cursor.node(SyntaxKind::WhenBranch) {
             let mut branch = Cursor::over(&node);
-            branch.expect("WHEN")?;
+            branch.expect(Keyword::When)?;
             let condition = self.operand(&mut branch)?;
-            branch.expect("THEN")?;
+            branch.expect(Keyword::Then)?;
             let result = self.operand(&mut branch)?;
             branch.finish()?;
             branches.push(WhenBranch { condition, result });
         }
-        let otherwise = match cursor.eat("ELSE") {
-            true => Some(self.boxed_operand(cursor)?),
-            false => None,
+        let otherwise = if cursor.eat(Keyword::Else) {
+            Some(self.boxed_operand(cursor)?)
+        } else {
+            None
         };
-        cursor.expect("END")?;
+        cursor.expect(Keyword::End)?;
         Ok(ExprKind::Case {
             operand,
             branches,
@@ -609,57 +596,91 @@ impl Lowerer<'_> {
     }
 }
 
-fn postfix(operand: Box<Expr>, words: &str) -> ExprKind {
-    let test = |text: &str| match text {
-        "NULL" => Some(IsTest::Null),
-        "TRUE" => Some(IsTest::True),
-        "FALSE" => Some(IsTest::False),
-        "UNKNOWN" => Some(IsTest::Unknown),
-        _ => None,
+/// The parts of an operator or a join as keywords; none if one of them is something else, which
+/// only a dialect's own can be.
+pub(super) fn keywords(parts: &[Part]) -> Vec<Keyword> {
+    let keyword = |part: &Part| match part {
+        Part::Word(Word::Keyword(keyword)) => Some(*keyword),
+        Part::Word(Word::Other(_)) | Part::Symbol(_) => None,
     };
-    let (negated, tested) = match words.strip_prefix("IS ") {
-        Some(rest) => match rest.strip_prefix("NOT ") {
-            Some(rest) => (true, test(rest)),
-            None => (false, test(rest)),
-        },
-        None => (false, None),
+    let keywords: Option<Vec<Keyword>> = parts.iter().map(keyword).collect();
+    keywords.unwrap_or_default()
+}
+
+/// Whether `words` begins with `NOT`, and the words after it.
+fn without_not(words: &[Keyword]) -> (bool, &[Keyword]) {
+    match words {
+        [Keyword::Not, rest @ ..] => (true, rest),
+        _ => (false, words),
+    }
+}
+
+/// `ALL` or `DISTINCT`, when it comes next.
+pub(super) fn set_quantifier(cursor: &mut Cursor) -> Option<SetQuantifier> {
+    if cursor.eat(Keyword::All) {
+        Some(SetQuantifier::All)
+    } else if cursor.eat(Keyword::Distinct) {
+        Some(SetQuantifier::Distinct)
+    } else {
+        None
+    }
+}
+
+fn postfix(operand: Box<Expr>, form: &Form) -> ExprKind {
+    let words = keywords(form.parts());
+    let (negated, tested) = match words.as_slice() {
+        [Keyword::Is, tested @ ..] => without_not(tested),
+        _ => (false, &[][..]),
     };
-    match tested {
-        Some(test) => ExprKind::Is {
-            operand,
-            negated,
-            test,
-        },
-        None => ExprKind::Unary {
-            op: UnaryOp::DialectPostfix(words.to_owned()),
-            operand,
-        },
+    let test = match tested {
+        [Keyword::Null] => IsTest::Null,
+        [Keyword::True] => IsTest::True,
+        [Keyword::False] => IsTest::False,
+        [Keyword::Unknown] => IsTest::Unknown,
+        _ => {
+            return ExprKind::Unary {
+                op: UnaryOp::DialectPostfix(form.to_string()),
+                operand,
+            };
+        }
+    };
+    ExprKind::Is {
+        operand,
+        negated,
+        test,
     }
 }
 
 impl BinaryOp {
-    /// The operator written as `words`, upper-cased and joined by one space.
-    fn from_words(words: &str) -> Self {
-        match words {
-            "+" => Self::Add,
-            "-" => Self::Subtract,
-            "*" => Self::Multiply,
-            "/" => Self::Divide,
-            "%" => Self::Modulo,
-            "||" => Self::Concat,
-            "AND" => Self::And,
-            "OR" => Self::Or,
-            "=" => Self::Eq,
-            "<>" | "!=" => Self::NotEq,
-            "<" => Self::Lt,
-            "<=" => Self::LtEq,
-            ">" => Self::Gt,
-            ">=" => Self::GtEq,
-            "IS DISTINCT FROM" => Self::IsDistinctFrom,
-            "IS NOT DISTINCT FROM" => Self::IsNotDistinctFrom,
-            "SIMILAR TO" => Self::SimilarTo,
-            "NOT SIMILAR TO" => Self::NotSimilarTo,
-            other => Self::Dialect(other.to_owned()),
+    /// The operator written as `form`.
+    fn written(form: &Form) -> Self {
+        if let [Part::Symbol(symbol)] = form.parts() {
+            return match symbol {
+                Symbol::Plus => Self::Add,
+                Symbol::Minus => Self::Subtract,
+                Symbol::Star => Self::Multiply,
+                Symbol::Slash => Self::Divide,
+                Symbol::Percent => Self::Modulo,
+                Symbol::Concat => Self::Concat,
+                Symbol::Eq => Self::Eq,
+                Symbol::NotEq | Symbol::BangEq => Self::NotEq,
+                Symbol::Lt => Self::Lt,
+                Symbol::LtEq => Self::LtEq,
+                Symbol::Gt => Self::Gt,
+                Symbol::GtEq => Self::GtEq,
+                other => Self::Dialect(other.text().to_owned()),
+            };
+        }
+        match keywords(form.parts()).as_slice() {
+            [Keyword::And] => Self::And,
+            [Keyword::Or] => Self::Or,
+            [Keyword::Is, Keyword::Distinct, Keyword::From] => Self::IsDistinctFrom,
+            [Keyword::Is, Keyword::Not, Keyword::Distinct, Keyword::From] => {
+                Self::IsNotDistinctFrom
+            }
+            [Keyword::Similar, Keyword::To] => Self::SimilarTo,
+            [Keyword::Not, Keyword::Similar, Keyword::To] => Self::NotSimilarTo,
+            _ => Self::Dialect(form.to_string()),
         }
     }
 }
@@ -676,11 +697,20 @@ fn spaced_text(node: &SyntaxNode) -> String {
     let mut text = String::new();
     let mut open = true;
     for token in significant_tokens(node) {
-        if !open && !matches!(token.text(), "(" | ")" | "[" | "]" | "<" | ">" | "," | ".") {
+        let symbol = Symbol::from_text(token.text());
+        let opens = matches!(
+            symbol,
+            Some(Symbol::LParen | Symbol::LBracket | Symbol::Lt | Symbol::Dot)
+        );
+        let closes = matches!(
+            symbol,
+            Some(Symbol::RParen | Symbol::RBracket | Symbol::Gt | Symbol::Comma)
+        );
+        if !open && !opens && !closes {
             text.push(' ');
         }
         text.push_str(&written(&token));
-        open = matches!(token.text(), "(" | "[" | "<" | ".");
+        open = opens;
     }
     text
 }

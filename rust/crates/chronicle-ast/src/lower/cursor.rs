@@ -1,11 +1,12 @@
 //! Reading a syntax node's children in order.
 
-use chronicle_lexer::TextRange;
+use chronicle_lexer::{Symbol, TextRange};
+use chronicle_parser::operator_form::{Form, Part};
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 use chronicle_views::{AstNode, Expr};
 
 use super::Lowered;
-use crate::{ExpectedPart, UnexpectedShape, Word};
+use crate::{ExpectedPart, KnownToken, UnexpectedShape, Word};
 
 /// The children of a node that count, in order: every node, and every token that is not trivia.
 ///
@@ -58,9 +59,10 @@ impl Cursor {
 
     /// Checks that every child was taken.
     pub(super) fn finish(mut self) -> Lowered<()> {
-        match self.is_empty() {
-            true => Ok(()),
-            false => Err(self.unexpected(ExpectedPart::End)),
+        if self.is_empty() {
+            Ok(())
+        } else {
+            Err(self.unexpected(ExpectedPart::End))
         }
     }
 
@@ -69,32 +71,56 @@ impl Cursor {
         self.rest.next()
     }
 
-    /// Whether the next child is the word or symbol `text`; a literal never is one.
-    pub(super) fn at(&mut self, text: &str) -> bool {
+    /// Whether the next child is this word or symbol; a literal never is one.
+    pub(super) fn at(&mut self, token: impl Into<KnownToken>) -> bool {
+        let text = token.into().text();
         self.rest
             .peek()
             .and_then(SyntaxElement::as_token)
-            .is_some_and(|token| is_word_or_symbol(token, text))
+            .is_some_and(|token| {
+                !is_literal(token.kind()) && token.text().eq_ignore_ascii_case(text)
+            })
     }
 
-    /// Takes the next token if it is the word or symbol `text`, giving where it is.
-    pub(super) fn take(&mut self, text: &str) -> Option<TextRange> {
-        self.at(text)
+    /// Takes the next token if it is this word or symbol, giving where it is.
+    pub(super) fn take(&mut self, token: impl Into<KnownToken>) -> Option<TextRange> {
+        self.at(token)
             .then(|| self.rest.next())
             .flatten()
             .map(|element| element.text_range())
     }
 
-    /// Takes the next token if it is the word or symbol `text`.
-    pub(super) fn eat(&mut self, text: &str) -> bool {
-        self.take(text).is_some()
+    /// Takes the next token if it is this word or symbol.
+    pub(super) fn eat(&mut self, token: impl Into<KnownToken>) -> bool {
+        self.take(token).is_some()
     }
 
-    /// Takes the word or symbol `text`, or gives up.
-    pub(super) fn expect(&mut self, text: &'static str) -> Lowered<()> {
-        match self.eat(text) {
-            true => Ok(()),
-            false => Err(self.unexpected(ExpectedPart::Word(text))),
+    /// Takes this word or symbol, or gives up.
+    pub(super) fn expect(&mut self, token: impl Into<KnownToken>) -> Lowered<()> {
+        let token = token.into();
+        if self.eat(token) {
+            Ok(())
+        } else {
+            Err(self.unexpected(ExpectedPart::Token(token)))
+        }
+    }
+
+    /// The items of a comma-separated list, up to and with the token `close`; possibly none.
+    pub(super) fn list_until<T>(
+        &mut self,
+        close: &'static Symbol,
+        mut item: impl FnMut(&mut Self) -> Lowered<T>,
+    ) -> Lowered<Vec<T>> {
+        let mut items = Vec::new();
+        if self.eat(close) {
+            return Ok(items);
+        }
+        loop {
+            items.push(item(self)?);
+            if !self.eat(&Symbol::Comma) {
+                self.expect(close)?;
+                return Ok(items);
+            }
         }
     }
 
@@ -146,9 +172,27 @@ impl Cursor {
             .and_then(SyntaxElement::into_token)
     }
 
-    /// Takes the next child if it is a word or a symbol, upper-cased.
-    pub(super) fn word(&mut self) -> Option<String> {
-        self.token().map(|token| token.text().to_ascii_uppercase())
+    /// Takes the next child if it is a word lowering knows.
+    pub(super) fn known_word(&mut self) -> Option<KnownToken> {
+        self.token_as(|token| KnownToken::word(token.text()))
+    }
+
+    /// Takes the next child, a word whatever the grammar made of its token (an operator's word is an
+    /// `Operator`), or gives up.
+    pub(super) fn expect_word(&mut self) -> Lowered<Word> {
+        self.token_as(|token| match part(token) {
+            Part::Word(word) => Some(word),
+            Part::Symbol(_) => None,
+        })
+        .ok_or_else(|| self.unexpected(ExpectedPart::AnyKeyword))
+    }
+
+    /// Takes the next child if it is a token that `read` gives a meaning; a literal has none.
+    pub(super) fn token_as<T>(&mut self, read: impl Fn(&SyntaxToken) -> Option<T>) -> Option<T> {
+        let token = self.rest.peek()?.as_token()?;
+        let read = (!is_literal(token.kind())).then(|| read(token))??;
+        self.rest.next();
+        Some(read)
     }
 
     /// Takes the next child if it is a word: a keyword of the dialect, not a symbol or a quoted
@@ -167,21 +211,25 @@ impl Cursor {
             .ok_or_else(|| self.unexpected(ExpectedPart::AnyKeyword))
     }
 
-    /// Takes every word and symbol up to the next node or literal, upper-cased and joined by one
-    /// space, such as `IS DISTINCT FROM`. `None` if there is none.
-    pub(super) fn words(&mut self) -> Option<String> {
-        let mut words = self.word()?;
-        while let Some(word) = self.word() {
-            words.push(' ');
-            words.push_str(&word);
-        }
-        Some(words)
+    /// Takes every word and symbol up to the next node or literal, as an operator or a join is
+    /// written: `IS DISTINCT FROM`. `None` if there is none.
+    pub(super) fn form(&mut self) -> Option<Form> {
+        let parts: Vec<Part> = std::iter::from_fn(|| self.token())
+            .map(|token| part(&token))
+            .collect();
+        (!parts.is_empty()).then(|| parts.into())
     }
 
-    /// As [`Self::words`], where there must be some.
-    pub(super) fn expect_words(&mut self) -> Lowered<String> {
-        self.words()
+    /// As [`Self::form`], where there must be one.
+    pub(super) fn expect_form(&mut self) -> Lowered<Form> {
+        self.form()
             .ok_or_else(|| self.unexpected(ExpectedPart::AnyWord))
+    }
+
+    /// Passes over every word and symbol up to the next node or literal, and says whether there was
+    /// one.
+    pub(super) fn skip_words(&mut self) -> bool {
+        std::iter::from_fn(|| self.token()).count() > 0
     }
 
     /// The kind of the next child.
@@ -190,6 +238,12 @@ impl Cursor {
     }
 }
 
-fn is_word_or_symbol(token: &SyntaxToken, text: &str) -> bool {
-    !is_literal(token.kind()) && token.text().eq_ignore_ascii_case(text)
+/// The word or symbol `token` is. What is neither by its spelling, such as a quoted name that only
+/// a dialect's hook puts here, is kept as a word.
+fn part(token: &SyntaxToken) -> Part {
+    let word = || Part::Word(Word::other(token.text()));
+    match token.kind() {
+        SyntaxKind::Keyword | SyntaxKind::Identifier => word(),
+        _ => Symbol::custom(token.text()).map_or_else(|_| word(), Part::Symbol),
+    }
 }

@@ -442,7 +442,7 @@ fn a_views_query_is_the_query_on_its_own() {
 #[test]
 fn a_view_with_no_query_or_with_constraints_is_kept_whole() {
     for (sql, expected) in [
-        ("CREATE VIEW v (a)", ExpectedPart::Word("AS")),
+        ("CREATE VIEW v (a)", ExpectedPart::Token(Keyword::As.into())),
         (
             "CREATE VIEW v (a, PRIMARY KEY (a)) AS SELECT 1",
             ExpectedPart::Node(SyntaxKind::ColumnDef),
@@ -593,7 +593,10 @@ fn what_a_dialect_adds_to_a_core_statement_is_kept_beside_it() {
         NotCheckedReason::UnexpectedShape(shape) => (shape.node, shape.expected),
         _ => panic!("{part:?}"),
     };
-    let makes = ExpectedPart::OneOf(&["TABLE", "VIEW"]);
+    let makes = ExpectedPart::OneOf(&[
+        KnownToken::Keyword(Keyword::Table),
+        KnownToken::Word(KnownWord::View),
+    ]);
     assert_eq!(
         looked_for(&create.not_checked[0]),
         (SyntaxKind::CreateStatement, makes)

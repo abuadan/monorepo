@@ -107,7 +107,7 @@ fn dialect_message(dialect: &DialectName, construct: &ConstructName, form: Diale
 /// looked for `INTO`)". It says what Chronicle lacks, never that the SQL is wrong.
 fn shape_message(UnexpectedShape { node, expected }: UnexpectedShape) -> String {
     let looked_for = match expected {
-        ExpectedPart::Word(word) => format!("`{word}`"),
+        ExpectedPart::Token(token) => format!("`{token}`"),
         ExpectedPart::OneOf(words) => {
             let words: Vec<String> = words.iter().map(|word| format!("`{word}`")).collect();
             format!("one of {}", words.join(", "))
@@ -211,7 +211,7 @@ mod tests {
     /// It says what Chronicle lacks, never that the SQL is wrong.
     #[test]
     fn a_part_of_an_unknown_shape_says_what_lowering_looked_for() {
-        use chronicle_ast::SyntaxKind;
+        use chronicle_ast::{Keyword, KnownToken, SyntaxKind};
         let looked_for = |expected| {
             message(&NotCheckedReason::UnexpectedShape(UnexpectedShape {
                 node: SyntaxKind::InsertStatement,
@@ -219,13 +219,16 @@ mod tests {
             }))
         };
         assert_eq!(
-            looked_for(ExpectedPart::Word("INTO")),
+            looked_for(ExpectedPart::Token(Keyword::Into.into())),
             "this part of the SQL is not checked: Chronicle does not know this form of \
              `InsertStatement` (it looked for `INTO`)"
         );
         for (expected, text) in [
             (
-                ExpectedPart::OneOf(&["ROWS", "RANGE"]),
+                ExpectedPart::OneOf(&[
+                    KnownToken::Keyword(Keyword::Rows),
+                    KnownToken::Keyword(Keyword::Range),
+                ]),
                 "one of `ROWS`, `RANGE`",
             ),
             (ExpectedPart::Node(SyntaxKind::Path), "a `Path`"),

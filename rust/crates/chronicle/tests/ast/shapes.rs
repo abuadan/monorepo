@@ -77,11 +77,11 @@ const NO_STATEMENT: [(&str, Build); 3] = [
 
 #[test]
 fn a_statement_that_parses_is_reported_and_never_a_syntax_error() {
-    use ExpectedPart::{Statement as AStatement, Word as AWord};
+    use ExpectedPart::{Statement as AStatement, Token as AToken};
     let reasons = [
         (SyntaxKind::Root, AStatement),
         (SyntaxKind::Root, AStatement),
-        (SyntaxKind::DropStatement, AWord("DROP")),
+        (SyntaxKind::DropStatement, AToken(Keyword::Drop.into())),
     ];
     for ((what, build), reason) in NO_STATEMENT.into_iter().zip(reasons) {
         let dialect = building(build);
@@ -185,7 +185,7 @@ fn the_reason_names_the_node_and_what_was_expected() {
                 })
             },
             Kind::InsertStatement,
-            Part::Word("INSERT"),
+            Part::Token(Keyword::Insert.into()),
             "BUILDX t",
         ),
         (
@@ -197,14 +197,14 @@ fn the_reason_names_the_node_and_what_was_expected() {
                 })
             },
             Kind::MergeStatement,
-            Part::Word("MERGE"),
+            Part::Token(Keyword::Merge.into()),
             "BUILDX a",
         ),
         (
             "BUILDX a",
             |p| in_where(p, |p| p.expr()),
             Kind::WhereClause,
-            Part::Word("WHERE"),
+            Part::Token(Keyword::Where.into()),
             "BUILDX a",
         ),
         (
@@ -215,7 +215,7 @@ fn the_reason_names_the_node_and_what_was_expected() {
                 })
             },
             Kind::WithClause,
-            Part::Word("WITH"),
+            Part::Token(Keyword::With.into()),
             "BUILDX",
         ),
         (
@@ -257,7 +257,7 @@ fn the_reason_names_the_node_and_what_was_expected() {
                 })
             },
             Kind::CastExpr,
-            Part::Word("CAST"),
+            Part::Token(Keyword::Cast.into()),
             "BUILDX a",
         ),
         (
@@ -295,7 +295,7 @@ fn the_reason_names_the_node_and_what_was_expected() {
                 })
             },
             Kind::CaseExpr,
-            Part::Word("CASE"),
+            Part::Token(Keyword::Case.into()),
             "BUILDX a",
         ),
         (

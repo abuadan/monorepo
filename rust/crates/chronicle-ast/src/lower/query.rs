@@ -3,18 +3,21 @@
 //! [`Lowerer::query`] never fails: a part of a shape it does not expect is kept as not checked, at
 //! its own location.
 
-use chronicle_lexer::TextRange;
+use chronicle_lexer::{Symbol, TextRange};
+use chronicle_parser::operator_form::{Form, Part};
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, with_room};
 use chronicle_views::{self as views, AstNode};
 
 use super::cursor::{Cursor, is_trivia};
-use super::{Lowered, Lowerer, lower_path};
+use super::expr::{keywords, set_quantifier};
+use super::{Lowered, Lowerer};
 use crate::{
     Chain, Cte, ExpectedPart, Expr, Fetch, FetchCount, FetchFirst, FrameBound, FrameSide,
-    FrameUnits, FromItem, Ident, Join, JoinCondition, JoinKind, Limit, Link, Loc, Located,
-    Materialization, NamedWindow, NotCheckedReason, NullsPlacement, Query, QueryBody, Replacement,
-    RowRange, Select, SelectItem, SelectQuantifier, SetOperator, SetOperatorKind, SortDirection,
-    SortItem, TableRef, TableSource, UnexpectedShape, Wildcard, WindowFrame, WindowSpec, With,
+    FrameUnits, FromItem, Ident, Join, JoinCondition, JoinKind, Keyword, KnownToken, KnownWord,
+    Limit, Link, Loc, Located, Materialization, NamedWindow, NotCheckedReason, NullsPlacement,
+    Query, QueryBody, Replacement, RowRange, Select, SelectItem, SelectQuantifier, SetOperator,
+    SetOperatorKind, SortDirection, SortItem, TableRef, TableSource, UnexpectedShape, Wildcard,
+    WindowFrame, WindowSpec, With, Word,
 };
 
 /// A query body with the `ORDER BY`, `LIMIT` and `FETCH` that apply to it.
@@ -38,18 +41,18 @@ impl Tail {
     }
 }
 
-fn set_operator_kind(word: &str) -> SetOperatorKind {
+fn set_operator_kind(word: &Word) -> SetOperatorKind {
     match word {
-        "UNION" => SetOperatorKind::Union,
-        "INTERSECT" => SetOperatorKind::Intersect,
-        "EXCEPT" => SetOperatorKind::Except,
-        other => SetOperatorKind::Dialect(other.to_owned()),
+        Word::Keyword(Keyword::Union) => SetOperatorKind::Union,
+        Word::Keyword(Keyword::Intersect) => SetOperatorKind::Intersect,
+        Word::Keyword(Keyword::Except) => SetOperatorKind::Except,
+        other => SetOperatorKind::Dialect(other.text().to_owned()),
     }
 }
 
 /// Reads `ROW` or `ROWS`, and says whether one was there.
 fn row_or_rows(cursor: &mut Cursor) -> bool {
-    cursor.eat("ROW") || cursor.eat("ROWS")
+    cursor.eat(Keyword::Row) || cursor.eat(Keyword::Rows)
 }
 
 impl Lowerer<'_> {
@@ -169,9 +172,10 @@ impl Lowerer<'_> {
         } = &query;
         let plain = with.is_none() && order_by.is_none() && limit.is_none() && fetch.is_none();
         Operand {
-            body: match plain {
-                true => query.body,
-                false => QueryBody::Query(Box::new(query)),
+            body: if plain {
+                query.body
+            } else {
+                QueryBody::Query(Box::new(query))
             },
             tail: Tail::default(),
             range: node.text_range(),
@@ -203,7 +207,7 @@ impl Lowerer<'_> {
             .children()
             .next()
             .is_some_and(|child| child.kind() == SyntaxKind::ParenthesizedQuery);
-        let no_operator = || cursor.unexpected(ExpectedPart::AnyWord);
+        let no_operator = || cursor.unexpected(ExpectedPart::AnyKeyword);
         let first = bodies.next().ok_or_else(no_operator)?;
         let mut links = operators
             .into_iter()
@@ -237,29 +241,26 @@ impl Lowerer<'_> {
         let level = |operator: &SetOperator| {
             operators
                 .words()
-                .find(|word| set_operator_kind(word.text()) == operator.kind)
+                .find(|word| set_operator_kind(word) == operator.kind)
                 .and_then(|word| operators.binding(word))
         };
         level(one).is_some_and(|binding| level(other) == Some(binding))
     }
 
     fn set_operator(&self, cursor: &mut Cursor) -> Lowered<SetOperator> {
-        let word = cursor
-            .word()
-            .ok_or_else(|| cursor.unexpected(ExpectedPart::AnyWord))?;
-        let kind = set_operator_kind(&word);
-        let quantifier = self.set_quantifier(cursor);
+        let kind = set_operator_kind(&cursor.expect_word()?);
+        let quantifier = set_quantifier(cursor);
         Ok(SetOperator { kind, quantifier })
     }
 
     fn with(&self, node: &SyntaxNode) -> Lowered<With> {
         let mut cursor = Cursor::over(node);
-        cursor.expect("WITH")?;
-        let recursive = cursor.eat("RECURSIVE");
+        cursor.expect(Keyword::With)?;
+        let recursive = cursor.eat(Keyword::Recursive);
         let mut ctes = Vec::new();
         loop {
             ctes.push(self.cte(&cursor.expect_node(SyntaxKind::CommonTableExpression)?)?);
-            if !cursor.eat(",") {
+            if !cursor.eat(&Symbol::Comma) {
                 break;
             }
         }
@@ -278,11 +279,11 @@ impl Lowerer<'_> {
             Some(columns) => self.names_in_brackets(&mut Cursor::over(&columns))?,
             None => Vec::new(),
         };
-        cursor.expect("AS")?;
-        let materialization = if cursor.eat("NOT") {
-            cursor.expect("MATERIALIZED")?;
+        cursor.expect(Keyword::As)?;
+        let materialization = if cursor.eat(Keyword::Not) {
+            cursor.expect(KnownWord::Materialized)?;
             Some(Materialization::NotMaterialized)
-        } else if cursor.eat("MATERIALIZED") {
+        } else if cursor.eat(KnownWord::Materialized) {
             Some(Materialization::Materialized)
         } else {
             None
@@ -301,20 +302,21 @@ impl Lowerer<'_> {
     /// `(a, b)`, to the end of `cursor`.
     fn names_in_brackets(&self, cursor: &mut Cursor) -> Lowered<Vec<Ident>> {
         let names = self.bracketed_names(cursor)?;
-        match cursor.is_empty() {
-            true => Ok(names),
-            false => Err(cursor.unexpected(ExpectedPart::End)),
+        if cursor.is_empty() {
+            Ok(names)
+        } else {
+            Err(cursor.unexpected(ExpectedPart::End))
         }
     }
 
     /// `(a, b)`.
     pub(super) fn bracketed_names(&self, cursor: &mut Cursor) -> Lowered<Vec<Ident>> {
-        cursor.expect("(")?;
+        cursor.expect(&Symbol::LParen)?;
         let mut names = vec![self.name(cursor)?];
-        while cursor.eat(",") {
+        while cursor.eat(&Symbol::Comma) {
             names.push(self.name(cursor)?);
         }
-        cursor.expect(")")?;
+        cursor.expect(&Symbol::RParen)?;
         Ok(names)
     }
 
@@ -346,12 +348,12 @@ impl Lowerer<'_> {
         let mut seen = Vec::new();
         for element in node.children_with_tokens() {
             let child = match element {
+                SyntaxElement::Token(token) if is_trivia(token.kind()) => continue,
                 SyntaxElement::Token(token) => {
-                    let quantifier = match token.text().to_ascii_uppercase().as_str() {
-                        "SELECT" => continue,
-                        "ALL" => SelectQuantifier::All,
-                        "DISTINCT" => SelectQuantifier::Distinct,
-                        _ if is_trivia(token.kind()) => continue,
+                    let quantifier = match KnownToken::word(token.text()) {
+                        Some(KnownToken::Keyword(Keyword::Select)) => continue,
+                        Some(KnownToken::Keyword(Keyword::All)) => SelectQuantifier::All,
+                        Some(KnownToken::Keyword(Keyword::Distinct)) => SelectQuantifier::Distinct,
                         _ => {
                             let part = self.unknown_word(shape(ExpectedPart::Clause), &token);
                             select.not_checked.push(part);
@@ -368,9 +370,10 @@ impl Lowerer<'_> {
             };
             // A clause's place holds one: a second of its kind, which only a dialect's hook builds,
             // is kept beside the first, not put over it.
-            let placed = match seen.contains(&child.kind()) {
-                true => Err(shape(ExpectedPart::OnlyOne(child.kind()))),
-                false => self.clause(&child, &mut select, &mut tail),
+            let placed = if seen.contains(&child.kind()) {
+                Err(shape(ExpectedPart::OnlyOne(child.kind())))
+            } else {
+                self.clause(&child, &mut select, &mut tail)
             };
             seen.push(child.kind());
             if let Err(shape) = placed {
@@ -398,10 +401,12 @@ impl Lowerer<'_> {
             SyntaxKind::SelectList => self.select_list(node, select),
             SyntaxKind::FromClause => self.from(node, select),
             SyntaxKind::WhereClause => {
-                select.where_clause = Some(self.condition(node, "WHERE")?);
+                select.where_clause = Some(self.condition(node, Keyword::Where)?);
             }
             SyntaxKind::GroupByClause => select.group_by = Some(self.group_by(node)?),
-            SyntaxKind::HavingClause => select.having = Some(self.condition(node, "HAVING")?),
+            SyntaxKind::HavingClause => {
+                select.having = Some(self.condition(node, Keyword::Having)?);
+            }
             SyntaxKind::WindowClause => select.windows = Some(self.windows(node)?),
             SyntaxKind::OrderByClause => tail.order_by = Some(self.order_by(node)?),
             SyntaxKind::LimitClause => tail.limit = Some(self.limit(node)?),
@@ -413,8 +418,8 @@ impl Lowerer<'_> {
 
     fn group_by(&self, node: &SyntaxNode) -> Lowered<Located<Vec<Expr>>> {
         let mut cursor = Cursor::over(node);
-        cursor.expect("GROUP")?;
-        cursor.expect("BY")?;
+        cursor.expect(Keyword::Group)?;
+        cursor.expect(Keyword::By)?;
         let keys = self.expr_list(&mut cursor)?;
         cursor.finish()?;
         Ok(self.located(node, keys))
@@ -422,17 +427,17 @@ impl Lowerer<'_> {
 
     fn windows(&self, node: &SyntaxNode) -> Lowered<Located<Vec<NamedWindow>>> {
         let mut cursor = Cursor::over(node);
-        cursor.expect("WINDOW")?;
+        cursor.expect(Keyword::Window)?;
         let mut windows = Vec::new();
         loop {
             let window = cursor.expect_node(SyntaxKind::NamedWindow)?;
             let mut parts = Cursor::over(&window);
             let name = self.name(&mut parts)?;
-            parts.expect("AS")?;
+            parts.expect(Keyword::As)?;
             let spec = self.window_spec(&parts.expect_node(SyntaxKind::WindowSpec)?)?;
             parts.finish()?;
             windows.push(NamedWindow { name, spec });
-            if !cursor.eat(",") {
+            if !cursor.eat(&Symbol::Comma) {
                 break;
             }
         }
@@ -448,11 +453,7 @@ impl Lowerer<'_> {
     }
 
     /// `word condition`.
-    pub(super) fn condition(
-        &self,
-        node: &SyntaxNode,
-        word: &'static str,
-    ) -> Lowered<Located<Expr>> {
+    pub(super) fn condition(&self, node: &SyntaxNode, word: Keyword) -> Lowered<Located<Expr>> {
         let mut cursor = Cursor::over(node);
         cursor.expect(word)?;
         let condition = self.operand(&mut cursor)?;
@@ -462,7 +463,7 @@ impl Lowerer<'_> {
 
     pub(super) fn expr_list(&self, cursor: &mut Cursor) -> Lowered<Vec<Expr>> {
         let mut items = vec![self.operand(cursor)?];
-        while cursor.eat(",") {
+        while cursor.eat(&Symbol::Comma) {
             items.push(self.operand(cursor)?);
         }
         Ok(items)
@@ -526,13 +527,13 @@ impl Lowerer<'_> {
             Some(star) => {
                 let mut parts = Cursor::over(&star);
                 let path = parts.expect_node(SyntaxKind::Path)?;
-                parts.expect(".")?;
-                parts.expect("*")?;
+                parts.expect(&Symbol::Dot)?;
+                parts.expect(&Symbol::Star)?;
                 parts.finish()?;
-                Some(lower_path(&path, self.dialect, self.file)?)
+                Some(self.object_name(&path)?)
             }
             None => {
-                cursor.expect("*")?;
+                cursor.expect(&Symbol::Star)?;
                 None
             }
         };
@@ -548,12 +549,12 @@ impl Lowerer<'_> {
     /// parts mean is said by their node kinds.
     pub(super) fn wildcard(&self, node: &SyntaxNode) -> Lowered<Wildcard> {
         let mut cursor = Cursor::over(node);
-        cursor.expect("*")?;
+        cursor.expect(&Symbol::Star)?;
         let mut except = Vec::new();
         if let Some(part) = cursor.node(SyntaxKind::WildcardExcept) {
             let mut names = Cursor::over(&part);
             while !names.is_empty() {
-                if names.words().is_none() {
+                if !names.skip_words() {
                     except.push(self.name(&mut names)?);
                 }
             }
@@ -561,12 +562,12 @@ impl Lowerer<'_> {
         let mut replace = Vec::new();
         if let Some(part) = cursor.node(SyntaxKind::WildcardReplace) {
             let mut parts = Cursor::over(&part);
-            parts.words();
+            parts.skip_words();
             while !parts.is_empty() {
                 let expr = self.operand(&mut parts)?;
-                parts.words();
+                parts.skip_words();
                 let column = self.name(&mut parts)?;
-                parts.words();
+                parts.skip_words();
                 replace.push(Replacement { expr, column });
             }
         }
@@ -581,7 +582,7 @@ impl Lowerer<'_> {
 
     fn alias(&self, node: &SyntaxNode) -> Lowered<Located<Ident>> {
         let mut cursor = Cursor::over(node);
-        cursor.eat("AS");
+        cursor.eat(Keyword::As);
         let name = self.name(&mut cursor)?;
         cursor.finish()?;
         Ok(self.located(node, name))
@@ -591,7 +592,7 @@ impl Lowerer<'_> {
     fn from(&self, node: &SyntaxNode, select: &mut Select) {
         let mut cursor = Cursor::over(node);
         let shape = cursor.unexpected(ExpectedPart::Table);
-        cursor.eat("FROM");
+        cursor.eat(Keyword::From);
         while let Some(element) = cursor.any() {
             let child = match element {
                 SyntaxElement::Node(child) => child,
@@ -645,7 +646,7 @@ impl Lowerer<'_> {
         let shape = cursor.unexpected(ExpectedPart::Table);
         let table = cursor.any_node().ok_or(shape)?;
         let source = match table.kind() {
-            SyntaxKind::Path => TableSource::Name(lower_path(&table, self.dialect, self.file)?),
+            SyntaxKind::Path => TableSource::Name(self.object_name(&table)?),
             SyntaxKind::ParenthesizedQuery => {
                 TableSource::Subquery(Box::new(self.subquery(&table)))
             }
@@ -675,25 +676,33 @@ impl Lowerer<'_> {
 
     fn join(&self, node: &SyntaxNode) -> Lowered<Join> {
         let mut cursor = Cursor::over(node);
-        let words = cursor.expect_words()?;
-        let (natural, kind) = match words.strip_prefix("NATURAL ") {
-            Some(kind) => (true, kind),
-            None => (false, words.as_str()),
+        let form = cursor.expect_form()?;
+        let (natural, kind) = match form.parts() {
+            [Part::Word(Word::Keyword(Keyword::Natural)), kind @ ..] if !kind.is_empty() => {
+                (true, kind)
+            }
+            kind => (false, kind),
         };
-        let kind = match kind {
-            "JOIN" | "INNER JOIN" => JoinKind::Inner,
-            "LEFT JOIN" | "LEFT OUTER JOIN" => JoinKind::Left,
-            "RIGHT JOIN" | "RIGHT OUTER JOIN" => JoinKind::Right,
-            "FULL JOIN" | "FULL OUTER JOIN" => JoinKind::Full,
-            "CROSS JOIN" => JoinKind::Cross,
-            other => JoinKind::Dialect(other.to_owned()),
+        let kind = match keywords(kind).as_slice() {
+            [Keyword::Join] | [Keyword::Inner, Keyword::Join] => JoinKind::Inner,
+            [Keyword::Left, Keyword::Join] | [Keyword::Left, Keyword::Outer, Keyword::Join] => {
+                JoinKind::Left
+            }
+            [Keyword::Right, Keyword::Join] | [Keyword::Right, Keyword::Outer, Keyword::Join] => {
+                JoinKind::Right
+            }
+            [Keyword::Full, Keyword::Join] | [Keyword::Full, Keyword::Outer, Keyword::Join] => {
+                JoinKind::Full
+            }
+            [Keyword::Cross, Keyword::Join] => JoinKind::Cross,
+            _ => JoinKind::Dialect(Form::from(kind.to_vec()).to_string()),
         };
         let table = self.table_ref(&cursor.expect_node(SyntaxKind::TableReference)?);
         let condition = if let Some(on) = cursor.node(SyntaxKind::JoinOn) {
-            Some(JoinCondition::On(self.condition(&on, "ON")?.value))
+            Some(JoinCondition::On(self.condition(&on, Keyword::On)?.value))
         } else if let Some(using) = cursor.node(SyntaxKind::JoinUsing) {
             let mut columns = Cursor::over(&using);
-            columns.expect("USING")?;
+            columns.expect(Keyword::Using)?;
             Some(JoinCondition::Using(self.names_in_brackets(&mut columns)?))
         } else {
             None
@@ -710,12 +719,12 @@ impl Lowerer<'_> {
 
     fn order_by(&self, node: &SyntaxNode) -> Lowered<Located<Vec<SortItem>>> {
         let mut cursor = Cursor::over(node);
-        cursor.expect("ORDER")?;
-        cursor.expect("BY")?;
+        cursor.expect(Keyword::Order)?;
+        cursor.expect(Keyword::By)?;
         let mut items = Vec::new();
         loop {
             items.push(self.sort_item(&cursor.expect_node(SyntaxKind::SortItem)?)?);
-            if !cursor.eat(",") {
+            if !cursor.eat(&Symbol::Comma) {
                 break;
             }
         }
@@ -726,19 +735,13 @@ impl Lowerer<'_> {
     fn sort_item(&self, node: &SyntaxNode) -> Lowered<SortItem> {
         let mut cursor = Cursor::over(node);
         let expr = self.operand(&mut cursor)?;
-        let direction = if cursor.eat("ASC") {
-            Some(SortDirection::Ascending)
-        } else if cursor.eat("DESC") {
-            Some(SortDirection::Descending)
-        } else {
+        let direction = cursor.token_as(SortDirection::written);
+        let nulls = if !cursor.eat(KnownWord::Nulls) {
             None
-        };
-        let nulls = if !cursor.eat("NULLS") {
-            None
-        } else if cursor.eat("FIRST") {
+        } else if cursor.eat(KnownWord::First) {
             Some(NullsPlacement::First)
         } else {
-            cursor.expect("LAST")?;
+            cursor.expect(KnownWord::Last)?;
             Some(NullsPlacement::Last)
         };
         cursor.finish()?;
@@ -751,20 +754,25 @@ impl Lowerer<'_> {
 
     fn limit(&self, node: &SyntaxNode) -> Lowered<Limit> {
         let mut cursor = Cursor::over(node);
-        let count = match cursor.eat("LIMIT") {
-            true => Some(self.boxed_operand(&mut cursor)?),
-            false => None,
+        let count = if cursor.eat(KnownWord::Limit) {
+            Some(self.boxed_operand(&mut cursor)?)
+        } else {
+            None
         };
-        let offset = match cursor.eat("OFFSET") {
-            true => Some(self.boxed_operand(&mut cursor)?),
-            false => None,
+        let offset = if cursor.eat(Keyword::Offset) {
+            Some(self.boxed_operand(&mut cursor)?)
+        } else {
+            None
         };
         let rows = match (count, offset) {
             (Some(count), Some(offset)) => RowRange::OffsetAndCount { offset, count },
             (Some(count), None) => RowRange::Count(count),
             (None, Some(offset)) => RowRange::Offset(offset),
             (None, None) => {
-                return Err(cursor.unexpected(ExpectedPart::OneOf(&["LIMIT", "OFFSET"])));
+                return Err(cursor.unexpected(ExpectedPart::OneOf(&[
+                    KnownToken::Word(KnownWord::Limit),
+                    KnownToken::Keyword(Keyword::Offset),
+                ])));
             }
         };
         cursor.finish()?;
@@ -777,7 +785,7 @@ impl Lowerer<'_> {
     /// The words that change nothing (`FIRST`, `ROWS`, `ONLY`) may be left out: Snowflake does.
     fn fetch(&self, node: &SyntaxNode) -> Lowered<Fetch> {
         let mut cursor = Cursor::over(node);
-        let rows = if cursor.eat("OFFSET") {
+        let rows = if cursor.eat(Keyword::Offset) {
             let offset = self.boxed_operand(&mut cursor)?;
             row_or_rows(&mut cursor);
             if cursor.is_empty() {
@@ -797,39 +805,37 @@ impl Lowerer<'_> {
     }
 
     fn fetch_first(&self, cursor: &mut Cursor) -> Lowered<FetchFirst> {
-        cursor.expect("FETCH")?;
-        let _ = cursor.eat("FIRST") || cursor.eat("NEXT");
-        let count = match row_or_rows(cursor) {
-            true => None,
-            false => {
-                let count = self.boxed_operand(cursor)?;
-                let percent = cursor.eat("PERCENT");
-                row_or_rows(cursor);
-                Some(match percent {
-                    true => FetchCount::Percent(count),
-                    false => FetchCount::Rows(count),
-                })
-            }
+        cursor.expect(Keyword::Fetch)?;
+        let _ = cursor.eat(KnownWord::First) || cursor.eat(KnownWord::Next);
+        let count = if row_or_rows(cursor) {
+            None
+        } else {
+            let count = self.boxed_operand(cursor)?;
+            let percent = cursor.eat(Keyword::Percent);
+            row_or_rows(cursor);
+            Some(if percent {
+                FetchCount::Percent(count)
+            } else {
+                FetchCount::Rows(count)
+            })
         };
-        let with_ties = cursor.eat("WITH");
-        match with_ties {
-            true => cursor.expect("TIES")?,
-            false => {
-                cursor.eat("ONLY");
-            }
+        let with_ties = cursor.eat(Keyword::With);
+        if with_ties {
+            cursor.expect(KnownWord::Ties)?;
+        } else {
+            cursor.eat(Keyword::Only);
         }
         Ok(FetchFirst { count, with_ties })
     }
 
     pub(super) fn window_spec(&self, node: &SyntaxNode) -> Lowered<WindowSpec> {
         let mut cursor = Cursor::over(node);
-        cursor.expect("(")?;
-        let partition_by = match cursor.eat("PARTITION") {
-            true => {
-                cursor.expect("BY")?;
-                self.expr_list(&mut cursor)?
-            }
-            false => Vec::new(),
+        cursor.expect(&Symbol::LParen)?;
+        let partition_by = if cursor.eat(Keyword::Partition) {
+            cursor.expect(Keyword::By)?;
+            self.expr_list(&mut cursor)?
+        } else {
+            Vec::new()
         };
         let order_by = match cursor.node(SyntaxKind::OrderByClause) {
             Some(clause) => self.order_by(&clause)?.value,
@@ -839,7 +845,7 @@ impl Lowerer<'_> {
             Some(frame) => Some(self.window_frame(&frame)?),
             None => None,
         };
-        cursor.expect(")")?;
+        cursor.expect(&Symbol::RParen)?;
         cursor.finish()?;
         Ok(WindowSpec {
             partition_by,
@@ -851,39 +857,44 @@ impl Lowerer<'_> {
 
     fn window_frame(&self, node: &SyntaxNode) -> Lowered<WindowFrame> {
         let mut cursor = Cursor::over(node);
-        let units = match cursor.word().as_deref() {
-            Some("ROWS") => FrameUnits::Rows,
-            Some("RANGE") => FrameUnits::Range,
-            Some("GROUPS") => FrameUnits::Groups,
+        let units = match cursor.known_word() {
+            Some(KnownToken::Keyword(Keyword::Rows)) => FrameUnits::Rows,
+            Some(KnownToken::Keyword(Keyword::Range)) => FrameUnits::Range,
+            Some(KnownToken::Keyword(Keyword::Groups)) => FrameUnits::Groups,
             _ => {
-                let units = &["ROWS", "RANGE", "GROUPS"];
-                return Err(cursor.unexpected(ExpectedPart::OneOf(units)));
+                return Err(cursor.unexpected(ExpectedPart::OneOf(&[
+                    KnownToken::Keyword(Keyword::Rows),
+                    KnownToken::Keyword(Keyword::Range),
+                    KnownToken::Keyword(Keyword::Groups),
+                ])));
             }
         };
-        let between = cursor.eat("BETWEEN");
+        let between = cursor.eat(Keyword::Between);
         let start = self.frame_bound(&mut cursor)?;
-        let end = match between {
-            true => {
-                cursor.expect("AND")?;
-                Some(self.frame_bound(&mut cursor)?)
-            }
-            false => None,
+        let end = if between {
+            cursor.expect(Keyword::And)?;
+            Some(self.frame_bound(&mut cursor)?)
+        } else {
+            None
         };
         cursor.finish()?;
         Ok(WindowFrame { units, start, end })
     }
 
     fn frame_bound(&self, cursor: &mut Cursor) -> Lowered<FrameBound> {
-        let side = |cursor: &mut Cursor| match cursor.word().as_deref() {
-            Some("PRECEDING") => Ok(FrameSide::Preceding),
-            Some("FOLLOWING") => Ok(FrameSide::Following),
-            _ => Err(cursor.unexpected(ExpectedPart::OneOf(&["PRECEDING", "FOLLOWING"]))),
+        let side = |cursor: &mut Cursor| match cursor.known_word() {
+            Some(KnownToken::Word(KnownWord::Preceding)) => Ok(FrameSide::Preceding),
+            Some(KnownToken::Word(KnownWord::Following)) => Ok(FrameSide::Following),
+            _ => Err(cursor.unexpected(ExpectedPart::OneOf(&[
+                KnownToken::Word(KnownWord::Preceding),
+                KnownToken::Word(KnownWord::Following),
+            ]))),
         };
-        if cursor.eat("CURRENT") {
-            cursor.expect("ROW")?;
+        if cursor.eat(Keyword::Current) {
+            cursor.expect(Keyword::Row)?;
             return Ok(FrameBound::CurrentRow);
         }
-        if cursor.eat("UNBOUNDED") {
+        if cursor.eat(KnownWord::Unbounded) {
             return Ok(FrameBound::Unbounded(side(cursor)?));
         }
         let offset = Box::new(self.operand(cursor)?);

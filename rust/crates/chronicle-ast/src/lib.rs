@@ -54,6 +54,7 @@ mod lower;
 mod nested;
 mod query;
 mod statement;
+mod token;
 pub mod visit;
 
 pub use chronicle_language::{Keyword, Word};
@@ -65,6 +66,7 @@ pub use expr::*;
 pub use lower::lower;
 pub use query::*;
 pub use statement::*;
+pub use token::{KnownToken, KnownWord};
 pub use visit::{Visit, VisitMut};
 
 use std::hash::{Hash, Hasher};
@@ -231,9 +233,9 @@ pub struct UnexpectedShape {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExpectedPart {
     /// This keyword or symbol, such as `INTO` or `(`.
-    Word(&'static str),
+    Token(KnownToken),
     /// One of these keywords.
-    OneOf(&'static [&'static str]),
+    OneOf(&'static [KnownToken]),
     /// Any keyword or symbol, such as an operator.
     AnyWord,
     /// Any keyword; a symbol is none.

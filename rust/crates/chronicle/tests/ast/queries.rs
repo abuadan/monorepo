@@ -935,3 +935,79 @@ fn a_dialects_own_fetch_lowers_as_ansis_does() {
         assert_eq!(fetch(short, &snowflake), ansi(full), "{short}");
     }
 }
+
+/// What `ORDER BY a <word>` sorts by.
+fn direction(word: &str, dialect: &Dialect) -> Option<SortDirection> {
+    let query = query_in(&format!("SELECT a FROM t ORDER BY a {word}"), dialect);
+    query.order_by?.value[0].direction
+}
+
+#[test]
+fn a_sort_direction_is_read_in_any_case() {
+    let ansi = ansi::dialect();
+    for word in ["ASC", "asc", "Asc"] {
+        assert_eq!(
+            direction(word, &ansi),
+            Some(SortDirection::Ascending),
+            "{word}"
+        );
+    }
+    for word in ["DESC", "desc", "Desc"] {
+        assert_eq!(
+            direction(word, &ansi),
+            Some(SortDirection::Descending),
+            "{word}"
+        );
+    }
+    assert_eq!(direction("", &ansi), None);
+}
+
+/// `ORDER BY <expression> [ASCENDING | DESCENDING]`: no built-in dialect has the long words.
+#[derive(Debug)]
+struct LongDirections;
+
+impl SyntaxHook for LongDirections {
+    fn first_words(&self) -> FirstWords {
+        FirstWords::word(Keyword::Order).then(Keyword::By)
+    }
+
+    fn core_kind(&self) -> Option<SyntaxKind> {
+        Some(SyntaxKind::OrderByClause)
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        p.wrap(SyntaxKind::OrderByClause, |p| {
+            p.expect(&Keyword::Order.into())?;
+            p.expect(&Keyword::By.into())?;
+            p.wrap(SyntaxKind::SortItem, |p| {
+                p.expr()?;
+                p.eat(&Terminal::Word(Word::other("ASCENDING")))?;
+                p.eat(&Terminal::Word(Word::other("DESCENDING")))?;
+                Ok(())
+            })
+        })
+    }
+}
+
+#[test]
+fn a_dialect_may_write_a_sort_direction_in_full() {
+    let dialect = over_ansi("long", ansi::dialect().lexical().clone())
+        .reserve([Word::other("ASCENDING"), Word::other("DESCENDING")])
+        .replace::<ansi::OrderBy>(LongDirections)
+        .build()
+        .unwrap();
+    for word in ["ASCENDING", "ascending"] {
+        assert_eq!(
+            direction(word, &dialect),
+            Some(SortDirection::Ascending),
+            "{word}"
+        );
+    }
+    for word in ["DESCENDING", "descending"] {
+        assert_eq!(
+            direction(word, &dialect),
+            Some(SortDirection::Descending),
+            "{word}"
+        );
+    }
+}

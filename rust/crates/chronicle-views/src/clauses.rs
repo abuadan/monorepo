@@ -1,7 +1,7 @@
 //! Views for the smaller nodes inside a clause: a sort item, a `CASE` branch, a join condition.
 
 use crate::{AstNode, NameRef, Operand, child, children, operands, token_text_is};
-use chronicle_syntax::{SyntaxKind, SyntaxNode};
+use chronicle_syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
 
 node!(
     /// One item of `ORDER BY`: an expression, a direction and a `NULLS` placement.
@@ -35,6 +35,20 @@ pub enum SortDirection {
     Descending,
 }
 
+impl SortDirection {
+    /// The direction the word `token` says, written short or in full. A quoted name says none.
+    pub fn written(token: &SyntaxToken) -> Option<Self> {
+        let is = |word| token_text_is(token, word);
+        if is("ASC") || is("ASCENDING") {
+            Some(Self::Ascending)
+        } else if is("DESC") || is("DESCENDING") {
+            Some(Self::Descending)
+        } else {
+            None
+        }
+    }
+}
+
 /// Where a [`SortItem`] puts nulls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NullsPlacement {
@@ -50,13 +64,10 @@ impl SortItem {
 
     /// The direction as written, or `None` when it is left to the default.
     pub fn direction(&self) -> Option<SortDirection> {
-        if has_word(&self.0, "DESC") || has_word(&self.0, "DESCENDING") {
-            Some(SortDirection::Descending)
-        } else if has_word(&self.0, "ASC") || has_word(&self.0, "ASCENDING") {
-            Some(SortDirection::Ascending)
-        } else {
-            None
-        }
+        let tokens = self.0.children_with_tokens();
+        tokens
+            .filter_map(|element| element.into_token())
+            .find_map(|token| SortDirection::written(&token))
     }
 
     /// `NULLS FIRST` or `NULLS LAST` as written.
