@@ -280,13 +280,27 @@ pub struct SortItem {
     pub nulls: Option<NullsPlacement>,
 }
 
-/// `LIMIT count [OFFSET offset]`.
+/// Which rows of a result a [`Limit`] or a [`Fetch`] keeps. `Count` is how each states how many.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum RowRange<Count> {
+    /// The first rows.
+    Count(Count),
+    /// Every row after the first ones.
+    Offset(Box<Expr>),
+    /// The first rows after some that are skipped.
+    OffsetAndCount {
+        /// How many rows are skipped.
+        offset: Box<Expr>,
+        /// How many of the rest are kept.
+        count: Count,
+    },
+}
+
+/// `[LIMIT count] [OFFSET offset]`, with one of the two at least.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Limit {
-    /// How many rows; `None` for an `OFFSET` on its own.
-    pub count: Option<Box<Expr>>,
-    /// How many rows are skipped first.
-    pub offset: Option<Box<Expr>>,
+    /// Which rows are kept.
+    pub rows: RowRange<Box<Expr>>,
     /// The whole clause.
     pub loc: Loc,
 }
@@ -294,10 +308,8 @@ pub struct Limit {
 /// `[OFFSET offset ROWS] [FETCH FIRST ... ROWS ONLY]`, with one of the two at least.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Fetch {
-    /// How many rows are skipped first.
-    pub offset: Option<Box<Expr>>,
-    /// Which rows are kept; `None` for an `OFFSET` on its own, which keeps the rest.
-    pub first: Option<FetchFirst>,
+    /// Which rows are kept.
+    pub rows: RowRange<FetchFirst>,
     /// The whole clause.
     pub loc: Loc,
 }

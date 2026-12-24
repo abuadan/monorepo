@@ -303,8 +303,13 @@ fn every_clause_of_a_select_has_a_place_at_its_own_location() {
     assert_eq!(order_by.value[0].nulls, Some(NullsPlacement::First));
     assert_eq!(order_by.value[1].direction, None);
     let limit = query.limit.as_ref().unwrap();
-    assert_eq!(limit.count, Some(Box::new(expr("5"))));
-    assert_eq!(limit.offset, Some(Box::new(expr("2"))));
+    assert_eq!(
+        limit.rows,
+        RowRange::OffsetAndCount {
+            offset: Box::new(expr("2")),
+            count: Box::new(expr("5")),
+        }
+    );
 
     let select = select_of(query.clone());
     let quantifier = select.quantifier.unwrap();
@@ -739,29 +744,33 @@ fn an_offset_and_a_fetch_keep_what_they_state() {
         let query = query(sql);
         assert_eq!(parts_not_checked(&query), 0, "{sql}");
         let fetch = query.fetch.unwrap();
-        (fetch.offset, fetch.first, at(sql, &fetch.loc).to_owned())
+        (fetch.rows, at(sql, &fetch.loc).to_owned())
     };
     let some = |sql: &str| Box::new(expr(sql));
-    let first = |count, with_ties| Some(FetchFirst { count, with_ties });
-    for (clause, offset, kept) in [
-        ("OFFSET 2 ROWS", Some(some("2")), None),
-        ("FETCH FIRST ROW ONLY", None, first(None, false)),
-        ("FETCH NEXT ROWS WITH TIES", None, first(None, true)),
+    let first = |count, with_ties| FetchFirst { count, with_ties };
+    for (clause, rows) in [
+        ("OFFSET 2 ROWS", RowRange::Offset(some("2"))),
+        ("FETCH FIRST ROW ONLY", RowRange::Count(first(None, false))),
+        (
+            "FETCH NEXT ROWS WITH TIES",
+            RowRange::Count(first(None, true)),
+        ),
         (
             "FETCH FIRST 5 ROWS ONLY",
-            None,
-            first(Some(FetchCount::Rows(some("5"))), false),
+            RowRange::Count(first(Some(FetchCount::Rows(some("5"))), false)),
         ),
         (
             "OFFSET 1 ROW FETCH NEXT 10 PERCENT ROWS WITH TIES",
-            Some(some("1")),
-            first(Some(FetchCount::Percent(some("10"))), true),
+            RowRange::OffsetAndCount {
+                offset: some("1"),
+                count: first(Some(FetchCount::Percent(some("10"))), true),
+            },
         ),
     ] {
         // On the query, also after a set operation and after brackets.
         for before in ["SELECT a FROM t", "SELECT 1 UNION SELECT 2", "(SELECT 1)"] {
             let sql = format!("{before} {clause}");
-            let expected = (offset.clone(), kept.clone(), clause.to_owned());
+            let expected = (rows.clone(), clause.to_owned());
             assert_eq!(fetch(&sql), expected, "{sql}");
         }
     }
@@ -850,8 +859,7 @@ fn a_dialects_own_fetch_lowers_as_ansis_does() {
     let fetch = |clause: &str, dialect: &Dialect| {
         let query = query_in(&format!("SELECT a FROM t {clause}"), dialect);
         assert_eq!(parts_not_checked(&query), 0, "{clause}");
-        let fetch = query.fetch.unwrap();
-        (fetch.offset, fetch.first)
+        query.fetch.unwrap().rows
     };
     let ansi = |clause: &str| fetch(clause, &ansi::dialect());
     let postgres = chronicle_dialects::postgres::dialect();

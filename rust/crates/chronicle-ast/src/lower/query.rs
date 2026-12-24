@@ -13,8 +13,8 @@ use crate::{
     Chain, Cte, ExpectedPart, Expr, Fetch, FetchCount, FetchFirst, FrameBound, FrameSide,
     FrameUnits, FromItem, Ident, Join, JoinCondition, JoinKind, Limit, Link, Loc, Located,
     Materialization, NamedWindow, NotCheckedReason, NullsPlacement, Query, QueryBody, Replacement,
-    Select, SelectItem, SelectQuantifier, SetOperator, SetOperatorKind, SortDirection, SortItem,
-    TableRef, TableSource, UnexpectedShape, Wildcard, WindowFrame, WindowSpec, With,
+    RowRange, Select, SelectItem, SelectQuantifier, SetOperator, SetOperatorKind, SortDirection,
+    SortItem, TableRef, TableSource, UnexpectedShape, Wildcard, WindowFrame, WindowSpec, With,
 };
 
 /// A query body with the `ORDER BY`, `LIMIT` and `FETCH` that apply to it.
@@ -759,10 +759,17 @@ impl Lowerer<'_> {
             true => Some(self.boxed_operand(&mut cursor)?),
             false => None,
         };
+        let rows = match (count, offset) {
+            (Some(count), Some(offset)) => RowRange::OffsetAndCount { offset, count },
+            (Some(count), None) => RowRange::Count(count),
+            (None, Some(offset)) => RowRange::Offset(offset),
+            (None, None) => {
+                return Err(cursor.unexpected(ExpectedPart::OneOf(&["LIMIT", "OFFSET"])));
+            }
+        };
         cursor.finish()?;
         Ok(Limit {
-            count,
-            offset,
+            rows,
             loc: self.loc(node),
         })
     }
@@ -770,22 +777,21 @@ impl Lowerer<'_> {
     /// The words that change nothing (`FIRST`, `ROWS`, `ONLY`) may be left out: Snowflake does.
     fn fetch(&self, node: &SyntaxNode) -> Lowered<Fetch> {
         let mut cursor = Cursor::over(node);
-        let offset = match cursor.eat("OFFSET") {
-            true => {
-                let offset = self.boxed_operand(&mut cursor)?;
-                row_or_rows(&mut cursor);
-                Some(offset)
+        let rows = if cursor.eat("OFFSET") {
+            let offset = self.boxed_operand(&mut cursor)?;
+            row_or_rows(&mut cursor);
+            if cursor.is_empty() {
+                RowRange::Offset(offset)
+            } else {
+                let count = self.fetch_first(&mut cursor)?;
+                RowRange::OffsetAndCount { offset, count }
             }
-            false => None,
-        };
-        let first = match offset.is_some() && cursor.is_empty() {
-            true => None,
-            false => Some(self.fetch_first(&mut cursor)?),
+        } else {
+            RowRange::Count(self.fetch_first(&mut cursor)?)
         };
         cursor.finish()?;
         Ok(Fetch {
-            offset,
-            first,
+            rows,
             loc: self.loc(node),
         })
     }

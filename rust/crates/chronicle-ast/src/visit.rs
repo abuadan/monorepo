@@ -39,10 +39,10 @@ use crate::{
     InsertSource, Join, JoinCondition, Limit, Link, Literal, Located, Merge, MergeAction,
     MergeInsertSource, MergeWhen, NamedWindow, NotChecked, ObjectKind, ObjectName, ObjectRef, Over,
     Privilege, PrivilegeTarget, Privileges, Query, QueryBody, References, Replacement, Revoke,
-    Select, SelectItem, SelectQuantifier, Set, SetValue, SortItem, Statement, StructField,
-    TableBody, TableConstraint, TableConstraintKind, TableRef, TableSource, Transaction,
-    TransactionAction, Truncate, TypeName, Update, Use, ValueOrDefault, Values, WhenBranch,
-    Wildcard, WindowFrame, WindowSpec, With, WriteTarget,
+    RowRange, Select, SelectItem, SelectQuantifier, Set, SetValue, SortItem, Statement,
+    StructField, TableBody, TableConstraint, TableConstraintKind, TableRef, TableSource,
+    Transaction, TransactionAction, Truncate, TypeName, Update, Use, ValueOrDefault, Values,
+    WhenBranch, Wildcard, WindowFrame, WindowSpec, With, WriteTarget,
 };
 
 use chronicle_syntax::with_room;
@@ -1186,22 +1186,28 @@ macro_rules! visitor {
 
             /// The parts of a `LIMIT`.
             pub fn limit<V: $Visitor + ?Sized>(v: &mut V, node: $($borrow)+ Limit) {
-                let Limit { count, offset, loc: _ } = node;
-                if let Some(count) = count {
-                    v.visit_expr(count);
-                }
-                if let Some(offset) = offset {
-                    v.visit_expr(offset);
+                let Limit { rows, loc: _ } = node;
+                match rows {
+                    RowRange::Count(only) | RowRange::Offset(only) => v.visit_expr(only),
+                    RowRange::OffsetAndCount { offset, count } => {
+                        v.visit_expr(count);
+                        v.visit_expr(offset);
+                    }
                 }
             }
 
             /// The parts of an `OFFSET` and `FETCH FIRST`.
             pub fn fetch<V: $Visitor + ?Sized>(v: &mut V, node: $($borrow)+ Fetch) {
-                let Fetch { offset, first, loc: _ } = node;
-                if let Some(offset) = offset {
-                    v.visit_expr(offset);
-                }
-                if let Some(FetchFirst { count: Some(count), with_ties: _ }) = first {
+                let Fetch { rows, loc: _ } = node;
+                let first = match rows {
+                    RowRange::Count(first) => first,
+                    RowRange::Offset(offset) => return v.visit_expr(offset),
+                    RowRange::OffsetAndCount { offset, count } => {
+                        v.visit_expr(offset);
+                        count
+                    }
+                };
+                if let FetchFirst { count: Some(count), with_ties: _ } = first {
                     let (FetchCount::Rows(count) | FetchCount::Percent(count)) = count;
                     v.visit_expr(count);
                 }
