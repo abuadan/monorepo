@@ -222,10 +222,7 @@ fn error_span_and_diagnostic_label_use_utf8_byte_offsets() {
         "FROM"
     );
     let diagnostic = error.to_diagnostic(source);
-    assert_eq!(
-        diagnostic.primary_span(),
-        Some(text_range(start, start + 4))
-    );
+    assert_eq!(diagnostic.primary.span, text_range(start, start + 4));
 }
 
 #[test]
@@ -794,8 +791,10 @@ fn an_unclosed_parenthesis_points_at_both_places() {
     );
     assert_eq!(error.to_string(), "unclosed parenthesis");
     let diagnostic = error.to_diagnostic(source);
-    assert_eq!(diagnostic.labels.len(), 2, "primary and the opening paren");
-    assert_eq!(diagnostic.labels[1].span, text_range(open, open + 1));
+    let [opening] = diagnostic.secondary.as_slice() else {
+        panic!("not only the opening paren: {diagnostic:?}");
+    };
+    assert_eq!(opening.span, text_range(open, open + 1));
     let fix = diagnostic.suggestions.first().expect("a fix");
     assert_eq!(fix.apply(source).unwrap(), format!("{source})"));
     assert_eq!(
@@ -831,7 +830,7 @@ fn missing_syntax_is_a_zero_width_span_at_the_end_of_the_last_token() {
         .clone();
     assert_eq!(error.span(), text_range(13, 13));
     let diagnostic = error.to_diagnostic(source);
-    assert_eq!(diagnostic.primary_span(), Some(text_range(13, 13)));
+    assert_eq!(diagnostic.primary.span, text_range(13, 13));
 
     // Multi-byte text before the gap keeps the span on a character boundary.
     let source = "SELECT 'é' FROM";

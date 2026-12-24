@@ -248,7 +248,7 @@ fn every_error_kind_has_a_stable_code_display_and_in_bounds_span() {
         );
         let diagnostic = error.to_diagnostic(source);
         assert_eq!(diagnostic.code.as_str(), code, "{source:?}");
-        assert!(diagnostic.primary_span().is_some(), "{source:?}");
+        assert_eq!(diagnostic.primary.span, error.span(), "{source:?}");
         codes.insert(code);
     }
     assert!(codes.contains("chronicle::parse::unexpected_token"));

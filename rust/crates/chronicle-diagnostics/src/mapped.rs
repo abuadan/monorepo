@@ -42,8 +42,7 @@ pub fn render_mapped_short(diagnostics: &[Diagnostic], map: &SourceMap, file: Fi
     };
     fmt::from_fn(|f| {
         for diagnostic in diagnostics {
-            let span = diagnostic.primary_span().unwrap_or_default();
-            let at = origins.resolve(span).span;
+            let at = origins.resolve(diagnostic.primary.span).span;
             let location = origins.view(at.file).location(at.range);
             writeln!(f, "{location}: {}", header(diagnostic))?;
         }
@@ -116,11 +115,11 @@ impl<'m> Origins<'m> {
     }
 }
 
-/// The labels of one diagnostic whose text came from one file.
+/// The labels of one diagnostic whose text came from one file, not the primary label's.
 struct Place<'m> {
     file: FileId,
     view: View<'m>,
-    /// Where the location line points: the primary label, or else the first one in the file.
+    /// Where the location line points: the first label in the file.
     at: TextRange,
     labels: Vec<Label>,
 }
@@ -132,46 +131,52 @@ fn render_one(
 ) -> fmt::Result {
     writeln!(f, "{}", header(diagnostic))?;
 
-    let mut places: Vec<Place<'_>> = Vec::new();
     let mut cut = false;
-    if let Some(primary) = diagnostic.primary_span() {
-        let Span { file, range } = origins.resolve(primary).span;
-        places.push(Place {
-            file,
-            view: origins.view(file),
-            at: range,
-            labels: Vec::new(),
-        });
-    }
-    for label in &diagnostic.labels {
+    let mut original = |label: &Label| {
         let MappedSpan { span, extent } = origins.resolve(label.span);
         cut |= extent == Extent::CutAtPieceEnd;
         let label = Label {
             span: span.range,
-            ..label.clone()
+            message: label.message.clone(),
         };
-        match places.iter_mut().find(|place| place.file == span.file) {
-            Some(place) => place.labels.push(label),
-            None => places.push(Place {
-                file: span.file,
-                view: origins.view(span.file),
-                at: span.range,
+        (span.file, label)
+    };
+    let (home, primary) = original(&diagnostic.primary);
+    let home_view = origins.view(home);
+    // The secondary labels in the primary label's file, then those in each other file.
+    let mut beside: Vec<Label> = Vec::new();
+    let mut places: Vec<Place<'_>> = Vec::new();
+    for (file, label) in diagnostic.secondary.iter().map(original) {
+        if file == home {
+            beside.push(label);
+        } else if let Some(place) = places.iter_mut().find(|place| place.file == file) {
+            place.labels.push(label);
+        } else {
+            places.push(Place {
+                file,
+                view: origins.view(file),
+                at: label.span,
                 labels: vec![label],
-            }),
+            });
         }
     }
 
-    let last_line = places
+    let at_home = std::iter::once(&primary).chain(&beside);
+    let elsewhere = places
         .iter()
-        .flat_map(|place| place.labels.iter().map(|label| place.view.line(label)))
+        .flat_map(|place| place.labels.iter().map(|label| place.view.line(label)));
+    let last_line = at_home
+        .map(|label| home_view.line(label))
+        .chain(elsewhere)
         .max();
     let gutter = gutter_for(last_line);
     let pad = " ".repeat(gutter);
 
-    for (index, place) in places.iter().enumerate() {
-        let arrow = if index == 0 { "-->" } else { ":::" };
-        writeln!(f, "{pad}{arrow} {}", place.view.location(place.at))?;
-        excerpt(f, &place.labels, place.view, gutter)?;
+    writeln!(f, "{pad}--> {}", home_view.location(primary.span))?;
+    excerpt(f, Some(&primary), &beside, home_view, gutter)?;
+    for place in &places {
+        writeln!(f, "{pad}::: {}", place.view.location(place.at))?;
+        excerpt(f, None, &place.labels, place.view, gutter)?;
     }
     for note in &diagnostic.notes {
         writeln!(f, "{pad} = note: {note}")?;
@@ -206,8 +211,8 @@ mod tests {
         TextRange::new(start.into(), end.into())
     }
 
-    fn error(message: &str) -> Diagnostic {
-        Diagnostic::error(Code::new("t::x"), message)
+    fn error(message: &str, primary: Label) -> Diagnostic {
+        Diagnostic::error(Code::new("t::x"), message, primary)
     }
 
     /// `a.sql` is `SELECT (1` (bytes 0..9 of the joined text), then a generated `;\n` (9..11),
@@ -234,7 +239,7 @@ mod tests {
     #[test]
     fn a_label_shows_the_original_file_its_position_and_its_line() {
         let (map, joined) = joined();
-        let found = [error("misspelt").with_label(Label::primary(range(20, 24), "here"))];
+        let found = [error("misspelt", Label::new(range(20, 24), "here"))];
         assert_eq!(
             render_mapped(&found, &map, joined),
             "error[t::x]: misspelt\n \
@@ -249,9 +254,8 @@ mod tests {
     #[test]
     fn labels_in_two_files_each_show_their_own_file_the_primary_first() {
         let (map, joined) = joined();
-        let found = [error("unclosed")
-            .with_label(Label::secondary(range(7, 8), "opened here"))
-            .with_label(Label::primary(range(25, 26), "missing `)`"))];
+        let found = [error("unclosed", Label::new(range(25, 26), "missing `)`"))
+            .with_secondary(Label::new(range(7, 8), "opened here"))];
         assert_eq!(
             render_mapped(&found, &map, joined),
             "error[t::x]: unclosed\n \
@@ -263,9 +267,7 @@ mod tests {
     #[test]
     fn a_label_that_crosses_files_is_cut_and_a_note_says_so() {
         let (map, joined) = joined();
-        let found = [error("wide")
-            .with_label(Label::primary(range(8, 17), "all this"))
-            .with_note("first")];
+        let found = [error("wide", Label::new(range(8, 17), "all this")).with_note("first")];
         assert_eq!(
             render_mapped(&found, &map, joined),
             "error[t::x]: wide\n \
@@ -279,7 +281,7 @@ mod tests {
     #[test]
     fn a_label_in_generated_text_shows_the_produced_source() {
         let (map, joined) = joined();
-        let found = [error("odd").with_label(Label::primary(range(9, 10), "here"))];
+        let found = [error("odd", Label::new(range(9, 10), "here"))];
         let text = render_mapped(&found, &map, joined);
         assert!(text.contains("--> joined:1:10\n"), "{text}");
         assert!(text.contains("1 | SELECT (1;\n"), "{text}");
@@ -289,13 +291,11 @@ mod tests {
     fn a_fix_shows_its_line_only_when_one_original_file_takes_all_of_it() {
         let (map, joined) = joined();
         let fix = |edits: Vec<Edit>| {
-            let found = [error("fixable")
-                .with_label(Label::primary(range(20, 24), "here"))
-                .with_suggestion(Suggestion::new(
-                    "do this",
-                    Applicability::MachineApplicable,
-                    edits,
-                ))];
+            let found = [
+                error("fixable", Label::new(range(20, 24), "here")).with_suggestion(
+                    Suggestion::new("do this", Applicability::MachineApplicable, edits),
+                ),
+            ];
             render_mapped(&found, &map, joined)
         };
         let rename = Edit::replace(range(20, 24), "FROM");
@@ -330,13 +330,12 @@ mod tests {
             ("é", Edit::delete(range(1, 2))),
             ("abcdefgh", Edit::delete(range(5, 20))),
         ] {
-            let found = [error("fixable")
-                .with_label(Label::primary(range(0, 2), "here"))
-                .with_suggestion(Suggestion::new(
-                    "do this",
-                    Applicability::MaybeIncorrect,
-                    [edit],
-                ))];
+            let found =
+                [
+                    error("fixable", Label::new(range(0, 2), "here")).with_suggestion(
+                        Suggestion::new("do this", Applicability::MaybeIncorrect, [edit]),
+                    ),
+                ];
             let mut map = SourceMap::new();
             let file = map.add("q.sql", source).unwrap();
             let end = u32::try_from(source.len()).unwrap();
@@ -362,13 +361,12 @@ mod tests {
         });
         let twice = map.produce("twice", [whole.clone(), whole]).unwrap();
         let shown = |edits: Vec<Edit>| {
-            let found = [error("fixable")
-                .with_label(Label::primary(range(0, 3), "here"))
-                .with_suggestion(Suggestion::new(
-                    "do this",
-                    Applicability::MaybeIncorrect,
-                    edits,
-                ))];
+            let found =
+                [
+                    error("fixable", Label::new(range(0, 3), "here")).with_suggestion(
+                        Suggestion::new("do this", Applicability::MaybeIncorrect, edits),
+                    ),
+                ];
             render_mapped(&found, &map, twice)
         };
         let one = Edit::replace(range(0, 3), "1");
@@ -386,19 +384,26 @@ mod tests {
         map.add("other.sql", "x").unwrap();
         let file = map.add("q.sql", source).unwrap();
         let found = [
-            error("two lines")
-                .with_label(Label::primary(range(18, 22), "here"))
-                .with_label(Label::secondary(range(7, 8), "opened"))
-                .with_label(Label::secondary(range(8, 10), "same line"))
+            error("two lines", Label::new(range(18, 22), "here"))
+                .with_secondary(Label::new(range(7, 8), "opened"))
+                .with_secondary(Label::new(range(8, 10), "same line"))
                 .with_note("a note")
                 .with_suggestion(Suggestion::new(
                     "rename",
                     Applicability::MaybeIncorrect,
                     [Edit::replace(range(18, 22), "FROM")],
                 )),
-            Diagnostic::warning(Code::new("t::y"), "no label").with_note("alone"),
-            error("at the end").with_label(Label::primary(range(24, 24), "missing")),
-            error("past the end").with_label(Label::primary(range(90, 99), "gone")),
+            Diagnostic::warning(
+                Code::new("t::y"),
+                "no text",
+                Label {
+                    span: range(8, 10),
+                    message: None,
+                },
+            )
+            .with_note("alone"),
+            error("at the end", Label::new(range(24, 24), "missing")),
+            error("past the end", Label::new(range(90, 99), "gone")),
         ];
         assert_eq!(
             render_mapped(&found, &map, file),
@@ -422,7 +427,7 @@ mod tests {
         for file in [a, produced] {
             for start in 0..27 {
                 for end in start..27 {
-                    let found = [error("m").with_label(Label::primary(range(start, end), "x"))];
+                    let found = [error("m", Label::new(range(start, end), "x"))];
                     assert!(render_mapped(&found, &map, file).contains("--> a.sql:"));
                     assert!(render_mapped_short(&found, &map, file).starts_with("a.sql:"));
                     let source = map.file(a).unwrap().text();
@@ -439,7 +444,7 @@ mod tests {
 
     #[test]
     fn an_unknown_file_still_prints_the_finding() {
-        let found = [error("lost").with_label(Label::primary(range(3, 4), "here"))];
+        let found = [error("lost", Label::new(range(3, 4), "here"))];
         // The map holds nothing, so an id from another one is unknown to it.
         let (_, unknown) = joined();
         let map = SourceMap::new();

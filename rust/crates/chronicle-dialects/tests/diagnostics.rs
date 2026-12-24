@@ -64,7 +64,6 @@ fn one_pass_reports_every_mistake_in_a_statement() {
     let source = "SELECT a, b, FROM t WHERE (x = 1";
     let diagnostics = diagnose(source);
     assert_eq!(diagnostics.len(), 2, "{diagnostics:#?}");
-    assert!(diagnostics.iter().all(|d| d.primary_span().is_some()));
 }
 
 #[test]

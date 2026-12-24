@@ -220,10 +220,12 @@ impl BindError {
 
     /// This error as a diagnostic for rendering.
     pub fn to_diagnostic(&self) -> Diagnostic {
+        let error = |code, label: String| {
+            Diagnostic::error(code, self.to_string(), Label::new(self.span.range, label))
+        };
         match &self.detail {
             Detail::UnknownTable { alternatives, .. } => {
-                let mut diagnostic = Diagnostic::error(UNKNOWN_TABLE, self.to_string())
-                    .with_label(Label::primary(self.span.range, "not in the catalog"));
+                let mut diagnostic = error(UNKNOWN_TABLE, "not in the catalog".to_owned());
                 if let Some(note) = self.default_schema_note() {
                     diagnostic = diagnostic.with_note(note);
                 }
@@ -240,16 +242,11 @@ impl BindError {
                 }
             }
             Detail::TooManyNameParts { allowed, .. } => {
-                Diagnostic::error(TOO_MANY_NAME_PARTS, self.to_string()).with_label(Label::primary(
-                    self.span.range,
-                    format!("at most {allowed} parts"),
-                ))
+                error(TOO_MANY_NAME_PARTS, format!("at most {allowed} parts"))
             }
-            Detail::EmptyNamePart => Diagnostic::error(EMPTY_NAME_PART, self.to_string())
-                .with_label(Label::primary(
-                    self.span.range,
-                    "a dot with no name beside it",
-                )),
+            Detail::EmptyNamePart => {
+                error(EMPTY_NAME_PART, "a dot with no name beside it".to_owned())
+            }
         }
     }
 }

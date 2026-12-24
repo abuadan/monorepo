@@ -1,7 +1,8 @@
 //! Diagnostics: what went wrong, where, and what to do about it.
 //!
-//! A [`Diagnostic`] is a stable [`Code`], a [`Severity`], a message, any number of [`Label`]s that
-//! point at source (one primary, the rest secondary), notes, and [`Suggestion`]s. A suggestion is
+//! A [`Diagnostic`] is a stable [`Code`], a [`Severity`], a message, a primary [`Label`] that points
+//! at the problem in the source, any number of secondary ones for context, notes, and
+//! [`Suggestion`]s. A suggestion is
 //! one or more [`Edit`]s with an [`Applicability`], so an editor or `chronicle check --fix` can
 //! apply the ones that are certain and only offer the others.
 //!
@@ -67,34 +68,18 @@ impl fmt::Display for Code {
     }
 }
 
-/// Whether a label is where the problem is or context for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LabelRole {
-    Primary,
-    Secondary,
-}
-
-/// A span of source with an optional message.
+/// A span of source with an optional message. Whether it is where the problem is or context for it
+/// is said by its place in the [`Diagnostic`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Label {
     pub span: TextRange,
-    pub role: LabelRole,
     pub message: Option<String>,
 }
 
 impl Label {
-    pub fn primary(span: TextRange, message: impl Into<String>) -> Self {
+    pub fn new(span: TextRange, message: impl Into<String>) -> Self {
         Self {
             span,
-            role: LabelRole::Primary,
-            message: Some(message.into()),
-        }
-    }
-
-    pub fn secondary(span: TextRange, message: impl Into<String>) -> Self {
-        Self {
-            span,
-            role: LabelRole::Secondary,
             message: Some(message.into()),
         }
     }
@@ -190,35 +175,38 @@ pub struct Diagnostic {
     pub code: Code,
     pub severity: Severity,
     pub message: String,
-    /// The first primary label says where it is; the others add context.
-    pub labels: Vec<Label>,
+    /// Where the problem is.
+    pub primary: Label,
+    /// Other places that explain it.
+    pub secondary: Vec<Label>,
     /// Extra explanation, shown after the source.
     pub notes: Vec<String>,
     pub suggestions: Vec<Suggestion>,
 }
 
 impl Diagnostic {
-    pub fn new(code: Code, severity: Severity, message: impl Into<String>) -> Self {
+    pub fn new(code: Code, severity: Severity, message: impl Into<String>, primary: Label) -> Self {
         Self {
             code,
             severity,
             message: message.into(),
-            labels: Vec::new(),
+            primary,
+            secondary: Vec::new(),
             notes: Vec::new(),
             suggestions: Vec::new(),
         }
     }
 
-    pub fn error(code: Code, message: impl Into<String>) -> Self {
-        Self::new(code, Severity::Error, message)
+    pub fn error(code: Code, message: impl Into<String>, primary: Label) -> Self {
+        Self::new(code, Severity::Error, message, primary)
     }
 
-    pub fn warning(code: Code, message: impl Into<String>) -> Self {
-        Self::new(code, Severity::Warning, message)
+    pub fn warning(code: Code, message: impl Into<String>, primary: Label) -> Self {
+        Self::new(code, Severity::Warning, message, primary)
     }
 
-    pub fn with_label(mut self, label: Label) -> Self {
-        self.labels.push(label);
+    pub fn with_secondary(mut self, label: Label) -> Self {
+        self.secondary.push(label);
         self
     }
 
@@ -230,15 +218,6 @@ impl Diagnostic {
     pub fn with_suggestion(mut self, suggestion: Suggestion) -> Self {
         self.suggestions.push(suggestion);
         self
-    }
-
-    /// The span the diagnostic is about: the first primary label, else the first label.
-    pub fn primary_span(&self) -> Option<TextRange> {
-        self.labels
-            .iter()
-            .find(|label| label.role == LabelRole::Primary)
-            .or_else(|| self.labels.first())
-            .map(|label| label.span)
     }
 
     /// The suggestions a tool may apply without asking.
@@ -293,10 +272,12 @@ mod tests {
     }
 
     #[test]
-    fn the_primary_span_is_the_first_primary_label() {
-        let diagnostic = Diagnostic::error(Code::new("test::a"), "m")
-            .with_label(Label::secondary(range(0, 1), "context"))
-            .with_label(Label::primary(range(4, 6), "here"));
-        assert_eq!(diagnostic.primary_span(), Some(range(4, 6)));
+    fn a_diagnostic_keeps_where_it_is_apart_from_its_context() {
+        let here = Label::new(range(4, 6), "here");
+        let context = Label::new(range(0, 1), "context");
+        let diagnostic = Diagnostic::error(Code::new("test::a"), "m", here.clone())
+            .with_secondary(context.clone());
+        assert_eq!(diagnostic.primary, here);
+        assert_eq!(diagnostic.secondary, [context]);
     }
 }

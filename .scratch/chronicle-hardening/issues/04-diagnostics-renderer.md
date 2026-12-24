@@ -1,7 +1,7 @@
 # Hardening-04 The renderer never panics and points at the right column
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: none
 
 ## Goal
@@ -31,14 +31,16 @@ Tests first (conventions.md).
 - every span over sources with multi-byte, wide and combining characters renders without a panic
 - existing ASCII snapshots are unchanged
 
-## Answer (parts 1 and 2; part 3 is open)
+## Answer
 
 **Part 1.** Real: a span inside a character panicked, and carets stood in the wrong column after wide characters and in a `\r\n`. Any span over any text now renders. A span past the end is clamped to the end, because a finding with a wrong span must still reach the reader; a span inside a character takes the whole character. The number in `line:column` counts UTF-8 bytes, as `LineCol` does; the caret counts terminal cells (`unicode-width`). Every control character is drawn as one space, not only a tab. The rule is in the module documentation of `render.rs`.
 
 **Part 2.** The renderer writes through `Display` with `?`, and reads lines from `chronicle_source::LineIndex`. The distance rule was wrong in the documentation only: up to five characters allow one edit, longer words two, one character none. No suggestion changed.
 
-**Part 3, proposal, not built.** Each of the four places that build a `Diagnostic` already adds a primary label. First, `Diagnostic::new` takes the primary label, so none can be missing. Later, before `chronicle-m22-binding/03` ("defined twice", labels in two files), `Label` and `Edit` hold a `chronicle_source::Span`, which names its file. M21 does not need that: it checks one file at a time.
+**Part 3.** Built on 24 December 2026. `Diagnostic` holds a `primary` label, which its constructors take, and a list of `secondary` ones, so no finding lacks a place and none has two. `LabelRole` is gone: a label's place in the diagnostic says what it is. The renderer's fallbacks for a diagnostic without a label are gone too. No rendered output changed.
 
-**Checks**, with 05 on top of `2524c0d`: 887 Cargo tests, clippy, docs and formatting clean, 41 of 41 Bazel targets.
+**Left for `chronicle-m22-binding/03`** ("defined twice", labels in two files), its first user: `Label` and `Edit` hold a `chronicle_source::Span`, which names its file. M21 does not need that: it checks one file at a time.
+
+**Checks** of parts 1 and 2, with 05 on top of `2524c0d`: 887 Cargo tests, clippy, docs and formatting clean, 41 of 41 Bazel targets.
 
 **Known limit.** Some terminals draw joined emoji wider than `unicode-width` counts them.

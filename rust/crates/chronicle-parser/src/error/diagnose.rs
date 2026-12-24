@@ -20,8 +20,8 @@ use chronicle_lexer::{LexErrorKind, TextRange, TextSize};
 impl ParseError {
     /// This error as a diagnostic over `source`, the text it was parsed from.
     pub fn to_diagnostic(&self, source: &str) -> Diagnostic {
-        let mut diagnostic = Diagnostic::error(self.code(), self.to_string())
-            .with_label(Label::primary(self.0.span, self.label()));
+        let here = Label::new(self.0.span, self.label());
+        let mut diagnostic = Diagnostic::error(self.code(), self.to_string(), here);
         if let Some((span, kind)) = self.0.related {
             let text = match kind {
                 RelatedKind::OpeningDelimiter(delimiter) => {
@@ -31,7 +31,7 @@ impl ParseError {
                 RelatedKind::LaterClause => "this comes first".to_owned(),
                 RelatedKind::PreviousOperator => "chained after this".to_owned(),
             };
-            diagnostic = diagnostic.with_label(Label::secondary(span, text));
+            diagnostic = diagnostic.with_secondary(Label::new(span, text));
         }
         let mut fixed = false;
         for suggestion in self.suggestions(source) {

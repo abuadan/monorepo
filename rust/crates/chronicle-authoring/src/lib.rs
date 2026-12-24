@@ -63,9 +63,7 @@
 //! use chronicle_authoring::{RowanSink, TreeSink};
 //! ```
 
-pub use chronicle_diagnostics::{
-    Applicability, Edit, Label, LabelRole, Severity, Suggestion, closest_match,
-};
+pub use chronicle_diagnostics::{Applicability, Edit, Label, Severity, Suggestion, closest_match};
 mod dialect;
 
 pub use chronicle_language::{

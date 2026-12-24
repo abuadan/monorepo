@@ -15,6 +15,7 @@ A file can be correct on its own and broken in context. Project files are unorde
 ## Touches
 
 - every file under the run's folder rules bound against every definition in the project, whatever the file order; second labels point into the defining file
+- `Label` and `Edit` in `chronicle-diagnostics` hold a `chronicle_source::Span`, so that a label or a fix can name another file (left by Hardening-04)
 - inside a file, statements apply top to bottom: `DROP TABLE t; CREATE TABLE t ...` gives one definition, and a reference resolves to the definition in force at that point; `SchemaChange` gets its position in the file and `Drop`
 - temporary tables are scoped to their file and shadow a permanent table of the same name; Snowflake `TRANSIENT` is not temporary (D79)
 - in a project file `CREATE OR REPLACE` is a definition, not a change (D79)

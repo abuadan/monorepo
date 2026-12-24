@@ -32,8 +32,8 @@ impl From<&NotChecked> for ReportedPart {
 
 /// A note about `part`: what is not checked. Never an error.
 pub fn not_checked_diagnostic(part: &ReportedPart) -> Diagnostic {
-    Diagnostic::new(NOT_CHECKED, Severity::Note, message(&part.reason))
-        .with_label(Label::primary(part.span.range, "not checked"))
+    let here = Label::new(part.span.range, "not checked");
+    Diagnostic::new(NOT_CHECKED, Severity::Note, message(&part.reason), here)
 }
 
 fn message(reason: &NotCheckedReason) -> String {
