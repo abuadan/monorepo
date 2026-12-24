@@ -1,7 +1,7 @@
 # M20-30 Postgres and Snowflake state themselves
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: none (28 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/28-sqlite-stands-alone.md`)
 
 ## Goal

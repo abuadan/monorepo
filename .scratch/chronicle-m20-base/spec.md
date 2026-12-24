@@ -65,7 +65,7 @@ A library user lowers a Postgres file that parses to the owned AST, walks it wit
 - [M20-27 ANSI's word data](../chronicle-archive/chronicle-m20-base/issues/27-ansi-word-data.md)
 - [M20-28 SQLite stands alone, and `FETCH FIRST`](../chronicle-archive/chronicle-m20-base/issues/28-sqlite-stands-alone.md)
 - [M20-29 `NULL`, `TRUE` and `CURRENT_DATE` are not columns](../chronicle-archive/chronicle-m20-base/issues/29-literal-words.md)
-- [M20-30 Postgres and Snowflake state themselves](issues/30-postgres-and-snowflake-state-themselves.md)
+- [M20-30 Postgres and Snowflake state themselves](../chronicle-archive/chronicle-m20-base/issues/30-postgres-and-snowflake-state-themselves.md)
 - [M20-31 Say when a construct is not supported yet](issues/31-not-supported-yet.md)
 - [M20-32 Postgres queries and expressions](issues/32-postgres-queries-and-expressions.md)
 - [M20-33 A dialect says what its symbols mean, where they differ](issues/33-a-dialect-says-what-its-symbols-mean.md)
