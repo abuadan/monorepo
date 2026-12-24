@@ -5,7 +5,7 @@ use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 use chronicle_views::{AstNode, Expr};
 
 use super::Lowered;
-use crate::{ExpectedPart, UnexpectedShape};
+use crate::{ExpectedPart, UnexpectedShape, Word};
 
 /// The children of a node that count, in order: every node, and every token that is not trivia.
 ///
@@ -149,6 +149,22 @@ impl Cursor {
     /// Takes the next child if it is a word or a symbol, upper-cased.
     pub(super) fn word(&mut self) -> Option<String> {
         self.token().map(|token| token.text().to_ascii_uppercase())
+    }
+
+    /// Takes the next child if it is a word: a keyword of the dialect, not a symbol or a quoted
+    /// name.
+    pub(super) fn keyword(&mut self) -> Option<Word> {
+        let is_word = |kind| matches!(kind, SyntaxKind::Keyword | SyntaxKind::Identifier);
+        self.rest
+            .next_if(|element| is_word(element.kind()))
+            .and_then(SyntaxElement::into_token)
+            .map(|token| Word::other(token.text()))
+    }
+
+    /// As [`Self::keyword`], where there must be one.
+    pub(super) fn expect_keyword(&mut self) -> Lowered<Word> {
+        self.keyword()
+            .ok_or_else(|| self.unexpected(ExpectedPart::AnyKeyword))
     }
 
     /// Takes every word and symbol up to the next node or literal, upper-cased and joined by one

@@ -1,5 +1,6 @@
 use chronicle_ast::{
-    Clause, DialectForm, NotCheckedReason, QueryBody, StatementKind, TableSource, lower,
+    Clause, ConstructName, DialectForm, DialectName, NotCheckedReason, QueryBody, StatementKind,
+    TableSource, lower,
 };
 use chronicle_authoring::Dialect;
 use chronicle_authoring::parse;
@@ -755,8 +756,8 @@ fn a_from_item_with_no_name_is_not_checked_and_the_other_tables_still_bind() {
     assert_eq!(
         model.not_checked()[1].reason,
         NotCheckedReason::DialectSyntax {
-            dialect: "snowflake".to_owned(),
-            construct: "stage_reference".to_owned(),
+            dialect: DialectName::new("snowflake"),
+            construct: ConstructName::new("stage_reference"),
             form: DialectForm::TableSource,
         }
     );
@@ -1414,7 +1415,7 @@ fn the_places_only_a_dialect_fills_are_reported() {
         NotCheckedReason::SubqueryInExpression,
     ];
     let extension = NotCheckedReason::Extension {
-        construct: "connect by".to_owned(),
+        construct: ConstructName::new("connect by"),
     };
     let cases: [(Statement, Vec<NotCheckedReason>); 3] = [
         (
@@ -1432,7 +1433,7 @@ fn the_places_only_a_dialect_fills_are_reported() {
         (
             changed_select(sql, |select| {
                 select.extensions.push(Extension {
-                    construct: "connect by".to_owned(),
+                    construct: ConstructName::new("connect by"),
                     tokens: Vec::new(),
                     parts: Vec::new(),
                     loc: no_loc(),

@@ -481,7 +481,7 @@ fn a_comment_changes_the_schema() {
 
 fn extension(construct: &str) -> Extension {
     Extension {
-        construct: construct.to_owned(),
+        construct: ConstructName::new(construct),
         tokens: vec![construct.to_owned()],
         parts: vec![
             ExtensionPart::Expr(column("a")),

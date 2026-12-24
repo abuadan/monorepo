@@ -4,8 +4,8 @@
 //! lower to; nothing builds them yet (M20-07, M20-21).
 
 use crate::{
-    Expr, FromItem, Ident, Literal, Loc, Located, NotChecked, ObjectName, Query, SelectItem,
-    SortItem, TableRef, TypeName, WriteKind,
+    ConstructName, Expr, FromItem, Ident, Literal, Loc, Located, NotChecked, ObjectName, Query,
+    SelectItem, SortItem, TableRef, TypeName, WriteKind,
 };
 
 /// One statement of a file. [`Statement::effect`] says what it does to the database.
@@ -910,7 +910,7 @@ pub struct Comment {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Extension {
     /// The dialect's name for the construct.
-    pub construct: String,
+    pub construct: ConstructName,
     /// Its tokens, as in [`NotChecked::tokens`], so that two different ones are never equal. They
     /// can hold literals, so no message shows them (R10).
     pub tokens: Vec<String>,

@@ -14,8 +14,8 @@ use super::{
 };
 use crate::{
     Arg, BinaryOp, Call, CallPart, CastStyle, Chain, ExpectedPart, Expr, ExprKind, Ident, InSet,
-    IsTest, Link, Literal, LiteralKind, Loc, Located, ObjectName, Over, Quantifier, Query,
-    SetQuantifier, StructField, TypeName, UnaryOp, UnexpectedShape, WhenBranch, Wildcard,
+    IntervalUnit, IsTest, Link, Literal, LiteralKind, Loc, Located, ObjectName, Over, Quantifier,
+    Query, SetQuantifier, StructField, TypeName, UnaryOp, UnexpectedShape, WhenBranch, Wildcard,
 };
 
 impl Lowerer<'_> {
@@ -131,12 +131,14 @@ impl Lowerer<'_> {
         }
         let kind = match node.kind() {
             SyntaxKind::ColumnRef => self.column(&mut cursor),
-            SyntaxKind::NullLiteral => expect_word(&mut cursor).map(|_| ExprKind::Null),
-            SyntaxKind::TrueLiteral => expect_word(&mut cursor).map(|_| ExprKind::Boolean(true)),
-            SyntaxKind::FalseLiteral => expect_word(&mut cursor).map(|_| ExprKind::Boolean(false)),
-            SyntaxKind::BareCallExpr => {
-                expect_word(&mut cursor).map(|function| ExprKind::BareCall { function })
-            }
+            // What a literal word means is its node's kind; the word itself only names the function of
+            // a bare call (D73).
+            SyntaxKind::NullLiteral => cursor.expect_keyword().map(|_| ExprKind::Null),
+            SyntaxKind::TrueLiteral => cursor.expect_keyword().map(|_| ExprKind::Boolean(true)),
+            SyntaxKind::FalseLiteral => cursor.expect_keyword().map(|_| ExprKind::Boolean(false)),
+            SyntaxKind::BareCallExpr => cursor
+                .expect_keyword()
+                .map(|function| ExprKind::BareCall { function }),
             SyntaxKind::BinaryExpression => self.infix(node, &mut cursor),
             SyntaxKind::TernaryExpression => self.ternary(&mut cursor),
             SyntaxKind::PrefixExpression => self.prefix(&mut cursor),
@@ -238,12 +240,19 @@ impl Lowerer<'_> {
     fn interval(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
         cursor.expect("INTERVAL")?;
         let (value, _) = self.literal(cursor)?;
-        let unit = cursor.words();
+        let unit = match cursor.keyword() {
+            None => None,
+            Some(from) if cursor.eat("TO") => {
+                let to = cursor.expect_keyword()?;
+                Some(IntervalUnit::Range { from, to })
+            }
+            Some(only) => Some(IntervalUnit::Single(only)),
+        };
         Ok(ExprKind::Interval { value, unit })
     }
 
     fn typed_literal(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
-        let type_name = cursor.expect_words()?;
+        let type_name = cursor.expect_keyword()?;
         let (value, _) = self.literal(cursor)?;
         Ok(ExprKind::TypedLiteral { type_name, value })
     }
@@ -552,7 +561,7 @@ impl Lowerer<'_> {
 
     /// `TRIM(LEADING 'x' FROM a)`: a word, then keywords and arguments in brackets.
     fn keyword_call(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
-        let function = expect_word(cursor)?;
+        let function = cursor.expect_keyword()?;
         cursor.expect("(")?;
         let mut parts = Vec::new();
         while !cursor.eat(")") {
@@ -561,7 +570,7 @@ impl Lowerer<'_> {
             }
             parts.push(match self.optional_operand(cursor)? {
                 Some(argument) => CallPart::Expr(argument),
-                None => CallPart::Keyword(expect_word(cursor)?),
+                None => CallPart::Keyword(cursor.expect_keyword()?),
             });
         }
         Ok(ExprKind::KeywordCall { function, parts })
@@ -598,14 +607,6 @@ impl Lowerer<'_> {
             loc: self.loc(node),
         }
     }
-}
-
-/// The next word, upper-cased. The one word of a literal word's node says only how a function called
-/// without brackets is named: what the word means is the node's kind (D73).
-fn expect_word(cursor: &mut Cursor) -> Lowered<String> {
-    cursor
-        .word()
-        .ok_or_else(|| cursor.unexpected(ExpectedPart::AnyWord))
 }
 
 fn postfix(operand: Box<Expr>, words: &str) -> ExprKind {

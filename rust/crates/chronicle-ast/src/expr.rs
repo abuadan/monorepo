@@ -1,6 +1,6 @@
 //! Expressions.
 
-use crate::{Ident, Loc, NotChecked, ObjectName, Query, SetQuantifier, Wildcard, WindowSpec};
+use crate::{Ident, Loc, NotChecked, ObjectName, Query, SetQuantifier, Wildcard, WindowSpec, Word};
 
 /// An expression. Two expressions are equal when they are written the same way, whatever their
 /// spacing, comments and redundant parentheses (D24, written equality): lowering drops parentheses
@@ -30,8 +30,8 @@ pub enum ExprKind {
     /// A function called without brackets, `CURRENT_DATE`. That the word calls a function is a fact
     /// about how the dialect is parsed; the function itself is not looked up here.
     BareCall {
-        /// The function's name, upper-cased.
-        function: String,
+        /// The function's name.
+        function: Word,
     },
     /// Operands joined by infix operators. A chain of same-level, left-associative operators
     /// (`a + b - c`) is one flat value, so its depth does not grow with its length.
@@ -95,8 +95,8 @@ pub enum ExprKind {
     /// A standard function whose arguments are separated by keywords, such as
     /// `TRIM(LEADING 'x' FROM a)`.
     KeywordCall {
-        /// The function's name, upper-cased.
-        function: String,
+        /// The function's name.
+        function: Word,
         /// What stands in its brackets, in order, commas left out.
         parts: Vec<CallPart>,
     },
@@ -140,13 +140,13 @@ pub enum ExprKind {
     Interval {
         /// The value.
         value: Literal,
-        /// The unit, upper-cased, such as `DAY TO SECOND`.
-        unit: Option<String>,
+        /// The unit; `None` when the value states it itself, as in `INTERVAL '1 day'`.
+        unit: Option<IntervalUnit>,
     },
     /// `DATE '2024-01-01'`.
     TypedLiteral {
-        /// The type, upper-cased.
-        type_name: String,
+        /// The type.
+        type_name: Word,
         /// The value.
         value: Literal,
     },
@@ -158,6 +158,20 @@ pub enum ExprKind {
     Row(Vec<Expr>),
     /// An expression of a shape not lowered yet, or one the dialect added.
     NotChecked(NotChecked),
+}
+
+/// The unit of an [`ExprKind::Interval`]. Which words are units is the dialect's to say.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum IntervalUnit {
+    /// One field, such as `DAY`.
+    Single(Word),
+    /// The fields from one to another, such as `DAY TO SECOND`.
+    Range {
+        /// The first field.
+        from: Word,
+        /// The last field.
+        to: Word,
+    },
 }
 
 /// A literal, kept as written. It can hold customer data, so no message may show it
@@ -355,8 +369,8 @@ pub enum Over {
 /// One part of an [`ExprKind::KeywordCall`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum CallPart {
-    /// A keyword, upper-cased, such as `FROM`.
-    Keyword(String),
+    /// A keyword, such as `FROM`.
+    Keyword(Word),
     /// An argument.
     Expr(Expr),
 }

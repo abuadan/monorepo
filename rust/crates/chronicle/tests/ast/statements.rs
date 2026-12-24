@@ -558,8 +558,8 @@ fn dialect_syntax(sql: &str, dialect: &Dialect) -> Vec<(String, String, String)>
             } = &n.reason
             {
                 found.push((
-                    dialect.clone(),
-                    construct.clone(),
+                    dialect.to_string(),
+                    construct.to_string(),
                     text(sql, &n.loc).to_owned(),
                 ));
             }

@@ -1,7 +1,8 @@
 //! Turning parts that are not analysed yet into note-level diagnostics.
 
 use chronicle_ast::{
-    Clause, DialectForm, ExpectedPart, NotChecked, NotCheckedReason, StatementKind, UnexpectedShape,
+    Clause, ConstructName, DialectForm, DialectName, ExpectedPart, NotChecked, NotCheckedReason,
+    StatementKind, UnexpectedShape,
 };
 use chronicle_diagnostics::{Code, Diagnostic, Label, Severity};
 use chronicle_source::Span;
@@ -87,7 +88,7 @@ fn clause_message(clause: Clause) -> &'static str {
 
 /// "snowflake `QUALIFY` clause is not checked: the dialect declares no lowering for it". The
 /// construct is called what the dialect calls it.
-fn dialect_message(dialect: &str, construct: &str, form: DialectForm) -> String {
+fn dialect_message(dialect: &DialectName, construct: &ConstructName, form: DialectForm) -> String {
     let noun = match form {
         DialectForm::Clause => "clause",
         DialectForm::TableSource => "table source",
@@ -111,6 +112,7 @@ fn shape_message(UnexpectedShape { node, expected }: UnexpectedShape) -> String 
             let words: Vec<String> = words.iter().map(|word| format!("`{word}`")).collect();
             format!("one of {}", words.join(", "))
         }
+        ExpectedPart::AnyKeyword => "a keyword".to_owned(),
         ExpectedPart::AnyWord => "a keyword or symbol".to_owned(),
         ExpectedPart::Node(kind) => format!("a `{kind:?}`"),
         ExpectedPart::OnlyOne(kind) => format!("only one `{kind:?}`"),
@@ -192,8 +194,8 @@ mod tests {
             (DialectForm::TableSource, "table source"),
         ] {
             let reason = NotCheckedReason::DialectSyntax {
-                dialect: "acme".to_owned(),
-                construct: "MATCH_RECOGNIZE".to_owned(),
+                dialect: DialectName::new("acme"),
+                construct: ConstructName::new("MATCH_RECOGNIZE"),
                 form,
             };
             assert_eq!(

@@ -89,7 +89,7 @@ fn a_literal_word_lowers_to_what_it_means() {
     assert_eq!(only_expr("True"), ExprKind::Boolean(true));
     assert_eq!(only_expr("false"), ExprKind::Boolean(false));
     for word in &WORDS[3..] {
-        let function = (*word).to_owned();
+        let function = Word::other(word);
         let call = ExprKind::BareCall { function };
         assert_eq!(only_expr(&word.to_lowercase()), call);
     }
@@ -114,7 +114,7 @@ fn user_value_and_unknown_are_columns() {
     }
     let postgres = postgres::dialect();
     assert_eq!(columns(sql, &postgres), ["value", "UNKNOWN", "a"]);
-    let function = "USER".to_owned();
+    let function = Keyword::User.into();
     assert_eq!(
         only_expr_in("USER", &postgres),
         ExprKind::BareCall { function }

@@ -7,8 +7,8 @@ use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 use chronicle_views::{self as views, AstNode};
 
 use crate::{
-    ExpectedPart, Ident, Loc, NotChecked, NotCheckedReason, ObjectName, Quote, Statement,
-    UnexpectedShape,
+    ConstructName, DialectName, ExpectedPart, Ident, Loc, NotChecked, NotCheckedReason, ObjectName,
+    Quote, Statement, UnexpectedShape,
 };
 
 mod cursor;
@@ -135,7 +135,7 @@ pub fn lower(parse: &Parse, name_rules: &NameRules, file: FileId) -> Vec<Stateme
 /// The node kinds a dialect adds to the grammar, with the names it declared for them (see
 /// `chronicle_parser::added_constructs`).
 struct DialectNodes<'p> {
-    dialect: String,
+    dialect: DialectName,
     /// For reading the shape of a quoted name's token, with the dialect it was parsed with.
     parse: &'p Parse,
     /// For reading the text of a quoted name.
@@ -146,7 +146,7 @@ struct DialectNodes<'p> {
 impl<'p> DialectNodes<'p> {
     fn of(parse: &'p Parse, name_rules: &NameRules) -> Self {
         Self {
-            dialect: parse.dialect().to_string(),
+            dialect: DialectName::new(parse.dialect().to_string()),
             parse,
             names: name_rules.clone(),
             constructs: parse.added_constructs(),
@@ -158,7 +158,7 @@ impl<'p> DialectNodes<'p> {
         let added = self.constructs.iter().find(|added| added.kind == kind)?;
         Some(NotCheckedReason::DialectSyntax {
             dialect: self.dialect.clone(),
-            construct: added.name.clone(),
+            construct: ConstructName::new(&added.name),
             form: added.form,
         })
     }

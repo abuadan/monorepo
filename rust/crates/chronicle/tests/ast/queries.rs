@@ -739,6 +739,54 @@ fn a_query_with_a_part_that_is_not_checked_has_no_known_effect() {
 }
 
 #[test]
+fn the_words_of_an_expression_are_words_and_not_text() {
+    let string = |written: &str| Literal {
+        kind: LiteralKind::String,
+        written: written.to_owned(),
+        uescape: None,
+    };
+    let interval = |unit| ExprKind::Interval {
+        value: string("'1'"),
+        unit,
+    };
+    for (sql, expected) in [
+        ("interval '1'", interval(None)),
+        (
+            "interval '1' day",
+            interval(Some(IntervalUnit::Single(Keyword::Day.into()))),
+        ),
+        // `QUARTER` is a dialect's word: the standard does not have it.
+        (
+            "INTERVAL '1' year TO quarter",
+            interval(Some(IntervalUnit::Range {
+                from: Keyword::Year.into(),
+                to: Word::other("QUARTER"),
+            })),
+        ),
+        (
+            "date '1'",
+            ExprKind::TypedLiteral {
+                type_name: Keyword::Date.into(),
+                value: string("'1'"),
+            },
+        ),
+        (
+            "trim(both FROM a)",
+            ExprKind::KeywordCall {
+                function: Word::other("TRIM"),
+                parts: vec![
+                    CallPart::Keyword(Word::other("BOTH")),
+                    CallPart::Keyword(Keyword::From.into()),
+                    CallPart::Expr(expr("a")),
+                ],
+            },
+        ),
+    ] {
+        assert_eq!(expr(sql).kind, expected, "{sql}");
+    }
+}
+
+#[test]
 fn an_offset_and_a_fetch_keep_what_they_state() {
     let fetch = |sql: &str| {
         let query = query(sql);

@@ -47,6 +47,7 @@
 //! - A subquery's location includes its parentheses, also for `EXISTS (SELECT ...)`, whose syntax
 //!   node is a bare query: the location is widened to the enclosing `(` and `)`.
 
+mod declared;
 mod effect;
 mod expr;
 mod lower;
@@ -55,8 +56,10 @@ mod query;
 mod statement;
 pub mod visit;
 
+pub use chronicle_language::{Keyword, Word};
 pub use chronicle_parser::DialectForm;
 pub use chronicle_syntax::SyntaxKind;
+pub use declared::{ConstructName, DialectName};
 pub use effect::*;
 pub use expr::*;
 pub use lower::lower;
@@ -198,7 +201,7 @@ pub enum NotCheckedReason {
     /// Dialect syntax that is lowered to an [`Extension`].
     Extension {
         /// The dialect's name for the construct ([`Extension::construct`]).
-        construct: String,
+        construct: ConstructName,
     },
     /// A part of a shape lowering does not know, and what it looked for there.
     UnexpectedShape(UnexpectedShape),
@@ -206,9 +209,9 @@ pub enum NotCheckedReason {
     /// dialect declares no lowering for it yet (M20-07).
     DialectSyntax {
         /// The dialect's name, as `Parse::dialect` shows it.
-        dialect: String,
+        dialect: DialectName,
         /// What the dialect calls the construct (`AddedConstruct::name`), such as `QUALIFY`.
-        construct: String,
+        construct: ConstructName,
         /// Which kind of grammar position the dialect added the construct to.
         form: DialectForm,
     },
@@ -233,6 +236,8 @@ pub enum ExpectedPart {
     OneOf(&'static [&'static str]),
     /// Any keyword or symbol, such as an operator.
     AnyWord,
+    /// Any keyword; a symbol is none.
+    AnyKeyword,
     /// A node of this kind.
     Node(SyntaxKind),
     /// No second node of this kind.

@@ -333,6 +333,41 @@ fn the_reason_names_the_node_and_what_was_expected() {
     }
 }
 
+/// A symbol between the arguments of a keyword call is no keyword of it.
+#[test]
+fn a_keyword_call_holds_words_and_never_symbols() {
+    let dialect = building(|p| {
+        p.wrap(SyntaxKind::Query, |p| {
+            p.wrap(SyntaxKind::Select, |p| {
+                p.wrap(SyntaxKind::SelectList, |p| {
+                    p.wrap(SyntaxKind::SelectItem, |p| {
+                        p.wrap(SyntaxKind::SpecialCallExpr, |p| {
+                            p.expect(&buildx())?;
+                            p.expect(&Symbol::LParen.into())?;
+                            p.expect(&Symbol::Eq.into())?;
+                            p.expr()?;
+                            p.expect(&Symbol::RParen.into())
+                        })
+                    })
+                })
+            })
+        })
+    });
+    let sql = "BUILDX(= a)";
+    assert!(parse(sql, &dialect).errors().is_empty());
+    let (statements, _) = lower_and_bind(sql, &dialect);
+    let mut shapes = Shapes::default();
+    statements.iter().for_each(|s| shapes.visit_statement(s));
+    assert_eq!(
+        shapes.0,
+        [(
+            SyntaxKind::SpecialCallExpr,
+            ExpectedPart::AnyKeyword,
+            "BUILDX ( = a )".to_owned()
+        )]
+    );
+}
+
 /// `MERGE INTO` a subquery, and a second clause of one kind whose own words are kept too.
 #[test]
 fn a_part_that_can_stand_only_once_or_must_be_a_name_says_so() {
