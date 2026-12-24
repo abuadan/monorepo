@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m20-base/20
+Blocked by: chronicle-m20-base/20, chronicle-m20-base/33
 
 ## Goal
 
@@ -25,8 +25,9 @@ These parse with `--dialect postgres` (the number of rejected cases that need ea
 ## Touches
 
 - `chronicle-dialects/src/postgres/`: hooks at the clause, expression, table, infix and postfix places, and table entries where the operator table can say it
+- a table entry that is another spelling of a usual operator says so (`a ISNULL` is `a IS NULL`; 33)
 - each construct leaves the dialect's list of what is not supported yet in the same change (D93)
-- lowering is 21: until then each construct is counted as `DialectSyntax`
+- lowering of the dialect's own node kinds is 21: until then each of them is counted as `DialectSyntax`
 
 ## Done when
 
@@ -38,7 +39,7 @@ Tests first (conventions.md).
 
 ## Out of scope
 
-- lowering (21)
+- lowering of the dialect's own node kinds (21)
 
 ## Docs
 

@@ -75,7 +75,7 @@ Tests first (conventions.md).
 
 - lowering and declarations (07, 21); Postgres's own syntax (19, 20, 32)
 - built-in function declarations (M23)
-- what an operator means, which lowering reads from its spelling today: a ticket of its own
+- an operator whose meaning differs between dialects (33)
 - exporting `word!` and `words!` (Hardening-17), first-word lists repeated beside parse lists (Hardening-14), and other exports (Hardening-15)
 - how strict `ansi`'s own `Join`, `Trim` and `Merge` are
 

@@ -34,6 +34,7 @@ Re-run before quoting these counts.
 | in `ansi`, a word is blocked as a name everywhere or nowhere; in every dialect but Postgres, an alias without `AS` is decided by the keyword's class | a dialect says where each word may be a name (D73, D82) | M20 (no ticket yet) |
 | the parsing functions `ansi`'s hooks are built from are private to `chronicle-dialects` | public, for a dialect in any crate (D74) | M20 (03) |
 | valid SQL a dialect is known not to read is reported as a syntax error | reported as not supported yet (D93) | M20 (31) |
+| an operator means the same in every dialect | a dialect says where its own differs (D73) | M20 (33) |
 | there is no `Lowering`: lowering has no dialect hooks | `Lowering` in the AST layer, owned by dialect hooks (D21, D90) | M20 (07) |
 | missing name levels filled from dialect defaults (`public`, `main`) or `Qualifier::SessionDefault` | a stated, layered resolution context; nothing assumed (D46, D48, D50) | M21 |
 | `chronicle project` takes one file or `--sql` text; no folders, no project description | `chronicle.toml` and one environment per run (D49, D52) | M21 |
