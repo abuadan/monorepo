@@ -159,5 +159,41 @@
         "cpu": "x86_64"
       }
     ]
+  },
+  "ty": {
+    "binaries": [
+      {
+        "kind": "archive",
+        "url": "https://github.com/astral-sh/ty/releases/download/1.5.0/ty-aarch64-apple-darwin.tar.gz",
+        "file": "ty-aarch64-apple-darwin/ty",
+        "sha256": "96d7d389ffea673a1e5e2c4123a47eb59ea5726af0ffa120f9f7e3925afc2d0b",
+        "os": "macos",
+        "cpu": "arm64"
+      },
+      {
+        "kind": "archive",
+        "url": "https://github.com/astral-sh/ty/releases/download/1.5.0/ty-x86_64-apple-darwin.tar.gz",
+        "file": "ty-x86_64-apple-darwin/ty",
+        "sha256": "64919a4531c11e0af258d966fd0f87cb8e9db60d708885be50be695f2dce80ca",
+        "os": "macos",
+        "cpu": "x86_64"
+      },
+      {
+        "kind": "archive",
+        "url": "https://github.com/astral-sh/ty/releases/download/1.5.0/ty-aarch64-unknown-linux-musl.tar.gz",
+        "file": "ty-aarch64-unknown-linux-musl/ty",
+        "sha256": "d346323aa67b1d38c0f4479ba7d649058e3affa90287ea03a42788a93dc2e431",
+        "os": "linux",
+        "cpu": "arm64"
+      },
+      {
+        "kind": "archive",
+        "url": "https://github.com/astral-sh/ty/releases/download/1.5.0/ty-x86_64-unknown-linux-musl.tar.gz",
+        "file": "ty-x86_64-unknown-linux-musl/ty",
+        "sha256": "5e399a0d6299b2781657aa3fe1602d3ec18d47a39a262dd31f00be56be0a0023",
+        "os": "linux",
+        "cpu": "x86_64"
+      }
+    ]
   }
 }

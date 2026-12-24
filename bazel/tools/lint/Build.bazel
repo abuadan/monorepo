@@ -164,3 +164,10 @@ native_binary(
 markdownlint_cli2.markdownlint_cli2_binary(
     name = "markdownlint",
 )
+
+# The type checker of Python. A package runs it as a test of its own
+# (//rust/crates/chronicle-dialects/checks:types_test).
+alias(
+    name = "ty",
+    actual = "@multitool//tools/ty",
+)

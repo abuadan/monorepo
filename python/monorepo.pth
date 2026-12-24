@@ -1,0 +1,2 @@
+# The packages of this repository, for .venv (//python:venv). Paths start at its site-packages.
+../../../../rust/crates/chronicle-dialects/checks/src

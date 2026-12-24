@@ -2,6 +2,7 @@ load("@pip//:requirements.bzl", "all_whl_requirements")
 load("@rules_python_gazelle_plugin//manifest:defs.bzl", "gazelle_python_manifest")
 load("@rules_python_gazelle_plugin//modules_mapping:def.bzl", "modules_mapping")
 load("@rules_uv//uv:pip.bzl", "pip_compile")
+load("@rules_uv//uv:venv.bzl", "sync_venv")
 
 exports_files(
     [
@@ -89,9 +90,22 @@ pip_compile(
     data = [
         "requirements.txt",
         "test.in",
+        "//rust/crates/chronicle-dialects/checks:pyproject.toml",
     ],
+    # Another package's dependencies, read from its own pyproject.toml.
+    extra_args = ["rust/crates/chronicle-dialects/checks/pyproject.toml"],
     requirements_in = "requirements.in",
     requirements_txt = "requirements.lock",
+)
+
+# The environment an editor reads: `bazel run //python:venv` makes or updates .venv in the root of the
+# repository, with what requirements.lock pins and the packages that monorepo.pth names. Bazel's own
+# runs and tests do not use it.
+sync_venv(
+    name = "venv",
+    destination_folder = ".venv",
+    requirements_txt = "requirements.lock",
+    site_packages_extra_files = ["monorepo.pth"],
 )
 
 # This rule fetches the metadata for python packages we depend on. That data is

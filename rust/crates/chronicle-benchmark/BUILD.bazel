@@ -10,6 +10,12 @@ extract_cargo_lints(
     workspace = "//rust:Cargo.toml",
 )
 
+# The statements of the corpora, for chronicle-dialects/checks.
+filegroup(
+    name = "corpus_statements",
+    srcs = glob(["corpus/**/*.jsonl"]),
+)
+
 rust_library(
     name = "chronicle-benchmark",
     srcs = [

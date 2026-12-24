@@ -20,7 +20,7 @@ When each part of Chronicle gets built, and where things stand. What Chronicle i
 - `cargo test --locked`: 1,135 tests in 67 test binaries (unit, integration and doc tests) pass.
 - `cargo clippy --locked --all-targets -- -D warnings`: clean, with the workspace lints inherited.
 - `cargo doc --locked --no-deps`: no warnings.
-- `bazel test //rust/crates/...`: 50 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
+- `bazel test //rust/crates/...`: 52 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
 
 Known gap: Bazel's clippy check does not cover `cargo_build_script` targets (`chronicle-language/build.rs`); `cargo clippy` does.
 

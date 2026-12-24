@@ -3,9 +3,9 @@
 import random
 import re
 from collections import defaultdict
-from pathlib import Path
+from collections.abc import Sequence
 
-from postgres_grammar import without_code
+from dialect_checks.yacc import without_code
 
 SPELLED = {
     "LP": "(", "RP": ")", "COMMA": ",", "DOT": ".", "STAR": "*", "PLUS": "+", "MINUS": "-", "SLASH": "/",
@@ -17,9 +17,10 @@ SPELLED = {
 }  # fmt: skip
 
 
-def default_build(text):
+def default_build(text: str) -> str:
     """The lines of `text` that a build without options has: `%ifndef SQLITE_OMIT_...` is on."""
-    kept, open_ = [], []
+    kept: list[str] = []
+    open_: list[bool] = []
     for line in text.split("\n"):
         match = re.match(r"\s*%(ifdef|ifndef|if|else|endif)\b(.*)", line)
         if not match:
@@ -36,23 +37,27 @@ def default_build(text):
     return "\n".join(kept)
 
 
+type Choice = list[str]
+"""The symbols that may stand at one place of a rule."""
+
+
 class Generator:
-    def __init__(self, parse_y_path, seed):
+    """Makes statements from the text of `parse.y`."""
+
+    def __init__(self, parse_y: str, seed: int) -> None:
         self.random = random.Random(seed)
-        text = without_code(
-            default_build(Path(parse_y_path).read_text(encoding="utf-8"))
-        )
+        text = without_code(default_build(parse_y))
         classes = re.finditer(r"%token_class\s+(\w+)\s+([\w|]+)\.", text)
         self.classes = {match[1]: match[2].split("|") for match in classes}
-        self.rules = defaultdict(list)
+        self.rules: defaultdict[str, list[list[Choice]]] = defaultdict(list)
         rule = r"^([a-z]\w*)(?:\(\w+\))?\s*::=\s*(.*?)\.(?=\s*(?:\[\w+\])?\s*(?:\n|$))"
         for match in re.finditer(rule, text, re.MULTILINE | re.DOTALL):
             symbols = re.sub(r"\(\w+\)", "", match[2]).split()
             self.rules[match[1]].append([symbol.split("|") for symbol in symbols])
-        self.sizes = {}
+        self.sizes: dict[str, float] = {}
         self.measure()
 
-    def measure(self):
+    def measure(self) -> None:
         """The size of the smallest text of each rule, so that a statement can be kept small."""
         changed = True
         while changed:
@@ -62,13 +67,13 @@ class Generator:
                 if size < self.sizes.get(name, float("inf")):
                     self.sizes[name], changed = size, True
 
-    def size(self, rule):
+    def size(self, rule: Sequence[Choice]) -> float:
         return sum(min(map(self.symbol_size, choice)) for choice in rule)
 
-    def symbol_size(self, symbol):
+    def symbol_size(self, symbol: str) -> float:
         return self.sizes.get(symbol, float("inf")) if symbol in self.rules else 1
 
-    def text(self, choice, room):
+    def text(self, choice: Choice, room: float) -> list[str]:
         """The tokens of one of the symbols in `choice`, about `room` of them at most."""
         symbol = self.random.choice(choice)
         symbol = self.random.choice(self.classes.get(symbol, [symbol]))
@@ -82,9 +87,9 @@ class Generator:
         room = room * 0.62 if len(rule) > 1 else room - 1
         return [token for choice in rule for token in self.text(choice, room)]
 
-    def statements(self, count):
+    def statements(self, count: int) -> list[str]:
         """`count` statements: a third are queries and a third single expressions."""
-        made = set()
+        made: set[str] = set()
         for _ in range(count):
             room = self.random.choice([12, 25, 45, 80])
             kind = self.random.randrange(3)

@@ -1,0 +1,60 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+load("//python:defs.bzl", "pytest_test")
+
+package(default_visibility = ["//visibility:public"])
+
+# Read by //python:requirements.all, which locks what the package needs.
+exports_files(["pyproject.toml"])
+
+py_library(
+    name = "dialect_checks",
+    srcs = glob(["src/dialect_checks/**/*.py"]),
+    data = [
+        "//rust/crates/chronicle-benchmark:corpus_statements",
+        "//rust/crates/chronicle-benchmark:verdicts",
+        "//rust/crates/chronicle-dialects:fixtures",
+        "//rust/crates/chronicle-dialects:lists",
+    ],
+    imports = ["src"],
+    deps = [
+        "@pip//rich",
+        "@pip//typer",
+    ],
+)
+
+# Run by hand, optimised: `bazel run -c opt //rust/crates/chronicle-dialects/checks -- --help`.
+py_binary(
+    name = "checks",
+    srcs = ["src/dialect_checks/__main__.py"],
+    main = "src/dialect_checks/__main__.py",
+    deps = [":dialect_checks"],
+)
+
+# The package's own tests. None runs a database or needs its files (D74, D86).
+pytest_test(
+    name = "checks_test",
+    size = "small",
+    srcs = glob(["tests/*.py"]),
+    deps = [
+        ":dialect_checks",
+        "@pip//hypothesis",
+        "@pip//pytest",
+    ],
+)
+
+# Its types, checked by ty.
+py_test(
+    name = "types_test",
+    size = "small",
+    srcs = ["types_test.py"],
+    data = [
+        "pyproject.toml",
+        "//bazel/tools/lint:ty",
+    ] + glob(["tests/*.py"]),
+    env = {"TY": "$(rootpath //bazel/tools/lint:ty)"},
+    deps = [
+        ":dialect_checks",
+        "@pip//hypothesis",
+        "@pip//pytest",
+    ],
+)

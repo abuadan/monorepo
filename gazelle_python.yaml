@@ -7,6 +7,8 @@
 manifest:
   modules_mapping:
     PIL: pillow
+    annotated_doc: annotated_doc
+    annotated_types: annotated_types
     certifi: certifi
     cffi: cffi
     charset_normalizer: charset_normalizer
@@ -16,12 +18,15 @@ manifest:
     dateutil: python_dateutil
     fontTools: fonttools
     google.protobuf: protobuf
+    hypothesis: hypothesis
     idna: idna
     iniconfig: iniconfig
     isympy: sympy
     kiwisolver: kiwisolver
     lxml: lxml
+    markdown_it: markdown_it_py
     matplotlib: matplotlib
+    mdurl: mdurl
     mpl_toolkits.axes_grid1: matplotlib
     mpl_toolkits.axisartist: matplotlib
     mpl_toolkits.mplot3d: matplotlib
@@ -33,6 +38,8 @@ manifest:
     pluggy: pluggy
     py: pytest
     pycparser: pycparser
+    pydantic: pydantic
+    pydantic_core: pydantic_core
     pydot: pydot
     pygments: pygments
     pygraphviz: pygraphviz
@@ -40,10 +47,16 @@ manifest:
     pyparsing: pyparsing
     pytest: pytest
     requests: requests
+    rich: rich
     scipy: scipy
+    shellingham: shellingham
+    sortedcontainers: sortedcontainers
     sympy: sympy
+    typer: typer
+    typing_extensions: typing_extensions
+    typing_inspection: typing_inspection
     tzdata: tzdata
     urllib3: urllib3
   pip_repository:
     name: pip
-integrity: 2bfd0bbd3b599dc128ed5745612ac273ce5bb7fba7fab30766e663345e2bd6a5
+integrity: 22f38f166fc2c24eb10e17881d889f23fa100be034792b7b8eec150eb418a8d3

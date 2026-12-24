@@ -1,0 +1,26 @@
+[project]
+name = "chronicle-dialect-checks"
+version = "0.1.0"
+description = "Compares a Chronicle dialect with its database's own grammar"
+readme = "README.md"
+requires-python = ">=3.13"
+classifiers = ["Private :: Do Not Upload"]
+# Locked with the rest of the monorepo's Python, in //python:requirements.lock.
+dependencies = [
+  "rich>=15",
+  "typer>=0.29",
+]
+
+[project.scripts]
+dialect-checks = "dialect_checks.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.8.12,<1"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "dialect_checks"
+
+[tool.ty.environment]
+python-version = "3.13"
+root = ["./src", "./tests"]

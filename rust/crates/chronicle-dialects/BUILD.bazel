@@ -24,6 +24,12 @@ filegroup(
     srcs = glob(["tests/*.sql"]),
 )
 
+# The lists of D86, for checks/.
+filegroup(
+    name = "lists",
+    srcs = glob(["tests/lists/*.sql"]),
+)
+
 rust_test(
     name = "chronicle_dialects_test",
     crate = ":chronicle-dialects",
