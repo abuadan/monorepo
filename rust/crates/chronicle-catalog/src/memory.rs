@@ -278,11 +278,12 @@ mod tests {
         let ObjectKey::Relation { name, .. } = key;
         let loc = chronicle_ast::Loc(span());
         ObjectName {
-            parts: vec![chronicle_ast::Ident {
+            qualifiers: Vec::new(),
+            name: chronicle_ast::Ident {
                 value: name.as_str().to_owned(),
                 quote: chronicle_ast::Quote::Unquoted,
                 loc: loc.clone(),
-            }],
+            },
             written: name.as_str().to_owned(),
             loc,
         }

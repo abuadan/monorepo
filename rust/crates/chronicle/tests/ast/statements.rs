@@ -55,10 +55,10 @@ fn a_unicode_name_lowers_to_its_decoded_value_with_its_quote() {
     ] {
         let query = only_query(sql);
         let name = first_table(&query);
-        assert_eq!(name.parts.len(), 1, "{sql}");
-        assert_eq!(name.parts[0].value, "data", "{sql}");
+        assert_eq!(name.part_count(), 1, "{sql}");
+        assert_eq!(name.name.value, "data", "{sql}");
         assert_eq!(
-            name.parts[0].quote,
+            name.name.quote,
             Quote::Delimited(IdentifierQuote::DoubleQuote),
             "{sql}"
         );
@@ -95,10 +95,10 @@ fn a_prefixed_name_lowers_by_the_content_its_prefix_declares_never_by_its_spelli
             panic!("{sql}: {statements:?}");
         };
         let name = first_table(query);
-        assert_eq!(name.parts.len(), 1, "{sql}");
-        assert_eq!(name.parts[0].value, value, "{sql}");
+        assert_eq!(name.part_count(), 1, "{sql}");
+        assert_eq!(name.name.value, value, "{sql}");
         assert_eq!(
-            name.parts[0].quote,
+            name.name.quote,
             Quote::Delimited(IdentifierQuote::DoubleQuote),
             "{sql}"
         );
@@ -125,7 +125,7 @@ fn from_values(sql: &str) -> Vec<String> {
 fn ident_locs_cover_only_the_name() {
     let sql = "SELECT * FROM  /*c*/ t  /*d*/";
     let query = only_query(sql);
-    let part = &first_table(&query).parts[0];
+    let part = &first_table(&query).name;
     let range = part.loc.0.range;
     assert_eq!(
         &sql[usize::from(range.start())..usize::from(range.end())],
@@ -148,7 +148,7 @@ fn a_statement_with_a_syntax_error_lowers_to_error_and_the_next_still_lowers() {
     let Statement::Query(q) = &out[1] else {
         unreachable!()
     };
-    assert_eq!(first_table(q).parts[0].value, "t");
+    assert_eq!(first_table(q).name.value, "t");
 }
 
 #[test]
@@ -157,10 +157,10 @@ fn create_table_lowers_its_name_with_quotes_removed() {
     let [Statement::CreateTable(CreateTable { name, .. })] = out.as_slice() else {
         panic!("{out:?}");
     };
-    assert_eq!(name.parts.len(), 1);
-    assert_eq!(name.parts[0].value, "Orders");
+    assert_eq!(name.part_count(), 1);
+    assert_eq!(name.name.value, "Orders");
     assert_eq!(
-        name.parts[0].quote,
+        name.name.quote,
         Quote::Delimited(IdentifierQuote::DoubleQuote)
     );
 }
@@ -193,7 +193,7 @@ fn a_dialect_reads_quoted_text_as_a_path_and_each_spelling_has_equal_parts() {
             panic!("{source}: {statements:?}");
         };
         let name = first_table(query);
-        let values: Vec<&str> = name.parts.iter().map(|p| p.value.as_str()).collect();
+        let values: Vec<&str> = name.parts().map(|p| p.value.as_str()).collect();
         assert_eq!(values, ["my-project", "analytics", "orders"], "{sql}");
         assert_eq!(name.written, sql);
     }
@@ -211,21 +211,31 @@ fn a_path_quote_keeps_empty_segments_as_empty_parts() {
         panic!("{statements:?}");
     };
     let values: Vec<&str> = first_table(query)
-        .parts
-        .iter()
+        .parts()
         .map(|p| p.value.as_str())
         .collect();
     assert_eq!(values, ["a", "", "b"]);
 }
 
 #[test]
+fn a_name_keeps_its_own_name_apart_from_its_qualifiers() {
+    let q = only_query("SELECT * FROM c.s.t");
+    let name = first_table(&q);
+    let qualifiers: Vec<&str> = name.qualifiers.iter().map(|p| p.value.as_str()).collect();
+    assert_eq!(qualifiers, ["c", "s"]);
+    assert_eq!(name.name.value, "t");
+    assert_eq!(name.part_count(), 3);
+    assert_eq!(dotted(name), "c.s.t");
+}
+
+#[test]
 fn ansi_reads_a_quoted_name_with_a_dot_as_one_part() {
     let q = only_query("SELECT * FROM \"a.b\"");
     let name = first_table(&q);
-    assert_eq!(name.parts.len(), 1);
-    assert_eq!(name.parts[0].value, "a.b");
+    assert_eq!(name.part_count(), 1);
+    assert_eq!(name.name.value, "a.b");
     assert_eq!(
-        name.parts[0].quote,
+        name.name.quote,
         Quote::Delimited(IdentifierQuote::DoubleQuote)
     );
     assert_eq!(name.written, "\"a.b\"");
@@ -269,7 +279,7 @@ fn written_leaves_out_whitespace_and_comments() {
 #[test]
 fn unquoted_names_keep_their_spelling() {
     let q = only_query("SELECT * FROM ORDERS");
-    let part = &first_table(&q).parts[0];
+    let part = &first_table(&q).name;
     assert_eq!(part.value, "ORDERS");
     assert_eq!(part.quote, Quote::Unquoted);
 }
@@ -646,8 +656,7 @@ fn ansi_sql_reports_no_dialect_syntax() {
 }
 
 fn dotted(name: &ObjectName) -> String {
-    name.parts
-        .iter()
+    name.parts()
         .map(|p| p.value.as_str())
         .collect::<Vec<_>>()
         .join(".")

@@ -86,40 +86,38 @@ impl ObjectKey {
             }
             Quote::Unquoted => false,
         };
-        if name.parts.iter().any(is_empty_part) {
+        if name.parts().any(is_empty_part) {
             return Err(RelationNameError::EmptyPart);
         }
         let fold = rules.fold();
-        let names = name.parts.iter().map(|part| Name::fold(part, fold));
-        Ok(ObjectKey::of_names(names.collect(), rules)?)
+        let qualifiers = name.qualifiers.iter().map(|part| Name::fold(part, fold));
+        let own_name = Name::fold(&name.name, fold);
+        Ok(ObjectKey::of_names(qualifiers.collect(), own_name, rules)?)
     }
 
-    /// The key of the relation whose name has the parts `names`, outermost first and already in
-    /// canonical form. Levels fill from the right. A missing schema is the rules' default schema
+    /// The key of the relation with this `name` under these `qualifiers`, outermost first, all
+    /// already in canonical form. Levels fill from the right. A missing schema is the rules' default schema
     /// (folded like an unquoted name) or else [`Qualifier::SessionDefault`]; a missing catalog is
     /// always [`Qualifier::SessionDefault`].
     ///
-    /// More parts than [`NameRules::name_parts`] is an error. A name with no parts cannot come
-    /// from lowering; it gets an empty [`Name`] rather than a panic.
+    /// More parts than [`NameRules::name_parts`] is an error.
     pub fn of_names(
-        mut names: Vec<Name>,
+        mut qualifiers: Vec<Name>,
+        name: Name,
         rules: &NameRules,
     ) -> Result<ObjectKey, TooManyNameParts> {
         let allowed = rules.name_parts();
-        if names.len() > usize::from(allowed) {
-            return Err(TooManyNameParts {
-                parts: names.len(),
-                allowed,
-            });
+        let parts = qualifiers.len() + 1;
+        if parts > usize::from(allowed) {
+            return Err(TooManyNameParts { parts, allowed });
         }
-        let name = names.pop().unwrap_or_else(|| Name::new(""));
         let default_schema = || {
             let schema = rules.default_schema()?;
             Some(Name::fold_unquoted(schema, rules.fold()))
         };
         let level = |name: Option<Name>| name.map_or(Qualifier::SessionDefault, Qualifier::Named);
-        let schema = level(names.pop().or_else(default_schema));
-        let catalog = level(names.pop());
+        let schema = level(qualifiers.pop().or_else(default_schema));
+        let catalog = level(qualifiers.pop());
         Ok(ObjectKey::Relation {
             catalog,
             schema,

@@ -306,17 +306,16 @@ impl Lowerer<'_> {
 
     /// The name of a column, in a `Path` node.
     pub(super) fn column_path(&self, node: &SyntaxNode) -> Lowered<ObjectName> {
-        let parts = chronicle_views::children::<chronicle_views::NameRef>(node)
+        let mut parts = chronicle_views::children::<chronicle_views::NameRef>(node)
             .map(|name| self.ident(name.syntax()))
             .collect::<Lowered<Vec<_>>>()?;
-        if parts.is_empty() {
-            return Err(UnexpectedShape {
-                node: node.kind(),
-                expected: ExpectedPart::Name,
-            });
-        }
+        let name = parts.pop().ok_or_else(|| UnexpectedShape {
+            node: node.kind(),
+            expected: ExpectedPart::Name,
+        })?;
         Ok(ObjectName {
-            parts,
+            qualifiers: parts,
+            name,
             written: super::written_text(node),
             loc: self.loc(node),
         })
@@ -481,9 +480,11 @@ impl Lowerer<'_> {
     /// A call, or `EXISTS (query)`, which the grammar reads as a call of a function named `EXISTS`.
     fn call_or_exists(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
         let mut call = self.call(cursor)?;
+        let function = &call.function;
         let is_exists = call.quantifier.is_none()
-            && matches!(call.function.parts.as_slice(), [name]
-                if name.quote == crate::Quote::Unquoted && name.value.eq_ignore_ascii_case("EXISTS"));
+            && function.qualifiers.is_empty()
+            && function.name.quote == crate::Quote::Unquoted
+            && function.name.value.eq_ignore_ascii_case("EXISTS");
         if is_exists && call.args.len() == 1 {
             match call.args.pop() {
                 Some(Arg::Expr(Expr {

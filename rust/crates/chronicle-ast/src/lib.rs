@@ -107,11 +107,14 @@ pub struct Ident {
     pub loc: Loc,
 }
 
-/// A possibly qualified name, such as `schema.table`. Equality and hashing read only `parts`.
+/// A possibly qualified name, such as `schema.table`. Equality and hashing read only its parts.
 #[derive(Debug, Clone)]
 pub struct ObjectName {
-    /// The name's parts in order, schema first.
-    pub parts: Vec<Ident>,
+    /// What stands before the name's own name, outermost first: `catalog.schema`. Empty for a name
+    /// without a qualifier.
+    pub qualifiers: Vec<Ident>,
+    /// The last part: the object's own name.
+    pub name: Ident,
     /// The name's tokens in source order, whitespace and comments left out (`` `p`.s.t ``), for
     /// messages. It does not take part in equality.
     pub written: String,
@@ -119,9 +122,21 @@ pub struct ObjectName {
     pub loc: Loc,
 }
 
+impl ObjectName {
+    /// The name's parts in order: the qualifiers, then its own name.
+    pub fn parts(&self) -> impl DoubleEndedIterator<Item = &Ident> {
+        self.qualifiers.iter().chain(std::iter::once(&self.name))
+    }
+
+    /// How many parts the name has: at least one.
+    pub fn part_count(&self) -> usize {
+        self.qualifiers.len() + 1
+    }
+}
+
 impl PartialEq for ObjectName {
     fn eq(&self, other: &Self) -> bool {
-        self.parts == other.parts
+        self.qualifiers == other.qualifiers && self.name == other.name
     }
 }
 
@@ -129,7 +144,8 @@ impl Eq for ObjectName {}
 
 impl Hash for ObjectName {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.parts.hash(state);
+        self.qualifiers.hash(state);
+        self.name.hash(state);
     }
 }
 

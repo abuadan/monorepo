@@ -1223,11 +1223,12 @@ fn dotted_catalog() -> (Dialect, InMemoryCatalog) {
             name: Name::new("my.orders"),
         },
         written: ObjectName {
-            parts: vec![Ident {
+            qualifiers: Vec::new(),
+            name: Ident {
                 value: "my.orders".to_owned(),
                 quote: Quote::Delimited(IdentifierQuote::Backtick),
                 loc: Loc(span),
-            }],
+            },
             written: "`my.orders`".to_owned(),
             loc: Loc(span),
         },
@@ -1295,10 +1296,11 @@ fn a_dotted_schema_part_that_cannot_be_written_is_a_note_once() {
             name: Name::new("orders"),
         },
         written: ObjectName {
-            parts: vec![
-                ident("my.schema", Quote::Delimited(IdentifierQuote::Backtick)),
-                ident("orders", Quote::Unquoted),
-            ],
+            qualifiers: vec![ident(
+                "my.schema",
+                Quote::Delimited(IdentifierQuote::Backtick),
+            )],
+            name: ident("orders", Quote::Unquoted),
             written: "`my.schema`.orders".to_owned(),
             loc: Loc(span),
         },
@@ -1496,11 +1498,12 @@ fn the_table_of_a_table_query_binds() {
 fn a_use_or_comment_with_a_part_not_checked_is_one_part() {
     use chronicle_ast::{Comment, Ident, NotChecked, ObjectKind, ObjectRef, Statement, Use};
     let name = chronicle_ast::ObjectName {
-        parts: vec![Ident {
+        qualifiers: Vec::new(),
+        name: Ident {
             value: "s".to_owned(),
             quote: chronicle_ast::Quote::Unquoted,
             loc: no_loc(),
-        }],
+        },
         written: "s".to_owned(),
         loc: no_loc(),
     };

@@ -500,7 +500,7 @@ fn unknown_error(
     catalog: &Known<'_>,
     language: &Parts<'_>,
 ) -> BindError {
-    let parts = name.parts.len();
+    let parts = name.part_count();
     let mut cannot_be_written = Vec::new();
     let listed = catalog.listed();
     let similar = match listed {
@@ -530,13 +530,11 @@ fn unknown_error(
         }
         None => SameName::NotListed,
     };
-    let last_part = name
-        .parts
-        .last()
-        .map_or_else(String::new, |part| match part.quote {
-            Quote::Unquoted => part.value.clone(),
-            Quote::Delimited(quote) => quote.quote(&part.value),
-        });
+    let own_name = &name.name;
+    let last_part = match own_name.quote {
+        Quote::Unquoted => own_name.value.clone(),
+        Quote::Delimited(quote) => quote.quote(&own_name.value),
+    };
     BindError::unknown_table(
         span,
         written,
@@ -565,7 +563,7 @@ fn default_schema(
         return None;
     };
     language.writing.names.default_schema()?;
-    (name.parts.len() == 1).then(|| DefaultSchema {
+    name.qualifiers.is_empty().then(|| DefaultSchema {
         read_as: format!(
             "{}.{}",
             written_part(schema.as_str(), language.writing),
@@ -578,11 +576,9 @@ fn default_schema(
 
 /// From the first part's start to the last part's end.
 fn name_span(name: &ObjectName) -> Span {
-    match (name.parts.first(), name.parts.last()) {
-        (Some(first), Some(last)) => Span {
-            file: first.loc.0.file,
-            range: first.loc.0.range.cover(last.loc.0.range),
-        },
-        (None, _) | (_, None) => name.loc.0,
+    let first = name.qualifiers.first().unwrap_or(&name.name).loc.0;
+    Span {
+        file: first.file,
+        range: first.range.cover(name.name.loc.0.range),
     }
 }

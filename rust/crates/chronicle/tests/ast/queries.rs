@@ -50,7 +50,7 @@ fn columns(query: &Query) -> Vec<String> {
     struct Columns(Vec<String>);
     impl Visit for Columns {
         fn visit_column(&mut self, column: &ObjectName) {
-            let parts: Vec<&str> = column.parts.iter().map(|p| p.value.as_str()).collect();
+            let parts: Vec<&str> = column.parts().map(|p| p.value.as_str()).collect();
             self.0.push(parts.join("."));
         }
     }
@@ -469,9 +469,7 @@ fn a_visitor_renames_every_column_and_a_second_visit_finds_only_the_new_names() 
     struct Rename;
     impl VisitMut for Rename {
         fn visit_column(&mut self, column: &mut ObjectName) {
-            if let Some(name) = column.parts.last_mut() {
-                name.value.push_str("_new");
-            }
+            column.name.value.push_str("_new");
         }
     }
     // A column in every place that holds an expression.

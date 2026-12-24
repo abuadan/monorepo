@@ -245,11 +245,10 @@ fn lower_path(path: &SyntaxNode, dialect: &DialectNodes<'_>, file: FileId) -> Lo
         let text = text.ok_or_else(|| no_name(&node))?;
         parts.extend(lower_name_part(text, &node, dialect, file)?);
     }
-    if parts.is_empty() {
-        return Err(no_name(path));
-    }
+    let name = parts.pop().ok_or_else(|| no_name(path))?;
     Ok(ObjectName {
-        parts,
+        qualifiers: parts,
+        name,
         written: written_text(path),
         loc: loc_of(path, file),
     })

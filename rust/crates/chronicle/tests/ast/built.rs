@@ -21,7 +21,8 @@ fn ident(value: &str) -> Ident {
 
 fn name(value: &str) -> ObjectName {
     ObjectName {
-        parts: vec![ident(value)],
+        qualifiers: Vec::new(),
+        name: ident(value),
         written: value.to_owned(),
         loc: loc(),
     }
@@ -98,7 +99,7 @@ struct Seen(Vec<String>);
 
 impl Seen {
     fn name(&mut self, method: &str, name: &ObjectName) {
-        self.0.push(format!("{method} {}", name.parts[0].value));
+        self.0.push(format!("{method} {}", name.name.value));
     }
 }
 

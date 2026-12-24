@@ -16,9 +16,7 @@
 //!
 //! impl VisitMut for Rename {
 //!     fn visit_column(&mut self, column: &mut ObjectName) {
-//!         if let Some(name) = column.parts.last_mut() {
-//!             name.value = format!("{}_v2", name.value);
-//!         }
+//!         column.name.value.push_str("_v2");
 //!     }
 //! }
 //!
@@ -27,7 +25,7 @@
 //!
 //! impl Visit for Columns {
 //!     fn visit_column(&mut self, column: &ObjectName) {
-//!         self.0.extend(column.parts.last().map(|name| name.value.clone()));
+//!         self.0.push(column.name.value.clone());
 //!     }
 //! }
 //! ```
@@ -1320,10 +1318,11 @@ macro_rules! visitor {
 
             /// The parts of a name, in order.
             pub fn object_name<V: $Visitor + ?Sized>(v: &mut V, node: $($borrow)+ ObjectName) {
-                let ObjectName { parts, written: _, loc: _ } = node;
-                for part in parts {
-                    v.visit_ident(part);
+                let ObjectName { qualifiers, name, written: _, loc: _ } = node;
+                for qualifier in qualifiers {
+                    v.visit_ident(qualifier);
                 }
+                v.visit_ident(name);
             }
         }
     };

@@ -266,20 +266,18 @@ fn written_form(info: &RelationInfo, written: usize, writing: Writing<'_>) -> Op
         schema,
         name,
     } = levels(key);
-    let definition = &info.written().parts;
+    let definition = info.written();
+    // `from_end` counts the parts between this one and the end of the name.
     let spelled = |from_end: usize, level: Option<&str>| -> Option<Part> {
         let key_text = level?;
-        let ident = definition
-            .len()
-            .checked_sub(from_end)
-            .and_then(|index| definition.get(index));
+        let ident = definition.parts().nth_back(from_end);
         let spelling = ident.map_or(key_text, |ident| ident.value.as_str());
         part(spelling, key_text, writing)
     };
     let parts = [
-        spelled(3, named(catalog)),
-        spelled(2, named(schema)),
-        spelled(1, Some(name.as_str())),
+        spelled(2, named(catalog)),
+        spelled(1, named(schema)),
+        spelled(0, Some(name.as_str())),
     ];
     let most = usize::from(writing.names.name_parts()).min(parts.len());
     for count in written.clamp(1, 3)..=most {
@@ -290,8 +288,9 @@ fn written_form(info: &RelationInfo, written: usize, writing: Writing<'_>) -> Op
             .iter()
             .map(Option::as_ref)
             .collect::<Option<_>>()?;
-        let names = tail.iter().map(|part| part.name.clone()).collect();
-        if ObjectKey::of_names(names, writing.names).as_ref() == Ok(key) {
+        let (own, qualifiers) = tail.split_last()?;
+        let qualifiers = qualifiers.iter().map(|part| part.name.clone()).collect();
+        if ObjectKey::of_names(qualifiers, own.name.clone(), writing.names).as_ref() == Ok(key) {
             let texts: Vec<&str> = tail.iter().map(|part| part.text.as_str()).collect();
             return Some(texts.join("."));
         }
@@ -393,20 +392,19 @@ mod tests {
             file: file(0),
             range: <_>::default(),
         };
-        let texts: Vec<&str> = [catalog, schema, name]
+        let ident = |text: &str| Ident {
+            value: text.to_owned(),
+            quote: Quote::Unquoted,
+            loc: Loc(at),
+        };
+        let levels: Vec<&str> = [catalog, schema]
             .into_iter()
             .filter(|part| !part.is_empty())
             .collect();
         let written = ObjectName {
-            written: texts.join("."),
-            parts: texts
-                .iter()
-                .map(|&text| Ident {
-                    value: text.to_owned(),
-                    quote: Quote::Unquoted,
-                    loc: Loc(at),
-                })
-                .collect(),
+            written: [levels.as_slice(), &[name]].concat().join("."),
+            qualifiers: levels.into_iter().map(ident).collect(),
+            name: ident(name),
             loc: Loc(at),
         };
         RelationInfo::new(key(catalog, schema, name), written, at)

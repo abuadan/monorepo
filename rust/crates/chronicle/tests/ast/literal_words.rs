@@ -19,7 +19,7 @@ fn columns(sql: &str, dialect: &Dialect) -> Vec<String> {
     struct Columns(Vec<String>);
     impl Visit for Columns {
         fn visit_column(&mut self, column: &ObjectName) {
-            let parts: Vec<&str> = column.parts.iter().map(|p| p.value.as_str()).collect();
+            let parts: Vec<&str> = column.parts().map(|p| p.value.as_str()).collect();
             self.0.push(parts.join("."));
         }
         fn visit_not_checked(&mut self, part: &NotChecked) {
@@ -117,9 +117,7 @@ fn a_visitor_that_renames_every_column_leaves_literal_words_alone() {
     struct Rename;
     impl VisitMut for Rename {
         fn visit_column(&mut self, column: &mut ObjectName) {
-            if let Some(name) = column.parts.last_mut() {
-                name.value.push_str("_new");
-            }
+            column.name.value.push_str("_new");
         }
     }
     let list = |a: &str| {
