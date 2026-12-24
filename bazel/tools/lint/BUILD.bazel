@@ -7,6 +7,7 @@ we don't want to trigger eager fetches of these for builds that don't want to ru
 load("@bazel_skylib//rules:native_binary.bzl", "native_binary")
 load("@npm//:markdownlint-cli2/package_json.bzl", markdownlint_cli2 = "bin")
 load("@rules_java//java:java_binary.bzl", "java_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 package(default_visibility = ["//:__subpackages__"])
 
@@ -170,4 +171,33 @@ markdownlint_cli2.markdownlint_cli2_binary(
 alias(
     name = "ty",
     actual = "@multitool//tools/ty",
+)
+
+# Bazel's own files have the exact name Bazel looks for, which macOS does not check. It asks git
+# for the names, so it runs in the workspace and never from the cache. githooks/pre-commit runs the
+# same script on staged files.
+sh_test(
+    name = "bazel_file_names",
+    size = "small",
+    srcs = ["bazel_file_names.sh"],
+    args = [
+        "--workspace",
+        "$(rootpath //:MODULE.bazel)",
+    ],
+    data = ["//:MODULE.bazel"],
+    tags = [
+        "external",
+        "no-cache",
+        "no-remote",
+        "no-sandbox",
+        "style",
+    ],
+)
+
+sh_test(
+    name = "bazel_file_names_test",
+    size = "small",
+    srcs = ["bazel_file_names_test.sh"],
+    args = ["$(rootpath bazel_file_names.sh)"],
+    data = ["bazel_file_names.sh"],
 )

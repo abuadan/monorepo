@@ -83,6 +83,12 @@ for file in "${files[@]}"; do
 done
 
 ################################################################################
+# Bazel: its files have the exact name Bazel looks for, which macOS does not check
+################################################################################
+bazel/tools/lint/bazel_file_names.sh "${files[@]}" ||
+  fail "a Bazel file has the wrong name (see above)"
+
+################################################################################
 # Bazel: keep `--deleted_packages` in .bazelrc in step with nested workspaces
 # (rules_bazel_integration_test). Stops the commit if it rewrote .bazelrc.
 ################################################################################
