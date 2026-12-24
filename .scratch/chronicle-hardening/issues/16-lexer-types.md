@@ -1,7 +1,7 @@
 # Hardening-16 Lexer types that cannot be wrong
 
 Type: task
-Status: in progress (part 1 done, part 2 done but for `Token`, part 3 open)
+Status: in progress (parts 1 and 3 done, part 2 done but for `Token`)
 Blocked by: none
 
 ## Goal
@@ -31,7 +31,7 @@ Tests first (conventions.md); token snapshots unchanged.
 
 - `chronicle-lexer/LEXING.md`; roadmap.md known gaps; D91 if ruled
 
-## Answer (parts 1 and 2; `Token`'s fields and part 3 are open)
+## Answer (all but `Token`'s fields, which are open)
 
 Built on 23 December 2026.
 
@@ -55,3 +55,11 @@ No token, span or public item changed. The unterminated comment's span and an un
 No token snapshot changed.
 
 **Speed of part 2**, before and after, three alternating rounds: parsing about 10% faster (27 cases) and lexing about 37% faster (34 cases), because the configuration is no longer copied for each text.
+
+**Part 3, surrogate pairs.** Ruled and built on 24 December 2026: each dialect declares whether a pair is one character (D91). `StringContent::UnicodeEscapes` and `IdentifierContent::UnicodeEscapes` hold a `SurrogatePairs`, so the choice exists only where Unicode escapes do and reaches the parser on the token's shape. `postgres` declares `OneCharacter`, `ansi` `Rejected`.
+
+- The Postgres manual (4.1.1, 4.1.2.3) allows a pair in either escape form and combines it into one code point. It says nothing about a surrogate outside a pair. That is an error here in every dialect, at the surrogate, since it names no character. No Postgres server was there to check against.
+- A pair counts only with nothing between its escapes. The parts of a continued string are one string, so a pair may cross them; the manual does not say so.
+- The shape tables in `chronicle-dialects/tests/shapes.rs` show the choice beside `UnicodeEscapes`. No token kind or span changed.
+
+**Speed of part 3**, before and after, two alternating rounds: no change beyond the noise (lexing 0.4% and 0.9% slower, parsing 0.1% faster and 1.1% slower).

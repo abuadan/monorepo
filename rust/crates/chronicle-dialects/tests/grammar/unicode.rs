@@ -38,10 +38,23 @@ fn u_ampersand_only_dialect() -> Dialect {
     let ansi = ansi::dialect().lexical().clone();
     let lexical = LexicalConfig {
         string_prefixes: vec![
-            StringPrefix::new("U&", StringContent::UnicodeEscapes, Escapes::Doubled).unwrap(),
+            StringPrefix::new(
+                "U&",
+                StringContent::UnicodeEscapes(
+                    chronicle_authoring::lexical::SurrogatePairs::Rejected,
+                ),
+                Escapes::Doubled,
+            )
+            .unwrap(),
         ],
         identifier_prefixes: vec![
-            IdentifierPrefix::new("U&", IdentifierContent::UnicodeEscapes).unwrap(),
+            IdentifierPrefix::new(
+                "U&",
+                IdentifierContent::UnicodeEscapes(
+                    chronicle_authoring::lexical::SurrogatePairs::Rejected,
+                ),
+            )
+            .unwrap(),
         ],
         ..ansi
     };
@@ -91,6 +104,34 @@ fn a_bad_unicode_escape_is_one_error_at_the_escape() {
         assert_eq!(
             first.code().to_string(),
             "chronicle::parse::invalid_unicode_escape"
+        );
+    }
+}
+
+/// Postgres documents the pair (4.1.2.3, "String Constants with Unicode Escapes"); the standard's
+/// escapes each name a character, and a surrogate is none (D91).
+#[test]
+fn postgres_reads_a_surrogate_pair_as_one_character_and_ansi_does_not() {
+    use chronicle_authoring::ParseErrorKind;
+    use chronicle_authoring::unicode::UnicodeEscapeError;
+    for source in [
+        r"SELECT U&'\D83D\DE00'",
+        r#"SELECT a FROM U&"\D83D\DE00""#,
+        r"SELECT U&'!D83D!DE00' UESCAPE '!'",
+    ] {
+        let postgres = parse(source, &chronicle_dialects::postgres::dialect());
+        assert!(
+            postgres.errors().is_empty(),
+            "{source}: {:?}",
+            postgres.errors()
+        );
+        let ansi = parse(source, &ansi::dialect()).into_result().unwrap_err();
+        assert_eq!(
+            ansi.first().kind(),
+            &ParseErrorKind::InvalidUnicodeEscape {
+                error: UnicodeEscapeError::NotACharacter
+            },
+            "{source}"
         );
     }
 }
@@ -244,7 +285,9 @@ fn ansi_with_unicode_spelled_ue() -> Dialect {
         string_prefixes: vec![
             StringPrefix::new(
                 "UE",
-                chronicle_authoring::lexical::StringContent::UnicodeEscapes,
+                chronicle_authoring::lexical::StringContent::UnicodeEscapes(
+                    chronicle_authoring::lexical::SurrogatePairs::Rejected,
+                ),
                 Doubled,
             )
             .unwrap(),
@@ -256,7 +299,13 @@ fn ansi_with_unicode_spelled_ue() -> Dialect {
             .unwrap(),
         ],
         identifier_prefixes: vec![
-            IdentifierPrefix::new("UE", IdentifierContent::UnicodeEscapes).unwrap(),
+            IdentifierPrefix::new(
+                "UE",
+                IdentifierContent::UnicodeEscapes(
+                    chronicle_authoring::lexical::SurrogatePairs::Rejected,
+                ),
+            )
+            .unwrap(),
             IdentifierPrefix::new("U&", IdentifierContent::Text).unwrap(),
         ],
         ..ansi::dialect().lexical().clone()

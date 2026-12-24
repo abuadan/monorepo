@@ -464,7 +464,17 @@ pub enum StringContent {
     Bits,
     /// Characters with Unicode escapes, whose escape character an optional `UESCAPE` clause after
     /// the string names: `U&'d\0061ta'`.
-    UnicodeEscapes,
+    UnicodeEscapes(SurrogatePairs),
+}
+
+/// Whether a high and then a low surrogate escape, such as `\D83D\DE00`, together name one
+/// character. A surrogate escape outside such a pair names no character in any dialect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SurrogatePairs {
+    /// They name no character: each is an error.
+    Rejected,
+    /// They name one character, as in UTF-16: `\D83D\DE00` is U+1F600.
+    OneCharacter,
 }
 
 /// What a prefixed quoted identifier's content is. Declared with the prefix, never read from its
@@ -475,7 +485,7 @@ pub enum IdentifierContent {
     Text,
     /// Characters with Unicode escapes, whose escape character an optional `UESCAPE` clause after
     /// the name names: `U&"d\0061ta"`.
-    UnicodeEscapes,
+    UnicodeEscapes(SurrogatePairs),
 }
 
 /// Letters written directly before a quote, kept in the case written and compared without regard
@@ -565,7 +575,7 @@ impl StringPrefix {
             escapes,
         };
         match (content, escapes) {
-            (StringContent::UnicodeEscapes, Escapes::DoubledOrBackslash) => {
+            (StringContent::UnicodeEscapes(_), Escapes::DoubledOrBackslash) => {
                 Err(InvalidStringPrefix::UnicodeEscapesWithBackslashQuotes {
                     spelling: spelling.to_owned(),
                 })
@@ -574,7 +584,7 @@ impl StringPrefix {
                 StringContent::Text | StringContent::Hex | StringContent::Bits,
                 Escapes::Doubled | Escapes::DoubledOrBackslash,
             )
-            | (StringContent::UnicodeEscapes, Escapes::Doubled) => Ok(prefix),
+            | (StringContent::UnicodeEscapes(_), Escapes::Doubled) => Ok(prefix),
         }
     }
 
@@ -647,7 +657,8 @@ mod tests {
     use super::{
         CheckedLexicalConfig, DeclaredParameter, Escapes, IdentifierContent, IdentifierPrefix,
         IdentifierQuote, InvalidQuotePrefix, InvalidStringPrefix, LexicalConfig,
-        LexicalConfigError, ParameterStyles, StringContent, StringPrefix, WordPrefixConflict,
+        LexicalConfigError, ParameterStyles, StringContent, StringPrefix, SurrogatePairs,
+        WordPrefixConflict,
     };
 
     // The messages of the conflicts. Exhaustive, so that a new variant does not compile until it
@@ -797,17 +808,18 @@ mod tests {
 
     #[test]
     fn unicode_escapes_never_pair_with_backslash_escaped_quotes() {
-        use StringContent::{Bits, Hex, Text, UnicodeEscapes};
+        use StringContent::{Bits, Hex, Text};
+        let unicode = StringContent::UnicodeEscapes(SurrogatePairs::Rejected);
         let ue = |content, escapes| StringPrefix::new("UE", content, escapes);
         // A backslash would be both a quote escape and the default Unicode escape character, a
         // pair neither the standard nor a counted dialect defines (SQL:2023 5.3 SR3, SR11).
         assert_eq!(
-            ue(UnicodeEscapes, Escapes::DoubledOrBackslash),
+            ue(unicode, Escapes::DoubledOrBackslash),
             Err(InvalidStringPrefix::UnicodeEscapesWithBackslashQuotes {
                 spelling: "UE".to_owned()
             })
         );
-        assert!(ue(UnicodeEscapes, Escapes::Doubled).is_ok());
+        assert!(ue(unicode, Escapes::Doubled).is_ok());
         for content in [Text, Hex, Bits] {
             for escapes in [Escapes::Doubled, Escapes::DoubledOrBackslash] {
                 assert!(ue(content, escapes).is_ok(), "{content:?} {escapes:?}");

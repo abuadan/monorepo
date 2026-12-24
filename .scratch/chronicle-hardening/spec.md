@@ -35,7 +35,7 @@ What a user sees is right (errors, fixes, exit codes, speed), nothing is dropped
 - **Order.** 01 to 07 (bugs a user sees), 08 to 10 (safety net), 11 to 15 (independent cleanup), 16 to 18 (lexer, language, dialect construction), 19 to 21 (lowering and AST, with M20-17 and M20-29), 22 to 26 (grammar engine, after M20-03), 27 (lints), 28 (speed). 01 to 10 wait for no open M20 ticket. Each ticket's `Blocked by` line is the source of truth.
 - **Overlap with the milestones.** Where a milestone ticket already owns a finding, the ticket here links to it and does not repeat the work.
 - **Approvals still needed** (conventions.md, "Dependencies need approval"), asked for when the ticket starts: a property-testing crate (10) and a pinned dependency-audit tool (08). Approved on 22 December 2026: `unicode-width` (04) and `stacker` (03).
-- **Rulings still needed**, asked for when the ticket starts: surrogate pairs in `U&` strings, which D91 calls an error (16).
+- **Ruled on 24 December 2026:** each dialect declares whether a surrogate pair in a `U&` literal is one character (16, D91).
 
 ## Tickets
 

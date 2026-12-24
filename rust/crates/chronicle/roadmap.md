@@ -17,7 +17,7 @@ When each part of Chronicle gets built, and where things stand. What Chronicle i
 **Verification** (the rule is in [conventions.md](conventions.md)) was met in the real repository workspace with Rust 1.100.1 (checked 24 December 2026):
 
 - `cargo build --locked --all-targets`: no warnings; `rust/Cargo.lock` is current.
-- `cargo test --locked`: 1,226 tests in 69 test binaries (unit, integration and doc tests) pass.
+- `cargo test --locked`: 1,231 tests in 69 test binaries (unit, integration and doc tests) pass.
 - `cargo clippy --locked --all-targets -- -D warnings`: clean, with the workspace lints inherited.
 - `cargo doc --locked --no-deps`: no warnings.
 - `bazel test //rust/crates/...`: 54 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
@@ -147,7 +147,6 @@ Current behaviour that is wrong and not settled by a decision.
 | Gap | Fixed in |
 |---|---|
 | The ANSI grammar accepts Postgres's `x::type` cast in every dialect. | M20-03 (it leaves `ansi`) |
-| A `U&` escape that names a surrogate is an error in every dialect, but Postgres accepts a surrogate pair (`U&'\D83D\DE00'`) as one character, so that is a false error in Postgres. | not yet planned (needs a ruling: a declared choice) |
 | A size argument takes a large-object length (`10K`) for any type: `INTEGER(10K)` and `VARCHAR(10K)` parse (they did before M20-24, which narrowed only value positions). Every known type also takes two sizes (`VARCHAR(10, 2)`), because SQLite allows it, any number (`NUMERIC(1.5)`), and in SQLite a sign (`VARCHAR(-1)`). `DataType::logical` reports these for decimal and text types, but nothing the user runs calls it yet. Needs a per-type size rule. | M23 |
 | `Display`, `Clone`, `==`, `Hash` and `Debug` of a logical type (`chronicle_types::DataType`) overflow the stack when it nests about 5,000 levels deep. Reading it from the tree and freeing it are safe, and no command calls the rest. | M23 (the type is rewritten) |
 | The ANSI grammar accepts `IF [NOT] EXISTS` guards in every dialect; they are not ANSI SQL (Postgres calls them an extension; checked 14 December 2026). | M26 (each dialect declares its guard forms) |

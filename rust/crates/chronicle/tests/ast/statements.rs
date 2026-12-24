@@ -67,13 +67,28 @@ fn a_unicode_name_lowers_to_its_decoded_value_with_its_quote() {
     assert_eq!(create.columns[0].name.value, "c1");
 }
 
+#[test]
+fn a_postgres_name_with_a_surrogate_pair_lowers_to_the_one_character() {
+    let dialect = chronicle_dialects::postgres::dialect();
+    let parsed = parse(r#"SELECT a FROM U&"t\D83D\DE00""#, &dialect);
+    let statements = lower(&parsed, dialect.name_rules(), a_file());
+    let [Statement::Query(query)] = statements.as_slice() else {
+        panic!("{statements:?}");
+    };
+    assert_eq!(first_table(query).name.value, "t😀");
+}
+
 /// `ansi`'s lexing with Unicode escapes spelled `UE` and `U&` declared as plain text, for
 /// quoted names.
 fn ansi_with_unicode_spelled_ue() -> Dialect {
     use chronicle::lexical::{IdentifierContent, IdentifierPrefix, LexicalConfig};
     let lexical = LexicalConfig {
         identifier_prefixes: vec![
-            IdentifierPrefix::new("UE", IdentifierContent::UnicodeEscapes).unwrap(),
+            IdentifierPrefix::new(
+                "UE",
+                IdentifierContent::UnicodeEscapes(chronicle::lexical::SurrogatePairs::Rejected),
+            )
+            .unwrap(),
             IdentifierPrefix::new("U&", IdentifierContent::Text).unwrap(),
         ],
         ..ansi::dialect().lexical().clone()

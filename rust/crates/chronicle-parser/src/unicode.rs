@@ -10,7 +10,8 @@
 //! same way.
 
 use chronicle_lexer::{
-    IdentifierContent, LexicalConfig, Shape, StringContent, TextRange, TextSize, string_parts,
+    IdentifierContent, LexicalConfig, Shape, StringContent, SurrogatePairs, TextRange, TextSize,
+    string_parts,
 };
 use std::fmt;
 
@@ -24,7 +25,8 @@ pub enum UnicodeEscapeError {
     /// The escape character is followed by neither four hexits, `+` and six hexits, nor itself
     /// (SR21–23).
     Malformed,
-    /// The escape names a surrogate or a value past U+10FFFF, which is no character.
+    /// The escape names a value past U+10FFFF or a surrogate, which is no character. Where the
+    /// prefix declares surrogate pairs, only a surrogate outside a pair is an error.
     NotACharacter,
     /// The `UESCAPE` value is not one character, or is a hexit, `+`, a quote or whitespace (SR16).
     InvalidEscapeCharacter,
@@ -98,6 +100,31 @@ pub struct UnicodeLiteral<'a> {
     form: UnicodeForm,
     /// Each part's body (between its quotes, doubled quotes kept) and the body's byte offset.
     parts: Vec<(usize, &'a str)>,
+    /// What the prefix declared a pair of surrogate escapes to be.
+    pairs: SurrogatePairs,
+}
+
+/// A high surrogate escape that waits for the low one directly after it.
+#[derive(Debug, Clone, Copy)]
+struct HighSurrogate {
+    code: u32,
+    range: TextRange,
+}
+
+impl HighSurrogate {
+    /// The character this and `low` name together, or `None` if `low` is no low surrogate.
+    fn with(self, low: u32) -> Option<char> {
+        let low = low.checked_sub(0xDC00).filter(|offset| *offset < 0x400)?;
+        char::from_u32(0x1_0000 + ((self.code - 0xD800) << 10) + low)
+    }
+
+    /// The error of a high surrogate with no low one directly after it.
+    fn unpaired(self) -> InvalidUnicodeEscape {
+        InvalidUnicodeEscape {
+            error: UnicodeEscapeError::NotACharacter,
+            range: self.range,
+        }
+    }
 }
 
 impl<'a> UnicodeLiteral<'a> {
@@ -105,12 +132,14 @@ impl<'a> UnicodeLiteral<'a> {
     /// read as a Unicode name: a prefix that declared `UnicodeEscapes` (`U&` in `ansi`), then one
     /// closed `".."`. `None` for any other token.
     pub fn identifier(text: &'a str, shape: Shape) -> Option<Self> {
-        let rest = unicode_rest(text, shape)?.strip_prefix('"')?;
+        let (rest, pairs) = unicode_rest(text, shape)?;
+        let rest = rest.strip_prefix('"')?;
         let body = rest.strip_suffix('"')?;
         let offset = text.len() - rest.len();
         (closed_body_len(rest, '"')? == body.len()).then(|| Self {
             form: UnicodeForm::Identifier,
             parts: vec![(offset, body)],
+            pairs,
         })
     }
 
@@ -121,7 +150,7 @@ impl<'a> UnicodeLiteral<'a> {
         let Shape::String(string) = shape else {
             return None;
         };
-        let rest = unicode_rest(text, shape)?;
+        let (rest, pairs) = unicode_rest(text, shape)?;
         if !rest.starts_with('\'') {
             return None;
         }
@@ -138,6 +167,7 @@ impl<'a> UnicodeLiteral<'a> {
         Some(Self {
             form: UnicodeForm::String,
             parts,
+            pairs,
         })
     }
 
@@ -147,56 +177,66 @@ impl<'a> UnicodeLiteral<'a> {
     }
 
     /// The value: doubled quotes collapsed and every escape decoded, the parts of a continued
-    /// string joined. The error's range points at the first bad escape.
+    /// string joined. Where the prefix declares it, a high and a low surrogate escape with nothing
+    /// between them are one character. The error's range points at the first bad escape.
     pub fn decode(&self, escape: char) -> Result<String, InvalidUnicodeEscape> {
         let quote = self.form.quote();
         let mut value = String::new();
+        let mut high: Option<HighSurrogate> = None;
         for &(offset, body) in &self.parts {
-            let mut chars = body.char_indices().peekable();
+            let mut chars = body.char_indices();
             while let Some((index, ch)) = chars.next() {
-                if ch == quote {
-                    chars.next();
-                    value.push(quote);
-                } else if ch == escape {
-                    let at = |len: usize| text_range(offset + index, offset + index + len);
-                    let rest = &body[index + ch.len_utf8()..];
-                    let (digits, len) = if rest.starts_with(escape) {
-                        chars.next();
-                        value.push(escape);
-                        continue;
-                    } else if let Some(six) = rest.strip_prefix('+') {
-                        (hexits(six, 6), 2 + 6)
-                    } else {
-                        (hexits(rest, 4), 1 + 4)
-                    };
-                    let Some(digits) = digits else {
-                        // The escape character and what it was meant to cover, in whole
-                        // characters, so the range never ends inside one.
-                        let covered: usize = rest.chars().take(len - 1).map(char::len_utf8).sum();
-                        return Err(InvalidUnicodeEscape {
-                            error: UnicodeEscapeError::Malformed,
-                            range: at(ch.len_utf8() + covered),
-                        });
-                    };
-                    let Some(decoded) = u32::from_str_radix(digits, 16)
-                        .ok()
-                        .and_then(char::from_u32)
-                    else {
-                        return Err(InvalidUnicodeEscape {
-                            error: UnicodeEscapeError::NotACharacter,
-                            range: at(ch.len_utf8() + len - 1),
-                        });
-                    };
-                    value.push(decoded);
-                    for _ in 1..len {
+                let rest = &body[index + ch.len_utf8()..];
+                let doubled = ch == quote || (ch == escape && rest.starts_with(escape));
+                if doubled || ch != escape {
+                    if let Some(high) = high {
+                        return Err(high.unpaired());
+                    }
+                    if doubled {
                         chars.next();
                     }
-                } else {
                     value.push(ch);
+                    continue;
                 }
+                let (code, len) = match rest.strip_prefix('+') {
+                    Some(six) => (hexits(six, 6), 1 + 6),
+                    None => (hexits(rest, 4), 4),
+                };
+                // The escape character and what it was meant to cover, in whole characters, so
+                // the range never ends inside one.
+                let covered: usize = rest.chars().take(len).map(char::len_utf8).sum();
+                let start = offset + index;
+                let range = text_range(start, start + ch.len_utf8() + covered);
+                let decoded = match (high.take(), code) {
+                    (Some(high), code) => code
+                        .and_then(|low| high.with(low))
+                        .ok_or_else(|| high.unpaired())?,
+                    (None, None) => {
+                        return Err(InvalidUnicodeEscape {
+                            error: UnicodeEscapeError::Malformed,
+                            range,
+                        });
+                    }
+                    (None, Some(code @ 0xD800..=0xDBFF))
+                        if self.pairs == SurrogatePairs::OneCharacter =>
+                    {
+                        high = Some(HighSurrogate { code, range });
+                        chars.nth(len - 1);
+                        continue;
+                    }
+                    (None, Some(code)) => char::from_u32(code).ok_or(InvalidUnicodeEscape {
+                        error: UnicodeEscapeError::NotACharacter,
+                        range,
+                    })?,
+                };
+                value.push(decoded);
+                chars.nth(len - 1);
             }
         }
-        Ok(value)
+        match high {
+            Some(high) => Err(high.unpaired()),
+            None => Ok(value),
+        }
     }
 }
 
@@ -226,16 +266,19 @@ pub fn unicode_escape_character(literal: &str) -> Result<char, UnicodeEscapeErro
     }
 }
 
-/// `text` after its prefix, where the token's shape says the prefix declared Unicode escapes. The
-/// content kind is read from the shape, never the prefix's spelling, so a dialect may spell the
-/// prefix as it likes, and a `U&` it declares as plain text is no Unicode literal.
-fn unicode_rest(text: &str, shape: Shape) -> Option<&str> {
-    let prefix = match shape {
-        Shape::String(string) if string.content() == StringContent::UnicodeEscapes => {
-            string.prefix(text)?
+/// `text` after its prefix, where the token's shape says the prefix declared Unicode escapes, and
+/// what it declared a pair of surrogate escapes to be. The content kind is read from the shape,
+/// never the prefix's spelling, so a dialect may spell the prefix as it likes, and a `U&` it
+/// declares as plain text is no Unicode literal.
+fn unicode_rest(text: &str, shape: Shape) -> Option<(&str, SurrogatePairs)> {
+    let (prefix, pairs) = match shape {
+        Shape::String(string) if let StringContent::UnicodeEscapes(pairs) = string.content() => {
+            (string.prefix(text)?, pairs)
         }
-        Shape::QuotedIdentifier(name) if name.content() == IdentifierContent::UnicodeEscapes => {
-            name.prefix(text)?
+        Shape::QuotedIdentifier(name)
+            if let IdentifierContent::UnicodeEscapes(pairs) = name.content() =>
+        {
+            (name.prefix(text)?, pairs)
         }
         Shape::String(_)
         | Shape::QuotedIdentifier(_)
@@ -245,7 +288,7 @@ fn unicode_rest(text: &str, shape: Shape) -> Option<&str> {
         | Shape::PrefixedWord(_)
         | Shape::Unterminated(_) => return None,
     };
-    Some(&text[prefix.len()..])
+    Some((&text[prefix.len()..], pairs))
 }
 
 /// The length of a quoted body up to its closing quote, a doubled quote being an escaped one.
@@ -263,13 +306,13 @@ fn closed_body_len(text: &str, quote: char) -> Option<usize> {
     None
 }
 
-/// The first `count` characters of `text`, when they are all hexits.
-fn hexits(text: &str, count: usize) -> Option<&str> {
+/// The number the first `count` characters of `text` spell, when they are all hexits.
+fn hexits(text: &str, count: usize) -> Option<u32> {
     let digits = text.get(..count)?;
-    digits
-        .bytes()
-        .all(|byte| byte.is_ascii_hexdigit())
-        .then_some(digits)
+    if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(digits, 16).ok()
 }
 
 fn text_range(start: usize, end: usize) -> TextRange {
@@ -283,6 +326,7 @@ fn text_range(start: usize, end: usize) -> TextRange {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chronicle_lexer::{CheckedLexicalConfig, Escapes, IdentifierPrefix, StringPrefix};
 
     /// `text` as a Unicode name or string, lexed as `test_sql` lexes them.
     fn parse(text: &str) -> Option<UnicodeLiteral<'_>> {
@@ -344,11 +388,6 @@ mod tests {
             error_at(r"U&'\+11FFFF'", '\\'),
             (UnicodeEscapeError::NotACharacter, r"\+11FFFF")
         );
-        // A surrogate is no character, alone or in a pair.
-        assert_eq!(
-            error_at(r"U&'\D83D\DE00'", '\\'),
-            (UnicodeEscapeError::NotACharacter, r"\D83D")
-        );
         assert_eq!(
             error_at("U&'a'\n'!0'", '!'),
             (UnicodeEscapeError::Malformed, "!0")
@@ -362,6 +401,86 @@ mod tests {
             error_at("U&'\\00€'", '\\'),
             (UnicodeEscapeError::Malformed, "\\00€")
         );
+    }
+
+    /// `text` decoded where `U&` declares `pairs`; for an error, what it is and what it covers.
+    fn decoded_with(
+        text: &str,
+        escape: char,
+        pairs: SurrogatePairs,
+    ) -> Result<String, (UnicodeEscapeError, &str)> {
+        let string = StringContent::UnicodeEscapes(pairs);
+        let name = IdentifierContent::UnicodeEscapes(pairs);
+        let config = CheckedLexicalConfig::try_from(LexicalConfig {
+            string_prefixes: vec![StringPrefix::new("U&", string, Escapes::Doubled).unwrap()],
+            identifier_prefixes: vec![IdentifierPrefix::new("U&", name).unwrap()],
+            ..crate::test_sql::lexical()
+        })
+        .unwrap();
+        let source = chronicle_lexer::SourceText::try_from(text).unwrap();
+        let token = chronicle_lexer::Lexer::new(source, &config).next().unwrap();
+        let literal = UnicodeLiteral::identifier(text, token.shape())
+            .or_else(|| UnicodeLiteral::string(text, token.shape(), config.declared()))
+            .unwrap();
+        literal
+            .decode(escape)
+            .map_err(|error| (error.error(), &text[error.range()]))
+    }
+
+    #[test]
+    fn a_surrogate_pair_is_one_character_where_declared() {
+        for (text, escape, value) in [
+            (r"U&'\D83D\DE00'", '\\', "😀"),
+            (r#"U&"a\D83D\DE00b""#, '\\', "a😀b"),
+            (r"U&'\D83D\+00DE00'", '\\', "😀"),
+            ("U&'!d83d!de00'", '!', "😀"),
+            // The first and the last character a pair can name.
+            (r"U&'\D800\DC00\DBFF\DFFF'", '\\', "\u{10000}\u{10FFFF}"),
+            // The parts of a continued string are one string.
+            ("U&'\\D83D'\n'\\DE00'", '\\', "😀"),
+        ] {
+            assert_eq!(
+                decoded_with(text, escape, SurrogatePairs::OneCharacter),
+                Ok(value.to_owned()),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_surrogate_pair_is_an_error_at_its_first_escape_where_rejected() {
+        for text in [r"U&'\D83D\DE00'", r#"U&"\D83D\DE00""#] {
+            assert_eq!(
+                decoded_with(text, '\\', SurrogatePairs::Rejected),
+                Err((UnicodeEscapeError::NotACharacter, r"\D83D")),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_surrogate_outside_a_pair_is_an_error_in_every_dialect() {
+        for (text, at) in [
+            (r"U&'\D83D'", r"\D83D"),
+            (r"U&'\DE00'", r"\DE00"),
+            (r"U&'\DE00\D83D'", r"\DE00"),
+            (r"U&'\D83Dx\DE00'", r"\D83D"),
+            (r"U&'\D83D\0061'", r"\D83D"),
+            (r"U&'\D83D\\\DE00'", r"\D83D"),
+            (r"U&'\D83D''\DE00'", r"\D83D"),
+            (r"U&'\D83D\D83D\DE00'", r"\D83D"),
+            // The high surrogate comes first, so it is the first bad escape.
+            (r"U&'\D83D\00ZZ'", r"\D83D"),
+            ("U&'\\+00D83D'\n'x'", r"\+00D83D"),
+        ] {
+            for pairs in [SurrogatePairs::Rejected, SurrogatePairs::OneCharacter] {
+                assert_eq!(
+                    decoded_with(text, '\\', pairs),
+                    Err((UnicodeEscapeError::NotACharacter, at)),
+                    "{text} {pairs:?}"
+                );
+            }
+        }
     }
 
     #[test]

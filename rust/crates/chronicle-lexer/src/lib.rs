@@ -17,7 +17,7 @@ pub use config::{
     IdentifierQuote, InvalidQuotePrefix, InvalidStringPrefix, LeadingUnderscore, LengthMultipliers,
     LexicalConfig, LexicalConfigError, LineComment, Names, NumberForms, ParameterStyles,
     PointNumbers, RadixIntegers, Repertoire, StringContent, StringContinuation, StringPrefix,
-    Whitespace, WordPrefixConflict,
+    SurrogatePairs, Whitespace, WordPrefixConflict,
 };
 pub use number::{WholeNumberError, whole_number};
 pub use shape::{
@@ -1648,10 +1648,19 @@ mod lexical_config_tests {
             string_prefixes: vec![
                 StringPrefix::new("N", StringContent::Text, Escapes::Doubled).unwrap(),
                 StringPrefix::new("x", StringContent::Hex, Escapes::Doubled).unwrap(),
-                StringPrefix::new("U&", StringContent::UnicodeEscapes, Escapes::Doubled).unwrap(),
+                StringPrefix::new(
+                    "U&",
+                    StringContent::UnicodeEscapes(SurrogatePairs::Rejected),
+                    Escapes::Doubled,
+                )
+                .unwrap(),
             ],
             identifier_prefixes: vec![
-                IdentifierPrefix::new("U&", IdentifierContent::UnicodeEscapes).unwrap(),
+                IdentifierPrefix::new(
+                    "U&",
+                    IdentifierContent::UnicodeEscapes(SurrogatePairs::Rejected),
+                )
+                .unwrap(),
             ],
             charset_introducers: CharsetIntroducers::Present,
             ..test_config()
@@ -2063,7 +2072,11 @@ mod shape_tests {
                 StringPrefix::new("X", StringContent::Hex, Escapes::Doubled).unwrap(),
             ],
             identifier_prefixes: vec![
-                IdentifierPrefix::new("U&", IdentifierContent::UnicodeEscapes).unwrap(),
+                IdentifierPrefix::new(
+                    "U&",
+                    IdentifierContent::UnicodeEscapes(SurrogatePairs::Rejected),
+                )
+                .unwrap(),
             ],
             numbers: NumberForms {
                 leading_point: PointNumbers::Number,

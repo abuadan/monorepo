@@ -10,7 +10,7 @@ use chronicle_authoring::lexical::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarSign, Escapes,
     IdentifierContent, IdentifierPrefix, LeadingUnderscore, LengthMultipliers, LineComment, Names,
     NumberForms, PointNumbers, RadixIntegers, Repertoire, StringContent, StringContinuation,
-    Whitespace,
+    SurrogatePairs, Whitespace,
 };
 use chronicle_authoring::operator_form::Symbol;
 use chronicle_authoring::{
@@ -58,11 +58,18 @@ pub(super) fn lexical() -> LexicalConfig {
             prefix("X", StringContent::Hex),
             // L5 `<Unicode character string literal>`, `U&` in either case: WD11 5.3 SR3, SR11
             // (F393). `UESCAPE` is grammar.
-            prefix("U&", StringContent::UnicodeEscapes),
+            prefix(
+                "U&",
+                StringContent::UnicodeEscapes(SurrogatePairs::Rejected),
+            ),
         ],
         // N6 `<Unicode delimited identifier>`: WD11 5.2 SR14, SR15 (F392).
         identifier_prefixes: vec![
-            IdentifierPrefix::new("U&", IdentifierContent::UnicodeEscapes).expect("a valid prefix"),
+            IdentifierPrefix::new(
+                "U&",
+                IdentifierContent::UnicodeEscapes(SurrogatePairs::Rejected),
+            )
+            .expect("a valid prefix"),
         ],
         // L3 `<introducer><character set specification>`: 2023 grammar 5.3; WD11 5.3 SR10.
         charset_introducers: CharsetIntroducers::Present,

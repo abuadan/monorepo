@@ -7,7 +7,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)] // Test code: a panic is a failed test (R4).
 
-use chronicle_authoring::lexical::{Escapes, IdentifierContent, StringContent};
+use chronicle_authoring::lexical::{Escapes, IdentifierContent, StringContent, SurrogatePairs};
 use chronicle_authoring::{
     CheckedContent, Dialect, Lexer, NumberShape, ParseErrorKind, Shape, SourceText, StringQuoting,
     TokenKind, parse,
@@ -192,7 +192,7 @@ fn ansi_lexes_every_declared_form_with_its_shape() {
             row("X'0F'", "string prefix=X content=Hex quoted Doubled One"),
             row(
                 "U&'a'",
-                "string prefix=U& content=UnicodeEscapes quoted Doubled One",
+                "string prefix=U& content=UnicodeEscapes(Rejected) quoted Doubled One",
             ),
             row(
                 "_utf8'a'",
@@ -201,7 +201,7 @@ fn ansi_lexes_every_declared_form_with_its_shape() {
             row("\"a\"", "identifier prefix=- content=Text DoubleQuote"),
             row(
                 "U&\"a\"",
-                "identifier prefix=U& content=UnicodeEscapes DoubleQuote",
+                "identifier prefix=U& content=UnicodeEscapes(Rejected) DoubleQuote",
             ),
             row("t", "plain"),
             refused("1abc", "plain", MALFORMED_NUMBER, "a malformed number"),
@@ -245,7 +245,7 @@ fn postgres_lexes_every_declared_form_with_its_shape() {
             row("X'0F'", "string prefix=X content=Hex quoted Doubled One"),
             row(
                 "U&'a'",
-                "string prefix=U& content=UnicodeEscapes quoted Doubled One",
+                "string prefix=U& content=UnicodeEscapes(OneCharacter) quoted Doubled One",
             ),
             row(
                 "E'it\\'s'",
@@ -260,7 +260,7 @@ fn postgres_lexes_every_declared_form_with_its_shape() {
             row("\"a\"", "identifier prefix=- content=Text DoubleQuote"),
             row(
                 "U&\"a\"",
-                "identifier prefix=U& content=UnicodeEscapes DoubleQuote",
+                "identifier prefix=U& content=UnicodeEscapes(OneCharacter) DoubleQuote",
             ),
             row("$1", "parameter DollarNumber"),
         ],
@@ -332,6 +332,7 @@ fn sqlite_lexes_every_declared_form_with_its_shape() {
 fn every_declared_string_prefix_states_its_content_and_escapes() {
     use Escapes::{Doubled, DoubledOrBackslash};
     use StringContent::{Hex, Text, UnicodeEscapes};
+    use SurrogatePairs::{OneCharacter, Rejected};
     let declared = |dialect: &Dialect| -> Vec<(String, StringContent, Escapes)> {
         dialect
             .lexical()
@@ -358,7 +359,7 @@ fn every_declared_string_prefix_states_its_content_and_escapes() {
         spelled(&[
             ("N", Text, Doubled),
             ("X", Hex, Doubled),
-            ("U&", UnicodeEscapes, Doubled)
+            ("U&", UnicodeEscapes(Rejected), Doubled)
         ])
     );
     assert_eq!(
@@ -366,7 +367,7 @@ fn every_declared_string_prefix_states_its_content_and_escapes() {
         spelled(&[
             ("N", Text, Doubled),
             ("X", Hex, Doubled),
-            ("U&", UnicodeEscapes, Doubled),
+            ("U&", UnicodeEscapes(OneCharacter), Doubled),
             ("E", Text, DoubledOrBackslash),
         ])
     );
@@ -391,9 +392,15 @@ fn every_declared_identifier_prefix_states_its_content() {
             .map(|prefix| (prefix.spelling().to_owned(), prefix.content()))
             .collect()
     };
-    let unicode = vec![("U&".to_owned(), IdentifierContent::UnicodeEscapes)];
-    assert_eq!(declared(&ansi::dialect()), unicode);
-    assert_eq!(declared(&postgres::dialect()), unicode);
+    let unicode = |pairs| vec![("U&".to_owned(), IdentifierContent::UnicodeEscapes(pairs))];
+    assert_eq!(
+        declared(&ansi::dialect()),
+        unicode(SurrogatePairs::Rejected)
+    );
+    assert_eq!(
+        declared(&postgres::dialect()),
+        unicode(SurrogatePairs::OneCharacter)
+    );
     assert_eq!(declared(&snowflake::dialect()), vec![]);
     assert_eq!(declared(&sqlite::dialect()), vec![]);
 }

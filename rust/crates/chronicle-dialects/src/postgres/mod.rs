@@ -91,7 +91,7 @@ use chronicle_authoring::lexical::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarSign, Escapes,
     IdentifierContent, IdentifierPrefix, LeadingUnderscore, LengthMultipliers, LineComment, Names,
     NumberForms, PointNumbers, RadixIntegers, Repertoire, StringContent, StringContinuation,
-    Whitespace,
+    SurrogatePairs, Whitespace,
 };
 use chronicle_authoring::operator_form::Symbol;
 use chronicle_authoring::spec::Separator;
@@ -133,18 +133,27 @@ pub fn lexical() -> LexicalConfig {
         // L2: PG-LEX 4.1.2.1, and `scan.l`, whose gap between parts allows `{comment}`, a `--`
         // comment only: narrower than the standard, which also allows `/* */`.
         string_continuation: StringContinuation::AcrossLineComments,
-        // L4 `N'..'`, L6 `X'..'` (a bit string, lexically one token), L5 `U&'..'`.
+        // L4 `N'..'`, L6 `X'..'` (a bit string, lexically one token), L5 `U&'..'`, where a
+        // surrogate pair is one character (PG-LEX 4.1.2.3).
         // `E'..'` is an escape string: backslash escapes belong to it, and `string_escapes` stays
         // the rule for unprefixed strings (PG-LEX 4.1.2.2).
         string_prefixes: vec![
             prefix("N", StringContent::Text, Escapes::Doubled),
             prefix("X", StringContent::Hex, Escapes::Doubled),
-            prefix("U&", StringContent::UnicodeEscapes, Escapes::Doubled),
+            prefix(
+                "U&",
+                StringContent::UnicodeEscapes(SurrogatePairs::OneCharacter),
+                Escapes::Doubled,
+            ),
             prefix("E", StringContent::Text, Escapes::DoubledOrBackslash),
         ],
-        // N6 `U&"x"` (PG-LEX 4.1.1).
+        // N6 `U&"x"`, with surrogate pairs as in strings (PG-LEX 4.1.1).
         identifier_prefixes: vec![
-            IdentifierPrefix::new("U&", IdentifierContent::UnicodeEscapes).expect("a valid prefix"),
+            IdentifierPrefix::new(
+                "U&",
+                IdentifierContent::UnicodeEscapes(SurrogatePairs::OneCharacter),
+            )
+            .expect("a valid prefix"),
         ],
         // L3: `_x'..'` is the name `_x` then a string, the `type 'string'` form.
         charset_introducers: CharsetIntroducers::Absent,

@@ -186,7 +186,7 @@ impl CheckedContent {
     /// The checked kind a declared content is, or `None` for text and for Unicode escapes.
     pub fn of(content: StringContent) -> Option<Self> {
         match content {
-            StringContent::Text | StringContent::UnicodeEscapes => None,
+            StringContent::Text | StringContent::UnicodeEscapes(_) => None,
             StringContent::Hex => Some(Self::Hex),
             StringContent::Bits => Some(Self::Bits),
         }

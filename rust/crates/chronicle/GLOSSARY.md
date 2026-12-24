@@ -103,7 +103,7 @@ The form the lexer matched for a token, carried as data beside its kind (`Token:
 _Avoid_: token form, for the lexical part. A token form is the grammar's name for a shaped token, which gives it its meaning and tree kind where a rule parses it (`StageName`).
 
 **Content kind**:
-What a declared prefix says its literal holds: for a string `Text`, `Hex`, `Bits` or `UnicodeEscapes`, for a quoted name `Text` or `UnicodeEscapes`. A prefix's meaning is its content kind, never its spelling: the parser checks hex and bit digits and decodes Unicode escapes by the kind on the token's shape (D91).
+What a declared prefix says its literal holds: for a string `Text`, `Hex`, `Bits` or `UnicodeEscapes`, for a quoted name `Text` or `UnicodeEscapes`. `UnicodeEscapes` also says whether a pair of surrogate escapes is one character. A prefix's meaning is its content kind, never its spelling: the parser checks hex and bit digits and decodes Unicode escapes by the kind on the token's shape (D91).
 _Avoid_: prefix type, literal kind.
 
 **Trivia**:

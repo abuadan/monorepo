@@ -19,7 +19,7 @@ use chronicle_lexer::{
     Escapes, IdentifierContent, IdentifierPrefix, IdentifierQuote, LeadingUnderscore,
     LengthMultipliers, LexicalConfig, LineComment, Names, NumberForms, ParameterStyles,
     PointNumbers, RadixIntegers, Repertoire, StringContent, StringContinuation, StringPrefix,
-    Whitespace,
+    SurrogatePairs, Whitespace,
 };
 use chronicle_syntax::SyntaxKind;
 
@@ -363,11 +363,19 @@ pub(crate) fn lexical() -> LexicalConfig {
         string_escapes: Escapes::Doubled,
         string_continuation: StringContinuation::AcrossComments,
         string_prefixes: vec![
-            StringPrefix::new("U&", StringContent::UnicodeEscapes, Escapes::Doubled)
-                .expect("a valid prefix"),
+            StringPrefix::new(
+                "U&",
+                StringContent::UnicodeEscapes(SurrogatePairs::Rejected),
+                Escapes::Doubled,
+            )
+            .expect("a valid prefix"),
         ],
         identifier_prefixes: vec![
-            IdentifierPrefix::new("U&", IdentifierContent::UnicodeEscapes).expect("a valid prefix"),
+            IdentifierPrefix::new(
+                "U&",
+                IdentifierContent::UnicodeEscapes(SurrogatePairs::Rejected),
+            )
+            .expect("a valid prefix"),
         ],
         charset_introducers: CharsetIntroducers::Absent,
         dollar_quotes: DollarQuotes::Absent,
