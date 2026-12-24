@@ -34,7 +34,7 @@ const VIEW: Terminal = Terminal::Word(word!("VIEW"));
 const IF: Terminal = Terminal::Word(word!("IF"));
 const KEY: Terminal = Terminal::Word(word!("KEY"));
 /// What happens to the objects that depend on a dropped one.
-const DROP_BEHAVIOR: [Terminal; 2] = [
+pub(crate) const DROP_BEHAVIOR: [Terminal; 2] = [
     Terminal::Word(word!("CASCADE")),
     Terminal::Word(word!("RESTRICT")),
 ];

@@ -18,11 +18,13 @@
 
 use super::explain::changes_rows;
 use super::parts::{
-    STAR, begins, behavior, clause_of, column_names, eat_string, expect_clause, label,
-    option_value, options, string, utility_options,
+    STAR, begins, behavior, clause_of, column_names, expect_clause, label, option_value, options,
+    utility_options,
 };
 use super::words::{word, words};
-use crate::ansi::parts::{LPAREN, Parsed, at_column_names, eat_any, list, where_clause};
+use crate::ansi::parts::{
+    LPAREN, Parsed, at_column_names, eat_any, eat_string, list, string, where_clause,
+};
 use chronicle_authoring::Expectation;
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 use chronicle_authoring::spec::{NamePosition, Terminal};

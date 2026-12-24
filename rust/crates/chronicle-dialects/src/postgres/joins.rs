@@ -10,7 +10,7 @@
 use super::parts::begins;
 use super::words::words;
 use crate::ansi;
-use crate::ansi::tables::strict_join;
+use crate::ansi::tables::{JoinCondition, strict_join};
 use chronicle_authoring::SyntaxKind;
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 
@@ -28,7 +28,7 @@ impl SyntaxHook for Join {
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        strict_join(p)
+        strict_join(p, JoinCondition::Needed)
     }
 }
 

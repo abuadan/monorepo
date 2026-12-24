@@ -26,12 +26,12 @@
 use super::definitions::default_value;
 use super::parts::{
     Called, Clause, STAR, at_any, attribute, begins, bracketed_list, clause_of, collation, define,
-    define_path, eat_phrase, eat_string, expect_clause, expect_phrase, if_not_exists, parameters,
-    refer, refer_path, role, string, tablespace, with_parameters,
+    define_path, eat_phrase, expect_clause, expect_phrase, if_not_exists, parameters, refer,
+    refer_path, role, tablespace, with_parameters,
 };
 use super::routines::signature;
 use super::words::{word, words};
-use crate::ansi::parts::{LPAREN, Parsed, expected_any, list};
+use crate::ansi::parts::{LPAREN, Parsed, eat_string, expected_any, list, string};
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 use chronicle_authoring::spec::{NamePosition, Terminal};
 use chronicle_authoring::{Expectation, SyntaxKind};

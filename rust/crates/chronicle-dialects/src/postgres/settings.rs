@@ -13,12 +13,10 @@
 //!            | "TRANSACTION" "ISOLATION" "LEVEL" | path )
 //! ```
 
-use super::parts::{
-    EQ, at_phrase, begins, eat_phrase, eat_string, expect_phrase, refer, refer_path, string, value,
-};
+use super::parts::{EQ, at_phrase, begins, eat_phrase, expect_phrase, refer, refer_path, value};
 use super::transactions::transaction_modes;
 use super::words::{word, words};
-use crate::ansi::parts::{Parsed, eat_any, expect_any, list};
+use crate::ansi::parts::{Parsed, eat_any, eat_string, expect_any, list, string};
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 use chronicle_authoring::spec::NamePosition;
 

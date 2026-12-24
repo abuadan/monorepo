@@ -42,7 +42,7 @@ pub enum QuotedName {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NameDepth {
     /// It does not: a name of any number of parts parses. This is what a dialect that states
-    /// nothing has; Snowflake states its own in M20-30.
+    /// nothing has.
     Any,
     /// Only a schema's name, which has one part. Any other name may have any number, as in
     /// Postgres, where the grammar takes `a.b.c.d` for a table and the binder refuses it.

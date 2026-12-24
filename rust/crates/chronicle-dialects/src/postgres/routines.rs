@@ -24,12 +24,12 @@
 //! ```
 
 use super::parts::{
-    EQ, attribute, begins, behavior, bracketed_list, clause_of, eat_phrase, eat_string,
-    expect_phrase, if_exists, refer, string,
+    EQ, attribute, begins, behavior, bracketed_list, clause_of, eat_phrase, expect_phrase,
+    if_exists, refer,
 };
 use super::settings::setting;
 use super::words::{word, words};
-use crate::ansi::parts::{COMMA, LPAREN, Parsed, eat_any, expect_any, list};
+use crate::ansi::parts::{COMMA, LPAREN, Parsed, eat_any, eat_string, expect_any, list, string};
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 use chronicle_authoring::operator_form::Symbol;
 use chronicle_authoring::spec::{NamePosition, Terminal};

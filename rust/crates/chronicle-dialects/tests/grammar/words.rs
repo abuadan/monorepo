@@ -118,14 +118,12 @@ fn a_limit_after_the_changed_table_is_its_alias_in_ansi() {
 
 /// Only `SET` follows the table of an `UPDATE`, so `RETURNING` there begins no clause.
 #[test]
-fn returning_after_the_table_of_an_update_is_its_alias_in_ansi_and_snowflake() {
+fn returning_after_the_table_of_an_update_is_its_alias_in_ansi() {
     let source = "UPDATE t returning SET a = 1 RETURNING a";
-    for dialect in [ansi::dialect(), snowflake::dialect()] {
-        assert_parses(source, &dialect);
-        let parsed = parse(source, &dialect);
-        assert_eq!(nodes(&parsed, SyntaxKind::Name), ["returning"]);
-        assert_eq!(nodes(&parsed, SyntaxKind::ReturningClause), ["RETURNING a"]);
-    }
+    assert_parses(source, &ansi::dialect());
+    let parsed = parse(source, &ansi::dialect());
+    assert_eq!(nodes(&parsed, SyntaxKind::Name), ["returning"]);
+    assert_eq!(nodes(&parsed, SyntaxKind::ReturningClause), ["RETURNING a"]);
 }
 
 #[test]
@@ -142,15 +140,10 @@ fn returning_is_a_name_in_ansi_and_snowflake() {
 }
 
 /// The table a `DELETE` changes takes a bare alias, but not the word its next clause begins with. In
-/// SQLite it takes one with `AS` alone.
+/// SQLite it takes one with `AS` alone. Snowflake does not have the clause.
 #[test]
-fn returning_after_the_changed_table_begins_its_clause_in_every_dialect() {
-    for dialect in [
-        ansi::dialect(),
-        postgres::dialect(),
-        snowflake::dialect(),
-        sqlite::dialect(),
-    ] {
+fn returning_after_the_changed_table_begins_its_clause_in_every_dialect_that_has_it() {
+    for dialect in [ansi::dialect(), postgres::dialect(), sqlite::dialect()] {
         for source in [
             "DELETE FROM t RETURNING a",
             match dialect == sqlite::dialect() {

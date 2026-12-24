@@ -100,6 +100,18 @@ rust_test(
     ],
 )
 
+# Cargo integration test: tests/snowflake_rules.rs (what Snowflake's documentation has and leaves out, M20-30).
+rust_test(
+    name = "snowflake_rules_test",
+    srcs = ["tests/snowflake_rules.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle-dialects",
+        "//rust/crates/chronicle-authoring",
+    ],
+)
+
 # Cargo integration test: tests/lists.rs (SQL that stays rejected, and SQL accepted wrongly, D86).
 rust_test(
     name = "lists_test",

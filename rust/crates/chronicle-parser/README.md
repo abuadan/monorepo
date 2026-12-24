@@ -44,7 +44,7 @@ What a dialect's hooks and tables describe, and nothing without one. With `ansi`
 - Multi-statement files.
 - Clauses, statements and expression forms a dialect declares, plus registered extensions.
 
-The built-in dialects (`ansi`, the ANSI SQL baseline; a minimal `postgres`; `snowflake`, a wiring example rather than full Snowflake; and `sqlite`) live in `chronicle-dialects`, with ANSI's grammar tests; the parser's own tests run a small grammar of test hooks (`test_sql`). None of this is a claim of ANSI SQL conformance.
+The built-in dialects (`ansi`, the ANSI SQL baseline; a minimal `postgres`; a small `snowflake`, from its documentation and not verified; and `sqlite`) live in `chronicle-dialects`, with ANSI's grammar tests; the parser's own tests run a small grammar of test hooks (`test_sql`). None of this is a claim of ANSI SQL conformance.
 
 ## Recovery
 

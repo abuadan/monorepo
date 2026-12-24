@@ -52,33 +52,46 @@ pub(crate) enum DefaultValues {
     AfterColumns,
     /// Only where no columns are listed.
     WithoutColumns,
+    /// Nowhere: the dialect has no such form.
+    Nowhere,
 }
 
 /// `INSERT INTO t ...`, where each value of a `VALUES` row is a `value`.
 pub(crate) fn insert(p: &mut ParserApi<'_>, value: Part, defaults: DefaultValues) -> Parsed {
     p.wrap(SyntaxKind::InsertStatement, |p| {
-        expect(p, Keyword::Insert)?;
-        expect(p, Keyword::Into)?;
-        p.name_path(NamePosition::Table)?;
-        let columns = at_column_names(p)?;
-        if columns {
-            column_names(p)?;
-        }
-        let defaults = !columns || defaults == DefaultValues::AfterColumns;
-        if at(p, Keyword::Values)? {
-            values(p, value)?;
-        } else if defaults && eat(p, Keyword::Default)? {
-            expect(p, Keyword::Values)?;
-        } else if p.at_query()? {
-            p.query()?;
-        } else if !defaults {
-            expect(p, Keyword::Values)?;
-        } else {
-            let starts = [Keyword::Values.into(), Keyword::Default.into()];
-            return Err(expected_any(p, &starts));
-        }
+        insert_rows(p, value, defaults)?;
         returning(p)
     })
+}
+
+/// The parts of [`insert`] up to its `RETURNING`.
+pub(crate) fn insert_rows(p: &mut ParserApi<'_>, value: Part, defaults: DefaultValues) -> Parsed {
+    expect(p, Keyword::Insert)?;
+    expect(p, Keyword::Into)?;
+    p.name_path(NamePosition::Table)?;
+    let columns = at_column_names(p)?;
+    if columns {
+        column_names(p)?;
+    }
+    let defaults = match defaults {
+        DefaultValues::AfterColumns => true,
+        DefaultValues::WithoutColumns => !columns,
+        DefaultValues::Nowhere => false,
+    };
+    if at(p, Keyword::Values)? {
+        return values(p, value);
+    }
+    if defaults && eat(p, Keyword::Default)? {
+        return expect(p, Keyword::Values);
+    }
+    if p.at_query()? {
+        return p.query();
+    }
+    if !defaults {
+        return expect(p, Keyword::Values);
+    }
+    let starts = [Keyword::Values.into(), Keyword::Default.into()];
+    Err(expected_any(p, &starts))
 }
 
 /// `UPDATE t SET ...`.
@@ -102,16 +115,21 @@ impl SyntaxHook for Update {
 /// `UPDATE t SET ...`, with the `alias` of its table and each `assignment` as given.
 pub(crate) fn update(p: &mut ParserApi<'_>, alias: Part, assignment: Part) -> Parsed {
     p.wrap(SyntaxKind::UpdateStatement, |p| {
-        expect(p, Keyword::Update)?;
-        p.name_path(NamePosition::Table)?;
-        alias(p)?;
-        set_clause(p, assignment)?;
-        if eat(p, Keyword::From)? {
-            list(p, ParserApi::table_reference)?;
-        }
-        optional_where(p)?;
+        update_rows(p, alias, assignment)?;
         returning(p)
     })
+}
+
+/// The parts of [`update`] up to its `RETURNING`.
+pub(crate) fn update_rows(p: &mut ParserApi<'_>, alias: Part, assignment: Part) -> Parsed {
+    expect(p, Keyword::Update)?;
+    p.name_path(NamePosition::Table)?;
+    alias(p)?;
+    set_clause(p, assignment)?;
+    if eat(p, Keyword::From)? {
+        list(p, ParserApi::table_reference)?;
+    }
+    optional_where(p)
 }
 
 /// `DELETE FROM t ...`.
@@ -128,22 +146,7 @@ impl SyntaxHook for Delete {
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        delete(
-            p,
-            |p| {
-                // `RETURNING` can be a name, but here it begins the next clause.
-                if p.at(&RETURNING)? {
-                    return Ok(());
-                }
-                target_alias(p)
-            },
-            |p| {
-                if eat(p, Keyword::Using)? {
-                    list(p, ParserApi::table_reference)?;
-                }
-                Ok(())
-            },
-        )
+        delete(p, deleted_alias, using)
     }
 }
 
@@ -151,14 +154,27 @@ impl SyntaxHook for Delete {
 /// other tables.
 pub(crate) fn delete(p: &mut ParserApi<'_>, alias: Part, sources: Part) -> Parsed {
     p.wrap(SyntaxKind::DeleteStatement, |p| {
-        expect(p, Keyword::Delete)?;
-        expect(p, Keyword::From)?;
-        p.name_path(NamePosition::Table)?;
-        alias(p)?;
-        sources(p)?;
-        optional_where(p)?;
+        delete_rows(p, alias, sources)?;
         returning(p)
     })
+}
+
+/// The parts of [`delete`] up to its `RETURNING`.
+pub(crate) fn delete_rows(p: &mut ParserApi<'_>, alias: Part, sources: Part) -> Parsed {
+    expect(p, Keyword::Delete)?;
+    expect(p, Keyword::From)?;
+    p.name_path(NamePosition::Table)?;
+    alias(p)?;
+    sources(p)?;
+    optional_where(p)
+}
+
+/// `USING table {, table}`, the other tables of a `DELETE`, if it comes next.
+pub(crate) fn using(p: &mut ParserApi<'_>) -> Parsed {
+    if eat(p, Keyword::Using)? {
+        list(p, ParserApi::table_reference)?;
+    }
+    Ok(())
 }
 
 /// `MERGE INTO t USING s ON ... WHEN ...`.
@@ -253,9 +269,18 @@ fn merge_action(p: &mut ParserApi<'_>) -> Parsed {
     ))
 }
 
+/// The alias of the table a `DELETE` changes. `RETURNING` can be a name, but not this one without `AS`:
+/// there it begins a clause.
+pub(crate) fn deleted_alias(p: &mut ParserApi<'_>) -> Parsed {
+    if p.at(&RETURNING)? {
+        return Ok(());
+    }
+    target_alias(p)
+}
+
 /// `[AS] name` after the table a statement changes. `SET` alone is no alias, though a dialect may
 /// let it be a name: it begins what an `UPDATE` sets.
-fn target_alias(p: &mut ParserApi<'_>) -> Parsed {
+pub(crate) fn target_alias(p: &mut ParserApi<'_>) -> Parsed {
     let bare = p.at_name_nth(0, NamePosition::Alias)? && !at(p, Keyword::Set)?;
     if eat(p, Keyword::As)? || bare {
         p.define_name(NamePosition::Alias)?;
@@ -312,11 +337,11 @@ fn values_row(p: &mut ParserApi<'_>, value: Part) -> Parsed {
     })
 }
 
-/// `VALUES` with one row.
-pub(crate) fn one_row(p: &mut ParserApi<'_>) -> Parsed {
+/// `VALUES` with one row, each of whose values is a `value`.
+pub(crate) fn one_row(p: &mut ParserApi<'_>, value: Part) -> Parsed {
     p.wrap(SyntaxKind::ValuesClause, |p| {
         expect(p, Keyword::Values)?;
-        values_row(p, default_or_expr)
+        values_row(p, value)
     })
 }
 

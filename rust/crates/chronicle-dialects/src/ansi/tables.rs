@@ -72,9 +72,16 @@ impl SyntaxHook for Join {
     }
 }
 
+/// Whether a join that can have a condition needs one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JoinCondition {
+    Needed,
+    Optional,
+}
+
 /// A join whose condition its kind decides: `NATURAL` and `CROSS`, which exclude each other, have
-/// none, and every other join needs one.
-pub(crate) fn strict_join(p: &mut ParserApi<'_>) -> Parsed {
+/// none, and every other join has one or, where it is optional, may have one.
+pub(crate) fn strict_join(p: &mut ParserApi<'_>, needs: JoinCondition) -> Parsed {
     p.wrap(SyntaxKind::JoinClause, |p| {
         let natural = eat(p, Keyword::Natural)?;
         if natural && at(p, Keyword::Cross)? {
@@ -89,7 +96,7 @@ pub(crate) fn strict_join(p: &mut ParserApi<'_>) -> Parsed {
         let cross = at(p, Keyword::Cross)?;
         kind(p)?;
         joined_table(p)?;
-        if natural || cross || condition(p)? {
+        if natural || cross || condition(p)? || needs == JoinCondition::Optional {
             return Ok(());
         }
         Err(expected_any(

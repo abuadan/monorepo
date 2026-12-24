@@ -146,9 +146,7 @@ impl WordsBuilder {
     /// [`reserve`](Self::reserve), [`non_reserved`](Self::non_reserved) and
     /// [`unreserve`](Self::unreserve) cover a word that is a name nowhere or anywhere; this states
     /// one whose two facts differ from them: Snowflake's `LIMIT`, a non-reserved keyword that still
-    /// cannot be a bare name, or SQLite's `LEFT`, which names anything but a type. Snowflake
-    /// states the places of its words in M20-30; until then each word there is a name anywhere or
-    /// nowhere.
+    /// cannot be a bare name, or SQLite's `LEFT`, which names anything but a type.
     pub fn word(mut self, word: impl Into<Word>, class: KeywordClass, as_name: NamePlaces) -> Self {
         self.changes
             .push((word.into(), Change::Declare(Entry { class, as_name })));

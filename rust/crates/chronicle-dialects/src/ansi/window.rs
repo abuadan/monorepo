@@ -14,6 +14,7 @@ use super::clauses::order_by;
 use super::parts::{LPAREN, Parsed, RPAREN, at, eat, expect, expect_any, expected_either, list};
 use super::word;
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
+use chronicle_authoring::operator_form::Word;
 use chronicle_authoring::spec::{NamePosition, Terminal};
 use chronicle_authoring::{Expectation, Keyword, SyntaxKind};
 
@@ -88,6 +89,10 @@ pub(crate) fn window_clause(p: &mut ParserApi<'_>, own: &WindowForms) -> Parsed 
 
 /// The parts of a window that a dialect may read its own way.
 pub(crate) struct WindowForms {
+    /// The words a frame begins with.
+    pub(crate) units: &'static [Terminal],
+    /// What may follow a number that is the only bound of a frame.
+    pub(crate) only_offset: &'static [Terminal],
     /// What may follow `UNBOUNDED` where a frame starts, or at its only bound.
     pub(crate) unbounded_start: &'static [Terminal],
     /// What may follow `UNBOUNDED` where a frame ends.
@@ -98,10 +103,17 @@ pub(crate) struct WindowForms {
 
 pub(crate) const PRECEDING: Terminal = Terminal::Word(word!("PRECEDING"));
 pub(crate) const FOLLOWING: Terminal = Terminal::Word(word!("FOLLOWING"));
-const DIRECTIONS: [Terminal; 2] = [PRECEDING, FOLLOWING];
+pub(crate) const DIRECTIONS: [Terminal; 2] = [PRECEDING, FOLLOWING];
+pub(crate) const UNITS: [Terminal; 3] = [
+    Terminal::Word(Word::Keyword(Keyword::Rows)),
+    Terminal::Word(Word::Keyword(Keyword::Range)),
+    Terminal::Word(Word::Keyword(Keyword::Groups)),
+];
 
 /// `ansi` reads both directions at both ends; which make a frame is not checked here.
 const FORMS: WindowForms = WindowForms {
+    units: &UNITS,
+    only_offset: &DIRECTIONS,
     unbounded_start: &DIRECTIONS,
     unbounded_end: &DIRECTIONS,
     no_window: &[],
@@ -116,7 +128,8 @@ fn at_no_window(p: &mut ParserApi<'_>, own: &WindowForms) -> Result<bool, Report
     Ok(false)
 }
 
-fn window_spec(p: &mut ParserApi<'_>, own: &WindowForms) -> Parsed {
+/// `( ... )`, a window's definition.
+pub(crate) fn window_spec(p: &mut ParserApi<'_>, own: &WindowForms) -> Parsed {
     p.wrap(SyntaxKind::WindowSpec, |p| {
         p.expect(&LPAREN)?;
         if eat(p, Keyword::Partition)? {
@@ -126,8 +139,11 @@ fn window_spec(p: &mut ParserApi<'_>, own: &WindowForms) -> Parsed {
         if at(p, Keyword::Order)? {
             order_by(p)?;
         }
-        if at(p, Keyword::Rows)? || at(p, Keyword::Range)? || at(p, Keyword::Groups)? {
-            frame(p, own)?;
+        for unit in own.units {
+            if p.at(unit)? {
+                frame(p, own)?;
+                break;
+            }
         }
         p.expect(&RPAREN)
     })
@@ -135,23 +151,17 @@ fn window_spec(p: &mut ParserApi<'_>, own: &WindowForms) -> Parsed {
 
 fn frame(p: &mut ParserApi<'_>, own: &WindowForms) -> Parsed {
     p.wrap(SyntaxKind::WindowFrame, |p| {
-        expect_any(
-            p,
-            &[
-                Keyword::Rows.into(),
-                Keyword::Range.into(),
-                Keyword::Groups.into(),
-            ],
-        )?;
+        expect_any(p, own.units)?;
         if eat(p, Keyword::Between)? {
             let expected = [UNBOUNDED, Keyword::Current.into()];
-            bound(p, own.unbounded_start, &expected)?;
+            bound(p, own.unbounded_start, &DIRECTIONS, &expected)?;
             expect(p, Keyword::And)?;
-            return bound(p, own.unbounded_end, &expected);
+            return bound(p, own.unbounded_end, &DIRECTIONS, &expected);
         }
         bound(
             p,
             own.unbounded_start,
+            own.only_offset,
             &[Keyword::Between.into(), Keyword::Current.into(), UNBOUNDED],
         )
     })
@@ -159,9 +169,14 @@ fn frame(p: &mut ParserApi<'_>, own: &WindowForms) -> Parsed {
 
 const UNBOUNDED: Terminal = Terminal::Word(word!("UNBOUNDED"));
 
-/// One end of a frame. `unbounded` is what may follow `UNBOUNDED` there, and `expected` is what an
-/// error lists beside an expression where none begins.
-fn bound(p: &mut ParserApi<'_>, unbounded: &[Terminal], expected: &[Terminal]) -> Parsed {
+/// One end of a frame. `unbounded` is what may follow `UNBOUNDED` there and `offset` what may follow a
+/// number, and `expected` is what an error lists beside an expression where none begins.
+fn bound(
+    p: &mut ParserApi<'_>,
+    unbounded: &[Terminal],
+    offset: &[Terminal],
+    expected: &[Terminal],
+) -> Parsed {
     if eat(p, Keyword::Current)? {
         return expect(p, Keyword::Row);
     }
@@ -172,5 +187,5 @@ fn bound(p: &mut ParserApi<'_>, unbounded: &[Terminal], expected: &[Terminal]) -
         return Err(expected_either(p, Expectation::Expression, expected));
     }
     p.expr()?;
-    expect_any(p, &DIRECTIONS)
+    expect_any(p, offset)
 }

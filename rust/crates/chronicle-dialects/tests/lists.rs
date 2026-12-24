@@ -5,7 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // Test code: a panic is a failed test (R4).
 
 use chronicle_authoring::{Dialect, parse};
-use chronicle_dialects::{postgres, sqlite};
+use chronicle_dialects::{postgres, snowflake, sqlite};
 
 struct Lists {
     dialect: Dialect,
@@ -13,12 +13,17 @@ struct Lists {
     accepted_wrongly: &'static str,
 }
 
-fn lists() -> [Lists; 2] {
+fn lists() -> [Lists; 3] {
     [
         Lists {
             dialect: postgres::dialect(),
             rejected: include_str!("lists/postgres_rejected.sql"),
             accepted_wrongly: include_str!("lists/postgres_accepted_wrongly.sql"),
+        },
+        Lists {
+            dialect: snowflake::dialect(),
+            rejected: include_str!("lists/snowflake_rejected.sql"),
+            accepted_wrongly: include_str!("lists/snowflake_accepted_wrongly.sql"),
         },
         Lists {
             dialect: sqlite::dialect(),

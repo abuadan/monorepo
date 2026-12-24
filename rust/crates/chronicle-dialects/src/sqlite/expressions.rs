@@ -19,7 +19,9 @@ use crate::ansi::expressions::{call_by_word, cast, in_brackets, no_window};
 use crate::ansi::parts::{
     COMMA, LPAREN, Parsed, at, eat, eat_any, expect, expect_any, single_name_path,
 };
-use crate::ansi::window::{FOLLOWING, PRECEDING, WindowForms, over, window_clause};
+use crate::ansi::window::{
+    DIRECTIONS, FOLLOWING, PRECEDING, UNITS, WindowForms, over, window_clause,
+};
 use chronicle_authoring::hook::{FirstWords, LiteralForm, ParserApi, Reported, SyntaxHook};
 use chronicle_authoring::operator_form::{Symbol, Word};
 use chronicle_authoring::spec::{NamePosition, Terminal};
@@ -269,6 +271,8 @@ fn is_or_is_not(p: &mut ParserApi<'_>) -> Parsed {
 /// And `tokenize.c` takes neither `INDEXED` nor `FILTER` for the name that must follow `OVER` or
 /// `WINDOW`.
 const WINDOWS: WindowForms = WindowForms {
+    units: &UNITS,
+    only_offset: &DIRECTIONS,
     unbounded_start: &[PRECEDING],
     unbounded_end: &[FOLLOWING],
     no_window: &[

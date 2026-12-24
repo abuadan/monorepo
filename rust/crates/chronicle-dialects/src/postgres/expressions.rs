@@ -15,11 +15,12 @@
 //! ```
 
 use super::operators::COMPARISONS;
-use super::parts::{at_any, begins, string};
+use super::parts::{at_any, begins};
 use super::words::{terminal, word, words};
-use crate::ansi::expressions::{call_by_word, in_brackets, no_window};
+use crate::ansi::expressions::{call_by_word, in_brackets, interval, no_window};
 use crate::ansi::parts::{
-    COMMA, LPAREN, Parsed, RPAREN, at, eat, eat_any, expect, expect_any, expected_any,
+    COMMA, LPAREN, Parsed, RPAREN, any_of, at, eat, eat_any, expect, expect_any, expected_any,
+    string,
 };
 use chronicle_authoring::hook::{FirstWords, LiteralForm, ParserApi, Reported, SyntaxHook};
 use chronicle_authoring::operator_form::Symbol;
@@ -100,15 +101,6 @@ impl SyntaxHook for QuantifiedLike {
     }
 }
 
-/// The ways to begin with each of `starts`, of which there is one at least: an empty array does not
-/// compile.
-fn any_of<T: Clone, const N: usize>(starts: [T; N], way: impl Fn(T) -> FirstWords) -> FirstWords {
-    const { assert!(N > 0, "a hook begins in one way at least") };
-    let first = way(starts[0].clone());
-    let others = starts.into_iter().skip(1);
-    others.fold(first, |ways, start| ways.or(way(start)))
-}
-
 fn quantified(p: &mut ParserApi<'_>) -> Parsed {
     p.wrap(SyntaxKind::QuantifiedExpr, |p| {
         expect_any(p, &QUANTIFIERS.map(Terminal::from))?;
@@ -186,20 +178,6 @@ impl SyntaxHook for Trim {
 #[derive(Debug, Clone, Copy)]
 pub struct Interval;
 
-/// The units of an interval, each with those that can end a range that begins with it. A `WEEK` is
-/// none: after `INTERVAL '1'` it is a label.
-const UNITS: [(Keyword, &[Keyword]); 6] = {
-    use Keyword::{Day, Hour, Minute, Month, Second, Year};
-    [
-        (Year, &[Month]),
-        (Month, &[]),
-        (Day, &[Hour, Minute, Second]),
-        (Hour, &[Minute, Second]),
-        (Minute, &[Second]),
-        (Second, &[]),
-    ]
-};
-
 impl SyntaxHook for Interval {
     fn first_words(&self) -> FirstWords {
         begins(words!["INTERVAL"]).then(Terminal::Literal)
@@ -210,20 +188,7 @@ impl SyntaxHook for Interval {
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        p.wrap(SyntaxKind::IntervalExpr, |p| {
-            p.expect(word!("INTERVAL"))?;
-            string(p)?;
-            for (unit, ends) in UNITS {
-                if eat(p, unit)? {
-                    if !ends.is_empty() && eat(p, Keyword::To)? {
-                        let ends: Vec<_> = ends.iter().copied().map(Terminal::from).collect();
-                        expect_any(p, &ends)?;
-                    }
-                    break;
-                }
-            }
-            Ok(())
-        })
+        interval(p)
     }
 }
 

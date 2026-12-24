@@ -388,7 +388,7 @@ fn errors_of_snowflake_say_what_was_needed() {
         ),
         (
             "SELECT a FROM t FETCH 5 PERCENT",
-            "24..31 unexpected_token: expected `;` or end of input, found keyword `PERCENT`",
+            "24..31 unexpected_token: expected `;` or end of input, found `PERCENT`",
         ),
         (
             "SELECT a FROM t FETCH 5 ROWS WITH TIES",

@@ -11,7 +11,7 @@
 //! select_item         = "*" | path "." "*" | expr [ alias ]
 //! ```
 
-use super::parts::{LPAREN, Parsed, at, eat, expect};
+use super::parts::{LPAREN, Parsed, Part, at, eat, expect};
 use super::word;
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 use chronicle_authoring::operator_form::Symbol;
@@ -36,30 +36,45 @@ impl SyntaxHook for Query {
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        p.wrap(SyntaxKind::Query, |p| {
-            if at(p, Keyword::With)? {
-                with_clause(p)?;
-            }
-            p.query_body()?;
-            // Whichever clause of each kind the dialect lists: its own, or `ansi`'s.
-            p.clause_of(SyntaxKind::OrderByClause)?;
-            // `LIMIT` refuses a `FETCH` after it, which is then still read.
-            p.clause_of(SyntaxKind::LimitClause)?;
-            p.clause_of(SyntaxKind::FetchClause)?;
-            Ok(())
-        })
+        query(p, materialized)
     }
 }
 
-fn with_clause(p: &mut ParserApi<'_>) -> Parsed {
-    p.wrap(SyntaxKind::WithClause, |p| {
-        expect(p, Keyword::With)?;
-        eat(p, Keyword::Recursive)?;
-        super::parts::list(p, common_table_expression)
+/// A whole query, where `hint` reads what may stand between the `AS` and the query of a `WITH`.
+pub(crate) fn query(p: &mut ParserApi<'_>, hint: Part) -> Parsed {
+    p.wrap(SyntaxKind::Query, |p| {
+        if at(p, Keyword::With)? {
+            with_clause(p, hint)?;
+        }
+        p.query_body()?;
+        // Whichever clause of each kind the dialect lists: its own, or `ansi`'s.
+        p.clause_of(SyntaxKind::OrderByClause)?;
+        // `LIMIT` refuses a `FETCH` after it, which is then still read.
+        p.clause_of(SyntaxKind::LimitClause)?;
+        p.clause_of(SyntaxKind::FetchClause)?;
+        Ok(())
     })
 }
 
-fn common_table_expression(p: &mut ParserApi<'_>) -> Parsed {
+fn with_clause(p: &mut ParserApi<'_>, hint: Part) -> Parsed {
+    p.wrap(SyntaxKind::WithClause, |p| {
+        expect(p, Keyword::With)?;
+        eat(p, Keyword::Recursive)?;
+        super::parts::list(p, |p| common_table_expression(p, hint))
+    })
+}
+
+/// `[NOT] MATERIALIZED` is a hint, a keyword here whether or not the dialect reserves it.
+fn materialized(p: &mut ParserApi<'_>) -> Parsed {
+    let materialized = Terminal::Word(word!("MATERIALIZED"));
+    if at(p, Keyword::Not)? && p.at_nth(1, &materialized)? {
+        expect(p, Keyword::Not)?;
+    }
+    p.eat(&materialized)?;
+    Ok(())
+}
+
+fn common_table_expression(p: &mut ParserApi<'_>, hint: Part) -> Parsed {
     p.wrap(SyntaxKind::CommonTableExpression, |p| {
         p.define_name(NamePosition::CteName)?;
         if p.at(&LPAREN)? {
@@ -68,12 +83,7 @@ fn common_table_expression(p: &mut ParserApi<'_>) -> Parsed {
             })?;
         }
         expect(p, Keyword::As)?;
-        // `[NOT] MATERIALIZED` is a hint, a keyword here whether or not the dialect reserves it.
-        let materialized = Terminal::Word(word!("MATERIALIZED"));
-        if at(p, Keyword::Not)? && p.at_nth(1, &materialized)? {
-            expect(p, Keyword::Not)?;
-        }
-        p.eat(&materialized)?;
+        hint(p)?;
         bracketed_query(p, SyntaxKind::ParenthesizedQuery)
     })
 }

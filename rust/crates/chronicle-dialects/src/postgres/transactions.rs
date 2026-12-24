@@ -13,9 +13,9 @@
 //!           | "READ" ( "WRITE" | "ONLY" ) | [ "NOT" ] "DEFERRABLE"
 //! ```
 
-use super::parts::{Clause, at_any, begins, clause_of, define, expect_clause, refer, string};
+use super::parts::{Clause, at_any, begins, clause_of, define, expect_clause, refer};
 use super::words::{word, words};
-use crate::ansi::parts::{COMMA, Parsed, eat_any, expect_any};
+use crate::ansi::parts::{COMMA, Parsed, eat_any, expect_any, string};
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 
 /// `BEGIN`.

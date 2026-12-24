@@ -73,7 +73,7 @@ impl TypeSpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TypeNames {
     /// A name, or names joined by dots: `public.mood`. This is what a dialect that states nothing
-    /// has; Snowflake states its own in M20-30.
+    /// has.
     Qualified,
     /// One name.
     Unqualified,
@@ -84,7 +84,7 @@ pub enum TypeNames {
 pub enum TypeArguments {
     /// One or two numbers, with no sign, after a type the dialect spells. After any other, which only
     /// its database knows, any literals: `geometry('POINT', 4326)`. This is what a dialect that
-    /// states nothing has; Snowflake states its own in M20-30.
+    /// states nothing has.
     BySpelling,
     /// One or two numbers after any type, each with an optional sign and no digit separator.
     SignedNumbers,

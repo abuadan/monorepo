@@ -507,15 +507,14 @@ fn parse_shape_equals_the_shape_stored_at_lex_time() {
     }
 }
 
-/// `BLOB` is a type of `ansi` and SQLite, and so of Snowflake, which extends `ansi` until M20-30 and
-/// has no such type. In Postgres it is a name like any other: a type somebody may have created, whose
-/// meaning is not known.
+/// `BLOB` is a type of `ansi` and SQLite. In Postgres it is a name like any other: a type somebody may
+/// have created, whose meaning is not known. Snowflake says it does not have it
+/// (`tests/snowflake_rules.rs`).
 #[test]
-fn blob_is_accepted_in_every_dialect() {
+fn blob_is_accepted_in_every_dialect_but_snowflake() {
     for (name, dialect) in [
         ("ansi", ansi::dialect()),
         ("postgres", postgres::dialect()),
-        ("snowflake", snowflake::dialect()),
         ("sqlite", sqlite::dialect()),
     ] {
         let parsed = parse("CREATE TABLE t (b BLOB)", &dialect);

@@ -1,7 +1,7 @@
 //! What several of `ansi`'s hooks share: terminals, lists, and the pieces of a statement that more
 //! than one has.
 
-use chronicle_authoring::hook::{ParserApi, Reported};
+use chronicle_authoring::hook::{FirstWords, LiteralForm, ParserApi, Reported};
 use chronicle_authoring::operator_form::Symbol;
 use chronicle_authoring::spec::{NamePosition, Terminal};
 use chronicle_authoring::{Expectation, Keyword, SyntaxKind};
@@ -63,6 +63,38 @@ pub(crate) fn expected_either(
         what: Box::new(what),
         or: choices.into(),
     })
+}
+
+/// The ways to begin with each of `starts`, of which there is one at least: an empty array does not
+/// compile.
+pub(crate) fn any_of<T: Clone, const N: usize>(
+    starts: [T; N],
+    way: impl Fn(T) -> FirstWords,
+) -> FirstWords {
+    const { assert!(N > 0, "a hook begins in one way at least") };
+    let first = way(starts[0].clone());
+    let others = starts.into_iter().skip(1);
+    others.fold(first, |ways, start| ways.or(way(start)))
+}
+
+/// A string. [`ParserApi`] cannot ask for one: a number with a digit separator and a string of bits
+/// are read too.
+pub(crate) fn string(p: &mut ParserApi<'_>) -> Parsed {
+    if eat_string(p)? {
+        return Ok(());
+    }
+    if p.at(&Terminal::Literal)? {
+        return Err(p.expected(Expectation::Named("a string".into())));
+    }
+    p.expect(&Terminal::Literal)
+}
+
+/// Consume a [`string`] if one comes next, and say whether it did.
+pub(crate) fn eat_string(p: &mut ParserApi<'_>) -> Result<bool, Reported> {
+    if p.at_literal(LiteralForm::PlainNumber)? || p.at_literal(LiteralForm::Parameter)? {
+        return Ok(false);
+    }
+    p.eat(&Terminal::Literal)
 }
 
 /// One or more of `item`, separated by commas. The first that fails ends the list; a list whose

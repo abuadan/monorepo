@@ -21,7 +21,9 @@
 //! Each is chosen only when its first words are all there, so a column named `cast` or `date` is
 //! still a column.
 
-use super::parts::{COMMA, LPAREN, Parsed, RPAREN, at, eat, eat_any, expect, expect_any, list};
+use super::parts::{
+    COMMA, LPAREN, Parsed, RPAREN, at, eat, eat_any, expect, expect_any, list, string,
+};
 use super::query::bracketed_query;
 use super::word;
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
@@ -384,6 +386,39 @@ impl SyntaxHook for Interval {
             Ok(())
         })
     }
+}
+
+/// The units of an interval that is written with a string, each with those that can end a range that
+/// begins with it.
+pub(crate) const RANGES: [(Keyword, &[Keyword]); 6] = {
+    use Keyword::{Day, Hour, Minute, Month, Second, Year};
+    [
+        (Year, &[Month]),
+        (Month, &[]),
+        (Day, &[Hour, Minute, Second]),
+        (Hour, &[Minute, Second]),
+        (Minute, &[Second]),
+        (Second, &[]),
+    ]
+};
+
+/// `INTERVAL '1' DAY`, for a dialect that takes a string alone and the standard's units. Any other
+/// word after the string is no part of it.
+pub(crate) fn interval(p: &mut ParserApi<'_>) -> Parsed {
+    p.wrap(SyntaxKind::IntervalExpr, |p| {
+        expect(p, Keyword::Interval)?;
+        string(p)?;
+        for (unit, ends) in RANGES {
+            if eat(p, unit)? {
+                if !ends.is_empty() && eat(p, Keyword::To)? {
+                    let ends: Vec<_> = ends.iter().copied().map(Terminal::from).collect();
+                    expect_any(p, &ends)?;
+                }
+                break;
+            }
+        }
+        Ok(())
+    })
 }
 
 /// `DATE '2024-01-01'` and its kin: a type's name before a string of it.

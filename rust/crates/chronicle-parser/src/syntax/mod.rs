@@ -45,11 +45,10 @@ use std::{error::Error, fmt, sync::Arc};
 /// What a string whose prefix declares hex content (`X'0F'`) holds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum HexStrings {
-    /// Any number of digits. This is what a dialect that states nothing has; Snowflake states its
-    /// own in M20-30.
+    /// Any number of digits. This is what a dialect that states nothing has.
     #[default]
     AnyDigits,
-    /// Whole bytes, of two digits each: SQLite's blobs.
+    /// Whole bytes, of two digits each: SQLite's blobs, and Snowflake's binary constants.
     WholeBytes,
 }
 

@@ -1,4 +1,5 @@
-//! ANSI SQL (ISO/IEC 9075), the dialect the built-in ones extend.
+//! ANSI SQL (ISO/IEC 9075). The other built-in dialects extend nothing and register those of its hooks
+//! that fit them (D74).
 //!
 //! `ansi` is built with the same API as any dialect: it states its lexing, declares its words,
 //! names, types and operators, and registers one hook per construct. A dialect that wants all of

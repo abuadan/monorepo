@@ -1,31 +1,59 @@
-//! Snowflake. Still a small wiring example, not a claim of Snowflake support: it reserves
-//! `QUALIFY` (a clause after `HAVING`), declares `@` a word prefix so that `@stage` is one token,
-//! a stage reference usable as a table in `FROM`, and reads `$$...$$` as a string. Each addition
-//! is covered by the fixture (`tests/snowflake.sql`). It also blocks `LIMIT` as a bare name, which
-//! `ansi` does not, calls without brackets only the six functions its documentation shows so, and
-//! has a [`Fetch`] of its own.
+//! Snowflake, stated in full (D74): it extends no other dialect and has what `build` and
+//! `hooks` list. The reference is
+//! Snowflake's documentation, docs.snowflake.com/en. **The dialect is not verified**: Snowflake publishes
+//! no grammar and has no database to run here, so nothing has checked it but a reading of those pages.
+//! Each construct names its page, "not verified" marks what no page settles, and
+//! `tests/snowflake_rules.rs` and `tests/lists/` hold what was decided.
+//!
+//! It is still small: it has the constructs `ansi` also has, `QUALIFY` (a clause after `HAVING`) and
+//! `@stage` (a table in a `FROM`), and SQL it does not have yet is an error. Its hooks are `ansi`'s where
+//! Snowflake has every form of them, and its own elsewhere, each a public type here:
+//!
+//! | Module | What it holds |
+//! |---|---|
+//! | `queries` | [`Query`], with no hint in a `WITH`; [`Join`], whose condition is optional; [`Limit`] and [`Fetch`], of constants |
+//! | `expressions` | [`In`], [`Quantified`], [`QuantifiedLike`], [`Exists`], [`Position`], [`Interval`], [`TypedLiteral`], [`Over`] |
+//! | `statements` | [`Create`], [`Drop`], [`AlterTable`], [`Insert`], [`Update`], [`Delete`], [`Merge`] |
+//! | `words` | the words of "Reserved & limited keywords", with the places where each is a name |
+//! | `operators`, `types` | the precedence levels ([`OperatorLevel`]) and the set operators; the types with a known meaning |
+//!
+//! A row in brackets, `(a, b)`, is documented before `IN` and in its list. `ansi`'s
+//! [`Parenthesized`](ansi::Parenthesized) reads one wherever an expression stands: not verified. So is
+//! a query as the argument of any function, without brackets of its own (`f(SELECT 1)`).
 //!
 //! Its lexing is stated in full in [`lexical`], each choice from the classification matrix in
 //! `research-q2-sql-clause-5.md` §3 and the Snowflake corroboration. A choice that rests only on
 //! Snowflake's editor grammar is marked unverified, and the lexical fixture
 //! (`tests/lexical.rs`) names the worksheet query that would confirm it.
 
-use crate::ansi::clauses::{FIRST_OR_NEXT, ROW_OR_ROWS};
-use crate::ansi::parts::{Parsed, at, eat, eat_any, expect};
-use crate::ansi::{self, OperatorLevel};
-use chronicle_authoring::hook::{FirstWords, LiteralForm, ParserApi, Reported, SyntaxHook};
+mod expressions;
+mod operators;
+mod queries;
+mod statements;
+mod types;
+mod words;
+
+pub use expressions::{
+    Exists, In, Interval, Over, Position, Quantified, QuantifiedLike, TypedLiteral,
+};
+pub use operators::OperatorLevel;
+pub use queries::{Fetch, Join, Limit, Query};
+pub use statements::{AlterTable, Create, Delete, Drop, Insert, Merge, Update};
+
+use crate::ansi;
+use chronicle_authoring::hook::{After, First};
 use chronicle_authoring::lexical::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarSign, Escapes,
     LeadingUnderscore, LengthMultipliers, LineComment, Names, NumberForms, PointNumbers,
     RadixIntegers, Repertoire, StringContent, StringContinuation, Whitespace,
 };
 use chronicle_authoring::operator_form::{Symbol, Word};
-use chronicle_authoring::operators::Operator;
-use chronicle_authoring::spec::{self, Anchor, ClauseSpec, NodeRef, Role, SourceSpec};
+use chronicle_authoring::spec::{self, Anchor, ClauseSpec, NodeRef, Role, Separator, SourceSpec};
 use chronicle_authoring::{
-    Dialect, DollarQuotes, Expectation, IdentifierQuote, Keyword, KeywordClass, LexicalConfig,
-    NamePlaces, ParameterStyles, StringPrefix, SyntaxKind, name, node_name,
+    Dialect, DollarQuotes, Fold, HexStrings, IdentifierQuote, Keyword, LexicalConfig, NameDepth,
+    ParameterStyles, StringPrefix, name, node_name,
 };
+use std::num::NonZeroU8;
 use std::sync::LazyLock;
 
 /// The Snowflake dialect. Cheap to call: it is built once.
@@ -112,29 +140,17 @@ pub fn lexical() -> LexicalConfig {
     }
 }
 
+/// `database.schema.function` (sql-reference/name-resolution).
+const PARTS: NonZeroU8 = NonZeroU8::new(3).unwrap();
+
+/// The dialect with the two constructs that a `Rule` describes, on top of [`hooks`]: such a clause is
+/// placed among clauses that are there already.
+///
+/// `SCAFFOLD(M20-03): remove when QUALIFY and @stage are hooks`. Until then the dialect is built in two
+/// steps.
 fn build() -> Dialect {
     Dialect::builder("snowflake", lexical())
-        .extends(&ansi::dialect())
-        .reserve([Word::other("QUALIFY")])
-        // Not on Snowflake's list of reserved words, but no bare name: it begins a clause.
-        .word(
-            Word::other("LIMIT"),
-            KeywordClass::NonReserved,
-            NamePlaces::NOWHERE,
-        )
-        // `CURRENT_ROLE()` and `CURRENT_SCHEMA()` need their brackets (Snowflake's documentation of
-        // each); it documents no function by the other four names.
-        .without_literal_words([
-            Keyword::SessionUser,
-            Keyword::SystemUser,
-            Keyword::CurrentRole,
-            Keyword::CurrentCatalog,
-            Keyword::CurrentSchema,
-            Keyword::CurrentPath,
-        ])
-        .operator(OperatorLevel::Comparison, Operator::infix(Symbol::BangEq))
-        .default_schema("PUBLIC")
-        .replace::<ansi::Fetch>(Fetch)
+        .extends(&hooks())
         // `@stage`, one token by the lexing above, is a stage: usable as a table in FROM.
         .token_form(name!("stage"), Symbol::At)
         .table_source(SourceSpec::new(
@@ -153,53 +169,57 @@ fn build() -> Dialect {
         .unwrap_or_else(|error| unreachable!("the snowflake dialect is valid: {error}"))
 }
 
-/// `[OFFSET 2 [ROWS]] FETCH [FIRST] 5 [ROWS] [ONLY]`, in place of [`ansi::Fetch`]
-/// (docs.snowflake.com, `LIMIT / FETCH`). The number is a non-negative integer constant and must be
-/// there, and there is neither `PERCENT` nor `WITH TIES`.
-///
-/// ```text
-/// fetch  = [ "OFFSET" count [ "ROW" | "ROWS" ] ]
-///          "FETCH" [ "FIRST" | "NEXT" ] count [ "ROW" | "ROWS" ] [ "ONLY" ]
-/// count  = digits | "NULL"
-/// ```
-///
-/// `''` and `$$$$`, which mean what `NULL` does, are not supported yet.
-#[derive(Debug, Clone, Copy)]
-pub struct Fetch;
-
-impl SyntaxHook for Fetch {
-    fn first_words(&self) -> FirstWords {
-        FirstWords::word(Keyword::Offset).or(FirstWords::word(Keyword::Fetch))
-    }
-
-    fn core_kind(&self) -> Option<SyntaxKind> {
-        Some(SyntaxKind::FetchClause)
-    }
-
-    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        p.wrap(SyntaxKind::FetchClause, |p| {
-            if eat(p, Keyword::Offset)? {
-                count(p)?;
-                eat_any(p, &ROW_OR_ROWS)?;
-            }
-            expect(p, Keyword::Fetch)?;
-            eat_any(p, &FIRST_OR_NEXT)?;
-            count(p)?;
-            eat_any(p, &ROW_OR_ROWS)?;
-            eat(p, Keyword::Only)?;
-            Ok(())
-        })
-    }
-}
-
-fn count(p: &mut ParserApi<'_>) -> Parsed {
-    if at(p, Keyword::Null)? {
-        return p.wrap(SyntaxKind::NullLiteral, |p| expect(p, Keyword::Null));
-    }
-    if !p.at_literal(LiteralForm::Integer)? {
-        return Err(p.expected(Expectation::Named("a whole number".into())));
-    }
-    p.expect_number()
+/// Everything of the dialect but `QUALIFY` and `@stage`.
+fn hooks() -> Dialect {
+    let builder = Dialect::builder("snowflake", lexical())
+        .separator(Separator::Terminator(Symbol::Semicolon))
+        // sql-reference/identifiers-syntax and name-resolution.
+        .fold(Fold::Upper)
+        .default_schema("PUBLIC")
+        .name_parts(PARTS.get())
+        .name_depth(NameDepth::Limited { function: PARTS })
+        // "Each byte is represented by two characters" (sql-reference/binary-input-output). That an odd
+        // one is refused is not verified.
+        .hex_strings(HexStrings::WholeBytes)
+        .alias_word(Keyword::As)
+        // `COUNT(DISTINCT a)`: no function's page has `ALL` there. `UNION` has it.
+        .set_quantifiers([Keyword::Distinct])
+        // `SELECT func(SELECT 1)`: no page has it, and the corpus does. Not verified.
+        .query_arguments();
+    operators::declare(types::declare(words::declare(builder)))
+        .query(Query)
+        .query_term(ansi::Select)
+        .query_term(ansi::ParenthesizedQuery)
+        .clause::<ansi::Select>(ansi::From, First)
+        .clause::<ansi::Select>(ansi::Where, After(ansi::From))
+        .clause::<ansi::Select>(ansi::GroupBy, After(ansi::Where))
+        .clause::<ansi::Select>(ansi::Having, After(ansi::GroupBy))
+        .clause::<ansi::Select>(ansi::OrderBy, After(ansi::Having))
+        .clause::<ansi::Select>(Limit, After(ansi::OrderBy))
+        .clause::<ansi::Select>(Fetch, After(Limit))
+        .table_factor(ansi::DerivedTable)
+        .join(Join)
+        .expression(ansi::Parenthesized)
+        .expression(ansi::Cast)
+        .expression(ansi::Case)
+        .expression(ansi::Extract)
+        .expression(Exists)
+        .expression(Interval)
+        .expression(TypedLiteral)
+        .prefix(OperatorLevel::Predicate, Position)
+        .infix(OperatorLevel::Predicate, In)
+        .infix(OperatorLevel::Predicate, QuantifiedLike)
+        .infix(OperatorLevel::Comparison, Quantified)
+        .infix(OperatorLevel::Cast, Over)
+        .statement(Create)
+        .statement(Drop)
+        .statement(AlterTable)
+        .statement(Insert)
+        .statement(Update)
+        .statement(Delete)
+        .statement(Merge)
+        .build()
+        .unwrap_or_else(|error| unreachable!("the snowflake dialect is valid: {error}"))
 }
 
 #[cfg(test)]
@@ -254,7 +274,7 @@ mod tests {
         assert!(snowflake.words().is_reserved_as_name("QUALIFY"));
         // `@` is a word prefix: lexing, stated in Snowflake's own `LexicalConfig`.
         assert_eq!(snowflake.lexical().word_prefixes, [Symbol::At]);
-        // Inherits the baseline.
+        // As SQL itself does.
         assert_eq!(
             snowflake.words().keyword_class("select"),
             Some(KeywordClass::Reserved)
@@ -274,8 +294,7 @@ mod tests {
         assert_eq!(
             names,
             [
-                "FROM", "WHERE", "GROUP BY", "HAVING", "qualify", "WINDOW", "ORDER BY", "LIMIT",
-                "OFFSET"
+                "FROM", "WHERE", "GROUP BY", "HAVING", "qualify", "ORDER BY", "LIMIT", "OFFSET"
             ]
         );
         let qualify = snowflake.syntax().clauses_of::<ansi::Select>()[4]

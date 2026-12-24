@@ -529,8 +529,7 @@ impl DialectBuilder {
     }
 
     /// State what a string with a hex prefix holds (inherited when not set, and
-    /// [`HexStrings::AnyDigits`] when no base sets it: Snowflake states its own in
-    /// M20-30).
+    /// [`HexStrings::AnyDigits`] when no base sets it).
     pub fn hex_strings(mut self, holds: HexStrings) -> Self {
         self.syntax = self.syntax.hex_strings(holds);
         self
@@ -608,15 +607,14 @@ impl DialectBuilder {
     }
 
     /// How a type that no spelling names may be written (inherited when not set, and
-    /// [`TypeNames::Qualified`] when no base sets it: Snowflake states its own in M20-30).
+    /// [`TypeNames::Qualified`] when no base sets it).
     pub fn type_names(mut self, names: TypeNames) -> Self {
         self.types = self.types.names(names);
         self
     }
 
     /// What the brackets after a type hold (inherited when not set, and
-    /// [`TypeArguments::BySpelling`] when no base sets it: Snowflake states its own in
-    /// M20-30).
+    /// [`TypeArguments::BySpelling`] when no base sets it).
     pub fn type_arguments(mut self, arguments: TypeArguments) -> Self {
         self.types = self.types.arguments(arguments);
         self
@@ -642,7 +640,7 @@ impl DialectBuilder {
     }
 
     /// Whether the grammar holds names to the most parts they may have (inherited when not set, and
-    /// [`NameDepth::Any`] when no base sets it: Snowflake states its own in M20-30).
+    /// [`NameDepth::Any`] when no base sets it).
     pub fn name_depth(mut self, depth: NameDepth) -> Self {
         self.name_rules = self.name_rules.name_depth(depth);
         self

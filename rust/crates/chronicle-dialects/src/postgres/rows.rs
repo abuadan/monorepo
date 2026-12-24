@@ -160,7 +160,7 @@ fn new_row(p: &mut ParserApi<'_>) -> Parsed {
         column_names(p)?;
     }
     if columns || p.at(word!("VALUES"))? {
-        return one_row(p);
+        return one_row(p, default_or_expr);
     }
     if p.eat(word!("DEFAULT"))? {
         return p.expect(word!("VALUES"));

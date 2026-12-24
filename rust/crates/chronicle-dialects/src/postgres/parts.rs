@@ -11,7 +11,7 @@
 
 use super::words::{word, words};
 use crate::ansi::parts::{COMMA, Parsed, RPAREN, eat_any, expected_any, list};
-use chronicle_authoring::hook::{FirstWords, LiteralForm, ParserApi, Reported};
+use chronicle_authoring::hook::{FirstWords, ParserApi, Reported};
 use chronicle_authoring::operator_form::{Symbol, Word};
 use chronicle_authoring::spec::{NamePosition, Terminal};
 use chronicle_authoring::{Expectation, SyntaxKind};
@@ -183,26 +183,6 @@ pub(super) fn tablespace(p: &mut ParserApi<'_>) -> Parsed {
         refer(p, "a tablespace name")?;
     }
     Ok(())
-}
-
-/// A string. [`ParserApi`] cannot ask for one: a number with a digit separator and a string of bits
-/// are read too.
-pub(super) fn string(p: &mut ParserApi<'_>) -> Parsed {
-    if eat_string(p)? {
-        return Ok(());
-    }
-    if p.at(&Terminal::Literal)? {
-        return Err(p.expected(Expectation::Named("a string".into())));
-    }
-    p.expect(&Terminal::Literal)
-}
-
-/// Consume a [`string`] if one comes next, and say whether it did.
-pub(super) fn eat_string(p: &mut ParserApi<'_>) -> Result<bool, Reported> {
-    if p.at_literal(LiteralForm::PlainNumber)? || p.at_literal(LiteralForm::Parameter)? {
-        return Ok(false);
-    }
-    p.eat(&Terminal::Literal)
 }
 
 /// Whether a literal or a sign comes next, which begins a number where only a number can stand.
