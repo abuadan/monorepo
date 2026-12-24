@@ -90,8 +90,8 @@ pub use dialect::{Dialect, DialectBuilder, DialectError, parse};
 // The vocabulary for describing a dialect's syntax: `spec` (rules, clauses, sources, roles) and
 // `operators` (levels and operators). See `Dialect::builder`.
 pub use chronicle_parser::{
-    DollarQuotes, IdentifierQuote, Keyword, ParameterStyles, extension, hook, name, names,
-    node_name, operator_form, operators, spec, unicode,
+    DeclaredParameter, DollarQuotes, IdentifierQuote, Keyword, ParameterStyles, extension, hook,
+    name, names, node_name, operator_form, operators, spec, unicode,
 };
 pub use chronicle_source::{
     FileId, LineCol, LineIndex, SourceFile, SourceMap, SourceMapError, Span, Utf16LineCol,

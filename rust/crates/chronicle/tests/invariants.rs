@@ -106,7 +106,7 @@ fn check_all(name: &str, mut check: impl FnMut(&str)) {
 fn lex_all<'a>(input: &'a str, dialect: &Dialect) -> Vec<chronicle::Token<'a>> {
     Lexer::new(
         SourceText::try_from(input).unwrap(),
-        dialect.lexical().clone(),
+        dialect.checked_lexical(),
     )
     .collect()
 }

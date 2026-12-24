@@ -59,10 +59,19 @@ impl LexicalConfig {
         self.identifier_quotes.contains(&quote)
     }
 
-    /// Whether this configuration can be lexed as declared: each word prefix can make a prefixed
-    /// word without changing the common lexical set, and each string prefix's content can be read
-    /// under its escape rule. The first problem found, in declaration order.
-    pub fn check(&self) -> Result<(), LexicalConfigError> {
+    /// The first reason this configuration cannot be lexed as declared, in declaration order.
+    fn check(&self) -> Result<(), LexicalConfigError> {
+        let bracket = IdentifierQuote::Bracket;
+        if self.has_quote(bracket)
+            && let Some(symbol) = self
+                .symbols
+                .iter()
+                .find(|symbol| symbol.text().starts_with(bracket.open()))
+        {
+            return Err(LexicalConfigError::BracketQuoteAndSymbol {
+                symbol: symbol.clone(),
+            });
+        }
         for prefix in &self.word_prefixes {
             crate::scanner::word_prefix_conflict(prefix.text(), self).map_err(|conflict| {
                 LexicalConfigError::InvalidWordPrefix {
@@ -70,14 +79,6 @@ impl LexicalConfig {
                     conflict,
                 }
             })?;
-        }
-        for prefix in &self.string_prefixes {
-            prefix
-                .check()
-                .map_err(|conflict| LexicalConfigError::InvalidStringPrefix {
-                    prefix: prefix.clone(),
-                    conflict,
-                })?;
         }
         Ok(())
     }
@@ -92,7 +93,30 @@ impl LexicalConfig {
     }
 }
 
-/// Why a lexical configuration cannot be lexed as declared ([`LexicalConfig::check`]).
+/// A [`LexicalConfig`] that can be lexed as declared, which is the only kind a [`Lexer`] takes. It is
+/// made by checking a declaration (`TryFrom`), and does not change after that.
+///
+/// [`Lexer`]: crate::Lexer
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CheckedLexicalConfig(LexicalConfig);
+
+impl CheckedLexicalConfig {
+    /// The choices as the dialect declared them.
+    pub fn declared(&self) -> &LexicalConfig {
+        &self.0
+    }
+}
+
+impl TryFrom<LexicalConfig> for CheckedLexicalConfig {
+    type Error = LexicalConfigError;
+
+    fn try_from(config: LexicalConfig) -> Result<Self, LexicalConfigError> {
+        config.check()?;
+        Ok(Self(config))
+    }
+}
+
+/// Why a lexical configuration cannot be lexed as declared ([`CheckedLexicalConfig`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LexicalConfigError {
     /// A word prefix can never make a prefixed word, or would change how the common lexical set
@@ -101,11 +125,9 @@ pub enum LexicalConfigError {
         prefix: Symbol,
         conflict: WordPrefixConflict,
     },
-    /// A string prefix declares a content kind and an escape rule that cannot be read together.
-    InvalidStringPrefix {
-        prefix: StringPrefix,
-        conflict: StringPrefixConflict,
-    },
+    /// The dialect quotes names with `[ ]` and also declares a symbol that starts with `[`, so a
+    /// `[` has two readings and nothing declared says which one is meant.
+    BracketQuoteAndSymbol { symbol: Symbol },
 }
 
 impl fmt::Display for LexicalConfigError {
@@ -114,10 +136,10 @@ impl fmt::Display for LexicalConfigError {
             Self::InvalidWordPrefix { prefix, conflict } => {
                 write!(f, "`{}` cannot be a word prefix: {conflict}", prefix.text())
             }
-            Self::InvalidStringPrefix { prefix, conflict } => write!(
+            Self::BracketQuoteAndSymbol { symbol } => write!(
                 f,
-                "`{}` cannot be a string prefix: {conflict}",
-                prefix.spelling()
+                "`{}` cannot be a symbol: the dialect also quotes names with `[ ]`, so `[` would have two readings",
+                symbol.text()
             ),
         }
     }
@@ -156,28 +178,6 @@ impl fmt::Display for WordPrefixConflict {
 
 impl std::error::Error for WordPrefixConflict {}
 
-/// Why a declared string prefix's content and escape rule cannot be read together
-/// ([`StringPrefix::check`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StringPrefixConflict {
-    /// [`StringContent::UnicodeEscapes`] with [`Escapes::DoubledOrBackslash`]: a backslash would
-    /// be both a quote escape and the default Unicode escape character, so `\'` has two readings.
-    /// Neither the standard nor a counted dialect has the pair (SQL:2023 5.3 SR3, SR11).
-    UnicodeEscapesWithBackslashQuotes,
-}
-
-impl fmt::Display for StringPrefixConflict {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::UnicodeEscapesWithBackslashQuotes => {
-                "`UnicodeEscapes` content cannot have `DoubledOrBackslash` escapes: a backslash would be both a quote escape and the default Unicode escape character"
-            }
-        })
-    }
-}
-
-impl std::error::Error for StringPrefixConflict {}
-
 /// A way to quote an identifier. A dialect declares the ones it has, and the scanner reads only
 /// those: `"x"` is a quoted identifier only where `DoubleQuote` is declared, and `[` opens a quoted
 /// identifier only where `Bracket` is.
@@ -187,8 +187,8 @@ pub enum IdentifierQuote {
     DoubleQuote,
     /// `` `name` ``.
     Backtick,
-    /// `[name]`. Where `[` is also a declared symbol, the scanner reads `[` as a symbol directly
-    /// after something that can be subscripted, and as a quote everywhere else.
+    /// `[name]`. A dialect that declares it declares no symbol that starts with `[`
+    /// ([`LexicalConfigError::BracketQuoteAndSymbol`]).
     Bracket,
 }
 
@@ -399,15 +399,57 @@ pub enum DigitLedRun {
     NumberThenWord,
 }
 
-/// Which parameter placeholders the dialect has.
+/// A parameter placeholder a dialect may declare. [`ParameterStyle`](crate::ParameterStyle) is what
+/// one token turned out to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ParameterStyles {
+pub enum DeclaredParameter {
     /// `$1`, `$2`.
-    pub dollar_number: bool,
+    DollarNumber,
     /// `:name`.
-    pub colon_name: bool,
+    ColonName,
     /// `?` and `?2`.
-    pub question_mark: bool,
+    QuestionMark,
+}
+
+impl DeclaredParameter {
+    const ALL: [Self; 3] = [Self::DollarNumber, Self::ColonName, Self::QuestionMark];
+
+    const fn bit(self) -> u8 {
+        match self {
+            Self::DollarNumber => 1,
+            Self::ColonName => 1 << 1,
+            Self::QuestionMark => 1 << 2,
+        }
+    }
+}
+
+/// The set of parameter placeholders the dialect has:
+/// `ParameterStyles::from([DeclaredParameter::DollarNumber])`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ParameterStyles(u8);
+
+impl ParameterStyles {
+    /// No placeholders.
+    pub const NONE: Self = Self(0);
+
+    pub const fn contains(self, parameter: DeclaredParameter) -> bool {
+        self.0 & parameter.bit() != 0
+    }
+}
+
+impl<const N: usize> From<[DeclaredParameter; N]> for ParameterStyles {
+    fn from(parameters: [DeclaredParameter; N]) -> Self {
+        Self(parameters.into_iter().fold(0, |set, p| set | p.bit()))
+    }
+}
+
+impl fmt::Debug for ParameterStyles {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let declared = DeclaredParameter::ALL.into_iter();
+        f.debug_set()
+            .entries(declared.filter(|parameter| self.contains(*parameter)))
+            .finish()
+    }
 }
 
 /// What a prefixed string's content is, which the parser checks the content against. Declared with
@@ -461,8 +503,8 @@ pub struct StringPrefix {
     escapes: Escapes,
 }
 
-/// A prefix of a string or of a quoted identifier that is empty or is not ASCII letters and digits
-/// with an optional final `&`.
+/// A prefix of a quoted identifier that is empty or is not ASCII letters and digits with an optional
+/// final `&`. For a string prefix, [`InvalidStringPrefix::Spelling`] says the same.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvalidQuotePrefix(pub String);
 
@@ -478,17 +520,62 @@ impl fmt::Display for InvalidQuotePrefix {
 
 impl std::error::Error for InvalidQuotePrefix {}
 
+/// Why a string prefix cannot be declared ([`StringPrefix::new`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InvalidStringPrefix {
+    /// The spelling is empty or is not ASCII letters and digits with an optional final `&`.
+    Spelling(String),
+    /// [`StringContent::UnicodeEscapes`] with [`Escapes::DoubledOrBackslash`]: a backslash would
+    /// be both a quote escape and the default Unicode escape character, so `\'` has two readings.
+    /// Neither the standard nor a counted dialect has the pair (SQL:2023 5.3 SR3, SR11).
+    UnicodeEscapesWithBackslashQuotes { spelling: String },
+}
+
+impl From<InvalidQuotePrefix> for InvalidStringPrefix {
+    fn from(InvalidQuotePrefix(spelling): InvalidQuotePrefix) -> Self {
+        Self::Spelling(spelling)
+    }
+}
+
+impl fmt::Display for InvalidStringPrefix {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Spelling(spelling) => InvalidQuotePrefix(spelling.clone()).fmt(f),
+            Self::UnicodeEscapesWithBackslashQuotes { spelling } => write!(
+                f,
+                "`{spelling}` cannot be a string prefix: `UnicodeEscapes` content cannot have `DoubledOrBackslash` escapes: a backslash would be both a quote escape and the default Unicode escape character"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for InvalidStringPrefix {}
+
 impl StringPrefix {
+    /// A prefix whose content and escape rule can be read together. A pair that nothing defines is
+    /// refused, not given a meaning.
     pub fn new(
         spelling: &str,
         content: StringContent,
         escapes: Escapes,
-    ) -> Result<Self, InvalidQuotePrefix> {
-        Ok(Self {
+    ) -> Result<Self, InvalidStringPrefix> {
+        let prefix = Self {
             spelling: PrefixSpelling::new(spelling)?,
             content,
             escapes,
-        })
+        };
+        match (content, escapes) {
+            (StringContent::UnicodeEscapes, Escapes::DoubledOrBackslash) => {
+                Err(InvalidStringPrefix::UnicodeEscapesWithBackslashQuotes {
+                    spelling: spelling.to_owned(),
+                })
+            }
+            (
+                StringContent::Text | StringContent::Hex | StringContent::Bits,
+                Escapes::Doubled | Escapes::DoubledOrBackslash,
+            )
+            | (StringContent::UnicodeEscapes, Escapes::Doubled) => Ok(prefix),
+        }
     }
 
     /// The prefix as declared.
@@ -509,21 +596,6 @@ impl StringPrefix {
     /// Whether `text` is this prefix, in any case.
     pub fn is(&self, text: &str) -> bool {
         self.spelling.0.eq_ignore_ascii_case(text)
-    }
-
-    /// Whether this prefix's content and escape rule can be read together, or why not. A pair
-    /// that nothing defines is refused, not given a meaning.
-    pub fn check(&self) -> Result<(), StringPrefixConflict> {
-        match (self.content, self.escapes) {
-            (StringContent::UnicodeEscapes, Escapes::DoubledOrBackslash) => {
-                Err(StringPrefixConflict::UnicodeEscapesWithBackslashQuotes)
-            }
-            (
-                StringContent::Text | StringContent::Hex | StringContent::Bits,
-                Escapes::Doubled | Escapes::DoubledOrBackslash,
-            )
-            | (StringContent::UnicodeEscapes, Escapes::Doubled) => Ok(()),
-        }
     }
 }
 
@@ -561,11 +633,11 @@ impl IdentifierPrefix {
 
 #[cfg(test)]
 mod tests {
+    use crate::Symbol;
 
     #[test]
     fn a_declared_symbol_matches_by_spelling() {
         let mut config = crate::test_config();
-        use crate::Symbol;
         config.symbols = vec![Symbol::Arrow];
         assert!(config.declares(&Symbol::Custom("->".into())));
         assert!(config.declares(&Symbol::custom("->").unwrap()));
@@ -573,8 +645,9 @@ mod tests {
     }
 
     use super::{
-        Escapes, IdentifierContent, IdentifierPrefix, InvalidQuotePrefix, StringContent,
-        StringPrefix, StringPrefixConflict, WordPrefixConflict,
+        CheckedLexicalConfig, DeclaredParameter, Escapes, IdentifierContent, IdentifierPrefix,
+        IdentifierQuote, InvalidQuotePrefix, InvalidStringPrefix, LexicalConfig,
+        LexicalConfigError, ParameterStyles, StringContent, StringPrefix, WordPrefixConflict,
     };
 
     // The messages of the conflicts. Exhaustive, so that a new variant does not compile until it
@@ -592,14 +665,6 @@ mod tests {
         }
     }
 
-    fn string_prefix_message(conflict: StringPrefixConflict) -> &'static str {
-        match conflict {
-            StringPrefixConflict::UnicodeEscapesWithBackslashQuotes => {
-                "`UnicodeEscapes` content cannot have `DoubledOrBackslash` escapes: a backslash would be both a quote escape and the default Unicode escape character"
-            }
-        }
-    }
-
     #[test]
     fn a_conflict_is_an_error_that_says_what_is_wrong() {
         fn said(error: impl std::error::Error + Send + Sync + 'static) -> String {
@@ -614,8 +679,6 @@ mod tests {
         ] {
             assert_eq!(said(conflict), word_prefix_message(conflict));
         }
-        let conflict = StringPrefixConflict::UnicodeEscapesWithBackslashQuotes;
-        assert_eq!(said(conflict), string_prefix_message(conflict));
     }
 
     #[test]
@@ -631,7 +694,7 @@ mod tests {
         for invalid in ["", "&", "U&&", "&U", "é", "a b", "_x"] {
             // One mistake, so one error, whichever kind of quote the prefix is for.
             let error = InvalidQuotePrefix(invalid.to_owned());
-            assert_eq!(string(invalid), Err(error.clone()));
+            assert_eq!(string(invalid), Err(error.clone().into()));
             assert_eq!(
                 IdentifierPrefix::new(invalid, IdentifierContent::Text),
                 Err(error.clone())
@@ -646,30 +709,58 @@ mod tests {
         assert!(string("U&").unwrap().is("u&"));
     }
 
-    /// The lexer validates its own configuration: each word prefix and each string prefix.
-    #[test]
-    fn check_rejects_an_invalid_word_prefix_and_an_invalid_string_prefix() {
-        use super::LexicalConfigError;
-        use crate::Symbol;
-
-        /// Exhaustive, as the conflicts' messages are.
-        fn start(error: &LexicalConfigError) -> &'static str {
-            match error {
-                LexicalConfigError::InvalidWordPrefix { .. } => "`.` cannot be a word prefix: ",
-                LexicalConfigError::InvalidStringPrefix { .. } => {
-                    "`UE` cannot be a string prefix: "
-                }
+    /// Exhaustive, so that a new variant does not compile until it is handled here
+    /// (conventions.md R11).
+    fn config_message(error: &LexicalConfigError) -> &'static str {
+        match error {
+            LexicalConfigError::InvalidWordPrefix { .. } => {
+                "`.` cannot be a word prefix: it is in the common lexical set, which no dialect changes"
+            }
+            LexicalConfigError::BracketQuoteAndSymbol { .. } => {
+                "`[` cannot be a symbol: the dialect also quotes names with `[ ]`, so `[` would have two readings"
             }
         }
+    }
 
-        let valid = crate::test_config();
-        assert_eq!(valid.check(), Ok(()));
+    fn string_prefix_message(error: &InvalidStringPrefix) -> &'static str {
+        match error {
+            InvalidStringPrefix::Spelling(_) => {
+                "`é` cannot be written before a quote as a prefix (ASCII letters and digits, optionally ending in `&`)"
+            }
+            InvalidStringPrefix::UnicodeEscapesWithBackslashQuotes { .. } => {
+                "`UE` cannot be a string prefix: `UnicodeEscapes` content cannot have `DoubledOrBackslash` escapes: a backslash would be both a quote escape and the default Unicode escape character"
+            }
+        }
+    }
 
-        let dotted = super::LexicalConfig {
+    fn assert_error<E: std::error::Error + Clone + PartialEq + Eq + Send + Sync + 'static>() {}
+
+    fn checked(config: LexicalConfig) -> Result<(), LexicalConfigError> {
+        CheckedLexicalConfig::try_from(config).map(drop)
+    }
+
+    /// `[ ]` quotes names, beside `symbols`.
+    fn quoting_with_brackets(symbols: Vec<Symbol>) -> LexicalConfig {
+        LexicalConfig {
+            symbols,
+            identifier_quotes: vec![IdentifierQuote::DoubleQuote, IdentifierQuote::Bracket],
+            ..crate::test_config()
+        }
+    }
+
+    #[test]
+    fn a_checked_config_keeps_the_declaration() {
+        let config = CheckedLexicalConfig::try_from(crate::test_config()).unwrap();
+        assert_eq!(config.declared(), &crate::test_config());
+    }
+
+    #[test]
+    fn a_word_prefix_of_the_common_set_is_refused() {
+        let error = checked(LexicalConfig {
             word_prefixes: vec![Symbol::Dot],
             ..crate::test_config()
-        };
-        let error = dotted.check().unwrap_err();
+        })
+        .unwrap_err();
         assert_eq!(
             error,
             LexicalConfigError::InvalidWordPrefix {
@@ -677,29 +768,80 @@ mod tests {
                 conflict: WordPrefixConflict::CommonSymbol,
             }
         );
-        assert!(error.to_string().starts_with(start(&error)), "{error}");
-
-        let ue = StringPrefix::new(
-            "UE",
-            StringContent::UnicodeEscapes,
-            Escapes::DoubledOrBackslash,
-        )
-        .unwrap();
-        let backslashed = super::LexicalConfig {
-            string_prefixes: vec![ue.clone()],
-            ..crate::test_config()
-        };
-        let error = backslashed.check().unwrap_err();
-        assert_eq!(
-            error,
-            LexicalConfigError::InvalidStringPrefix {
-                prefix: ue,
-                conflict: StringPrefixConflict::UnicodeEscapesWithBackslashQuotes,
-            }
-        );
-        assert!(error.to_string().starts_with(start(&error)), "{error}");
-        fn assert_error<E: std::error::Error + Clone + PartialEq + Eq + Send + Sync + 'static>() {}
+        assert_eq!(error.to_string(), config_message(&error));
         assert_error::<LexicalConfigError>();
+    }
+
+    #[test]
+    fn a_symbol_that_starts_with_a_bracket_is_refused_beside_bracket_quotes() {
+        let error = checked(quoting_with_brackets(vec![Symbol::LBracket])).unwrap_err();
+        assert_eq!(error.to_string(), config_message(&error));
+        // However the symbol is written: `Symbol::Custom` can hold any spelling.
+        for symbol in [Symbol::LBracket, Symbol::Custom("[<".into())] {
+            assert_eq!(
+                checked(quoting_with_brackets(vec![Symbol::Arrow, symbol.clone()])),
+                Err(LexicalConfigError::BracketQuoteAndSymbol { symbol })
+            );
+        }
+    }
+
+    #[test]
+    fn brackets_may_be_quotes_alone_or_symbols_alone() {
+        assert_eq!(checked(quoting_with_brackets(vec![Symbol::Arrow])), Ok(()));
+        let symbols_alone = LexicalConfig {
+            identifier_quotes: vec![IdentifierQuote::DoubleQuote],
+            ..quoting_with_brackets(vec![Symbol::LBracket, Symbol::RBracket])
+        };
+        assert_eq!(checked(symbols_alone), Ok(()));
+    }
+
+    #[test]
+    fn unicode_escapes_never_pair_with_backslash_escaped_quotes() {
+        use StringContent::{Bits, Hex, Text, UnicodeEscapes};
+        let ue = |content, escapes| StringPrefix::new("UE", content, escapes);
+        // A backslash would be both a quote escape and the default Unicode escape character, a
+        // pair neither the standard nor a counted dialect defines (SQL:2023 5.3 SR3, SR11).
+        assert_eq!(
+            ue(UnicodeEscapes, Escapes::DoubledOrBackslash),
+            Err(InvalidStringPrefix::UnicodeEscapesWithBackslashQuotes {
+                spelling: "UE".to_owned()
+            })
+        );
+        assert!(ue(UnicodeEscapes, Escapes::Doubled).is_ok());
+        for content in [Text, Hex, Bits] {
+            for escapes in [Escapes::Doubled, Escapes::DoubledOrBackslash] {
+                assert!(ue(content, escapes).is_ok(), "{content:?} {escapes:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_invalid_string_prefix_says_what_is_wrong() {
+        for error in [
+            InvalidStringPrefix::Spelling("é".to_owned()),
+            InvalidStringPrefix::UnicodeEscapesWithBackslashQuotes {
+                spelling: "UE".to_owned(),
+            },
+        ] {
+            assert_eq!(error.to_string(), string_prefix_message(&error));
+        }
+        assert_error::<InvalidStringPrefix>();
+    }
+
+    #[test]
+    fn parameter_styles_are_a_set() {
+        use DeclaredParameter::{ColonName, DollarNumber, QuestionMark};
+        let two = ParameterStyles::from([QuestionMark, DollarNumber]);
+        assert_eq!(
+            two,
+            ParameterStyles::from([DollarNumber, QuestionMark, DollarNumber])
+        );
+        assert_eq!(
+            [DollarNumber, ColonName, QuestionMark].map(|parameter| two.contains(parameter)),
+            [true, false, true]
+        );
+        assert_eq!(ParameterStyles::from([]), ParameterStyles::NONE);
+        assert_eq!(format!("{two:?}"), "{DollarNumber, QuestionMark}");
     }
 
     #[test]

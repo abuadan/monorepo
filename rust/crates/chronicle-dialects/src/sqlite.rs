@@ -49,10 +49,10 @@ use chronicle_authoring::operator_form::{Form, Symbol, Word};
 use chronicle_authoring::operators::{Assoc, Level, LevelPlacement, Operator, SetPlacement};
 use chronicle_authoring::spec::{NamePosition, Separator, Terminal};
 use chronicle_authoring::{
-    DataType, Dialect, DialectBuilder, DollarQuotes, Expectation, FloatWidth, HexStrings,
-    IdentifierQuote, IntWidth, Keyword, KeywordClass, LexicalConfig, LiteralMeaning, NameDepth,
-    NamePlaces, ParameterStyles, StringPrefix, TimeZone, TypeArguments, TypeForm, TypeNames,
-    TypeSpec, name,
+    DataType, DeclaredParameter, Dialect, DialectBuilder, DollarQuotes, Expectation, FloatWidth,
+    HexStrings, IdentifierQuote, IntWidth, Keyword, KeywordClass, LexicalConfig, LiteralMeaning,
+    NameDepth, NamePlaces, ParameterStyles, StringPrefix, TimeZone, TypeArguments, TypeForm,
+    TypeNames, TypeSpec, name,
 };
 use std::num::NonZeroU8;
 use std::sync::LazyLock;
@@ -116,11 +116,10 @@ pub fn lexical() -> LexicalConfig {
             // L13: a digit run followed by name bytes is TK_ILLEGAL.
             digit_led_run: DigitLedRun::Error,
         },
-        parameters: ParameterStyles {
-            dollar_number: false,
-            colon_name: true,
-            question_mark: true,
-        },
+        parameters: ParameterStyles::from([
+            DeclaredParameter::ColonName,
+            DeclaredParameter::QuestionMark,
+        ]),
         word_prefixes: Vec::new(),
     }
 }

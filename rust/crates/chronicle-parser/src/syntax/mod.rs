@@ -38,7 +38,7 @@ use crate::spec::{
 use crate::{ParseError, parse};
 use chronicle_language::{DialectLabel, NameRules, TypeSpellings, Words};
 use chronicle_lexer::{
-    LexicalConfig, LexicalConfigError, StringPrefix, StringPrefixConflict, WordPrefixConflict,
+    CheckedLexicalConfig, LexicalConfig, LexicalConfigError, WordPrefixConflict,
 };
 use chronicle_syntax::SyntaxKind;
 use std::{error::Error, fmt, sync::Arc};
@@ -63,7 +63,7 @@ struct Parts {
     label: DialectLabel,
     words: Words,
     name_rules: NameRules,
-    lexical: LexicalConfig,
+    lexical: CheckedLexicalConfig,
     types: TypeSpellings,
     grammar: Grammar,
 }
@@ -120,6 +120,12 @@ impl Syntax {
 
     /// The lexical choices the dialect makes (what `[` means, ...).
     pub fn lexical(&self) -> &LexicalConfig {
+        self.0.lexical.declared()
+    }
+
+    /// The same choices as [`lexical`](Self::lexical), checked when the syntax was built: what a
+    /// [`Lexer`](chronicle_lexer::Lexer) takes.
+    pub fn checked_lexical(&self) -> &CheckedLexicalConfig {
         &self.0.lexical
     }
 
@@ -640,17 +646,18 @@ impl SyntaxBuilder {
         name_rules: NameRules,
         types: TypeSpellings,
     ) -> Result<Syntax, SyntaxError> {
+        let lexical = CheckedLexicalConfig::try_from(self.lexical)?;
         let base = match self.base {
             Base::Nothing => Grammar::empty(),
             Base::Syntax(syntax) => syntax.0.grammar.clone(),
         };
         let inherited = base.unsupported.len();
-        let grammar = compile::compile(&base, &self.lexical, &words, self.input)?;
+        let grammar = compile::compile(&base, lexical.declared(), &words, self.input)?;
         let mut syntax = Syntax(Arc::new(Parts {
             label: self.label,
             words,
             name_rules,
-            lexical: self.lexical,
+            lexical,
             types,
             grammar,
         }));
@@ -720,12 +727,9 @@ pub enum SyntaxError {
         prefix: Symbol,
         conflict: WordPrefixConflict,
     },
-    /// A string prefix in the dialect's `LexicalConfig` declares a content kind and an escape rule
-    /// that cannot be read together (from [`LexicalConfigError`]).
-    InvalidStringPrefix {
-        prefix: StringPrefix,
-        conflict: StringPrefixConflict,
-    },
+    /// The dialect quotes names with `[ ]` and also declares a symbol that starts with `[`, so `[`
+    /// would have two readings (from [`LexicalConfigError`]).
+    BracketQuoteAndSymbol { symbol: Symbol },
     /// A token form's prefix is not a word prefix in the dialect's `LexicalConfig`, so the lexer
     /// never makes the token the form names.
     UndeclaredWordPrefix { prefix: Symbol, form: Name },
@@ -816,8 +820,8 @@ impl From<LexicalConfigError> for SyntaxError {
             LexicalConfigError::InvalidWordPrefix { prefix, conflict } => {
                 Self::InvalidWordPrefix { prefix, conflict }
             }
-            LexicalConfigError::InvalidStringPrefix { prefix, conflict } => {
-                Self::InvalidStringPrefix { prefix, conflict }
+            LexicalConfigError::BracketQuoteAndSymbol { symbol } => {
+                Self::BracketQuoteAndSymbol { symbol }
             }
         }
     }
@@ -831,13 +835,10 @@ impl fmt::Display for SyntaxError {
                 conflict: *conflict,
             }
             .fmt(f),
-            Self::InvalidStringPrefix { prefix, conflict } => {
-                LexicalConfigError::InvalidStringPrefix {
-                    prefix: prefix.clone(),
-                    conflict: *conflict,
-                }
-                .fmt(f)
+            Self::BracketQuoteAndSymbol { symbol } => LexicalConfigError::BracketQuoteAndSymbol {
+                symbol: symbol.clone(),
             }
+            .fmt(f),
             Self::UndeclaredWordPrefix { prefix, form } => write!(
                 f,
                 "the token form `{form}` uses the prefix `{}`, which is not a word prefix; declare it in the dialect's `LexicalConfig::word_prefixes`",

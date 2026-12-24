@@ -127,11 +127,7 @@ pub fn lexical() -> LexicalConfig {
             length_multipliers: LengthMultipliers::Absent,
             digit_led_run: DigitLedRun::NumberThenWord,
         },
-        parameters: ParameterStyles {
-            dollar_number: false,
-            colon_name: false,
-            question_mark: false,
-        },
+        parameters: ParameterStyles::NONE,
         // `@stage` is one token, a stage reference. Declared everywhere on the assumption that `@`
         // begins nothing else in Snowflake (D91); neither that nor the prefix itself is traced to
         // a cited source in the research yet. Known gaps: `@~`, `@%t` and `@"name"` are stage

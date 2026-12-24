@@ -387,11 +387,7 @@ pub(crate) fn lexical() -> LexicalConfig {
             length_multipliers: LengthMultipliers::Absent,
             digit_led_run: DigitLedRun::Error,
         },
-        parameters: ParameterStyles {
-            dollar_number: false,
-            colon_name: false,
-            question_mark: false,
-        },
+        parameters: ParameterStyles::NONE,
         word_prefixes: Vec::new(),
     }
 }

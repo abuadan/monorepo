@@ -1,7 +1,7 @@
 # Hardening-16 Lexer types that cannot be wrong
 
 Type: task
-Status: in progress (part 1 of 3 done)
+Status: in progress (part 1 done, part 2 done but for `Token`, part 3 open)
 Blocked by: none
 
 ## Goal
@@ -20,7 +20,7 @@ A lexical configuration is valid once built, and a defect sits on the token that
 ## Parts
 
 1. Defects on tokens
-2. A validated `LexicalConfig`
+2. A validated `LexicalConfig`; then `Token`'s private fields, as a commit of its own after M20-31 part 2
 3. Surrogate pairs, once ruled
 
 ## Done when
@@ -31,7 +31,7 @@ Tests first (conventions.md); token snapshots unchanged.
 
 - `chronicle-lexer/LEXING.md`; roadmap.md known gaps; D91 if ruled
 
-## Answer (part 1; parts 2 and 3 are open)
+## Answer (parts 1 and 2; `Token`'s fields and part 3 are open)
 
 Built on 23 December 2026.
 
@@ -44,3 +44,14 @@ Built on 23 December 2026.
 No token, span or public item changed. The unterminated comment's span and an unclosed string in `string_parts` had no test; both have one now.
 
 **Speed**, before and after, three alternating rounds over the benchmark's 34 cases: lexing 1% and parsing 0.6% faster, about the size of the noise.
+
+**Part 2, a validated `LexicalConfig`.** Built on 24 December 2026, on M20-31 part 1.
+
+- `LexicalConfig` stays the plain declaration a dialect writes. `CheckedLexicalConfig` is made from one by checking it (`TryFrom`), and `Lexer::new` takes only that, borrowed, so a parse no longer copies the configuration. `Syntax::checked_lexical` and `Dialect::checked_lexical` give the one a dialect was built with. The public `LexicalConfig::check` is gone.
+- `StringPrefix::new` refuses Unicode escapes with backslash-escaped quotes (`InvalidStringPrefix`). `StringPrefix::check`, `StringPrefixConflict` and the `InvalidStringPrefix` variants of `LexicalConfigError`, `SyntaxError` and `DialectError` are gone: no such prefix reaches them. D91 says so now.
+- `ParameterStyles` is a set of `DeclaredParameter`.
+- A dialect that quotes names with `[ ]` and declares a symbol that starts with `[` fails to build (`BracketQuoteAndSymbol`), and the guess in `scanner.rs` is deleted. D91 records the rule. The lexer's test configuration and one test dialect declared both; the test now expects the refusal.
+
+No token snapshot changed.
+
+**Speed of part 2**, before and after, three alternating rounds: parsing about 10% faster (27 cases) and lexing about 37% faster (34 cases), because the configuration is no longer copied for each text.

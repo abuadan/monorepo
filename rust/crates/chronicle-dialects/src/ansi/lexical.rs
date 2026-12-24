@@ -101,11 +101,7 @@ pub(super) fn lexical() -> LexicalConfig {
         },
         // Clause 5 defines no parameter tokens: `:name` is two tokens (5.4 `<host parameter
         // name>`), and `?` is the symbol above (Clause 6 `<dynamic parameter specification>`).
-        parameters: ParameterStyles {
-            dollar_number: false,
-            colon_name: false,
-            question_mark: false,
-        },
+        parameters: ParameterStyles::NONE,
         word_prefixes: Vec::new(),
     }
 }

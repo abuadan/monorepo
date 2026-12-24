@@ -1150,7 +1150,7 @@ mod wording_tests {
 
     fn token(source: &str) -> Token<'_> {
         let source = SourceText::try_from(source).expect("small source");
-        Lexer::new(source, sql::lexical())
+        Lexer::new(source, sql::syntax().checked_lexical())
             .next()
             .expect("one token")
     }

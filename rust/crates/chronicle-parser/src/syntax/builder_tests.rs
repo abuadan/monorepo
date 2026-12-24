@@ -4,10 +4,7 @@ use super::{LiteralMeaning, Syntax, SyntaxBuilder, SyntaxError};
 use crate::operator_form::Word;
 use crate::{Keyword, test_sql as sql};
 use chronicle_language::{DialectLabel, Words};
-use chronicle_lexer::{
-    Escapes, LexicalConfig, StringContent, StringPrefix, StringPrefixConflict, Symbol,
-    WordPrefixConflict,
-};
+use chronicle_lexer::{IdentifierQuote, LexicalConfig, Symbol, WordPrefixConflict};
 
 /// The label is for showing, never for comparing (D21): two syntaxes that parse alike are equal
 /// whatever they are called.
@@ -40,22 +37,16 @@ fn a_word_prefix_that_can_never_work_fails_the_build() {
 }
 
 #[test]
-fn a_string_prefix_that_cannot_be_read_fails_the_build() {
-    let prefix = StringPrefix::new(
-        "UE",
-        StringContent::UnicodeEscapes,
-        Escapes::DoubledOrBackslash,
-    )
-    .unwrap();
+fn brackets_that_are_a_quote_and_a_symbol_fail_the_build() {
     let lexical = LexicalConfig {
-        string_prefixes: vec![prefix.clone()],
+        symbols: vec![Symbol::LBracket, Symbol::RBracket],
+        identifier_quotes: vec![IdentifierQuote::Bracket],
         ..sql::lexical()
     };
     assert_eq!(
         sql::named("x", lexical),
-        Err(SyntaxError::InvalidStringPrefix {
-            prefix,
-            conflict: StringPrefixConflict::UnicodeEscapesWithBackslashQuotes,
+        Err(SyntaxError::BracketQuoteAndSymbol {
+            symbol: Symbol::LBracket,
         })
     );
 }

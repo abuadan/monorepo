@@ -12,11 +12,12 @@ mod shape;
 mod symbol;
 
 pub use config::{
-    BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarQuotes, DollarSign,
-    Escapes, IdentifierContent, IdentifierPrefix, IdentifierQuote, InvalidQuotePrefix,
-    LeadingUnderscore, LengthMultipliers, LexicalConfig, LexicalConfigError, LineComment, Names,
-    NumberForms, ParameterStyles, PointNumbers, RadixIntegers, Repertoire, StringContent,
-    StringContinuation, StringPrefix, StringPrefixConflict, Whitespace, WordPrefixConflict,
+    BlockComment, CharsetIntroducers, CheckedLexicalConfig, DeclaredParameter, DigitLedRun,
+    DigitSeparators, DollarQuotes, DollarSign, Escapes, IdentifierContent, IdentifierPrefix,
+    IdentifierQuote, InvalidQuotePrefix, InvalidStringPrefix, LeadingUnderscore, LengthMultipliers,
+    LexicalConfig, LexicalConfigError, LineComment, Names, NumberForms, ParameterStyles,
+    PointNumbers, RadixIntegers, Repertoire, StringContent, StringContinuation, StringPrefix,
+    Whitespace, WordPrefixConflict,
 };
 pub use number::{WholeNumberError, whole_number};
 pub use shape::{
@@ -221,13 +222,13 @@ impl<'src> Token<'src> {
 
 /// Reads source extents only: where the next token ends, never what it is. Private so `Lexer` is
 /// the one way into the lexical stage (LEXING.md).
-struct Scanner<'src> {
+struct Scanner<'src, 'cfg> {
     cursor: cursor::Cursor<'src>,
-    config: LexicalConfig,
+    config: &'cfg LexicalConfig,
 }
 
-impl<'src> Scanner<'src> {
-    fn new(source: &'src str, config: LexicalConfig) -> Self {
+impl<'src, 'cfg> Scanner<'src, 'cfg> {
+    fn new(source: &'src str, config: &'cfg LexicalConfig) -> Self {
         Self {
             cursor: cursor::Cursor::new(source),
             config,
@@ -235,25 +236,25 @@ impl<'src> Scanner<'src> {
     }
 
     fn next_token(&mut self) -> Option<RawToken> {
-        scanner::next_token(&mut self.cursor, &self.config)
+        scanner::next_token(&mut self.cursor, self.config)
     }
 }
 
 /// Classifies scanner extents into SQL lexical categories, under the dialect's lexical choices and
 /// without grammar position.
-pub struct Lexer<'src> {
+pub struct Lexer<'src, 'cfg> {
     source: &'src str,
-    scanner: Scanner<'src>,
+    scanner: Scanner<'src, 'cfg>,
 }
 
-impl<'src> Lexer<'src> {
+impl<'src, 'cfg> Lexer<'src, 'cfg> {
     /// A lexer for `source` under `config`. There is no lexer without a configuration: every
     /// lexical choice outside the common set is the dialect's (D91).
-    pub fn new(source: SourceText<'src>, config: LexicalConfig) -> Self {
+    pub fn new(source: SourceText<'src>, config: &'cfg CheckedLexicalConfig) -> Self {
         let source = source.as_str();
         Self {
             source,
-            scanner: Scanner::new(source, config),
+            scanner: Scanner::new(source, config.declared()),
         }
     }
 
@@ -264,7 +265,7 @@ impl<'src> Lexer<'src> {
         let end = start + raw.len;
         let text = &self.source[start..end];
         let span = text_range(start, end);
-        let config = &self.scanner.config;
+        let config = self.scanner.config;
         // A kind the scanner fixed, with the error that kind has, if any. It has no form beyond
         // its kind.
         let plain = |kind, error| Token::new(kind, Shape::Plain, error, text, span);
@@ -312,7 +313,7 @@ impl<'src> Lexer<'src> {
     }
 }
 
-impl Iterator for Scanner<'_> {
+impl Iterator for Scanner<'_, '_> {
     type Item = RawToken;
 
     fn next(&mut self) -> Option<RawToken> {
@@ -320,9 +321,9 @@ impl Iterator for Scanner<'_> {
     }
 }
 
-impl std::iter::FusedIterator for Scanner<'_> {}
+impl std::iter::FusedIterator for Scanner<'_, '_> {}
 
-impl<'src> Iterator for Lexer<'src> {
+impl<'src> Iterator for Lexer<'src, '_> {
     type Item = Token<'src>;
 
     fn next(&mut self) -> Option<Token<'src>> {
@@ -330,7 +331,7 @@ impl<'src> Iterator for Lexer<'src> {
     }
 }
 
-impl std::iter::FusedIterator for Lexer<'_> {}
+impl std::iter::FusedIterator for Lexer<'_, '_> {}
 
 /// What the lexer decided about one scanner candidate: its category, its error if it is
 /// malformed, and its shape. A malformed number has no shape beyond its category; an unterminated
@@ -676,7 +677,7 @@ fn dollar_delimiter<'t>(text: &'t str, config: &LexicalConfig) -> Option<&'t str
 #[cfg(test)]
 pub(crate) fn test_config() -> LexicalConfig {
     LexicalConfig {
-        symbols: vec![Symbol::LBracket, Symbol::RBracket],
+        symbols: Vec::new(),
         identifier_quotes: vec![
             IdentifierQuote::DoubleQuote,
             IdentifierQuote::Backtick,
@@ -704,25 +705,28 @@ pub(crate) fn test_config() -> LexicalConfig {
             length_multipliers: LengthMultipliers::Absent,
             digit_led_run: DigitLedRun::Error,
         },
-        parameters: ParameterStyles {
-            dollar_number: false,
-            colon_name: false,
-            question_mark: false,
-        },
+        parameters: ParameterStyles::NONE,
         word_prefixes: Vec::new(),
     }
+}
+
+/// Every token of `source` under `config`, which must be one that can be lexed as declared.
+#[cfg(test)]
+pub(crate) fn tokens(source: &str, config: LexicalConfig) -> Vec<Token<'_>> {
+    let config = CheckedLexicalConfig::try_from(config).unwrap();
+    Lexer::new(SourceText::try_from(source).unwrap(), &config).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        LexError, LexErrorKind, Lexer, RawKind, Scanner, SourceText, TextRange, TextSize,
-        TokenKind, test_config,
+        CheckedLexicalConfig, LexError, LexErrorKind, Lexer, RawKind, Scanner, SourceText,
+        TextRange, TextSize, Token, TokenKind, test_config, tokens,
     };
 
-    /// Single construction point for test lexers, under the named test configuration.
-    fn lex(source: &str) -> Lexer<'_> {
-        Lexer::new(SourceText::try_from(source).unwrap(), test_config())
+    /// The tokens of `source` under the named test configuration.
+    fn lex(source: &str) -> std::vec::IntoIter<Token<'_>> {
+        tokens(source, test_config()).into_iter()
     }
 
     /// What a lexical error says. Exhaustive, so that a new variant does not compile until it is
@@ -771,7 +775,7 @@ mod tests {
     #[test]
     fn words_starting_with_non_ascii_letters_classify_without_panic() {
         for source in ["é", "élan", "ñandú", "日本", "éa$éa$"] {
-            let token = lex(source).next_token().unwrap();
+            let token = lex(source).next().unwrap();
             assert_eq!(token.kind(), TokenKind::Word, "{source}");
             assert_eq!(token.error(), None, "{source}");
             assert_eq!(token.text, source);
@@ -781,7 +785,7 @@ mod tests {
     #[test]
     fn dollar_suffixed_identifiers_are_not_dollar_quoted_strings() {
         for source in ["ab$ab$", "x$y$x$"] {
-            let token = lex(source).next_token().unwrap();
+            let token = lex(source).next().unwrap();
             assert_eq!(token.kind(), TokenKind::Word, "{source}");
             assert_eq!(token.error(), None, "{source}");
             assert_eq!(token.text, source);
@@ -791,7 +795,7 @@ mod tests {
     #[test]
     fn unterminated_dollar_quoted_string_reports_an_error() {
         for source in ["$tag$abc", "$tag$tag$tag", "$$abc", "$a$", "$$"] {
-            let token = lex(source).next_token().unwrap();
+            let token = lex(source).next().unwrap();
             assert_eq!(token.kind(), TokenKind::Word, "{source}");
             assert_eq!(
                 token.error(),
@@ -805,7 +809,7 @@ mod tests {
     #[test]
     fn terminated_dollar_quoted_strings_have_no_error() {
         for source in ["$tag$hello$tag$", "$$body$$", "$$$$", "$a$ $a$"] {
-            let token = lex(source).next_token().unwrap();
+            let token = lex(source).next().unwrap();
             assert_eq!(token.kind(), TokenKind::String, "{source}");
             assert_eq!(token.error(), None, "{source}");
         }
@@ -814,9 +818,9 @@ mod tests {
     #[test]
     fn retains_exact_token_slices_and_trivia() {
         let source = "SELECT x, 12.5 FROM t -- note\n";
-        let mut lexer = lex(source);
+        let lexer = lex(source);
         let mut rebuilt = String::new();
-        while let Some(token) = lexer.next_token() {
+        for token in lexer {
             let text = token.text;
             assert_eq!(
                 token.span.start(),
@@ -831,7 +835,8 @@ mod tests {
 
     #[test]
     fn the_scanner_reads_an_undeclared_character_as_unknown() {
-        let mut scanner = Scanner::new("QUALIFY @stage", test_config());
+        let config = test_config();
+        let mut scanner = Scanner::new("QUALIFY @stage", &config);
         assert_eq!(scanner.next_token().unwrap().kind, RawKind::Candidate);
         assert_eq!(scanner.next_token().unwrap().kind, RawKind::Whitespace);
         assert_eq!(scanner.next_token().unwrap().kind, RawKind::Unknown);
@@ -841,9 +846,9 @@ mod tests {
     #[test]
     fn scans_scientific_notation_numbers() {
         let source = "1e10 1.5e-3 2E+4";
-        let mut lexer = lex(source);
+        let lexer = lex(source);
         let mut numbers = Vec::new();
-        while let Some(token) = lexer.next_token() {
+        for token in lexer {
             if token.kind() == TokenKind::Number {
                 numbers.push(token.text);
             }
@@ -855,27 +860,21 @@ mod tests {
     fn scans_backtick_bracket_and_unicode_identifiers() {
         let source = "`col` [a]]b] café";
         let mut lexer = lex(source);
-        assert_eq!(
-            lexer.next_token().unwrap().kind(),
-            TokenKind::QuotedIdentifier
-        );
-        assert_eq!(lexer.next_token().unwrap().kind(), TokenKind::Whitespace);
-        assert_eq!(
-            lexer.next_token().unwrap().kind(),
-            TokenKind::QuotedIdentifier
-        );
-        assert_eq!(lexer.next_token().unwrap().kind(), TokenKind::Whitespace);
-        assert_eq!(lexer.next_token().unwrap().kind(), TokenKind::Word);
+        assert_eq!(lexer.next().unwrap().kind(), TokenKind::QuotedIdentifier);
+        assert_eq!(lexer.next().unwrap().kind(), TokenKind::Whitespace);
+        assert_eq!(lexer.next().unwrap().kind(), TokenKind::QuotedIdentifier);
+        assert_eq!(lexer.next().unwrap().kind(), TokenKind::Whitespace);
+        assert_eq!(lexer.next().unwrap().kind(), TokenKind::Word);
     }
 
     #[test]
     fn malformed_number_does_not_swallow_multiple_dots() {
         let mut lexer = lex("1.2.3");
-        let number = lexer.next_token().unwrap();
+        let number = lexer.next().unwrap();
         assert_eq!(number.kind(), TokenKind::Number);
         assert_eq!(usize::from(number.span.len()), 3);
-        assert_eq!(lexer.next_token().unwrap().kind(), TokenKind::Dot);
-        let number = lexer.next_token().unwrap();
+        assert_eq!(lexer.next().unwrap().kind(), TokenKind::Dot);
+        let number = lexer.next().unwrap();
         assert_eq!(number.kind(), TokenKind::Number);
         assert_eq!(usize::from(number.span.len()), 1);
     }
@@ -884,10 +883,10 @@ mod tests {
     fn classifies_complete_candidates_without_changing_their_spans() {
         let source =
             "1eg3 1e3 1e+ 1date-1 12.5x $ign Ty Dolla $ign 'closed' \"two words\" [two words]";
-        let mut lexer = lex(source);
+        let lexer = lex(source);
         let mut classified = Vec::new();
         let mut previous_end = TextSize::from(0);
-        while let Some(token) = lexer.next_token() {
+        for token in lexer {
             assert_eq!(token.span.start(), previous_end);
             assert_eq!(
                 token.text,
@@ -923,18 +922,18 @@ mod tests {
         );
 
         let mut unterminated = lex("'open");
-        let token = unterminated.next_token().unwrap();
+        let token = unterminated.next().unwrap();
         assert_eq!(token.kind(), TokenKind::Word);
         assert_eq!(usize::from(token.span.len()), "'open".len());
         assert_eq!(token.error(), Some(LexErrorKind::UnterminatedString));
 
         let mut dollar_word = lex("$tag$tag$tag");
-        let token = dollar_word.next_token().unwrap();
+        let token = dollar_word.next().unwrap();
         assert_eq!(token.kind(), TokenKind::Word);
         assert_eq!(usize::from(token.span.len()), "$tag$tag$tag".len());
 
         let mut dollar_string = lex("$tag$hello world$tag$");
-        let token = dollar_string.next_token().unwrap();
+        let token = dollar_string.next().unwrap();
         assert_eq!(token.kind(), TokenKind::String);
         assert_eq!(usize::from(token.span.len()), "$tag$hello world$tag$".len());
     }
@@ -942,7 +941,8 @@ mod tests {
     #[test]
     fn a_word_that_is_no_name_is_one_malformed_word_over_its_whole_extent() {
         let mut lexer = lex("name_1 1eg3 $ign café");
-        let tokens = std::iter::from_fn(|| lexer.next_token())
+        let tokens = lexer
+            .by_ref()
             .filter(|token| token.kind() != TokenKind::Whitespace)
             .map(|token| (token.kind(), token.text, token.error()))
             .collect::<Vec<_>>();
@@ -964,9 +964,9 @@ mod tests {
     #[test]
     fn scans_operators_with_longest_match_and_exact_spans() {
         let source = r"+ - / % ^ = < <= <> > >= || :: & | .. => ??( ??) {\ \}";
-        let mut lexer = lex(source);
+        let lexer = lex(source);
         let mut operators = Vec::new();
-        while let Some(token) = lexer.next_token() {
+        for token in lexer {
             if token.kind() == TokenKind::Operator {
                 operators.push(token.text);
             }
@@ -984,31 +984,32 @@ mod tests {
     fn malformed_tokens_carry_error_flags_and_scanning_continues() {
         let source = "1x SELECT 'open";
         let mut lexer = lex(source);
-        let invalid = lexer.next_token().unwrap();
+        let invalid = lexer.next().unwrap();
         assert_eq!(invalid.kind(), TokenKind::Number);
         assert_eq!(usize::from(invalid.span.len()), "1x".len());
         assert_eq!(invalid.error(), Some(LexErrorKind::MalformedNumber));
 
-        let word = lexer.next_token().unwrap();
+        let word = lexer.next().unwrap();
         assert_eq!(word.kind(), TokenKind::Whitespace);
-        assert_eq!(lexer.next_token().unwrap().kind(), TokenKind::Word);
-        let unterminated = lexer.next_token().unwrap();
+        assert_eq!(lexer.next().unwrap().kind(), TokenKind::Word);
+        let unterminated = lexer.next().unwrap();
         assert_eq!(unterminated.kind(), TokenKind::Whitespace);
-        let unterminated = lexer.next_token().unwrap();
+        let unterminated = lexer.next().unwrap();
         assert_eq!(unterminated.kind(), TokenKind::Word);
         assert_eq!(unterminated.error(), Some(LexErrorKind::UnterminatedString));
-        assert!(lexer.next_token().is_none());
+        assert!(lexer.next().is_none());
     }
 
     #[test]
     fn lexer_and_scanner_are_fused_iterators() {
         let source = "a  b";
-        let mut lexer = lex(source);
+        let config = CheckedLexicalConfig::try_from(test_config()).unwrap();
+        let mut lexer = Lexer::new(SourceText::try_from(source).unwrap(), &config);
         assert_eq!(lexer.by_ref().count(), 3);
         assert!(lexer.next().is_none());
         assert!(lexer.next().is_none());
 
-        let mut scanner = Scanner::new(source, test_config());
+        let mut scanner = Scanner::new(source, config.declared());
         assert_eq!(scanner.by_ref().count(), 3);
         assert!(scanner.next().is_none());
         assert!(scanner.next().is_none());
@@ -1019,7 +1020,7 @@ mod tests {
 #[cfg(test)]
 mod common_set_tests {
     use super::scanner::COMMON_SYMBOLS;
-    use super::{Lexer, SourceText, Symbol, TokenKind, test_config};
+    use super::{Symbol, TokenKind, test_config, tokens};
     use std::collections::BTreeSet;
 
     /// The symbols of the common set, by the item IDs of `research-q2-sql-clause-5.md` §4.1.
@@ -1057,8 +1058,7 @@ mod common_set_tests {
     fn each_common_symbol_is_one_token_and_scanned_by_default() {
         for (item, spellings) in BY_ITEM {
             for spelling in *spellings {
-                let tokens: Vec<_> =
-                    Lexer::new(SourceText::try_from(*spelling).unwrap(), test_config()).collect();
+                let tokens: Vec<_> = tokens(spelling, test_config());
                 assert_eq!(tokens.len(), 1, "{item} {spelling}");
                 assert_ne!(tokens[0].kind(), TokenKind::Unknown, "{item} {spelling}");
                 assert_eq!(tokens[0].error(), None, "{item} {spelling}");
@@ -1113,7 +1113,8 @@ mod common_set_tests {
         };
         let source = "a1_b 1 1.5 1.5E3 1e3 'it''s' /* c */ -- note\nx";
         for config in [test_config(), opposite] {
-            let tokens: Vec<_> = Lexer::new(SourceText::try_from(source).unwrap(), config)
+            let tokens: Vec<_> = tokens(source, config)
+                .into_iter()
                 .filter(|token| token.kind() != TokenKind::Whitespace)
                 .map(|token| (token.kind(), token.text, token.error()))
                 .collect();
@@ -1141,8 +1142,8 @@ mod lexical_config_tests {
     use super::*;
 
     fn lex(source: &str, config: LexicalConfig) -> Vec<(TokenKind, String, Option<LexErrorKind>)> {
-        let text = SourceText::try_from(source).unwrap();
-        Lexer::new(text, config)
+        tokens(source, config)
+            .into_iter()
             .filter(|token| token.kind() != TokenKind::Whitespace)
             .map(|token| (token.kind(), token.text.to_owned(), token.error()))
             .collect()
@@ -1274,9 +1275,7 @@ mod lexical_config_tests {
         };
         let range = |start: u32, end: u32| TextRange::new(start.into(), end.into());
         let parts = |text: &str| {
-            let token = Lexer::new(SourceText::try_from(text).unwrap(), config.clone())
-                .next()
-                .unwrap();
+            let token = tokens(text, config.clone())[0];
             match token.shape() {
                 Shape::String(shape) => string_parts(token.text, shape, &config),
                 _ => None,
@@ -1291,9 +1290,7 @@ mod lexical_config_tests {
             ..config
         };
         let parts = |text: &str| {
-            let token = Lexer::new(SourceText::try_from(text).unwrap(), config.clone())
-                .next()
-                .unwrap();
+            let token = tokens(text, config.clone())[0];
             match token.shape() {
                 Shape::String(shape) if token.text.len() == text.len() => {
                     string_parts(token.text, shape, &config)
@@ -1363,7 +1360,8 @@ mod lexical_config_tests {
     #[test]
     fn a_scanner_defect_has_its_kind_token_and_span() {
         let defects = |source: &str, config: LexicalConfig| {
-            Lexer::new(SourceText::try_from(source).unwrap(), config)
+            tokens(source, config)
+                .into_iter()
                 .filter_map(|token| Some((token.kind(), token.error()?, token.span)))
                 .collect::<Vec<_>>()
         };
@@ -1410,9 +1408,7 @@ mod lexical_config_tests {
             string_continuation: StringContinuation::AcrossWhitespace,
             ..test_config()
         };
-        let token = Lexer::new(SourceText::try_from("'a'").unwrap(), config.clone())
-            .next()
-            .unwrap();
+        let token = tokens("'a'", config.clone())[0];
         let Shape::String(shape) = token.shape() else {
             panic!("{:?}", token.shape());
         };
@@ -1682,11 +1678,11 @@ mod lexical_config_tests {
     #[test]
     fn parameters_are_tokens_only_in_the_styles_a_dialect_enables() {
         let all = LexicalConfig {
-            parameters: ParameterStyles {
-                dollar_number: true,
-                colon_name: true,
-                question_mark: true,
-            },
+            parameters: ParameterStyles::from([
+                DeclaredParameter::DollarNumber,
+                DeclaredParameter::ColonName,
+                DeclaredParameter::QuestionMark,
+            ]),
             ..test_config()
         };
         assert_eq!(
@@ -1725,17 +1721,14 @@ mod lexical_config_tests {
     }
 
     #[test]
-    fn brackets_are_symbols_quotes_or_both_as_declared() {
-        let symbols_only = LexicalConfig {
+    fn brackets_are_symbols_or_quotes_as_declared() {
+        let symbols = LexicalConfig {
+            symbols: vec![Symbol::LBracket, Symbol::RBracket],
             identifier_quotes: vec![IdentifierQuote::DoubleQuote],
             ..test_config()
         };
-        let quotes_only = LexicalConfig {
-            symbols: Vec::new(),
-            ..test_config()
-        };
         assert_eq!(
-            kinds("a[1]", symbols_only),
+            kinds("a[1]", symbols),
             [
                 TokenKind::Word,
                 TokenKind::LBracket,
@@ -1743,18 +1736,12 @@ mod lexical_config_tests {
                 TokenKind::RBracket
             ]
         );
-        assert_eq!(
-            kinds("a[1]", quotes_only),
-            [TokenKind::Word, TokenKind::QuotedIdentifier]
-        );
-        // Both: a subscript after an operand, a quote elsewhere.
+        // `test_config` quotes names with them, whatever is written before the `[`.
         assert_eq!(
             kinds("a[1] [b]", test_config()),
             [
                 TokenKind::Word,
-                TokenKind::LBracket,
-                TokenKind::Number,
-                TokenKind::RBracket,
+                TokenKind::QuotedIdentifier,
                 TokenKind::QuotedIdentifier
             ]
         );
@@ -1769,8 +1756,7 @@ mod lexical_config_tests {
 
     #[test]
     fn a_declared_word_prefix_directly_before_a_word_is_one_prefixed_word_token() {
-        let source = SourceText::try_from("@stage").unwrap();
-        let tokens: Vec<_> = Lexer::new(source, with_prefixes(vec![Symbol::At])).collect();
+        let tokens = tokens("@stage", with_prefixes(vec![Symbol::At]));
         assert_eq!(tokens.len(), 1);
         assert_eq!(tokens[0].kind(), TokenKind::PrefixedWord);
         assert_eq!(tokens[0].span, TextRange::new(0.into(), 6.into()));
@@ -1853,8 +1839,8 @@ mod lexical_config_tests {
     #[test]
     fn the_longest_declared_word_prefix_wins() {
         let prefixes = vec![Symbol::At, Symbol::custom("@%").unwrap()];
-        let source = SourceText::try_from("@%t @t").unwrap();
-        let prefixes_found: Vec<_> = Lexer::new(source, with_prefixes(prefixes))
+        let prefixes_found: Vec<_> = tokens("@%t @t", with_prefixes(prefixes))
+            .into_iter()
             .filter(|token| token.kind() == TokenKind::PrefixedWord)
             .map(|token| token.word_prefix())
             .collect();
@@ -1901,10 +1887,12 @@ mod lexical_config_tests {
                 word_prefixes: vec![prefix],
                 ..config.clone()
             };
-            declaring.check().map_err(|error| match error {
-                LexicalConfigError::InvalidWordPrefix { conflict, .. } => conflict,
-                other => panic!("not a word prefix error: {other:?}"),
-            })
+            CheckedLexicalConfig::try_from(declaring)
+                .map(drop)
+                .map_err(|error| match error {
+                    LexicalConfigError::InvalidWordPrefix { conflict, .. } => conflict,
+                    other => panic!("not a word prefix error: {other:?}"),
+                })
         };
         let plain = test_config();
         for fine in ["@", "#", "@%", "<@", "?", ":"] {
@@ -1927,11 +1915,11 @@ mod lexical_config_tests {
         }
         assert_eq!(check(&plain, "$"), Err(WordPrefixConflict::NotASymbol));
         let parameters = LexicalConfig {
-            parameters: ParameterStyles {
-                dollar_number: true,
-                colon_name: true,
-                question_mark: true,
-            },
+            parameters: ParameterStyles::from([
+                DeclaredParameter::DollarNumber,
+                DeclaredParameter::ColonName,
+                DeclaredParameter::QuestionMark,
+            ]),
             ..test_config()
         };
         for shadowed in ["?", "?@", ":"] {
@@ -1953,29 +1941,8 @@ mod lexical_config_tests {
     }
 
     #[test]
-    fn unicode_escapes_never_pair_with_backslash_escaped_quotes() {
-        use StringContent::{Bits, Hex, Text, UnicodeEscapes};
-        let check = |content, escapes| StringPrefix::new("UE", content, escapes).unwrap().check();
-        // A backslash would be both a quote escape and the default Unicode escape character, a
-        // pair neither the standard nor a counted dialect defines (SQL:2023 5.3 SR3, SR11).
-        assert_eq!(
-            check(UnicodeEscapes, Escapes::DoubledOrBackslash),
-            Err(StringPrefixConflict::UnicodeEscapesWithBackslashQuotes)
-        );
-        assert_eq!(check(UnicodeEscapes, Escapes::Doubled), Ok(()));
-        for content in [Text, Hex, Bits] {
-            for escapes in [Escapes::Doubled, Escapes::DoubledOrBackslash] {
-                assert_eq!(check(content, escapes), Ok(()), "{content:?} {escapes:?}");
-            }
-        }
-    }
-
-    #[test]
     fn only_a_prefixed_word_has_a_word_prefix() {
-        for token in Lexer::new(
-            SourceText::try_from("a 'b' 1 \"c\" @ ?").unwrap(),
-            with_prefixes(vec![Symbol::At]),
-        ) {
+        for token in tokens("a 'b' 1 \"c\" @ ?", with_prefixes(vec![Symbol::At])) {
             assert_eq!(token.word_prefix(), None, "{}", token.text);
         }
     }
@@ -2106,19 +2073,18 @@ mod shape_tests {
                 length_multipliers: LengthMultipliers::Present,
                 digit_led_run: DigitLedRun::Error,
             },
-            parameters: ParameterStyles {
-                dollar_number: true,
-                colon_name: true,
-                question_mark: true,
-            },
+            parameters: ParameterStyles::from([
+                DeclaredParameter::DollarNumber,
+                DeclaredParameter::ColonName,
+                DeclaredParameter::QuestionMark,
+            ]),
             ..test_config()
         }
     }
 
     fn only(source: &str, config: &LexicalConfig) -> Token<'static> {
         let source: &'static str = Box::leak(source.to_owned().into_boxed_str());
-        let tokens: Vec<_> =
-            Lexer::new(SourceText::try_from(source).unwrap(), config.clone()).collect();
+        let tokens: Vec<_> = tokens(source, config.clone());
         assert_eq!(tokens.len(), 1, "{source:?}: {tokens:?}");
         tokens[0]
     }
@@ -2208,7 +2174,8 @@ mod shape_tests {
         // `E` escapes a quote with a backslash; the plain string (`Doubled` here) does not.
         let escaped = only(r"E'it\'s'", &config);
         assert_eq!((escaped.kind(), escaped.error()), (TokenKind::String, None));
-        let plain: Vec<_> = Lexer::new(SourceText::try_from(r"'it\'s'").unwrap(), config.clone())
+        let plain: Vec<_> = tokens(r"'it\'s'", config.clone())
+            .into_iter()
             .map(|token| (token.kind(), token.text))
             .collect();
         assert_eq!(plain[0], (TokenKind::String, r"'it\'"));
@@ -2219,7 +2186,8 @@ mod shape_tests {
             ..config
         };
         assert_eq!(only(r"'it\'s'", &backslash).kind(), TokenKind::String);
-        let bits: Vec<_> = Lexer::new(SourceText::try_from(r"B'a\'b'").unwrap(), backslash)
+        let bits: Vec<_> = tokens(r"B'a\'b'", backslash)
+            .into_iter()
             .map(|token| token.text)
             .collect();
         assert_eq!(bits[0], r"B'a\'");

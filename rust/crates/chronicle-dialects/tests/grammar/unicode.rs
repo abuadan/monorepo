@@ -265,7 +265,7 @@ fn ansi_with_unicode_spelled_ue() -> Dialect {
 }
 
 /// A doubled quote inside a Unicode string is one quote, and the character after it is read as
-/// usual. The prefix declares doubled quotes only: with backslash quotes it fails the build (M20-26).
+/// usual. The prefix declares doubled quotes only: with backslash quotes it cannot be created (M20-26).
 #[test]
 fn a_doubled_quote_in_a_unicode_string_decodes_to_one_quote() {
     let dialect = ansi_with_unicode_spelled_ue();
@@ -275,7 +275,7 @@ fn a_doubled_quote_in_a_unicode_string_decodes_to_one_quote() {
     ] {
         let token = chronicle_authoring::Lexer::new(
             SourceText::try_from(literal).unwrap(),
-            dialect.lexical().clone(),
+            dialect.checked_lexical(),
         )
         .next()
         .unwrap();

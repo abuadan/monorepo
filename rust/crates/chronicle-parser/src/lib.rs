@@ -43,7 +43,9 @@ mod unsupported_tests;
 
 pub use chronicle_diagnostics::{Code, Diagnostic};
 pub use chronicle_language::{DialectLabel, Keyword, KeywordClass, keywords, name};
-pub use chronicle_lexer::{DollarQuotes, IdentifierQuote, LexicalConfig, ParameterStyles};
+pub use chronicle_lexer::{
+    DeclaredParameter, DollarQuotes, IdentifierQuote, LexicalConfig, ParameterStyles,
+};
 pub use constructs::{AddedConstruct, DialectForm, added_constructs};
 pub use error::{
     CheckedContent, Delimiter, EmptyErrorList, Expectation, FoundToken, Help, NamePosition,
@@ -120,11 +122,10 @@ impl Parse {
     ///
     /// It lexes the one token's text again through the public [`Lexer`], which is the only place
     /// outside the lexer that reads a token's text for its shape; the parser itself reads the shape
-    /// stored on the token. Each call clones the dialect's lexical configuration, so it is for
-    /// lowering and tools, not for a hot loop.
+    /// stored on the token.
     pub fn shape(&self, token: &SyntaxToken) -> Option<Shape> {
         let text = SourceText::try_from(token.text()).ok()?;
-        let mut lexer = Lexer::new(text, self.syntax.lexical().clone());
+        let mut lexer = Lexer::new(text, self.syntax.checked_lexical());
         match (lexer.next(), lexer.next()) {
             (Some(only), None) => Some(only.shape()),
             _ => None,

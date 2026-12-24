@@ -53,8 +53,7 @@ fn brackets_are_subscripts_unless_the_dialect_quotes_with_them() {
     .unwrap();
     assert!(parse("SELECT [a] FROM [t]", &tsql).errors().is_empty());
     assert!(!parse("SELECT x ] FROM t", &tsql).errors().is_empty());
-    // The two are independent declarations, so a dialect may have both: `[` after a type is a
-    // subscript and `[` elsewhere quotes.
+    // A dialect that declares both is refused: `[` would have two readings.
     let both = over_ansi(
         "both",
         chronicle_authoring::lexical::LexicalConfig {
@@ -62,10 +61,13 @@ fn brackets_are_subscripts_unless_the_dialect_quotes_with_them() {
             ..ansi::dialect().lexical().clone()
         },
     )
-    .build()
-    .unwrap();
-    let parsed = parse("SELECT [a], x::int[] FROM t", &both);
-    assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
+    .build();
+    assert_eq!(
+        both.err(),
+        Some(DialectError::BracketQuoteAndSymbol {
+            symbol: Symbol::LBracket
+        })
+    );
 }
 
 fn lexical_dialect() -> Dialect {
@@ -88,11 +90,11 @@ fn lexical_dialect() -> Dialect {
             )
             .unwrap(),
         ],
-        parameters: chronicle_authoring::ParameterStyles {
-            dollar_number: true,
-            colon_name: true,
-            question_mark: true,
-        },
+        parameters: chronicle_authoring::ParameterStyles::from([
+            chronicle_authoring::DeclaredParameter::DollarNumber,
+            chronicle_authoring::DeclaredParameter::ColonName,
+            chronicle_authoring::DeclaredParameter::QuestionMark,
+        ]),
         ..ansi
     };
     over_ansi("lexical", lexical)

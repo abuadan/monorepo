@@ -256,5 +256,5 @@ fn is_trivia(token: Token<'_>) -> bool {
 /// Every token of `source`, as the lexer classified it under the dialect's lexing. Nothing is
 /// glued or reclassified here: the lexer runs the dialect's token shapes (D91).
 fn lex<'src>(source: SourceText<'src>, syntax: &Syntax) -> Vec<Token<'src>> {
-    Lexer::new(source, syntax.lexical().clone()).collect()
+    Lexer::new(source, syntax.checked_lexical()).collect()
 }

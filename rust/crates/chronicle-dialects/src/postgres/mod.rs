@@ -96,8 +96,8 @@ use chronicle_authoring::lexical::{
 use chronicle_authoring::operator_form::Symbol;
 use chronicle_authoring::spec::Separator;
 use chronicle_authoring::{
-    Dialect, DollarQuotes, Fold, HexStrings, IdentifierQuote, Keyword, LexicalConfig, NameDepth,
-    ParameterStyles, StringPrefix,
+    DeclaredParameter, Dialect, DollarQuotes, Fold, HexStrings, IdentifierQuote, Keyword,
+    LexicalConfig, NameDepth, ParameterStyles, StringPrefix,
 };
 use std::sync::LazyLock;
 
@@ -172,11 +172,7 @@ pub fn lexical() -> LexicalConfig {
             // L13: PostgreSQL 15 and later reject trailing junk (PG-SCAN `integer_junk`).
             digit_led_run: DigitLedRun::Error,
         },
-        parameters: ParameterStyles {
-            dollar_number: true,
-            colon_name: false,
-            question_mark: false,
-        },
+        parameters: ParameterStyles::from([DeclaredParameter::DollarNumber]),
         word_prefixes: Vec::new(),
     }
 }
@@ -279,7 +275,7 @@ mod tests {
     fn kinds(source: &str, dialect: &Dialect) -> Vec<TokenKind> {
         Lexer::new(
             SourceText::try_from(source).unwrap(),
-            dialect.lexical().clone(),
+            dialect.checked_lexical(),
         )
         .map(|token| token.kind())
         .collect()

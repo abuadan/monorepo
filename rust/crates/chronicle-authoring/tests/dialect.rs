@@ -978,35 +978,20 @@ fn a_word_prefix_that_can_never_work_fails_the_build() {
 }
 
 #[test]
-fn a_string_prefix_pairing_unicode_escapes_with_backslash_quotes_fails_the_build() {
-    use chronicle_authoring::lexical::{
-        Escapes, StringContent, StringPrefix, StringPrefixConflict,
-    };
-    let ue = |escapes| StringPrefix::new("UE", StringContent::UnicodeEscapes, escapes).unwrap();
-    let declaring = |prefix: StringPrefix| chronicle_authoring::lexical::LexicalConfig {
-        string_prefixes: vec![prefix],
+fn brackets_that_are_a_quote_and_a_symbol_fail_the_build() {
+    use chronicle_authoring::lexical::{IdentifierQuote, LexicalConfig};
+    // `ansi` declares `[` as a symbol.
+    let lexical = LexicalConfig {
+        identifier_quotes: vec![IdentifierQuote::DoubleQuote, IdentifierQuote::Bracket],
         ..ansi::dialect().lexical().clone()
     };
-    let error = Dialect::builder("x", declaring(ue(Escapes::DoubledOrBackslash)))
-        .extends(&ansi::dialect())
-        .build()
-        .unwrap_err();
     assert_eq!(
-        error,
-        DialectError::InvalidStringPrefix {
-            prefix: ue(Escapes::DoubledOrBackslash),
-            conflict: StringPrefixConflict::UnicodeEscapesWithBackslashQuotes,
-        }
-    );
-    let message = error.to_string();
-    for named in ["`UE`", "UnicodeEscapes", "DoubledOrBackslash"] {
-        assert!(message.contains(named), "{message}");
-    }
-    assert!(
-        Dialect::builder("x", declaring(ue(Escapes::Doubled)))
+        Dialect::builder("x", lexical)
             .extends(&ansi::dialect())
-            .build()
-            .is_ok()
+            .build(),
+        Err(DialectError::BracketQuoteAndSymbol {
+            symbol: Symbol::LBracket,
+        })
     );
 }
 

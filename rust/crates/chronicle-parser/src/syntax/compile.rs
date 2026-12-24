@@ -288,8 +288,6 @@ pub(crate) fn compile(
         register_node(&mut private_nodes, &form.kind_name())?;
         config.token_forms.push(form);
     }
-    // The lexing must be readable as declared; the lexer checks its own configuration.
-    lexical.check()?;
     // A token form names a prefixed word, which the lexer makes only for a declared word prefix.
     // Inherited forms count too: a dialect states its whole lexing (D91). Prefixes are compared
     // by spelling, as the lexer reads them.

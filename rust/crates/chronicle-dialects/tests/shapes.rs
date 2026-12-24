@@ -95,7 +95,7 @@ const fn refused(
 fn only_token(source: &str, dialect: &Dialect) -> (Shape, TokenKind) {
     let tokens: Vec<_> = Lexer::new(
         SourceText::try_from(source).unwrap(),
-        dialect.lexical().clone(),
+        dialect.checked_lexical(),
     )
     .collect();
     assert_eq!(tokens.len(), 1, "{source:?} is one token: {tokens:?}");
@@ -405,7 +405,7 @@ fn postgres_backslash_escapes_belong_to_the_e_prefix_alone() {
     let source = "SELECT E'it\\'s'";
     let tokens: Vec<_> = Lexer::new(
         SourceText::try_from(source).unwrap(),
-        postgres.lexical().clone(),
+        postgres.checked_lexical(),
     )
     .filter(|token| token.kind() == TokenKind::String)
     .collect();
@@ -429,7 +429,7 @@ fn postgres_backslash_escapes_belong_to_the_e_prefix_alone() {
     let source = "SELECT 'a\\'";
     let tokens: Vec<_> = Lexer::new(
         SourceText::try_from(source).unwrap(),
-        postgres.lexical().clone(),
+        postgres.checked_lexical(),
     )
     .filter(|token| token.kind() == TokenKind::String)
     .collect();
@@ -482,7 +482,7 @@ fn parse_shape_equals_the_shape_stored_at_lex_time() {
             let syntax = parsed.syntax();
             let stored: Vec<_> = Lexer::new(
                 SourceText::try_from(source).unwrap(),
-                dialect.lexical().clone(),
+                dialect.checked_lexical(),
             )
             .collect();
             let mut checked = 0;

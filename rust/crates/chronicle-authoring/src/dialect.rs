@@ -117,6 +117,12 @@ impl Dialect {
         self.0.syntax.lexical()
     }
 
+    /// The same choices as [`lexical`](Self::lexical), checked when the dialect was built: what a
+    /// [`Lexer`](chronicle_lexer::Lexer) takes.
+    pub fn checked_lexical(&self) -> &chronicle_lexer::CheckedLexicalConfig {
+        self.0.syntax.checked_lexical()
+    }
+
     /// The name the dialect was built with, as written.
     pub fn name(&self) -> &str {
         &self.0.name
@@ -161,12 +167,9 @@ pub enum DialectError {
         prefix: Symbol,
         conflict: chronicle_lexer::WordPrefixConflict,
     },
-    /// A string prefix in the dialect's `LexicalConfig` declares a content kind and an escape rule
-    /// that cannot be read together.
-    InvalidStringPrefix {
-        prefix: chronicle_lexer::StringPrefix,
-        conflict: chronicle_lexer::StringPrefixConflict,
-    },
+    /// The dialect quotes names with `[ ]` and also declares a symbol that starts with `[`, so `[`
+    /// would have two readings.
+    BracketQuoteAndSymbol { symbol: Symbol },
     /// A name (of a level, clause, source, token form, node or extension) is not well formed.
     InvalidName { what: Construct, name: String },
     /// A name was declared twice.
@@ -287,10 +290,10 @@ impl fmt::Display for DialectError {
             Self::InvalidWordPrefix { prefix, conflict } => {
                 write!(f, "`{}` cannot be a word prefix: {conflict}", prefix.text())
             }
-            Self::InvalidStringPrefix { prefix, conflict } => write!(
+            Self::BracketQuoteAndSymbol { symbol } => write!(
                 f,
-                "`{}` cannot be a string prefix: {conflict}",
-                prefix.spelling()
+                "`{}` cannot be a symbol: the dialect also quotes names with `[ ]`, so `[` would have two readings",
+                symbol.text()
             ),
             Self::UndeclaredWordPrefix { prefix, form } => write!(
                 f,
@@ -919,9 +922,7 @@ impl From<SyntaxError> for DialectError {
             SyntaxError::InvalidWordPrefix { prefix, conflict } => {
                 Self::InvalidWordPrefix { prefix, conflict }
             }
-            SyntaxError::InvalidStringPrefix { prefix, conflict } => {
-                Self::InvalidStringPrefix { prefix, conflict }
-            }
+            SyntaxError::BracketQuoteAndSymbol { symbol } => Self::BracketQuoteAndSymbol { symbol },
             SyntaxError::UndeclaredWordPrefix { prefix, form } => {
                 Self::UndeclaredWordPrefix { prefix, form }
             }
@@ -995,8 +996,7 @@ mod display_parity {
     use super::{Construct, DialectError, LiteralMeaning, SyntaxError};
     use chronicle_language::{Keyword, NameRulesError, TypeSpellingsError, Word, WordsError};
     use chronicle_lexer::{
-        Escapes, LexError, LexErrorKind, LexicalConfigError, StringContent, StringPrefix,
-        StringPrefixConflict, Symbol, TextRange, WordPrefixConflict,
+        LexError, LexErrorKind, LexicalConfigError, Symbol, TextRange, WordPrefixConflict,
     };
     use chronicle_parser::name;
     use chronicle_parser::names::{ClauseKey, Name};
@@ -1009,15 +1009,6 @@ mod display_parity {
             let converted: DialectError = error.clone().into();
             assert_eq!(converted.to_string(), error.to_string(), "{error:?}");
         }
-    }
-
-    fn string_prefix() -> StringPrefix {
-        StringPrefix::new(
-            "UE",
-            StringContent::UnicodeEscapes,
-            Escapes::DoubledOrBackslash,
-        )
-        .unwrap()
     }
 
     #[test]
@@ -1054,9 +1045,8 @@ mod display_parity {
                 prefix: Symbol::Dot,
                 conflict: WordPrefixConflict::CommonSymbol,
             },
-            LexicalConfigError::InvalidStringPrefix {
-                prefix: string_prefix(),
-                conflict: StringPrefixConflict::UnicodeEscapesWithBackslashQuotes,
+            LexicalConfigError::BracketQuoteAndSymbol {
+                symbol: Symbol::LBracket,
             },
         ];
         for error in errors {
@@ -1072,9 +1062,8 @@ mod display_parity {
                 prefix: Symbol::Dot,
                 conflict: WordPrefixConflict::CommonSymbol,
             },
-            SyntaxError::InvalidStringPrefix {
-                prefix: string_prefix(),
-                conflict: StringPrefixConflict::UnicodeEscapesWithBackslashQuotes,
+            SyntaxError::BracketQuoteAndSymbol {
+                symbol: Symbol::LBracket,
             },
             SyntaxError::UndeclaredWordPrefix {
                 prefix: Symbol::At,
@@ -1183,7 +1172,7 @@ mod display_parity {
         for error in &errors {
             match error {
                 SyntaxError::InvalidWordPrefix { .. }
-                | SyntaxError::InvalidStringPrefix { .. }
+                | SyntaxError::BracketQuoteAndSymbol { .. }
                 | SyntaxError::UndeclaredWordPrefix { .. }
                 | SyntaxError::InvalidName { .. }
                 | SyntaxError::DuplicateName { .. }

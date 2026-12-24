@@ -508,7 +508,7 @@ fn lex(
 ) -> Vec<(TokenKind, String, Option<LexErrorKind>, TextRange)> {
     Lexer::new(
         SourceText::try_from(source).unwrap(),
-        dialect.lexical().clone(),
+        dialect.checked_lexical(),
     )
     .map(|token| {
         (

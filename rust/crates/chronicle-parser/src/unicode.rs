@@ -289,7 +289,7 @@ mod tests {
         let syntax = crate::test_sql::syntax();
         let shape = chronicle_lexer::Lexer::new(
             chronicle_lexer::SourceText::try_from(text).unwrap(),
-            syntax.lexical().clone(),
+            syntax.checked_lexical(),
         )
         .next()
         .unwrap()

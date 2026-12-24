@@ -5,9 +5,9 @@
 
 use super::cursor::Cursor;
 use crate::config::{
-    BlockComment, CharsetIntroducers, DigitLedRun, DollarQuotes, DollarSign, Escapes,
-    IdentifierContent, IdentifierPrefix, IdentifierQuote, LineComment, PointNumbers, StringContent,
-    StringContinuation, StringPrefix, WordPrefixConflict,
+    BlockComment, CharsetIntroducers, DeclaredParameter, DigitLedRun, DollarQuotes, DollarSign,
+    Escapes, IdentifierContent, IdentifierPrefix, IdentifierQuote, LineComment, PointNumbers,
+    StringContent, StringContinuation, StringPrefix, WordPrefixConflict,
 };
 use crate::names::{is_whitespace, is_word_char, starts_word};
 use crate::number::number_len;
@@ -72,8 +72,8 @@ pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Opt
         b'\'' => scan_string(cursor, config.string_escapes, config),
         b'"' if config.has_quote(IdentifierQuote::DoubleQuote) => scan_quoted_identifier(cursor),
         b'`' if config.has_quote(IdentifierQuote::Backtick) => scan_quoted_identifier(cursor),
-        b'[' if bracket_quotes_here(cursor, config) => scan_quoted_identifier(cursor),
-        b'?' if config.parameters.question_mark => scan_parameter(
+        b'[' if config.has_quote(IdentifierQuote::Bracket) => scan_quoted_identifier(cursor),
+        b'?' if config.parameters.contains(DeclaredParameter::QuestionMark) => scan_parameter(
             cursor,
             |b| b.is_ascii_digit(),
             |numbered| {
@@ -84,14 +84,16 @@ pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Opt
                 }
             },
         ),
-        b'$' if config.parameters.dollar_number && next_is(cursor, |b| b.is_ascii_digit()) => {
+        b'$' if config.parameters.contains(DeclaredParameter::DollarNumber)
+            && next_is(cursor, |b| b.is_ascii_digit()) =>
+        {
             scan_parameter(
                 cursor,
                 |b| b.is_ascii_digit(),
                 |_| ParameterStyle::DollarNumber,
             )
         }
-        b':' if config.parameters.colon_name
+        b':' if config.parameters.contains(DeclaredParameter::ColonName)
             && !cursor.starts_with("::")
             && next_is(cursor, is_word_byte) =>
         {
@@ -118,22 +120,6 @@ pub(super) fn next_token(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> Opt
         kind,
         len: cursor.offset() - start,
     })
-}
-
-/// Whether the `[` at the cursor opens a quoted identifier.
-///
-/// A dialect that declares `Bracket` quoting but not the `[` symbol always reads `[` as a quote,
-/// and one that declares only the symbol never does. A dialect that declares both reads `[` as a
-/// symbol when it is written directly after something that can be subscripted (a name, a quoted
-/// name, `)` or `]`), and as a quote everywhere else.
-fn bracket_quotes_here(cursor: &Cursor<'_>, config: &LexicalConfig) -> bool {
-    if !config.has_quote(IdentifierQuote::Bracket) {
-        return false;
-    }
-    if !config.declares(&Symbol::LBracket) {
-        return true;
-    }
-    !follows_operand(cursor, config)
 }
 
 /// Whether the character before the cursor ends a name, a quoted spelling, `)`, `]` or a digit.
@@ -526,8 +512,8 @@ pub(crate) fn word_prefix_conflict(
         return Err(WordPrefixConflict::Comment);
     }
     // `?` always starts a parameter where declared; `:` does where a name character follows.
-    if (config.parameters.question_mark && prefix.starts_with('?'))
-        || (config.parameters.colon_name && prefix == ":")
+    if (config.parameters.contains(DeclaredParameter::QuestionMark) && prefix.starts_with('?'))
+        || (config.parameters.contains(DeclaredParameter::ColonName) && prefix == ":")
     {
         return Err(WordPrefixConflict::Parameter);
     }
@@ -596,7 +582,7 @@ fn scan_symbol(cursor: &mut Cursor<'_>, config: &LexicalConfig) -> RawKind {
 #[cfg(test)]
 mod tests {
     use super::next_token;
-    use crate::config::{DollarQuotes, ParameterStyles};
+    use crate::config::{DeclaredParameter, DollarQuotes, ParameterStyles};
     use crate::{LexicalConfig, ParameterStyle, RawKind, cursor::Cursor, test_config};
 
     #[test]
@@ -626,11 +612,11 @@ mod tests {
     #[test]
     fn scanner_gives_each_parameter_the_style_it_matched() {
         let config = LexicalConfig {
-            parameters: ParameterStyles {
-                dollar_number: true,
-                colon_name: true,
-                question_mark: true,
-            },
+            parameters: ParameterStyles::from([
+                DeclaredParameter::DollarNumber,
+                DeclaredParameter::ColonName,
+                DeclaredParameter::QuestionMark,
+            ]),
             ..test_config()
         };
         for (source, style) in [
