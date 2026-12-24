@@ -64,9 +64,9 @@ fn the_case_of_a_literal_word_does_not_count() {
 }
 
 /// The only expression of `SELECT <expr>`.
-fn only_expr(expr: &str) -> ExprKind {
+fn only_expr_in(expr: &str, dialect: &Dialect) -> ExprKind {
     let sql = format!("SELECT {expr}");
-    let statements = ansi_lowered(&sql);
+    let statements = lowered(&sql, dialect);
     let [Statement::Query(query)] = &statements[..] else {
         panic!("{sql}");
     };
@@ -77,6 +77,10 @@ fn only_expr(expr: &str) -> ExprKind {
         panic!("{sql}");
     };
     expr.kind.clone()
+}
+
+fn only_expr(expr: &str) -> ExprKind {
+    only_expr_in(expr, &ansi::dialect())
 }
 
 #[test]
@@ -99,14 +103,22 @@ fn a_literal_word_is_no_column() {
     }
 }
 
-/// `USER` and `VALUE` may be names (D82), and `UNKNOWN` is a word only after `IS`.
+/// `VALUE` may be a name (D82), and `USER` too but in Postgres, where it is a function called without
+/// brackets. `UNKNOWN` is a word only after `IS`.
 #[test]
 fn user_value_and_unknown_are_columns() {
     let sql = "SELECT USER, value, UNKNOWN, a IS UNKNOWN";
-    for dialect in [ansi::dialect(), postgres::dialect(), snowflake::dialect()] {
+    for dialect in [ansi::dialect(), snowflake::dialect()] {
         let found = columns(sql, &dialect);
         assert_eq!(found, ["USER", "value", "UNKNOWN", "a"], "{dialect}");
     }
+    let postgres = postgres::dialect();
+    assert_eq!(columns(sql, &postgres), ["value", "UNKNOWN", "a"]);
+    let function = "USER".to_owned();
+    assert_eq!(
+        only_expr_in("USER", &postgres),
+        ExprKind::BareCall { function }
+    );
     // SQLite has no `IS UNKNOWN`: its `IS` compares `a` with a column of that name.
     let found = columns(sql, &sqlite::dialect());
     assert_eq!(found, ["USER", "value", "UNKNOWN", "a", "UNKNOWN"]);

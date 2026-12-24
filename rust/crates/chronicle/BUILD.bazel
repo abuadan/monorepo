@@ -56,6 +56,18 @@ rust_test(
     ],
 )
 
+# Cargo integration test: tests/postgres_spans.rs (where the parts of a lowered statement are).
+rust_test(
+    name = "postgres_spans_test",
+    srcs = ["tests/postgres_spans.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle",
+        "//rust/crates/chronicle-dialects",
+    ],
+)
+
 # Cargo integration test: tests/long_chains.rs (M20-15: no input aborts the process).
 rust_test(
     name = "long_chains_test",

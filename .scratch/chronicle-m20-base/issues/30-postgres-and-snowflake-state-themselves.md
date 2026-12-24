@@ -49,3 +49,28 @@ Tests first (conventions.md).
 ## Docs
 
 - design.md "Where the code is today" and "Where dialects live"; roadmap.md's table of differences and known gaps
+
+## Answer
+
+Part 1, Postgres, built 23 December 2026. Part 2, Snowflake, is open: it extends `ansi` as before.
+
+- **`postgres` extends nothing.** It lists its words, operator levels, types and hooks: `ansi`'s hooks where Postgres has every form, its own elsewhere. A test names them all. The reference is the grammar of Postgres 19.
+- **Words** are the 499 keywords of `kwlist.h` in their four classes, each with the places where it names something. `NamePosition` has three new places (`BareAlias`, `Label`, `Parameter`), and a dialect states with `OptionalNames` whether an alias without `AS` follows the keyword's class or its places.
+- **What 28 left:** `NameDepth::UnqualifiedSchema` (`DROP SCHEMA a.b` is an error and a table's parts are not counted); a setting is read as one; a size below zero has a message of its own; a dialect's own `FETCH` stays after a bracketed query. `ParserApi::clause_of` finds a clause by its node kind and replaces `ParserApi::clause::<H>`, which is deleted: asking by hook type is what lost the `FETCH`.
+- **A hook is ruled out by its first letter and length** before its first words are compared with the next token, so the longer list of hooks does not slow the parse.
+- **The lists of D86** are `chronicle-dialects/tests/lists/`, read by `tests/lists.rs`. The checks against each database are `chronicle-dialects/checks/`, which no test or build runs.
+
+Against Postgres 19's grammar:
+
+| | Before | After |
+|---|---|---|
+| mixed statements accepted wrongly | 726 | 20 |
+| statements made from SQLite's grammar | 505 | 8 |
+| statements with one typo | 355 | 1 |
+| expressions grouped differently | 4,707 | 0 |
+
+The frozen corpus is unchanged at 1,405 of 1,945. Of the upstream corpus `postgres_1493` and `postgres_1550` are now rejected, as Postgres does (`COPY .. column`: the word is reserved), and `postgres_5866` (`CREATE TABLE t (i INTERVAL)`) is accepted. The user approved the two as the one exception to "no accepted-list loses an entry".
+
+Not read any more, though the grammar has it: `a ISNULL` and `a NOTNULL` (they were read as an alias), `ONLY` before a table in `FROM`, `DELETE` and `UPDATE` (it was read as the table) and `FROM current_date` and its like. Each needs new syntax, which is 32's.
+
+What is still accepted wrongly is on the list under 20, 32 or M23. `SELECT 1 FROM user` is valid but was read by accident, as a table; the hook `UserTable` keeps it until 32 reads functions in a `FROM`.

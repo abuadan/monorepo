@@ -28,12 +28,12 @@ The parser builds a lossless syntax tree, recovers from errors and lets a dialec
 
 | Upstream file | Parsed with | Accepted |
 |---|---|---|
-| Postgres | `postgres` | 81 of 207 |
+| Postgres | `postgres` | 80 of 207 |
 | Snowflake | `snowflake` | 29 of 278 |
 | BigQuery | `ansi` (no dialect yet) | 2 of 40 |
 | Databricks | `ansi` (no dialect yet) | 5 of 45 |
 | Hive | `ansi` (no dialect yet) | 6 of 45 |
-| All | | 123 of 615 |
+| All | | 122 of 615 |
 
 Everyday Postgres such as `ON CONFLICT`, `DISTINCT ON`, `ILIKE` and `RETURNING *` does not parse yet. [conventions.md](conventions.md) ("Verify") has the command that measures these again.
 

@@ -9,6 +9,8 @@
 #[cfg(test)]
 mod building_block_tests;
 mod constructs;
+#[cfg(test)]
+mod dispatch_tests;
 mod error;
 mod event;
 mod expectation;
@@ -18,6 +20,8 @@ pub mod hook;
 #[cfg(test)]
 mod hook_tests;
 mod input;
+#[cfg(test)]
+mod name_place_tests;
 pub mod names;
 pub mod operator_form;
 pub mod operators;

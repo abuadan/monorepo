@@ -86,9 +86,11 @@ pub(crate) fn column_names(p: &mut ParserApi<'_>) -> Parsed {
 }
 
 /// Whether a list of column names comes next. `( name` begins one but `( SELECT` is a query, so the
-/// token after the bracket decides.
+/// token after the bracket decides. So does the one after it where a dialect lets `VALUES` be a
+/// name: `( VALUES (` is a query.
 pub(crate) fn at_column_names(p: &mut ParserApi<'_>) -> Result<bool, Reported> {
-    Ok(p.at(&LPAREN)? && p.at_name_nth(1, NamePosition::Column)?)
+    let values = p.at_nth(1, &Keyword::Values.into())? && p.at_nth(2, &LPAREN)?;
+    Ok(p.at(&LPAREN)? && !values && p.at_name_nth(1, NamePosition::Column)?)
 }
 
 /// One name in the node of a path, for a place that takes no qualified name.

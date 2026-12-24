@@ -11,7 +11,7 @@
 
 use super::words::{word, words};
 use crate::ansi::parts::{COMMA, Parsed, RPAREN, eat_any, expected_any, list};
-use chronicle_authoring::hook::{FirstWords, ParserApi, Reported};
+use chronicle_authoring::hook::{FirstWords, LiteralForm, ParserApi, Reported};
 use chronicle_authoring::operator_form::{Symbol, Word};
 use chronicle_authoring::spec::{NamePosition, Terminal};
 use chronicle_authoring::{Expectation, SyntaxKind};
@@ -150,8 +150,22 @@ pub(super) fn define_path(p: &mut ParserApi<'_>, what: impl Into<Called>) -> Par
     p.define_path(position)
 }
 
-/// A role, which stays a plain name (D15).
+/// Where a word that comes next is a name, if it is one of any class but the reserved
+/// (`NonReservedWord` of `gram.y`): a word that names only a function or a type is one too.
+fn word_position(p: &mut ParserApi<'_>) -> Result<Option<NamePosition>, Reported> {
+    for position in [NamePosition::Setting, NamePosition::Function] {
+        if p.at_name_nth(0, position)? {
+            return Ok(Some(position));
+        }
+    }
+    Ok(None)
+}
+
+/// A role, which stays a plain name (D15). Three reserved words stand for one.
 pub(super) fn role(p: &mut ParserApi<'_>) -> Parsed {
+    if at_any(p, words!["CURRENT_USER", "CURRENT_ROLE", "SESSION_USER"])? {
+        return p.wrap(SyntaxKind::NameRef, ParserApi::bump_name);
+    }
     refer(p, "a role name")
 }
 
@@ -171,9 +185,24 @@ pub(super) fn tablespace(p: &mut ParserApi<'_>) -> Parsed {
     Ok(())
 }
 
-/// A string. [`ParserApi`] cannot ask for one, so any literal is read: `DO 1` parses.
+/// A string. [`ParserApi`] cannot ask for one: a number with a digit separator and a string of bits
+/// are read too.
 pub(super) fn string(p: &mut ParserApi<'_>) -> Parsed {
+    if eat_string(p)? {
+        return Ok(());
+    }
+    if p.at(&Terminal::Literal)? {
+        return Err(p.expected(Expectation::Named("a string".into())));
+    }
     p.expect(&Terminal::Literal)
+}
+
+/// Consume a [`string`] if one comes next, and say whether it did.
+pub(super) fn eat_string(p: &mut ParserApi<'_>) -> Result<bool, Reported> {
+    if p.at_literal(LiteralForm::PlainNumber)? || p.at_literal(LiteralForm::Parameter)? {
+        return Ok(false);
+    }
+    p.eat(&Terminal::Literal)
 }
 
 /// Whether a literal or a sign comes next, which begins a number where only a number can stand.
@@ -196,8 +225,8 @@ pub(super) fn value(p: &mut ParserApi<'_>) -> Parsed {
     if eat_any(p, words!["TRUE", "FALSE", "ON", "OFF"])? || p.eat(&Terminal::Literal)? {
         return Ok(());
     }
-    if p.at_name_nth(0, NamePosition::Column)? {
-        return p.name(NamePosition::Column);
+    if let Some(position) = word_position(p)? {
+        return p.name(position);
     }
     Err(p.expected(Expectation::LiteralOrWord))
 }
@@ -205,14 +234,14 @@ pub(super) fn value(p: &mut ParserApi<'_>) -> Parsed {
 /// The value of an option of `EXPLAIN`, `ANALYZE` or `COPY`: a number, a string or a word, which
 /// names nothing (`FORMAT json`).
 pub(super) fn option_value(p: &mut ParserApi<'_>) -> Parsed {
-    if p.at_name_nth(0, NamePosition::Setting)? && !at_number(p)? {
+    if word_position(p)?.is_some() {
         return label(p);
     }
     value(p)
 }
 
 /// The name of an option: any word, which is a keyword here, or a quoted name.
-fn label(p: &mut ParserApi<'_>) -> Parsed {
+pub(super) fn label(p: &mut ParserApi<'_>) -> Parsed {
     if p.at_name_nth(0, NamePosition::Setting)? && !p.at_bare_word()? {
         return p.bump_name();
     }
@@ -237,12 +266,27 @@ pub(super) fn bracketed_list(
     })
 }
 
-/// `( label [value] {, label [value]} )`: the options of `EXPLAIN`, `ANALYZE` and `COPY`, which
-/// says itself what a value can be.
-pub(super) fn options(p: &mut ParserApi<'_>, value: fn(&mut ParserApi<'_>) -> Parsed) -> Parsed {
+/// `( option [value] {, option [value]} )`: the options of `EXPLAIN` and `ANALYZE`. An option is any
+/// word but a reserved one, and `ANALYZE` in both its spellings.
+pub(super) fn utility_options(p: &mut ParserApi<'_>) -> Parsed {
+    let name = |p: &mut ParserApi<'_>| {
+        if word_position(p)?.is_some() || at_any(p, words!["ANALYZE", "ANALYSE"])? {
+            return label(p);
+        }
+        Err(p.expected(Expectation::Named("an option".into())))
+    };
+    options(p, name, option_value)
+}
+
+/// `( label [value] {, label [value]} )`: the options of `COPY`, and of [`utility_options`].
+pub(super) fn options(
+    p: &mut ParserApi<'_>,
+    name: fn(&mut ParserApi<'_>) -> Parsed,
+    value: fn(&mut ParserApi<'_>) -> Parsed,
+) -> Parsed {
     p.brackets(|p| {
         list(p, |p| {
-            label(p)?;
+            name(p)?;
             if at_any(p, &[COMMA, RPAREN])? {
                 return Ok(());
             }
@@ -279,10 +323,11 @@ pub(super) fn with_parameters(p: &mut ParserApi<'_>) -> Parsed {
     Ok(())
 }
 
-/// `name data_type`, as a column of a composite type or of `RETURNS TABLE`.
-pub(super) fn attribute(p: &mut ParserApi<'_>) -> Parsed {
+/// `name data_type`: a column of a composite type, whose name stands where a column's does, or of
+/// `RETURNS TABLE`, whose name is a parameter's.
+pub(super) fn attribute(p: &mut ParserApi<'_>, name: NamePosition) -> Parsed {
     p.wrap(SyntaxKind::ColumnDef, |p| {
-        p.define_name(NamePosition::Column)?;
+        p.define_name(name)?;
         p.data_type()
     })
 }

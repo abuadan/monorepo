@@ -1,16 +1,17 @@
-//! PostgreSQL: what it adds to ANSI, in part.
+//! PostgreSQL, stated in full (D74): it extends no dialect and has what `build` lists. The reference is
+//! the grammar of PostgreSQL 19 (`gram.y`, `kwlist.h`, `scan.l`); `checks/README.md` says how the
+//! dialect is compared with it, and `tests/lists/` holds what it still accepts wrongly (D86).
 //!
-//! - unquoted names fold to lower case ([`Fold::Lower`]), so `Orders` and `orders` are one table,
-//! - `LIMIT`, `RETURNING` and `TABLE` are reserved (its documentation, Appendix C),
-//! - it has every literal word of `ansi`'s but `CURRENT_PATH`,
-//! - `$1`, `$2` parameters,
-//! - `$tag$...$tag$` and `$$...$$` strings,
-//! - the `!=` comparison,
-//! - statements and query terms, one hook per construct, each a public type here:
+//! Its hooks are `ansi`'s where Postgres has every form of them, and its own elsewhere, each a public
+//! type here:
 //!
 //! | Module | What it holds |
 //! |---|---|
-//! | `queries` | [`Values`] and [`Table`], which stand where a `SELECT` does; its own [`Fetch`] |
+//! | `queries` | [`Values`] and [`Table`], which stand where a `SELECT` does; [`Fetch`] |
+//! | `joins` | [`Join`], whose condition is not optional; [`UserTable`], until functions are read in a `FROM` |
+//! | `expressions` | [`In`], [`Quantified`], [`QuantifiedLike`], [`Position`], [`Trim`], [`Interval`], [`TypedLiteral`], [`CurrentTime`], [`QueryCall`], [`KeywordCall`] |
+//! | `definitions` | [`Create`], where a column needs a type, and [`AlterTable`] |
+//! | `rows` | [`Insert`], [`Update`], [`Merge`] |
 //! | `indexes` | [`CreateIndex`], [`DropIndexConcurrently`], [`AlterIndex`] |
 //! | `routines` | [`CreateFunction`], [`DropFunction`], [`Do`], [`Call`] |
 //! | `triggers` | [`CreateTrigger`], [`DropTrigger`] |
@@ -19,19 +20,19 @@
 //! | `access` | [`Grant`], [`Revoke`], [`CreatePolicy`] |
 //! | `settings`, `transactions` | [`Set`], [`Show`]; [`Begin`], [`Commit`], [`Rollback`], [`Savepoint`] |
 //! | `tables`, `explain` | [`Truncate`], [`Analyze`], [`Copy`](struct@Copy); [`Explain`] |
-//! | `words`, `parts` | the words they read, and what several of them share |
+//! | `words` | every keyword, with the places where it is a name |
+//! | `operators`, `types` | the precedence levels ([`OperatorLevel`]) and the set operators; the types with a known meaning |
+//! | `parts` | what several of them share |
 //!
-//! The body of a function or a `DO` is one string that nothing reads yet (D80), and none of these
-//! constructs is lowered yet: each counts as syntax of the dialect that is not checked.
+//! The body of a function or a `DO` is one string that nothing reads yet (D80), and none of the
+//! statements that only Postgres has is lowered yet: each counts as syntax of the dialect that is not
+//! checked.
 //!
 //! Its lexing is stated in full in [`lexical`], each choice from the classification matrix in
 //! `research-q2-sql-clause-5.md` §3 (sources PG-LEX, PostgreSQL 19 §4.1, and PG-SCAN, `scan.l`).
 //!
-//! The ANSI grammar already reads `x::type` casts, PostgreSQL type names such as `bigserial`,
-//! `timestamptz` and `jsonb`, `DROP ... IF EXISTS` and `CREATE OR REPLACE VIEW`; the fixture
-//! (`tests/postgres.sql`) holds that to account. Not covered yet: what Postgres adds inside `ansi`'s
-//! statements (`ON CONFLICT`, `ALTER TABLE ... OWNER TO`, array subscripts), procedures, and the rows
-//! after `COPY ... FROM stdin` in a dump.
+//! Not covered yet: `ON CONFLICT`, `ALTER TABLE ... OWNER TO`, array subscripts and the rest of what
+//! M20-20 and M20-32 list, procedures, and the rows after `COPY ... FROM stdin` in a dump.
 //!
 //! ```
 //! let postgres = chronicle_dialects::postgres::dialect();
@@ -40,45 +41,60 @@
 //! ```
 
 mod access;
+mod definitions;
 mod explain;
+mod expressions;
 mod indexes;
+mod joins;
 mod objects;
+mod operators;
 mod parts;
 mod queries;
 mod routines;
+mod rows;
 mod sequences;
 mod settings;
 mod tables;
 mod transactions;
 mod triggers;
+mod types;
 mod words;
 
 pub use access::{CreatePolicy, Grant, Revoke};
+pub use definitions::{AlterTable, Create};
 pub use explain::Explain;
+pub use expressions::{
+    CurrentTime, In, Interval, KeywordCall, Position, Quantified, QuantifiedLike, QueryCall, Trim,
+    TypedLiteral,
+};
 pub use indexes::{AlterIndex, CreateIndex, DropIndexConcurrently};
+pub use joins::{Join, UserTable};
 pub use objects::{
     CommentOn, CreateDomain, CreateExtension, CreateMaterializedView, CreateSchema, CreateType,
 };
+pub use operators::OperatorLevel;
 pub use queries::{Fetch, Table, Values};
 pub use routines::{Call, CreateFunction, Do, DropFunction};
+pub use rows::{Insert, Merge, Update};
 pub use sequences::{AlterSequence, CreateSequence};
 pub use settings::{Set, Show};
 pub use tables::{Analyze, Copy, Truncate};
 pub use transactions::{Begin, Commit, Rollback, Savepoint};
 pub use triggers::{CreateTrigger, DropTrigger};
 
-use crate::ansi::{self, OperatorLevel};
+use crate::ansi;
+use chronicle_authoring::hook::{After, First};
 use chronicle_authoring::lexical::{
     BlockComment, CharsetIntroducers, DigitLedRun, DigitSeparators, DollarSign, Escapes,
     IdentifierContent, IdentifierPrefix, LeadingUnderscore, LengthMultipliers, LineComment, Names,
     NumberForms, PointNumbers, RadixIntegers, Repertoire, StringContent, StringContinuation,
     Whitespace,
 };
-use chronicle_authoring::operator_form::{Symbol, Word};
-use chronicle_authoring::operators::Operator;
+use chronicle_authoring::operator_form::Symbol;
+use chronicle_authoring::spec::Separator;
 use chronicle_authoring::{
-    Dialect, DollarQuotes, Fold, IdentifierQuote, Keyword, LexicalConfig, ParameterStyles,
-    StringPrefix,
+    Dialect, DollarQuotes, Fold, HexStrings, IdentifierQuote, Keyword, LexicalConfig, NameDepth,
+    ParameterStyles, StringPrefix,
 };
 use std::sync::LazyLock;
 
@@ -163,18 +179,60 @@ pub fn lexical() -> LexicalConfig {
 }
 
 fn build() -> Dialect {
-    let builder = Dialect::builder("postgres", lexical()).extends(&ansi::dialect());
-    words::declare(builder)
-        // `TABLE t` is a query, so `(table)` cannot be a column in brackets.
-        .reserve(["LIMIT", "RETURNING", "TABLE"].map(Word::other))
-        // Reserved by the standard, but no word of PostgreSQL's (its documentation, Appendix C).
-        .without_literal_words([Keyword::CurrentPath])
+    let builder = Dialect::builder("postgres", lexical())
+        .separator(Separator::Terminator(Symbol::Semicolon))
         .fold(Fold::Lower)
         .default_schema("public")
-        .operator(OperatorLevel::Comparison, Operator::infix(Symbol::BangEq))
-        .replace::<ansi::Fetch>(Fetch)
+        // `catalog.schema.table`; a schema is one name, and a setting any number (`any_name`,
+        // `var_name`).
+        .name_parts(3)
+        .name_depth(NameDepth::UnqualifiedSchema)
+        .hex_strings(HexStrings::AnyDigits)
+        .unicode_escape_word(Keyword::Uescape)
+        .alias_word(Keyword::As)
+        .set_quantifiers([Keyword::All, Keyword::Distinct]);
+    operators::declare(types::declare(words::declare(builder)))
+        .query(ansi::Query)
+        .query_term(ansi::Select)
+        .query_term(ansi::ParenthesizedQuery)
         .query_term(Values)
         .query_term(Table)
+        .clause::<ansi::Select>(ansi::From, First)
+        .clause::<ansi::Select>(ansi::Where, After(ansi::From))
+        .clause::<ansi::Select>(ansi::GroupBy, After(ansi::Where))
+        .clause::<ansi::Select>(ansi::Having, After(ansi::GroupBy))
+        .clause::<ansi::Select>(ansi::Window, After(ansi::Having))
+        .clause::<ansi::Select>(ansi::OrderBy, After(ansi::Window))
+        .clause::<ansi::Select>(ansi::Limit, After(ansi::OrderBy))
+        .clause::<ansi::Select>(Fetch, After(ansi::Limit))
+        .table_factor(ansi::DerivedTable)
+        .table_factor(UserTable)
+        .join(Join)
+        .expression(ansi::Parenthesized)
+        .expression(ansi::Cast)
+        .expression(ansi::Case)
+        .expression(ansi::Extract)
+        .expression(ansi::Substring)
+        .expression(ansi::Overlay)
+        .expression(ansi::ArrayLiteral)
+        .expression(Trim)
+        .expression(Interval)
+        .expression(TypedLiteral)
+        .expression(CurrentTime)
+        .expression(QueryCall)
+        .expression(KeywordCall)
+        .prefix(OperatorLevel::Predicate, Position)
+        .infix(OperatorLevel::Predicate, In)
+        .infix(OperatorLevel::Predicate, QuantifiedLike)
+        .infix(OperatorLevel::Comparison, Quantified)
+        .infix(OperatorLevel::Cast, ansi::Over)
+        .statement(Create)
+        .statement(ansi::Drop)
+        .statement(AlterTable)
+        .statement(Insert)
+        .statement(Update)
+        .statement(ansi::Delete)
+        .statement(Merge)
         .statement(CreateIndex)
         .statement(DropIndexConcurrently)
         .statement(AlterIndex)

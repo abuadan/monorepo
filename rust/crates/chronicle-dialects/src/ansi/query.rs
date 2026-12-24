@@ -12,7 +12,7 @@
 //! ```
 
 use super::parts::{LPAREN, Parsed, at, eat, expect};
-use super::{Fetch, Limit, OrderBy, word};
+use super::word;
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 use chronicle_authoring::operator_form::Symbol;
 use chronicle_authoring::spec::{NamePosition, Terminal};
@@ -41,10 +41,11 @@ impl SyntaxHook for Query {
                 with_clause(p)?;
             }
             p.query_body()?;
-            p.clause::<OrderBy>()?;
+            // Whichever clause of each kind the dialect lists: its own, or `ansi`'s.
+            p.clause_of(SyntaxKind::OrderByClause)?;
             // `LIMIT` refuses a `FETCH` after it, which is then still read.
-            p.clause::<Limit>()?;
-            p.clause::<Fetch>()?;
+            p.clause_of(SyntaxKind::LimitClause)?;
+            p.clause_of(SyntaxKind::FetchClause)?;
             Ok(())
         })
     }

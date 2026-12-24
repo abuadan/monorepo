@@ -1,12 +1,8 @@
 //! The words that begin the new statements are words other statements hold (`SET`, `VALUES`), and a
 //! statement's first word is where recovery starts again after stray punctuation. The errors of a
-//! broken `UPDATE` or `INSERT` are what they were before the statements were added.
+//! broken `UPDATE` or `INSERT` are those of any other word there: Postgres reserves neither word.
 
 use super::*;
-
-fn found(word: Keyword) -> FoundToken {
-    FoundToken::Keyword(word.into())
-}
 
 fn name(text: &str) -> FoundToken {
     FoundToken::Identifier(text.into())
@@ -18,13 +14,6 @@ fn unexpected(found: FoundToken, expected: Expectation) -> ParseErrorKind {
 
 fn ended(expected: Expectation) -> ParseErrorKind {
     ParseErrorKind::UnexpectedEof { expected }
-}
-
-fn reserved(word: &str) -> ParseErrorKind {
-    ParseErrorKind::ReservedWordAsName {
-        word: word.into(),
-        quote: Some(IdentifierQuote::DoubleQuote),
-    }
 }
 
 /// `source` has this one error, wherever its statement stands in a file.
@@ -45,10 +34,12 @@ fn value_or_default() -> Expectation {
 }
 
 #[test]
-fn a_broken_update_has_the_errors_it_had() {
+fn a_broken_update_says_where_it_goes_wrong() {
     let column = || Expectation::Name(NamePosition::Column);
     has("UPDATE t SET", ended(column()), 12..12);
-    has("UPDATE SET a = 1", reserved("SET"), 7..10);
+    // `SET` may name a table, but no table is followed by this.
+    let table = || Expectation::Name(NamePosition::Table);
+    has("UPDATE SET a = 1", unexpected(name("SET"), table()), 7..10);
     has("UPDATE t SET a", ended(symbol(Symbol::Eq)), 14..14);
     has("UPDATE t SET a =", ended(value_or_default()), 16..16);
     has(
@@ -63,7 +54,7 @@ fn a_broken_update_has_the_errors_it_had() {
     );
     has(
         "UPDATE t SET a = 1 SET b = 2",
-        unexpected(found(Keyword::Set), statement_end()),
+        unexpected(name("SET"), statement_end()),
         19..22,
     );
     has(
@@ -71,17 +62,21 @@ fn a_broken_update_has_the_errors_it_had() {
         unexpected(FoundToken::Symbol(Symbol::Eq), column()),
         13..14,
     );
-    has("UPDATE t SET a = 1, SET b = 2", reserved("SET"), 20..23);
+    has(
+        "UPDATE t SET a = 1, SET b = 2",
+        unexpected(name("b"), symbol(Symbol::Eq)),
+        24..25,
+    );
     has(
         "UPDATE t SET a = 1 b = 2",
         unexpected(name("b"), statement_end()),
         19..20,
     );
-    has(
-        "UPDATE t SET a = 1 FROM SET",
-        unexpected(found(Keyword::Set), Expectation::TableReference),
-        24..27,
-    );
+    let from_set = clean("UPDATE t SET a = 1 FROM SET").syntax().to_owned();
+    let tables = from_set
+        .descendants()
+        .filter(|node| node.kind() == SyntaxKind::TableReference);
+    assert_eq!(tables.last().unwrap().text().to_string(), "SET");
     has(
         "MERGE INTO t USING s ON a WHEN MATCHED THEN UPDATE a = 1",
         unexpected(name("a"), word("SET")),
@@ -90,7 +85,7 @@ fn a_broken_update_has_the_errors_it_had() {
 }
 
 #[test]
-fn a_broken_insert_has_the_errors_it_had() {
+fn a_broken_insert_says_where_it_goes_wrong() {
     let open = || symbol(Symbol::LParen);
     let close = || symbol(Symbol::RParen);
     let value = value_or_default;
@@ -118,13 +113,22 @@ fn a_broken_insert_has_the_errors_it_had() {
         25..26,
     );
     has("INSERT INTO t VALUES (1),", ended(open()), 25..25);
-    has("INSERT INTO t (a, VALUES (1)", reserved("VALUES"), 18..24);
+    has(
+        "INSERT INTO t (a, VALUES (1)",
+        unexpected(FoundToken::Symbol(Symbol::LParen), close()),
+        25..26,
+    );
     has(
         "INSERT INTO t (a) x VALUES (1)",
-        unexpected(name("x"), one_of(&["VALUES", "DEFAULT"])),
+        unexpected(name("x"), word("VALUES")),
         18..19,
     );
-    has("INSERT INTO VALUES (1)", reserved("VALUES"), 12..18);
+    // `VALUES` may name a table, but no table is followed by a value in brackets.
+    has(
+        "INSERT INTO VALUES (1)",
+        unexpected(name("VALUES"), Expectation::Name(NamePosition::Table)),
+        12..18,
+    );
     has(
         "INSERT t VALUES (1)",
         unexpected(name("t"), word("INTO")),
@@ -132,19 +136,19 @@ fn a_broken_insert_has_the_errors_it_had() {
     );
     has(
         "INSERT INTO t VALUES (1) VALUES (2)",
-        unexpected(found(Keyword::Values), statement_end()),
+        unexpected(name("VALUES"), statement_end()),
         25..31,
     );
     has(
         "INSERT INTO t VALUES (1) SET a = 1",
-        unexpected(found(Keyword::Set), statement_end()),
+        unexpected(name("SET"), statement_end()),
         25..28,
     );
     has("INSERT INTO t DEFAULT", ended(word("VALUES")), 21..21);
     has(
         "INSERT INTO t SELECT 1 VALUES (1)",
-        unexpected(found(Keyword::Values), statement_end()),
-        23..29,
+        unexpected(FoundToken::Symbol(Symbol::LParen), statement_end()),
+        30..31,
     );
     has(
         "INSERT INTO t (a b) VALUES (1)",

@@ -23,10 +23,11 @@
 //!                  | kind path
 //! ```
 
+use super::definitions::default_value;
 use super::parts::{
     Called, Clause, STAR, at_any, attribute, begins, bracketed_list, clause_of, collation, define,
-    define_path, eat_phrase, expect_clause, expect_phrase, if_not_exists, parameters, refer,
-    refer_path, role, string, tablespace, with_parameters,
+    define_path, eat_phrase, eat_string, expect_clause, expect_phrase, if_not_exists, parameters,
+    refer, refer_path, role, string, tablespace, with_parameters,
 };
 use super::routines::signature;
 use super::words::{word, words};
@@ -77,7 +78,7 @@ impl SyntaxHook for CreateExtension {
             let options: [Clause; 3] = [
                 (word!("SCHEMA"), |p| p.name(NamePosition::Schema)),
                 (word!("VERSION"), |p| {
-                    if p.eat(&Terminal::Literal)? {
+                    if eat_string(p)? {
                         return Ok(());
                     }
                     refer(p, "a version")
@@ -150,7 +151,7 @@ impl SyntaxHook for CreateType {
 fn type_form(p: &mut ParserApi<'_>) -> Parsed {
     if p.at(&LPAREN)? {
         return bracketed_list(p, |p| {
-            attribute(p)?;
+            attribute(p, NamePosition::Column)?;
             collation(p)
         });
     }
@@ -198,7 +199,7 @@ fn constraint(p: &mut ParserApi<'_>) -> Parsed {
             (word!("CHECK"), |p| p.brackets(ParserApi::expr)),
             (word!("NOT"), |p| p.expect(word!("NULL"))),
             (word!("NULL"), |_| Ok(())),
-            (word!("DEFAULT"), |p| p.expr()),
+            (word!("DEFAULT"), default_value),
         ],
     )
 }

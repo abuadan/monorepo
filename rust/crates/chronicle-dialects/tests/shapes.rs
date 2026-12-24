@@ -507,11 +507,11 @@ fn parse_shape_equals_the_shape_stored_at_lex_time() {
     }
 }
 
-/// `BLOB` is in the shared type catalog, so every dialect that is built on it accepts it, Postgres
-/// and Snowflake included, though neither has the type. This pins that until a dialect can remove a
-/// type (roadmap known gap).
+/// `BLOB` is a type of `ansi` and SQLite, and so of Snowflake, which extends `ansi` until M20-30 and
+/// has no such type. In Postgres it is a name like any other: a type somebody may have created, whose
+/// meaning is not known.
 #[test]
-fn blob_is_accepted_in_every_dialect_until_a_dialect_can_remove_a_type() {
+fn blob_is_accepted_in_every_dialect() {
     for (name, dialect) in [
         ("ansi", ansi::dialect()),
         ("postgres", postgres::dialect()),

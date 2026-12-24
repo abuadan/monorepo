@@ -94,10 +94,10 @@ pub(super) fn parse_names(
     while parser.at_kind(SyntaxKind::Dot) && !at_dot_star(parser) {
         let dot = parser.next_span();
         parser.eat_kind(SyntaxKind::Dot);
-        if !parser.at_name(0, position) {
+        if !parser.at_name_after_dot(0, position) {
             return Err(name_after_dot_error(parser, dot, position));
         }
-        parse_name_node(parser, kind, position)?;
+        bump_name_node(parser, kind);
         parts += 1;
     }
     parser.finish();
@@ -149,6 +149,12 @@ fn parse_name_node(
     if !parser.at_name(0, position) {
         return Err(parser.name_error(position));
     }
+    bump_name_node(parser, kind);
+    Ok(())
+}
+
+/// Consume the next token, which the caller has found to be a name, in a node of `kind`.
+fn bump_name_node(parser: &mut Parser<'_>, kind: SyntaxKind) {
     let token = parser.peek();
     parser.start(kind);
     parser.bump_name();
@@ -156,7 +162,6 @@ fn parse_name_node(
         unicode_escapes(parser, token);
     }
     parser.finish();
-    Ok(())
 }
 
 /// A literal token, checked against the content its prefix declared, with the `UESCAPE` clause
@@ -259,24 +264,51 @@ fn unicode_escapes(parser: &mut Parser<'_>, literal: Token<'_>) {
     }
 }
 
+/// What an alias is given to, which says which words it may be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Aliased {
+    /// A column of a query, whose alias is a label.
+    Column,
+    Table,
+}
+
+impl Aliased {
+    /// The place of an alias after the alias word.
+    const fn after_word(self) -> NamePosition {
+        match self {
+            Self::Column => NamePosition::Label,
+            Self::Table => NamePosition::Alias,
+        }
+    }
+
+    /// The place of an alias without it.
+    const fn bare(self) -> NamePosition {
+        match self {
+            Self::Column => NamePosition::BareAlias,
+            Self::Table => NamePosition::Alias,
+        }
+    }
+}
+
 /// An optional alias: a name after the dialect's alias word (`AS`), or a bare name that cannot be mistaken for something else.
-pub(super) fn parse_opt_alias(parser: &mut Parser<'_>) -> Result<(), ParseError> {
+pub(super) fn parse_opt_alias(parser: &mut Parser<'_>, aliased: Aliased) -> Result<(), ParseError> {
     let word = parser.syntax().structure().alias_word.as_ref();
     let has_word = word.is_some_and(|word| parser.nth_is_word(0, word.text()));
     if !has_word
-        && !parser.peek().is_some_and(|token| {
-            parser.is_optional_name(token, NamePosition::Alias)
-                && !engine::at_query_clause(parser)
-                && !engine::at_join(parser)
-        })
+        && (!parser.at_optional_name(aliased.bare())
+            || engine::at_query_clause(parser)
+            || engine::at_join(parser))
     {
         return Ok(());
     }
     parser.start(SyntaxKind::Alias);
     if has_word {
         parser.bump_keyword();
+        if !parser.at_name(0, aliased.after_word()) {
+            return Err(parser.name_error(NamePosition::Alias));
+        }
     }
-    parse_name(parser, NamePosition::Alias)?;
+    bump_name_node(parser, SyntaxKind::Name);
     parser.finish();
     Ok(())
 }
@@ -364,10 +396,7 @@ fn parse_base_type(parser: &mut Parser<'_>) -> Result<(), ParseError> {
 /// Whether a type begins where one is optional: a catalog spelling, or a name a clause would not
 /// claim (`a PRIMARY KEY` has no type, because `PRIMARY` is reserved).
 pub(super) fn at_data_type(parser: &Parser<'_>) -> bool {
-    longest_type_at(parser, 0).is_some()
-        || parser
-            .peek()
-            .is_some_and(|token| parser.is_optional_name(token, NamePosition::DataType))
+    longest_type_at(parser, 0).is_some() || parser.at_optional_name(NamePosition::DataType)
 }
 
 /// The form and word count of the longest catalog spelling at token `offset`.

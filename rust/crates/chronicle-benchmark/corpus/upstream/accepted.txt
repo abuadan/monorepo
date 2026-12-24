@@ -23,8 +23,6 @@ postgres_1280
 postgres_1385
 postgres_1402
 postgres_1420
-postgres_1493
-postgres_1550
 postgres_1581
 postgres_1596
 postgres_1609
@@ -76,6 +74,7 @@ postgres_5306
 postgres_5342
 postgres_5364
 postgres_5400
+postgres_5866
 postgres_5904
 postgres_666
 postgres_6803

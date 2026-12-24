@@ -40,7 +40,7 @@ mod from;
 mod hooks;
 pub(crate) use hooks::{
     hook_alias, hook_at_data_type, hook_at_expr, hook_at_path_then, hook_at_query,
-    hook_at_query_words, hook_clause, hook_clauses, hook_data_type, hook_name, hook_needs_call,
+    hook_at_query_words, hook_clause_of, hook_clauses, hook_data_type, hook_name, hook_needs_call,
     hook_operand, hook_query, hook_query_body, hook_skip_item, hook_table_reference,
     hook_table_references,
 };

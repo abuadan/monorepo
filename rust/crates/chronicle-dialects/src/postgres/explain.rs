@@ -5,15 +5,15 @@
 //! explained = query | insert | update | delete | merge | "CREATE" [ "TEMPORARY" | "TEMP" ] "TABLE" ...
 //! ```
 //!
-//! No statement among them holds another `EXPLAIN`, so one never nests. The statements are those of
-//! `ansi`, parsed by its own hooks, and a query counts its own nesting.
+//! No statement among them holds another `EXPLAIN`, so one never nests. The statements are parsed by the
+//! hooks this dialect registers for them, and a query counts its own nesting.
 
-use super::parts::{at_phrase, begins, option_value, options};
+use super::parts::{at_phrase, begins, utility_options};
 use super::words::{word, words};
+use super::{Create, Insert, Merge, Update};
+use crate::ansi::Delete;
 use crate::ansi::parts::{LPAREN, Parsed, eat_any, expected_any};
-use crate::ansi::{Create, Delete, Insert, Merge, Update};
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
-use chronicle_authoring::spec::NamePosition;
 
 /// `EXPLAIN`.
 #[derive(Debug, Clone, Copy)]
@@ -27,9 +27,11 @@ impl SyntaxHook for Explain {
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
         p.wrap(p.node_self(), |p| {
             p.expect(word!("EXPLAIN"))?;
-            // `EXPLAIN (SELECT 1)` is about a query in brackets: `SELECT` is no name.
-            if p.at(&LPAREN)? && p.at_name_nth(1, NamePosition::Setting)? {
-                options(p, option_value)?;
+            // `EXPLAIN (SELECT 1)` is about a query in brackets, and `(VALUES)` is an option.
+            let option = p.at_nth(1, word!("VALUES"))? && !p.at_nth(2, &LPAREN)?;
+            let query = !option && (p.at_query_nth(1)? || p.at_nth(1, &LPAREN)?);
+            if p.at(&LPAREN)? && !query {
+                utility_options(p)?;
             } else {
                 p.eat(word!("ANALYZE"))?;
                 p.eat(word!("VERBOSE"))?;

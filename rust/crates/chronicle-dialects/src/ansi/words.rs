@@ -151,7 +151,7 @@ pub(super) fn declare_literal_words(builder: DialectBuilder) -> DialectBuilder {
 
 /// Words that begin the clauses and joins of a query, for spotting a misspelling the grammar read
 /// as a name.
-pub(super) fn clause_words() -> [Word; 19] {
+pub(crate) fn clause_words() -> [Word; 19] {
     use Keyword as K;
     [
         K::From.into(),

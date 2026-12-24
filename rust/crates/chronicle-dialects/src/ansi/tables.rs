@@ -6,10 +6,11 @@
 //! kind          = "INNER" | ( "LEFT" | "RIGHT" | "FULL" ) [ "OUTER" ] | "CROSS"
 //! ```
 
-use super::parts::{Parsed, at, column_names, eat, expect};
+use super::parts::{Parsed, at, column_names, eat, expect, expected_any};
 use super::query::bracketed_query;
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 use chronicle_authoring::operator_form::Symbol;
+use chronicle_authoring::spec::Terminal;
 use chronicle_authoring::{Keyword, SyntaxKind};
 
 /// A subquery in `FROM`: `( query )`. The engine reads the alias after it.
@@ -64,22 +65,62 @@ impl SyntaxHook for Join {
         p.wrap(SyntaxKind::JoinClause, |p| {
             eat(p, Keyword::Natural)?;
             kind(p)?;
-            expect(p, Keyword::Join)?;
-            p.table_reference()?;
-            if at(p, Keyword::On)? {
-                p.wrap(SyntaxKind::JoinOn, |p| {
-                    expect(p, Keyword::On)?;
-                    p.expr()
-                })?;
-            } else if at(p, Keyword::Using)? {
-                p.wrap(SyntaxKind::JoinUsing, |p| {
-                    expect(p, Keyword::Using)?;
-                    column_names(p)
-                })?;
-            }
+            joined_table(p)?;
+            condition(p)?;
             Ok(())
         })
     }
+}
+
+/// A join whose condition its kind decides: `NATURAL` and `CROSS`, which exclude each other, have
+/// none, and every other join needs one.
+pub(crate) fn strict_join(p: &mut ParserApi<'_>) -> Parsed {
+    p.wrap(SyntaxKind::JoinClause, |p| {
+        let natural = eat(p, Keyword::Natural)?;
+        if natural && at(p, Keyword::Cross)? {
+            let kinds = [Keyword::Join, Keyword::Inner]
+                .into_iter()
+                .chain(OUTER_KINDS);
+            return Err(expected_any(
+                p,
+                &kinds.map(Terminal::from).collect::<Vec<_>>(),
+            ));
+        }
+        let cross = at(p, Keyword::Cross)?;
+        kind(p)?;
+        joined_table(p)?;
+        if natural || cross || condition(p)? {
+            return Ok(());
+        }
+        Err(expected_any(
+            p,
+            &[Keyword::On.into(), Keyword::Using.into()],
+        ))
+    })
+}
+
+fn joined_table(p: &mut ParserApi<'_>) -> Parsed {
+    expect(p, Keyword::Join)?;
+    p.table_reference()
+}
+
+/// The condition of a join, if one comes next; says whether it did.
+fn condition(p: &mut ParserApi<'_>) -> Result<bool, Reported> {
+    if at(p, Keyword::On)? {
+        p.wrap(SyntaxKind::JoinOn, |p| {
+            expect(p, Keyword::On)?;
+            p.expr()
+        })?;
+        return Ok(true);
+    }
+    if at(p, Keyword::Using)? {
+        p.wrap(SyntaxKind::JoinUsing, |p| {
+            expect(p, Keyword::Using)?;
+            column_names(p)
+        })?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 fn kind(p: &mut ParserApi<'_>) -> Parsed {

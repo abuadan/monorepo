@@ -45,8 +45,8 @@ use std::{error::Error, fmt, sync::Arc};
 /// What a string whose prefix declares hex content (`X'0F'`) holds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum HexStrings {
-    /// Any number of digits. This is what a dialect that states nothing has; Postgres and Snowflake
-    /// state theirs in M20-30.
+    /// Any number of digits. This is what a dialect that states nothing has; Snowflake states its
+    /// own in M20-30.
     #[default]
     AnyDigits,
     /// Whole bytes, of two digits each: SQLite's blobs.
@@ -542,7 +542,7 @@ impl SyntaxBuilder {
 
     /// Put `hook` in the place of a hook the base has: `.replace::<ansi::Fetch>(Fetch)`. It is chosen
     /// where that one was, by its own first words, and owns the clauses that one owned. Whatever
-    /// names the replaced type then means this one: [`ParserApi::clause`](crate::hook::ParserApi),
+    /// names the replaced type then means this one: [`ParserApi::node`](crate::hook::ParserApi),
     /// [`After`](crate::hook::After), the owner of a slot set.
     pub fn replace<Replaced: SyntaxHook>(mut self, hook: impl SyntaxHook) -> Self {
         self.input

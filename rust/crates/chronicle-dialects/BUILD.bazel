@@ -82,6 +82,31 @@ rust_test(
     ],
 )
 
+# Cargo integration test: tests/postgres_rules.rs (what Postgres's grammar accepts and rejects, M20-30).
+rust_test(
+    name = "postgres_rules_test",
+    srcs = ["tests/postgres_rules.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle-dialects",
+        "//rust/crates/chronicle-authoring",
+    ],
+)
+
+# Cargo integration test: tests/lists.rs (SQL that stays rejected, and SQL accepted wrongly, D86).
+rust_test(
+    name = "lists_test",
+    srcs = ["tests/lists.rs"],
+    compile_data = glob(["tests/lists/*.sql"]),
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle-dialects",
+        "//rust/crates/chronicle-authoring",
+    ],
+)
+
 # Cargo integration test: tests/diagnostics.rs (the fixes a diagnostic offers).
 rust_test(
     name = "diagnostics_test",

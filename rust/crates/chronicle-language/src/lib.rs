@@ -39,7 +39,7 @@ pub use type_spellings::{
     TypeSpellingsBuilder, TypeSpellingsError,
 };
 pub use word::Word;
-pub use words::{Words, WordsBuilder, WordsError};
+pub use words::{OptionalNames, Words, WordsBuilder, WordsError};
 
 #[cfg(test)]
 mod tests;

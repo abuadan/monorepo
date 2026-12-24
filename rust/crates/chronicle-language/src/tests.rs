@@ -3,9 +3,9 @@
 
 use crate::keywords::{Keyword, KeywordClass};
 use crate::{
-    DialectLabel, Fold, NameDepth, NamePlaces, NamePosition, NameRules, NameRulesError, QuotedName,
-    TypeArguments, TypeForm, TypeNames, TypeSpec, TypeSpellings, TypeSpellingsError, Word, Words,
-    WordsError,
+    DialectLabel, Fold, NameDepth, NamePlaces, NamePosition, NameRules, NameRulesError,
+    OptionalNames, QuotedName, TypeArguments, TypeForm, TypeNames, TypeSpec, TypeSpellings,
+    TypeSpellingsError, Word, Words, WordsError,
 };
 use chronicle_lexer::IdentifierQuote;
 use chronicle_types::DataType;
@@ -427,4 +427,88 @@ fn what_a_type_is_written_with_is_stated_and_inherited() {
         .unwrap();
     assert_eq!(other.names(), TypeNames::Qualified);
     assert_eq!(other.arguments(), TypeArguments::SignedNumbers);
+}
+
+/// Postgres's `over` is an alias only after `AS`, `select` is one there and is no name, and `left`
+/// is a label without `AS` though it is no column.
+#[test]
+fn a_label_and_a_parameter_have_places_of_their_own() {
+    use NamePosition::{Alias, BareAlias, Column, Function, Label, Parameter};
+    let words = Words::builder()
+        .word(
+            Word::other("OVER"),
+            KeywordClass::NonReserved,
+            NamePlaces::except(&[BareAlias]),
+        )
+        .word(
+            Word::other("SELECT"),
+            KeywordClass::Reserved,
+            NamePlaces::only(&[Label, BareAlias]),
+        )
+        .word(
+            Word::other("LEFT"),
+            KeywordClass::Reserved,
+            NamePlaces::only(&[Function, Parameter, Label, BareAlias]),
+        )
+        .build()
+        .unwrap();
+    let may = |word: &str| {
+        [Alias, BareAlias, Label, Parameter, Column].map(|place| words.may_be_name(word, place))
+    };
+    assert_eq!(may("over"), [true, false, true, true, true]);
+    assert_eq!(may("select"), [false, true, true, false, false]);
+    assert_eq!(may("left"), [false, true, true, true, false]);
+    // A word that only labels something names nothing.
+    assert!(words.is_reserved_as_name("select"));
+    assert!(!words.is_reserved_as_name("left") && !words.is_reserved_as_name("over"));
+}
+
+/// Where a name is optional, a reserved word is more likely what follows (`FROM t LEFT JOIN`),
+/// unless the dialect has said of each word whether it may stand there.
+#[test]
+fn a_dialect_that_states_no_optional_names_goes_by_the_class_of_a_word() {
+    let by_class = Words::builder()
+        .word(Keyword::Date, KeywordClass::Reserved, NamePlaces::ANYWHERE)
+        .word(
+            Word::other("OVER"),
+            KeywordClass::NonReserved,
+            NamePlaces::except(&[NamePosition::BareAlias]),
+        )
+        .non_reserved([Word::other("GLOB")])
+        .build()
+        .unwrap();
+    let bare = |words: &Words| {
+        ["date", "over", "glob", "orders"]
+            .map(|word| words.may_be_optional_name(word, NamePosition::BareAlias))
+    };
+    assert_eq!(bare(&by_class), [false, false, true, true]);
+    let by_place = Words::builder()
+        .extends(&by_class)
+        .optional_names(OptionalNames::ByPlace)
+        .build()
+        .unwrap();
+    assert_eq!(bare(&by_place), [true, false, true, true]);
+    // A dialect that extends one that states it has it too.
+    let child = Words::builder().extends(&by_place).build().unwrap();
+    assert_eq!(bare(&child), bare(&by_place));
+}
+
+#[test]
+fn a_dialect_may_limit_the_name_of_a_schema_alone() {
+    let rules = NameRules::builder()
+        .name_depth(NameDepth::UnqualifiedSchema)
+        .build()
+        .unwrap();
+    assert_eq!(
+        rules.most_parts(NamePosition::Schema),
+        Some(std::num::NonZeroU8::MIN)
+    );
+    for place in [
+        NamePosition::Table,
+        NamePosition::Setting,
+        NamePosition::Operand,
+        NamePosition::Function,
+    ] {
+        assert_eq!(rules.most_parts(place), None);
+    }
 }

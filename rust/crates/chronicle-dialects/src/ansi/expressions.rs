@@ -64,6 +64,37 @@ pub(crate) fn parenthesized(p: &mut ParserApi<'_>) -> Parsed {
     })
 }
 
+/// `a [NOT] IN (...)`, from its word, for a dialect whose brackets are the whole right side.
+pub(crate) fn in_brackets(p: &mut ParserApi<'_>) -> Parsed {
+    p.wrap(SyntaxKind::BinaryExpression, |p| {
+        eat(p, Keyword::Not)?;
+        expect(p, Keyword::In)?;
+        parenthesized(p)
+    })
+}
+
+/// `EXISTS (SELECT ...)` and its like: a call by a word that is no function, whose arguments
+/// `arguments` reads, brackets included.
+pub(crate) fn call_by_word<'p>(
+    p: &mut ParserApi<'p>,
+    arguments: impl FnOnce(&mut ParserApi<'p>) -> Parsed,
+) -> Parsed {
+    p.wrap(SyntaxKind::CallExpr, |p| {
+        p.wrap(SyntaxKind::Path, |p| {
+            p.wrap(SyntaxKind::NameRef, ParserApi::bump_name)
+        })?;
+        p.wrap(SyntaxKind::ArgList, arguments)
+    })
+}
+
+/// Fail at an `OVER`, which a call that is no function cannot have.
+pub(crate) fn no_window(p: &mut ParserApi<'_>) -> Parsed {
+    if at(p, Keyword::Over)? {
+        return Err(p.expected(Expectation::Named("the end of the expression".into())));
+    }
+    Ok(())
+}
+
 /// `CAST(x AS type)`.
 #[derive(Debug, Clone, Copy)]
 pub struct Cast;

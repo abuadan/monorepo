@@ -661,15 +661,24 @@ mod tests {
         }
     }
 
-    /// Postgres reads `$1`, so a literal may be a parameter there.
+    /// Postgres reads `$1` where a count stands, and `ansi` with its lexing wherever a literal does.
     #[test]
     fn a_literal_may_be_a_parameter() {
-        for sql in [
-            "SELECT DATE $1",
-            "SELECT INTERVAL $1 DAY",
-            "SELECT a FROM t LIMIT $1",
+        let with_parameters = Dialect::builder("parameters", postgres::lexical())
+            .extends(&ansi::dialect())
+            .build()
+            .unwrap();
+        for (dialect, sql) in [
+            (&with_parameters, "SELECT DATE $1"),
+            (&with_parameters, "SELECT INTERVAL $1 DAY"),
+            (&with_parameters, "SELECT a FROM t LIMIT $1"),
+            (&postgres::dialect(), "SELECT a FROM t LIMIT $1"),
+            (
+                &postgres::dialect(),
+                "SELECT a FROM t FETCH FIRST $1 ROWS ONLY",
+            ),
         ] {
-            let parsed = postgres::dialect().parse(sql);
+            let parsed = dialect.parse(sql);
             assert!(parsed.errors().is_empty(), "{sql}: {:?}", parsed.errors());
             assert_eq!(check(&parsed.syntax()), Ok(()), "{sql}");
         }

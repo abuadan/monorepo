@@ -201,18 +201,20 @@ fn returning_where_an_alias_may_stand_begins_its_clause_in_postgres_and_sqlite()
 #[test]
 fn postgres_and_sqlite_reserve_limit_and_returning() {
     use chronicle_authoring::KeywordClass;
-    for dialect in [postgres::dialect(), sqlite::dialect()] {
-        for (word, source) in [
-            ("LIMIT", "SELECT a AS limit"),
-            ("RETURNING", "SELECT a AS returning"),
-        ] {
+    // After `AS` any word is a label in Postgres.
+    for (dialect, before) in [
+        (postgres::dialect(), "DELETE FROM "),
+        (sqlite::dialect(), "SELECT a AS "),
+    ] {
+        for word in ["LIMIT", "RETURNING"] {
+            let source = format!("{before}{}", word.to_lowercase());
             assert_eq!(
                 dialect.words().keyword_class(word),
                 Some(KeywordClass::Reserved),
                 "{}: {word}",
                 dialect.name()
             );
-            let error = first_error(source, &dialect);
+            let error = first_error(&source, &dialect);
             assert_eq!(
                 error.kind(),
                 &ParseErrorKind::ReservedWordAsName {
@@ -224,7 +226,7 @@ fn postgres_and_sqlite_reserve_limit_and_returning() {
             );
             assert_eq!(
                 error.span(),
-                text_range("SELECT a AS ".len(), source.len()),
+                text_range(before.len(), source.len()),
                 "{}: {source}",
                 dialect.name()
             );

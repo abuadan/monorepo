@@ -34,9 +34,29 @@ struct Entry {
     as_name: NamePlaces,
 }
 
+/// What decides whether a keyword may stand where a name is optional: an alias without `AS`, or a
+/// column's type where a column needs none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum OptionalNames {
+    /// The word's class and its places: a reserved word that may be a name is still more likely what
+    /// follows, such as the next clause (`FROM t LEFT JOIN`). This is what a dialect that states
+    /// nothing has.
+    #[default]
+    ByClass,
+    /// The word's places alone: the dialect says of each word whether it may stand there.
+    ByPlace,
+}
+
+#[derive(PartialEq, Eq)]
+struct WordData {
+    /// Sorted by spelling.
+    entries: Box<[(Box<str>, Entry)]>,
+    optional_names: OptionalNames,
+}
+
 /// A dialect's words, validated once. Cheap to clone (it is reference counted).
 #[derive(Clone, PartialEq, Eq)]
-pub struct Words(Arc<[(Box<str>, Entry)]>);
+pub struct Words(Arc<WordData>);
 
 impl Words {
     /// Start an empty word list.
@@ -45,15 +65,15 @@ impl Words {
     }
 
     fn entry(&self, word: &str) -> Option<Entry> {
-        let index = self
-            .0
+        let entries = &self.0.entries;
+        let index = entries
             .binary_search_by(|(spelling, _)| {
                 spelling
                     .bytes()
                     .cmp(word.bytes().map(|byte| byte.to_ascii_uppercase()))
             })
             .ok()?;
-        self.0.get(index).map(|(_, entry)| *entry)
+        entries.get(index).map(|(_, entry)| *entry)
     }
 
     /// How these words classify `word` (ASCII case-insensitive): `None` if it is not one of them.
@@ -68,10 +88,22 @@ impl Words {
             .is_none_or(|entry| entry.as_name.allows(position))
     }
 
-    /// Whether `word`, written unquoted, cannot be a name anywhere.
+    /// Whether `word`, written unquoted, may be a name at `position` where no name has to stand: an
+    /// alias without `AS`, or a column's type. The dialect says what decides it
+    /// ([`OptionalNames`]).
+    pub fn may_be_optional_name(&self, word: &str, position: NamePosition) -> bool {
+        self.may_be_name(word, position)
+            && match self.0.optional_names {
+                OptionalNames::ByClass => self.keyword_class(word) != Some(KeywordClass::Reserved),
+                OptionalNames::ByPlace => true,
+            }
+    }
+
+    /// Whether `word`, written unquoted, cannot name anything. One that may only label a query's
+    /// column ([`NamePosition::Label`], [`NamePosition::BareAlias`]) names nothing.
     pub fn is_reserved_as_name(&self, word: &str) -> bool {
         self.entry(word)
-            .is_some_and(|entry| entry.as_name == NamePlaces::NOWHERE)
+            .is_some_and(|entry| entry.as_name.name_nothing())
     }
 
     /// Whether `word` is one of these words, reserved or not.
@@ -82,7 +114,7 @@ impl Words {
 
 impl fmt::Debug for Words {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Words({} words)", self.0.len())
+        write!(f, "Words({} words)", self.0.entries.len())
     }
 }
 
@@ -100,6 +132,7 @@ enum Change {
 pub struct WordsBuilder {
     base: Option<Words>,
     changes: Vec<(Word, Change)>,
+    optional_names: Option<OptionalNames>,
 }
 
 impl WordsBuilder {
@@ -113,12 +146,19 @@ impl WordsBuilder {
     /// [`reserve`](Self::reserve), [`non_reserved`](Self::non_reserved) and
     /// [`unreserve`](Self::unreserve) cover a word that is a name nowhere or anywhere; this states
     /// one whose two facts differ from them: Snowflake's `LIMIT`, a non-reserved keyword that still
-    /// cannot be a bare name, or SQLite's `LEFT`, which names anything but a type. Postgres and
-    /// Snowflake state the places of their words in M20-30; until then each word there is a name
-    /// anywhere or nowhere.
+    /// cannot be a bare name, or SQLite's `LEFT`, which names anything but a type. Snowflake
+    /// states the places of its words in M20-30; until then each word there is a name anywhere or
+    /// nowhere.
     pub fn word(mut self, word: impl Into<Word>, class: KeywordClass, as_name: NamePlaces) -> Self {
         self.changes
             .push((word.into(), Change::Declare(Entry { class, as_name })));
+        self
+    }
+
+    /// What decides whether a keyword may stand where a name is optional ([`OptionalNames::ByClass`]
+    /// if neither this nor a base states it).
+    pub fn optional_names(mut self, optional_names: OptionalNames) -> Self {
+        self.optional_names = Some(optional_names);
         self
     }
 
@@ -171,7 +211,7 @@ impl WordsBuilder {
         let mut words: BTreeMap<Box<str>, Entry> = self
             .base
             .iter()
-            .flat_map(|base| base.0.iter().cloned())
+            .flat_map(|base| base.0.entries.iter().cloned())
             .collect();
         let mut seen = BTreeSet::new();
         for (word, change) in self.changes {
@@ -194,7 +234,11 @@ impl WordsBuilder {
                 }
             }
         }
-        Ok(Words(words.into_iter().collect()))
+        let inherited = self.base.map(|base| base.0.optional_names);
+        Ok(Words(Arc::new(WordData {
+            entries: words.into_iter().collect(),
+            optional_names: self.optional_names.or(inherited).unwrap_or_default(),
+        })))
     }
 }
 

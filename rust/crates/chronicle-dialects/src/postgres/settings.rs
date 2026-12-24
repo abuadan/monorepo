@@ -8,19 +8,19 @@
 //! setting    = "TIME" "ZONE" ( "LOCAL" | "DEFAULT" | interval | value )
 //!            | "SESSION" "AUTHORIZATION" ( "DEFAULT" | string | role )
 //!            | "ROLE" ( string | role ) | "SCHEMA" string | "NAMES" [ string | "DEFAULT" ]
-//!            | path ( "TO" | "=" ) ( "DEFAULT" | value { "," value } )
+//!            | path ( "TO" | "=" ) ( "DEFAULT" | "NULL" | value { "," value } )
 //! show       = "SHOW" ( "ALL" | "TIME" "ZONE" | "SESSION" "AUTHORIZATION"
 //!            | "TRANSACTION" "ISOLATION" "LEVEL" | path )
 //! ```
 
 use super::parts::{
-    EQ, at_phrase, begins, eat_phrase, expect_phrase, refer_path, role, string, value,
+    EQ, at_phrase, begins, eat_phrase, eat_string, expect_phrase, refer, refer_path, string, value,
 };
 use super::transactions::transaction_modes;
 use super::words::{word, words};
 use crate::ansi::parts::{Parsed, eat_any, expect_any, list};
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
-use chronicle_authoring::spec::{NamePosition, Terminal};
+use chronicle_authoring::spec::NamePosition;
 
 /// `SET`: a setting, the session's role, or how a transaction runs. The `SET` of an `UPDATE` is a
 /// clause of that statement.
@@ -85,13 +85,13 @@ pub(super) fn setting(p: &mut ParserApi<'_>) -> Parsed {
             return string(p);
         }
         if p.eat(word!("NAMES"))? {
-            let _encoding = p.eat(&Terminal::Literal)? || p.eat(word!("DEFAULT"))?;
+            let _encoding = eat_string(p)? || p.eat(word!("DEFAULT"))?;
             return Ok(());
         }
     }
-    refer_path(p, "a setting name")?;
+    refer_path(p, NamePosition::Setting)?;
     expect_any(p, &[word!("TO").clone(), EQ])?;
-    if p.eat(word!("DEFAULT"))? {
+    if eat_any(p, words!["DEFAULT", "NULL"])? {
         return Ok(());
     }
     list(p, value)
@@ -115,10 +115,10 @@ fn default_or_role(p: &mut ParserApi<'_>) -> Parsed {
 }
 
 fn string_or_role(p: &mut ParserApi<'_>) -> Parsed {
-    if p.eat(&Terminal::Literal)? {
+    if eat_string(p)? {
         return Ok(());
     }
-    role(p)
+    refer(p, "a role name")
 }
 
 /// `SHOW`.
@@ -143,7 +143,7 @@ impl SyntaxHook for Show {
                     return Ok(());
                 }
             }
-            refer_path(p, "a setting name")
+            refer_path(p, NamePosition::Setting)
         })
     }
 }

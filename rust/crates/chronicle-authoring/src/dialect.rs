@@ -35,7 +35,7 @@
 
 use chronicle_language::{
     DialectLabel, Fold, KeywordClass, NameDepth, NamePlaces, NameRules, NameRulesBuilder,
-    NameRulesError, TypeArguments, TypeNames, TypeSpellings, TypeSpellingsBuilder,
+    NameRulesError, OptionalNames, TypeArguments, TypeNames, TypeSpellings, TypeSpellingsBuilder,
     TypeSpellingsError, Words, WordsBuilder, WordsError,
 };
 use chronicle_lexer::IdentifierQuote;
@@ -490,6 +490,13 @@ impl DialectBuilder {
         self
     }
 
+    /// What decides whether a keyword may stand where a name is optional: an alias without `AS`, or a
+    /// column's type (inherited when not set, and [`OptionalNames::ByClass`] when no base sets it).
+    pub fn optional_names(mut self, optional_names: OptionalNames) -> Self {
+        self.words = self.words.optional_names(optional_names);
+        self
+    }
+
     /// Name a prefixed word: `name` is how rules refer to a `PrefixedWord` token with `prefix`
     /// (`stage` for `@stage`). The prefix must be one of the dialect's word prefixes.
     pub fn token_form(mut self, name: Name, prefix: Symbol) -> Self {
@@ -522,7 +529,7 @@ impl DialectBuilder {
     }
 
     /// State what a string with a hex prefix holds (inherited when not set, and
-    /// [`HexStrings::AnyDigits`] when no base sets it: Postgres and Snowflake state theirs in
+    /// [`HexStrings::AnyDigits`] when no base sets it: Snowflake states its own in
     /// M20-30).
     pub fn hex_strings(mut self, holds: HexStrings) -> Self {
         self.syntax = self.syntax.hex_strings(holds);
@@ -601,14 +608,14 @@ impl DialectBuilder {
     }
 
     /// How a type that no spelling names may be written (inherited when not set, and
-    /// [`TypeNames::Qualified`] when no base sets it: Postgres and Snowflake state theirs in M20-30).
+    /// [`TypeNames::Qualified`] when no base sets it: Snowflake states its own in M20-30).
     pub fn type_names(mut self, names: TypeNames) -> Self {
         self.types = self.types.names(names);
         self
     }
 
     /// What the brackets after a type hold (inherited when not set, and
-    /// [`TypeArguments::BySpelling`] when no base sets it: Postgres and Snowflake state theirs in
+    /// [`TypeArguments::BySpelling`] when no base sets it: Snowflake states its own in
     /// M20-30).
     pub fn type_arguments(mut self, arguments: TypeArguments) -> Self {
         self.types = self.types.arguments(arguments);
@@ -635,7 +642,7 @@ impl DialectBuilder {
     }
 
     /// Whether the grammar holds names to the most parts they may have (inherited when not set, and
-    /// [`NameDepth::Any`] when no base sets it: Postgres and Snowflake state theirs in M20-30).
+    /// [`NameDepth::Any`] when no base sets it: Snowflake states its own in M20-30).
     pub fn name_depth(mut self, depth: NameDepth) -> Self {
         self.name_rules = self.name_rules.name_depth(depth);
         self
@@ -744,7 +751,7 @@ impl DialectBuilder {
 
     /// Put `hook` in the place of a hook the base has: `.replace::<ansi::Fetch>(Fetch)`. It is chosen
     /// where that one was, by its own first words, and owns the clauses that one owned. Whatever
-    /// names the replaced type then means this one: [`ParserApi::clause`](crate::hook::ParserApi),
+    /// names the replaced type then means this one: [`ParserApi::node`](crate::hook::ParserApi),
     /// [`After`](crate::hook::After), the owner of a slot set.
     pub fn replace<Replaced: SyntaxHook>(mut self, hook: impl SyntaxHook) -> Self {
         self.syntax = self.syntax.replace::<Replaced>(hook);

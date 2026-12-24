@@ -25,7 +25,7 @@ mod operators;
 pub(crate) mod parts;
 pub(crate) mod query;
 pub(crate) mod schema_statements;
-mod tables;
+pub(crate) mod tables;
 mod types;
 pub(crate) mod window;
 pub(crate) mod words;

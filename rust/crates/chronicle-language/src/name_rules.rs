@@ -42,8 +42,11 @@ pub enum QuotedName {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NameDepth {
     /// It does not: a name of any number of parts parses. This is what a dialect that states
-    /// nothing has; Postgres and Snowflake state theirs in M20-30.
+    /// nothing has; Snowflake states its own in M20-30.
     Any,
+    /// Only a schema's name, which has one part. Any other name may have any number, as in
+    /// Postgres, where the grammar takes `a.b.c.d` for a table and the binder refuses it.
+    UnqualifiedSchema,
     /// It does. A table's name has at most [`NameRules::name_parts`], a column's one more, and a
     /// function's as many as given here.
     Limited { function: NonZeroU8 },
@@ -91,8 +94,12 @@ impl NameRules {
     /// ([`NameDepth::Any`]). A type's name is not a matter of these rules but of
     /// [`TypeSpellings`](crate::TypeSpellings), so it has no limit here.
     pub fn most_parts(&self, position: NamePosition) -> Option<NonZeroU8> {
-        let NameDepth::Limited { function } = self.0.name_depth else {
-            return None;
+        let function = match self.0.name_depth {
+            NameDepth::Any => return None,
+            NameDepth::UnqualifiedSchema => {
+                return (position == NamePosition::Schema).then_some(NonZeroU8::MIN);
+            }
+            NameDepth::Limited { function } => function,
         };
         // `build` refuses 0 parts.
         let relation = NonZeroU8::new(self.0.name_parts)?;
@@ -106,9 +113,12 @@ impl NameRules {
                 Some(NonZeroU8::new(relation.get() - 1).unwrap_or(NonZeroU8::MIN))
             }
             NamePosition::Function => Some(function),
-            NamePosition::Alias | NamePosition::CteName | NamePosition::Window => {
-                Some(NonZeroU8::MIN)
-            }
+            NamePosition::Alias
+            | NamePosition::BareAlias
+            | NamePosition::Label
+            | NamePosition::CteName
+            | NamePosition::Window
+            | NamePosition::Parameter => Some(NonZeroU8::MIN),
             NamePosition::DataType => None,
         }
     }

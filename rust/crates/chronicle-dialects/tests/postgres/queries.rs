@@ -87,7 +87,7 @@ fn values_and_table_stand_on_either_side_of_a_set_operator() {
 }
 
 /// The `VALUES` of an `INSERT` belongs to the statement, as it does in ANSI: `DEFAULT` is a value
-/// there, and in a query's `VALUES` it is what `ansi` makes of it in any expression: a name.
+/// there, and nothing in a query's `VALUES`, since Postgres reserves the word.
 #[test]
 fn insert_values_is_no_query() {
     assert_eq!(
@@ -98,12 +98,9 @@ fn insert_values_is_no_query() {
             "ValuesClause \"VALUES (1, DEFAULT)\"",
         ]
     );
-    for (source, names) in [
-        ("INSERT INTO t (a) VALUES (1, DEFAULT)", &[][..]),
-        ("VALUES (DEFAULT)", &["DEFAULT"]),
-    ] {
-        assert_eq!(nodes(source, "ColumnRef"), names, "{source}");
-    }
+    let insert = "INSERT INTO t (a) VALUES (1, DEFAULT)";
+    assert_eq!(nodes(insert, "ColumnRef"), [""; 0], "{insert}");
+    fails("VALUES (DEFAULT)", Expectation::Expression, "DEFAULT");
 }
 
 #[test]
@@ -128,11 +125,7 @@ fn table_is_no_name_here() {
         word: "TABLE".into(),
         quote: Some(IdentifierQuote::DoubleQuote),
     };
-    for source in [
-        "CREATE TABLE table (a int)",
-        "SELECT a AS table",
-        "DROP TABLE table",
-    ] {
+    for source in ["CREATE TABLE table (a int)", "DROP TABLE table"] {
         let start = source.rfind("table").unwrap();
         assert_eq!(
             errors(source),
@@ -151,4 +144,6 @@ fn table_is_no_name_here() {
         );
     }
     assert!(!errors("SELECT table FROM t").is_empty());
+    // After `AS` nothing else can come, so any word is a label there.
+    assert_eq!(nodes("SELECT a AS table", "Alias"), ["AS table"]);
 }

@@ -18,9 +18,10 @@ pub struct DataTypeError {
 /// What is wrong with a data type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DataTypeErrorKind {
-    /// A size is not a whole number, or is below zero: `NUMERIC(1.5)`, `VARCHAR(10K)`,
-    /// `VARCHAR(-1)`.
+    /// A size is not a whole number: `NUMERIC(1.5)`, `VARCHAR(10K)`.
     SizeNotWhole,
+    /// A size is a whole number with a minus: `VARCHAR(-5)`.
+    SizeBelowZero,
     /// A size is larger than Chronicle holds for this type.
     SizeTooLarge { max: u64 },
     /// A size after the last one this type has: the `2` of `VARCHAR(10, 2)`.
@@ -46,6 +47,7 @@ impl fmt::Display for DataTypeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.kind {
             DataTypeErrorKind::SizeNotWhole => f.write_str("a type size must be a whole number"),
+            DataTypeErrorKind::SizeBelowZero => f.write_str("a type size cannot be below zero"),
             DataTypeErrorKind::SizeTooLarge { max } => {
                 write!(f, "a type size is too large: the limit is {max}")
             }
@@ -165,13 +167,14 @@ impl DataType {
             if sizes.len() == max {
                 return Err(error(DataTypeErrorKind::TooManySizes { max }));
             }
-            if sign.is_some() {
-                return Err(error(DataTypeErrorKind::SizeNotWhole));
-            }
-            let value = whole_number(token.text()).map_err(|reason| match reason {
-                WholeNumberError::NotWhole => error(DataTypeErrorKind::SizeNotWhole),
-                WholeNumberError::TooLarge => too_large(),
-            })?;
+            let value = match whole_number(token.text()) {
+                Err(WholeNumberError::NotWhole) => {
+                    return Err(error(DataTypeErrorKind::SizeNotWhole));
+                }
+                _ if sign.is_some() => return Err(error(DataTypeErrorKind::SizeBelowZero)),
+                Err(WholeNumberError::TooLarge) => return Err(too_large()),
+                Ok(value) => value,
+            };
             sizes.push(T::try_from(value).map_err(|_| too_large())?);
         }
         Ok(sizes)

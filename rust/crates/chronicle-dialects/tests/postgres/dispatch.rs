@@ -30,8 +30,8 @@ fn create_or_replace_goes_to_the_kind_of_object() {
             "CreateTrigger",
         ),
     ]);
-    // What no hook knows is still the core statement's, with its error.
-    fails("CREATE OR REPLACE x", one_of(&["TABLE", "VIEW"]), "x");
+    // What no other hook knows is `Create`'s, and of what that reads only a view is replaced.
+    fails("CREATE OR REPLACE x", word("VIEW"), "x");
     fails("CREATE OR x", word("REPLACE"), "x");
 }
 

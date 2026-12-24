@@ -43,3 +43,7 @@ Tests first (conventions.md).
 ## Docs
 
 - design.md "Where the code is today"
+
+## Comments
+
+- 23 December 2026 (30's Answer): the entries under M20-20 in `chronicle-dialects/tests/lists/postgres_accepted_wrongly.sql` are fixed here; also `CREATE TABLE t (LIKE u)` and an index key such as `current_date`. One existing test has a constraint trigger without `FOR EACH ROW`.

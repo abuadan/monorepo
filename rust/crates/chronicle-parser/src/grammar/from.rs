@@ -65,7 +65,7 @@ pub(super) fn parse_table_reference(parser: &mut Parser<'_>) -> Result<(), Parse
         }
         name::parse_path(parser, NamePosition::Table)?;
     }
-    name::parse_opt_alias(parser)?;
+    name::parse_opt_alias(parser, name::Aliased::Table)?;
     parser.finish();
     Ok(())
 }

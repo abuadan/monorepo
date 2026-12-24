@@ -7,20 +7,20 @@ When each part of Chronicle gets built, and where things stand. What Chronicle i
 **Built and verified** (M0 to M5, M6-01, M6-02, M7-01, M20-01, M20-02, M20-04 to M20-06, M20-08 to M20-19, M20-22 to M20-29; tickets in `.scratch/chronicle-archive/`):
 
 - the parser: a lossless Rowan CST with UTF-8 byte spans; a two-stage lexer configured by `LexicalConfig`; a recursive-descent grammar with a Pratt expression parser reading the dialect's operator levels; queries, set operations, CTEs, joins, windows, DML and DDL; multi-statement files with recovery, including after stray punctuation;
-- dialects assembled in `chronicle-authoring` with `Dialect::builder` from language data (`chronicle-language`) and a `Syntax` the parser validates, with no default base and typed syntax hooks at ten places; `chronicle-dialects` with ANSI built from hooks (`ansi`, which Postgres and Snowflake extend), a minimal Postgres and Snowflake, and SQLite, which extends nothing; the conformance harness in `chronicle-dialect-testing`;
+- dialects assembled in `chronicle-authoring` with `Dialect::builder` from language data (`chronicle-language`) and a `Syntax` the parser validates, with no default base and typed syntax hooks at ten places; `chronicle-dialects` with ANSI built from hooks (`ansi`, which Snowflake extends), a minimal Snowflake, and Postgres and SQLite, which extend nothing; the conformance harness in `chronicle-dialect-testing`;
 - typed CST views, one diagnostic model with suggestions, `chronicle check`, and `chronicle_cli::run` for a binary with dialects of its own;
 - the owned AST of queries and of the statements `ansi` parses, with a node and an effect for the other core statements, visitors and written equality; every part of a query no analysis reads is counted as not checked, and so is every other statement but `CREATE TABLE`, which is bound in part;
 - the first catalog and binder: table references in one file or piece of SQL resolve against the tables it creates, with `ObjectKey`s, names compared by folded parts, and "did you mean" help.
 
-**Parse coverage** is partial. Measured on 23 December 2026 over the sqlparser-rs corpus (D86), a statement being accepted when it parses without a diagnostic: Postgres 81 of 207 (`postgres`), Snowflake 29 of 278 (`snowflake`), and, parsed with `ansi` until they have dialects, BigQuery 2 of 40, Databricks 5 of 45 and Hive 6 of 45; 123 of 615 in all. Over the frozen corpus of real-world Postgres (M20-18), 1,405 of 1,945 statements parse (72.2%), up from M20's starting point of 780 (40.1%); its floor is 95%. `ON CONFLICT`, `DISTINCT ON`, `ILIKE` and `RETURNING *` do not parse in Postgres yet. [conventions.md](conventions.md) ("Verify") has the command that measures these again.
+**Parse coverage** is partial. Measured on 23 December 2026 over the sqlparser-rs corpus (D86), a statement being accepted when it parses without a diagnostic: Postgres 80 of 207 (`postgres`), Snowflake 29 of 278 (`snowflake`), and, parsed with `ansi` until they have dialects, BigQuery 2 of 40, Databricks 5 of 45 and Hive 6 of 45; 122 of 615 in all. Over the frozen corpus of real-world Postgres (M20-18), 1,405 of 1,945 statements parse (72.2%), up from M20's starting point of 780 (40.1%); its floor is 95%. `ON CONFLICT`, `DISTINCT ON`, `ILIKE` and `RETURNING *` do not parse in Postgres yet. [conventions.md](conventions.md) ("Verify") has the command that measures these again.
 
 **Verification** (the rule is in [conventions.md](conventions.md)) was met in the real repository workspace with Rust 1.100.1 (checked 23 December 2026):
 
 - `cargo build --locked --all-targets`: no warnings; `rust/Cargo.lock` is current.
-- `cargo test --locked`: 1,084 tests in 63 test binaries (unit, integration and doc tests) pass.
+- `cargo test --locked`: 1,130 tests in 67 test binaries (unit, integration and doc tests) pass.
 - `cargo clippy --locked --all-targets -- -D warnings`: clean, with the workspace lints inherited.
 - `cargo doc --locked --no-deps`: no warnings.
-- `bazel test //rust/crates/...`: 46 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
+- `bazel test //rust/crates/...`: 50 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
 
 Known gap: Bazel's clippy check does not cover `cargo_build_script` targets (`chronicle-language/build.rs`); `cargo clippy` does.
 
@@ -31,9 +31,9 @@ Re-run before quoting these counts.
 | Today | Decided | Fixed in |
 |---|---|---|
 | Snowflake's `QUALIFY` and `@stage` go through a `Rule` interpreter linked by name strings | typed hooks (D73) | M20 (03) |
-| Postgres and Snowflake extend `ansi`, so they accept what it accepts | each lists its own words, operators and constructs (D74) | M20 (30) |
-| in every dialect but SQLite, a word is blocked as a name everywhere or nowhere; in all of them an alias without `AS` is decided by the keyword's class | a dialect says where each word may be a name (D73, D82) | M20 (30) |
-| no list of SQL that must stay rejected, nor of SQL accepted wrongly | both kept as data, one of each per dialect (D86) | M20 (30) |
+| Snowflake extends `ansi`, so it accepts what `ansi` accepts | each dialect lists its own words, operators and constructs (D74) | M20 (30) |
+| in `ansi` and Snowflake, a word is blocked as a name everywhere or nowhere; in every dialect but Postgres, an alias without `AS` is decided by the keyword's class | a dialect says where each word may be a name (D73, D82) | M20 (30) |
+| Snowflake has no list of SQL that must stay rejected, nor of SQL accepted wrongly | both kept as data, one of each per dialect (D86) | M20 (30) |
 | the parsing functions `ansi`'s hooks are built from are private to `chronicle-dialects` | public, for a dialect in any crate (D74) | M20 (03) |
 | valid SQL a dialect is known not to read is reported as a syntax error | reported as not supported yet (D93) | M20 (31) |
 | there is no `Lowering`: lowering has no dialect hooks | `Lowering` in the AST layer, owned by dialect hooks (D21, D90) | M20 (07) |
@@ -148,15 +148,16 @@ Current behaviour that is wrong and not settled by a decision.
 
 | Gap | Fixed in |
 |---|---|
-| The ANSI grammar accepts Postgres's `x::type` cast in every dialect. | M20-30 (Postgres and Snowflake state their own levels), then M20-03 (it leaves `ansi`) |
+| The ANSI grammar accepts Postgres's `x::type` cast in every dialect. | M20-30 part 2 (Snowflake states its own levels), then M20-03 (it leaves `ansi`) |
 | A `U&` escape that names a surrogate is an error in every dialect, but Postgres accepts a surrogate pair (`U&'\D83D\DE00'`) as one character, so that is a false error in Postgres. | not yet planned (needs a ruling: a declared choice) |
 | Where a dialect declares `[` both as a name quote and as a symbol, the lexer decides by the character before it: a subscript after a name, digit, quote, `)` or `]`, a quote elsewhere. So `SELECT[Name]` reads a subscript, `1[x]` reads a subscript where it means a renamed column, and `arr [1]` reads a quote. No built-in dialect declares both (SQLite only quotes; Postgres and Snowflake only subscript). The fix needs the grammar to decide, because only it knows keyword from name (D91). | not yet planned (before a dialect declares both) |
-| The shared type catalog reaches every dialect and a dialect cannot remove a type: Postgres and Snowflake accept `BLOB` (`BLOB` was added for M20-24; `BYTEA`, `TEXT` and `BOOL` leak the same way). A test pins it. | M20-30 |
+| The shared type catalog reaches every dialect and a dialect cannot remove a type: Snowflake accepts `BLOB` (`BLOB` was added for M20-24; `BYTEA`, `TEXT` and `BOOL` leak the same way). In Postgres it is an unknown type's name. A test pins it. | M20-30 |
 | A size argument takes a large-object length (`10K`) for any type: `INTEGER(10K)` and `VARCHAR(10K)` parse (they did before M20-24, which narrowed only value positions). Every known type also takes two sizes (`VARCHAR(10, 2)`), because SQLite allows it, any number (`NUMERIC(1.5)`), and in SQLite a sign (`VARCHAR(-1)`). `DataType::logical` reports these for decimal and text types, but nothing the user runs calls it yet. Needs a per-type size rule. | M23 |
 | `Display`, `Clone`, `==`, `Hash` and `Debug` of a logical type (`chronicle_types::DataType`) overflow the stack when it nests about 5,000 levels deep. Reading it from the tree and freeing it are safe, and no command calls the rest. | M23 (the type is rewritten) |
 | The ANSI grammar accepts `IF [NOT] EXISTS` guards in every dialect; they are not ANSI SQL (Postgres calls them an extension; checked 14 December 2026). | M26 (each dialect declares its guard forms) |
 | `ansi` accepts `LIMIT` and `RETURNING`, which are not ANSI SQL. | M20-03 |
-| Postgres and Snowflake accept every ANSI expression form, with those they lack (`STRUCT(..)` in Postgres). | M20-30 |
+| Snowflake accepts every ANSI expression form, with those it lacks. | M20-30 |
+| A test after `IS DISTINCT FROM` (`a IS DISTINCT FROM b IS NULL`) is accepted in Postgres, which rejects it: the parser asks for associativity of operators with two operands alone. | M20-32 |
 | `sqlite` reads `TRUE` and `FALSE` as booleans always, but in SQLite a column of that name wins, so `SELECT true FROM t` can mean the column. | not yet planned (only binding knows the columns, M22) |
 | `snowflake` accepts `x IS UNKNOWN` through `ansi`; it does not document it. | M20-30 |
 | SQLite lacks, among others, `INSERT OR REPLACE`, `ON CONFLICT`, `WITHOUT ROWID`, `@name`/`$name` parameters, string aliases, `LIMIT a, b`, `INSERT INTO t AS x`, `ISNULL`/`NOTNULL`/`NOT NULL`, `==`, `a IN ()`, `a IN f(1)`, `FROM (t)`, `FROM ((SELECT ..))`, `OVER (w ..)`, `EXCLUDE`, `FILTER`, `VALUES` queries, `WITH` before `INSERT`, `RETURNING *` and aliases, `CAST(a AS)`, unknown types of several words, `ALTER COLUMN .. NOT NULL`, `DROP CONSTRAINT`, `CONSTRAINT k` on a column, `DEFAULT now`, `UPDATE .. SET (a, b) =`, `COLLATE`, bit operators, `INDEXED BY`, table functions, `EXPLAIN`, a bare alias `window` or `over`, `count(DISTINCT)`, `GLOB .. ESCAPE`, `a BETWEEN 1 = 1 AND 2`, `PRAGMA x = "a"`, `FROM t, t u ON 1`, `UPDATE .. FROM t u JOIN ..`, `INTEGER[3]`, a string as a name anywhere (`FROM 's'`), `REPLACE INTO`, `BEGIN` and `COMMIT`, `CREATE INDEX`, `UPDATE` and `DELETE` with `LIMIT`. | later |

@@ -1778,11 +1778,17 @@ macro_rules! repeats {
 
 repeats!(Again, "AGAIN", |p| p.query());
 repeats!(Listed, "LISTED", |p| p.table_references());
-repeats!(Itself, "ITSELF", |p| p.clause::<Itself>().map(|_| ()));
+repeats!(Itself, "ITSELF", |p| {
+    let clause = p.node::<Itself>()?;
+    p.clause_of(clause).map(|_| ())
+});
 // Each owns the slot set the other stands in.
 repeats!(Ping, "PING", |p| p.clauses());
 repeats!(Pong, "PONG", |p| p.clauses());
-repeats!(Rally, "RALLY", |p| p.clause::<Ping>().map(|_| ()));
+repeats!(Rally, "RALLY", |p| {
+    let clause = p.node::<Ping>()?;
+    p.clause_of(clause).map(|_| ())
+});
 // Out of the brackets and in again, through a clause, a table and a query term.
 repeats!(Bare, "BARE", |p| p.query());
 

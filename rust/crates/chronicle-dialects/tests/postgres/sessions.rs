@@ -49,7 +49,7 @@ fn a_broken_set_says_what_it_needed() {
             .into(),
         )
     };
-    fails("SET", named("a setting name"), "");
+    fails("SET", Expectation::Name(NamePosition::Setting), "");
     fails("SET a", to(), "");
     fails("SET a 1", to(), "1");
     fails("SET a =", Expectation::LiteralOrWord, "");
@@ -76,7 +76,7 @@ fn show_names_a_setting() {
         ],
     );
     assert_eq!(parts("SHOW a.b"), ["Path \"a.b\""]);
-    fails("SHOW", named("a setting name"), "");
+    fails("SHOW", Expectation::Name(NamePosition::Setting), "");
     fails("SHOW a b", statement_end(), "b");
 }
 

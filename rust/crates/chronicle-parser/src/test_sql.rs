@@ -143,7 +143,7 @@ construct!(
             p.brackets(ParserApi::query)?;
         }
         p.query_body()?;
-        p.clause::<OrderBy>()?;
+        p.clause_of(p.node::<OrderBy>()?)?;
         Ok(())
     }
 );

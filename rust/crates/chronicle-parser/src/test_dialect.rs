@@ -7,7 +7,10 @@ use crate::names::Name;
 use crate::operator_form::{Symbol, Word};
 use crate::spec::{ClauseSpec, FormSpec, Separator, SourceSpec};
 use crate::{Syntax, SyntaxBuilder, SyntaxError};
-use chronicle_language::{DialectLabel, NameRulesBuilder, TypeSpellingsBuilder, WordsBuilder};
+use chronicle_language::{
+    DialectLabel, KeywordClass, NamePlaces, NameRulesBuilder, OptionalNames, TypeSpellingsBuilder,
+    WordsBuilder,
+};
 use chronicle_lexer::LexicalConfig;
 
 pub(crate) struct TestDialect {
@@ -52,6 +55,21 @@ impl TestDialect {
         W: Into<Word>,
     {
         self.words = self.words.non_reserved(words);
+        self
+    }
+
+    pub(crate) fn word(
+        mut self,
+        word: impl Into<Word>,
+        class: KeywordClass,
+        as_name: NamePlaces,
+    ) -> Self {
+        self.words = self.words.word(word, class, as_name);
+        self
+    }
+
+    pub(crate) fn optional_names(mut self, optional_names: OptionalNames) -> Self {
+        self.words = self.words.optional_names(optional_names);
         self
     }
 

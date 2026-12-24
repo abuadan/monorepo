@@ -340,7 +340,7 @@ fn errors_of_postgres_say_what_was_needed() {
         ),
         (
             "SELECT a FROM t FETCH FIRST 5 PERCENT ROWS ONLY",
-            "30..37 unexpected_token: expected one of `ROW`, `ROWS`, found keyword `PERCENT`",
+            "30..37 unexpected_token: expected one of `ROW`, `ROWS`, found `PERCENT`",
         ),
         (
             "SELECT a FROM t FETCH FIRST 1 + 2 ROWS ONLY",

@@ -45,6 +45,24 @@ rust_binary(
     ],
 )
 
+# What a dialect makes of many statements, for chronicle-dialects/checks.
+rust_binary(
+    name = "verdicts",
+    srcs = ["src/bin/verdicts.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        "//rust/crates/chronicle",
+        "//rust/crates/chronicle-dialects",
+    ],
+)
+
+rust_test(
+    name = "verdicts_test",
+    crate = ":verdicts",
+    lint_config = ":lints",
+)
+
 rust_test(
     name = "chronicle_benchmark_test",
     compile_data = glob(["corpus/licenses/*.txt"]),

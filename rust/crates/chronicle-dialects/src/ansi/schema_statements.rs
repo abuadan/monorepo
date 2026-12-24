@@ -172,28 +172,38 @@ fn alter_action(p: &mut ParserApi<'_>) -> Parsed {
         return table_element(p, &DEFINITIONS);
     }
     if eat(p, Keyword::Drop)? {
-        eat(p, Keyword::Column)?;
-        if_exists(p)?;
-        p.name(NamePosition::Column)?;
-        eat_any(p, &DROP_BEHAVIOR)?;
-        return Ok(());
+        return drop_column(p);
     }
     if p.eat(&rename)? {
         return rename_action(p);
     }
     if eat(p, Keyword::Alter)? {
-        eat(p, Keyword::Column)?;
-        p.name(NamePosition::Column)?;
-        if eat(p, Keyword::Set)? {
-            p.expect(&Terminal::Word(word!("DATA")))?;
-        }
-        p.expect(&Terminal::Word(word!("TYPE")))?;
-        return p.data_type();
+        return retype_column(p);
     }
     Err(expected_any(
         p,
         &[add, Keyword::Drop.into(), rename, Keyword::Alter.into()],
     ))
+}
+
+/// After `DROP`: a column.
+pub(crate) fn drop_column(p: &mut ParserApi<'_>) -> Parsed {
+    eat(p, Keyword::Column)?;
+    if_exists(p)?;
+    p.name(NamePosition::Column)?;
+    eat_any(p, &DROP_BEHAVIOR)?;
+    Ok(())
+}
+
+/// After `ALTER`: a column and its new type.
+pub(crate) fn retype_column(p: &mut ParserApi<'_>) -> Parsed {
+    eat(p, Keyword::Column)?;
+    p.name(NamePosition::Column)?;
+    if eat(p, Keyword::Set)? {
+        p.expect(&Terminal::Word(word!("DATA")))?;
+    }
+    p.expect(&Terminal::Word(word!("TYPE")))?;
+    p.data_type()
 }
 
 /// After `RENAME`: a new name for the table, or a column and its new name.
@@ -222,6 +232,8 @@ pub(crate) fn if_exists(p: &mut ParserApi<'_>) -> Parsed {
 
 /// The parts of a column or a constraint that a dialect may read its own way.
 pub(crate) struct Definitions {
+    /// What follows a column's name: its type, if it has one.
+    pub(crate) column_type: Part,
     /// What follows `DEFAULT`.
     pub(crate) default_value: Part,
     /// The table after `REFERENCES`.
@@ -231,12 +243,21 @@ pub(crate) struct Definitions {
 }
 
 const DEFINITIONS: Definitions = Definitions {
+    column_type: optional_type,
     default_value: |p| p.expr(),
     referenced_table,
     key_column: |p| p.name(NamePosition::Column),
 };
 
-fn referenced_table(p: &mut ParserApi<'_>) -> Parsed {
+/// The type of a column that needs none.
+pub(crate) fn optional_type(p: &mut ParserApi<'_>) -> Parsed {
+    if p.at_data_type()? {
+        p.data_type()?;
+    }
+    Ok(())
+}
+
+pub(crate) fn referenced_table(p: &mut ParserApi<'_>) -> Parsed {
     p.name_path(NamePosition::Table)
 }
 
@@ -262,7 +283,7 @@ pub(crate) fn at_table_constraint(p: &mut ParserApi<'_>) -> Result<bool, Reporte
 }
 
 /// One entry of a table's definition: a constraint of the table, or a column.
-fn table_element(p: &mut ParserApi<'_>, own: &Definitions) -> Parsed {
+pub(crate) fn table_element(p: &mut ParserApi<'_>, own: &Definitions) -> Parsed {
     if at_table_constraint(p)? {
         return table_constraint(p, own);
     }
@@ -277,13 +298,18 @@ fn table_element(p: &mut ParserApi<'_>, own: &Definitions) -> Parsed {
 pub(crate) fn column_definition(p: &mut ParserApi<'_>, own: &Definitions) -> Parsed {
     p.wrap(SyntaxKind::ColumnDef, |p| {
         p.define_name(NamePosition::Column)?;
-        if p.at_data_type()? {
-            p.data_type()?;
-        }
+        (own.column_type)(p)?;
         while at_column_constraint(p)? {
             p.wrap(SyntaxKind::Constraint, |p| column_constraint(p, own))?;
         }
         Ok(())
+    })
+}
+
+/// A column that is a name alone: one of a view's.
+pub(crate) fn bare_column(p: &mut ParserApi<'_>) -> Parsed {
+    p.wrap(SyntaxKind::ColumnDef, |p| {
+        p.define_name(NamePosition::Column)
     })
 }
 

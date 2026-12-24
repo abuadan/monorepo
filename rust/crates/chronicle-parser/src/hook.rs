@@ -36,7 +36,7 @@
 //!   come back to itself, so one that recurses through its [`ParserApi`] fails with
 //!   `NestingTooDeep` instead of overflowing the stack. An expression, a query term, a data type and
 //!   [`ParserApi::brackets`] always count. [`ParserApi::query`], [`ParserApi::table_reference`],
-//!   [`ParserApi::table_references`], [`ParserApi::clause`] and [`ParserApi::clauses`] count when
+//!   [`ParserApi::table_references`], [`ParserApi::clause_of`] and [`ParserApi::clauses`] count when
 //!   they go no further into a query than the hook's own place, unless the hook has already counted
 //!   a level around them. [`ParserApi::wrap`] counts past the first [`UNCOUNTED_NODES`] nodes open
 //!   inside one another. A hook whose own code recurses through none of them is not counted.
@@ -564,8 +564,8 @@ impl ParserApi<'_> {
         self.build(|parser| crate::grammar::hook_name(parser, spec))
     }
 
-    /// Parse an alias if one follows: a name after the dialect's alias word, or a bare name that is
-    /// not the start of the next clause or join.
+    /// Parse the alias of a query's column if one follows: a name after the dialect's alias word, or
+    /// a bare name that is not the start of the next clause or join. A table's the engine reads.
     pub fn alias(&mut self) -> Result<(), Reported> {
         self.build(crate::grammar::hook_alias)
     }
@@ -647,17 +647,19 @@ impl ParserApi<'_> {
         self.enter(Depth::Table, crate::grammar::hook_table_references)
     }
 
-    /// Parse the clause of the hook `H` if it comes next, and say whether it did: a clause of
-    /// another construct's slot set that can stand here too, such as `ORDER BY` after a set
-    /// operation. One that fails is reported and skipped up to the next clause. A hook the dialect
-    /// does not register is never there.
-    pub fn clause<H: SyntaxHook>(&mut self) -> Result<bool, Reported> {
-        let Some(slot) = self.parser.syntax().hook(HookType::of::<H>()) else {
-            return Ok(false);
-        };
+    /// Parse the clause that builds a node of `kind` if one comes next, and say whether it did: a
+    /// clause of another construct's slot set that can stand here too, such as `ORDER BY` after a set
+    /// operation. One that fails is reported and skipped up to the next clause.
+    ///
+    /// The clause is whichever the dialect lists for that kind, so a dialect's own `FETCH` is found
+    /// where another's was. A hook with a node kind of its own is asked for by
+    /// `p.clause_of(p.node::<H>()?)`. A kind that no clause of the dialect builds is never there: the
+    /// answer is `false`, as it is for a clause that does not come next, and not an error, so that one
+    /// hook can serve dialects with and without the clause.
+    pub fn clause_of(&mut self, kind: SyntaxKind) -> Result<bool, Reported> {
         let before = self.parser.position();
         self.enter(Depth::Clause, |parser| {
-            crate::grammar::hook_clause(parser, slot)
+            crate::grammar::hook_clause_of(parser, kind)
         })?;
         Ok(self.parser.position() != before)
     }
@@ -835,7 +837,38 @@ pub struct HookSlot {
     place: HookPlace,
     hook: Arc<dyn SyntaxHook>,
     first_words: FirstWords,
+    begins: Beginnings,
     kind: HookKind,
+}
+
+/// A set that holds the first terminal of each way a hook begins, and rules a hook out by one bit of the
+/// next token. Tokens that no way begins with can be in it; one that a way does begin with always
+/// is.
+#[derive(Debug, Clone, Copy)]
+struct Beginnings(u128);
+
+impl Beginnings {
+    fn of(words: &FirstWords) -> Self {
+        let firsts = words.ways().iter().filter_map(|way| way.first());
+        Self(firsts.fold(0, |set, first| {
+            set | match first {
+                Terminal::Word(word) => Self::bit(word.text()),
+                Terminal::Symbol(symbol) => Self::bit(symbol.text()),
+                // Told by the token's shape and not by its text.
+                Terminal::Token(_) | Terminal::Literal => u128::MAX,
+            }
+        }))
+    }
+
+    /// The bit of a word in any case, or of a symbol: its length and first letter choose it.
+    fn bit(text: &str) -> u128 {
+        let first = text.as_bytes().first().map_or(0, u8::to_ascii_lowercase);
+        1 << ((usize::from(first) + 11 * text.len()) % 128)
+    }
+
+    fn may_hold(self, text: &str) -> bool {
+        self.0 & Self::bit(text) != 0
+    }
 }
 
 /// The node kind a hook builds.
@@ -854,10 +887,12 @@ impl HookSlot {
 
     /// The slot of `hook`, whose type is `hook_type`.
     pub(crate) fn of(hook_type: HookType, hook: Arc<dyn SyntaxHook>, place: HookPlace) -> Self {
+        let first_words = hook.first_words();
         Self {
             hook_type,
             place,
-            first_words: hook.first_words(),
+            begins: Beginnings::of(&first_words),
+            first_words,
             kind: hook
                 .core_kind()
                 .map_or(HookKind::Own(SyntaxKind::Error), HookKind::Core),
@@ -891,6 +926,16 @@ impl HookSlot {
     /// The ways the hook begins as dispatch keys, in the form the engine chooses forms by.
     pub fn dispatch(&self) -> &[Vec<Terminal>] {
         self.first_words.ways()
+    }
+
+    /// The ways that can begin with the token `text`: all of [`dispatch`](Self::dispatch), or none
+    /// if it is cheap to tell that none does.
+    pub(crate) fn dispatch_at(&self, text: &str) -> &[Vec<Terminal>] {
+        if self.begins.may_hold(text) {
+            self.dispatch()
+        } else {
+            &[]
+        }
     }
 
     /// The words the hook can begin with. A way that begins with a symbol or a token form has none.

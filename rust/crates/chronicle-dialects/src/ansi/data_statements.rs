@@ -41,30 +41,41 @@ impl SyntaxHook for Insert {
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        insert(p, default_or_expr)
+        insert(p, default_or_expr, DefaultValues::AfterColumns)
     }
 }
 
+/// Where `DEFAULT VALUES` stands in an `INSERT`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DefaultValues {
+    /// After the columns too: `INSERT INTO t (a) DEFAULT VALUES`.
+    AfterColumns,
+    /// Only where no columns are listed.
+    WithoutColumns,
+}
+
 /// `INSERT INTO t ...`, where each value of a `VALUES` row is a `value`.
-pub(crate) fn insert(p: &mut ParserApi<'_>, value: Part) -> Parsed {
+pub(crate) fn insert(p: &mut ParserApi<'_>, value: Part, defaults: DefaultValues) -> Parsed {
     p.wrap(SyntaxKind::InsertStatement, |p| {
         expect(p, Keyword::Insert)?;
         expect(p, Keyword::Into)?;
         p.name_path(NamePosition::Table)?;
-        if at_column_names(p)? {
+        let columns = at_column_names(p)?;
+        if columns {
             column_names(p)?;
         }
+        let defaults = !columns || defaults == DefaultValues::AfterColumns;
         if at(p, Keyword::Values)? {
             values(p, value)?;
-        } else if eat(p, Keyword::Default)? {
+        } else if defaults && eat(p, Keyword::Default)? {
             expect(p, Keyword::Values)?;
         } else if p.at_query()? {
             p.query()?;
+        } else if !defaults {
+            expect(p, Keyword::Values)?;
         } else {
-            return Err(expected_any(
-                p,
-                &[Keyword::Values.into(), Keyword::Default.into()],
-            ));
+            let starts = [Keyword::Values.into(), Keyword::Default.into()];
+            return Err(expected_any(p, &starts));
         }
         returning(p)
     })
@@ -242,9 +253,11 @@ fn merge_action(p: &mut ParserApi<'_>) -> Parsed {
     ))
 }
 
-/// `[AS] name` after the table a statement changes.
+/// `[AS] name` after the table a statement changes. `SET` alone is no alias, though a dialect may
+/// let it be a name: it begins what an `UPDATE` sets.
 fn target_alias(p: &mut ParserApi<'_>) -> Parsed {
-    if eat(p, Keyword::As)? || p.at_name_nth(0, NamePosition::Alias)? {
+    let bare = p.at_name_nth(0, NamePosition::Alias)? && !at(p, Keyword::Set)?;
+    if eat(p, Keyword::As)? || bare {
         p.define_name(NamePosition::Alias)?;
     }
     Ok(())
@@ -257,20 +270,20 @@ fn optional_where(p: &mut ParserApi<'_>) -> Parsed {
     Ok(())
 }
 
-fn set_clause(p: &mut ParserApi<'_>, assignment: Part) -> Parsed {
+pub(crate) fn set_clause(p: &mut ParserApi<'_>, assignment: Part) -> Parsed {
     p.wrap(SyntaxKind::SetClause, |p| {
         expect(p, Keyword::Set)?;
         list(p, |p| p.wrap(SyntaxKind::Assignment, assignment))
     })
 }
 
-fn assignment(p: &mut ParserApi<'_>) -> Parsed {
+pub(crate) fn assignment(p: &mut ParserApi<'_>) -> Parsed {
     p.name_path(NamePosition::Column)?;
     p.expect(&Symbol::Eq.into())?;
     default_or_expr(p)
 }
 
-fn default_or_expr(p: &mut ParserApi<'_>) -> Parsed {
+pub(crate) fn default_or_expr(p: &mut ParserApi<'_>) -> Parsed {
     if eat(p, Keyword::Default)? {
         return Ok(());
     }
@@ -287,13 +300,23 @@ fn default_or_expr(p: &mut ParserApi<'_>) -> Parsed {
 fn values(p: &mut ParserApi<'_>, value: Part) -> Parsed {
     p.wrap(SyntaxKind::ValuesClause, |p| {
         expect(p, Keyword::Values)?;
-        list(p, |p| {
-            p.wrap(SyntaxKind::ValuesRow, |p| {
-                p.expect(&LPAREN)?;
-                list(p, value)?;
-                p.expect(&RPAREN)
-            })
-        })
+        list(p, |p| values_row(p, value))
+    })
+}
+
+fn values_row(p: &mut ParserApi<'_>, value: Part) -> Parsed {
+    p.wrap(SyntaxKind::ValuesRow, |p| {
+        p.expect(&LPAREN)?;
+        list(p, value)?;
+        p.expect(&RPAREN)
+    })
+}
+
+/// `VALUES` with one row.
+pub(crate) fn one_row(p: &mut ParserApi<'_>) -> Parsed {
+    p.wrap(SyntaxKind::ValuesClause, |p| {
+        expect(p, Keyword::Values)?;
+        values_row(p, default_or_expr)
     })
 }
 

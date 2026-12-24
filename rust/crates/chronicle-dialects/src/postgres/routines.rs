@@ -24,8 +24,8 @@
 //! ```
 
 use super::parts::{
-    EQ, attribute, begins, behavior, bracketed_list, clause_of, eat_phrase, expect_phrase,
-    if_exists, refer, string,
+    EQ, attribute, begins, behavior, bracketed_list, clause_of, eat_phrase, eat_string,
+    expect_phrase, if_exists, refer, string,
 };
 use super::settings::setting;
 use super::words::{word, words};
@@ -73,7 +73,7 @@ impl SyntaxHook for CreateFunction {
 fn returns(p: &mut ParserApi<'_>) -> Parsed {
     p.expect(word!("RETURNS"))?;
     if p.eat(word!("TABLE"))? {
-        return p.brackets(|p| list(p, attribute));
+        return p.brackets(|p| list(p, |p| attribute(p, NamePosition::Parameter)));
     }
     argument_type(p)
 }
@@ -86,23 +86,21 @@ fn argument(p: &mut ParserApi<'_>) -> Parsed {
         eat_any(p, words!["OUT", "INOUT", "VARIADIC"])?;
     }
     if at_argument_name(p)? {
-        p.define_name(NamePosition::Column)?;
+        p.define_name(NamePosition::Parameter)?;
     }
     argument_type(p)
 }
 
 /// Whether a parameter's name comes next, and not its type: another word follows it that is
-/// neither part of a type of several words nor what comes after one.
+/// neither part of a type of several words (`double precision`) nor what comes after one. The
+/// other types of several words begin with a word that names no parameter (`character varying`).
 fn at_argument_name(p: &mut ParserApi<'_>) -> Result<bool, Reported> {
-    if !(p.at_name_nth(0, NamePosition::Column)? && p.at_name_nth(1, NamePosition::DataType)?) {
-        return Ok(false);
-    }
-    for word in words!["DEFAULT", "PRECISION", "VARYING", "WITHOUT"] {
-        if p.at_nth(1, word)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    // Any word can be a label.
+    let word_follows = p.at_name_nth(1, NamePosition::Label)?;
+    Ok(p.at_name_nth(0, NamePosition::Parameter)?
+        && word_follows
+        && !p.at_nth(1, word!("DEFAULT"))?
+        && !p.at_nth(1, word!("PRECISION"))?)
 }
 
 fn argument_type(p: &mut ParserApi<'_>) -> Parsed {
@@ -160,7 +158,7 @@ fn option(p: &mut ParserApi<'_>) -> Result<bool, Reported> {
             (word!("SUPPORT"), |p| p.name_path(NamePosition::Function)),
             (word!("SET"), |p| {
                 if p.at_path_then(NamePosition::Setting, words!["FROM"])? {
-                    p.name_path(NamePosition::Table)?;
+                    p.name_path(NamePosition::Setting)?;
                     return expect_phrase(p, words!["FROM", "CURRENT"]);
                 }
                 setting(p)
@@ -174,7 +172,7 @@ fn security(p: &mut ParserApi<'_>) -> Parsed {
 }
 
 fn language(p: &mut ParserApi<'_>) -> Parsed {
-    if p.eat(&Terminal::Literal)? {
+    if eat_string(p)? {
         return Ok(());
     }
     refer(p, "a language name")
@@ -248,10 +246,10 @@ impl SyntaxHook for Call {
             p.name_path(NamePosition::Function)?;
             bracketed_list(p, |p| {
                 if !p.eat(word!("VARIADIC"))?
-                    && p.at_name_nth(0, NamePosition::Column)?
+                    && p.at_name_nth(0, NamePosition::Parameter)?
                     && p.at_nth(1, &NAMES)?
                 {
-                    p.name(NamePosition::Column)?;
+                    p.name(NamePosition::Parameter)?;
                     p.expect(&NAMES)?;
                 }
                 p.expr()

@@ -398,7 +398,7 @@ hook!(
             p.name(NamePosition::CteName)?;
         }
         p.query_body()?;
-        p.clause::<TailClause>()?;
+        p.clause_of(p.node::<TailClause>()?)?;
         Ok(())
     },
     SyntaxKind::Query

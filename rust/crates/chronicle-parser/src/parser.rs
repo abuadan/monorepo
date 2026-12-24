@@ -443,14 +443,24 @@ impl<'a> Parser<'a> {
             .is_some_and(|token| self.is_name(token, position))
     }
 
-    /// Whether `token` can be a name at `position` where none has to stand: an alias without `AS`,
-    /// or a column's type. That is stricter than a name: a word the dialect reserves (`LEFT`,
-    /// `WINDOW`, `UNION`) is more likely what follows, such as the next clause.
-    pub(crate) fn is_optional_name(&self, token: Token<'a>, position: NamePosition) -> bool {
-        self.is_name(token, position)
-            && (token.kind() == TokenKind::QuotedIdentifier
-                || self.input.syntax().words().keyword_class(token.text)
-                    != Some(KeywordClass::Reserved))
+    /// Whether the token `offset` places after the next one can follow a dot in a path whose first
+    /// name stands at `first`: a name there, or a label, which nothing else can be mistaken for. The
+    /// parts of a setting's name are no labels.
+    pub(crate) fn at_name_after_dot(&self, offset: usize, first: NamePosition) -> bool {
+        self.at_name(offset, first.after_dot())
+            || (first != NamePosition::Setting && self.at_name(offset, NamePosition::Label))
+    }
+
+    /// Whether the next token can be a name at `position` where none has to stand: an alias without
+    /// `AS`, or a column's type. That is stricter than a name in a dialect that goes by the class of
+    /// a word: one it reserves (`LEFT`, `WINDOW`, `UNION`) is more likely what follows, such as the
+    /// next clause.
+    pub(crate) fn at_optional_name(&self, position: NamePosition) -> bool {
+        self.peek().is_some_and(|token| {
+            self.is_name(token, position)
+                && (token.kind() == TokenKind::QuotedIdentifier
+                    || (self.syntax().words()).may_be_optional_name(token.text, position))
+        })
     }
 
     /// An "expected X" error at the next token, or at the end of input.

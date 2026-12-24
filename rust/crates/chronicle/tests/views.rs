@@ -495,13 +495,29 @@ mod signed_sizes {
     }
 
     #[test]
+    fn a_whole_size_below_zero_is_called_that() {
+        for (ty, message) in [
+            ("varchar(-5)", "a type size cannot be below zero"),
+            ("decimal(10, - 2)", "a type size cannot be below zero"),
+            ("varchar(-1.5)", "a type size must be a whole number"),
+        ] {
+            let source = format!("SELECT CAST(a AS {ty})");
+            let dialect = sqlite::dialect();
+            let tree = parse(&source, &dialect).into_result().unwrap().syntax();
+            let ty = tree.descendants().find_map(DataType::cast).unwrap();
+            let error = ty.logical(dialect.type_spellings()).unwrap_err();
+            assert_eq!(error.to_string(), message, "{source}");
+        }
+    }
+
+    #[test]
     fn a_size_below_zero_is_no_size() {
-        let not_whole = |start: u32, end: u32| {
+        let below_zero = |start: u32, end: u32| {
             let span = TextRange::new(TextSize::from(start), TextSize::from(end));
-            Err((DataTypeErrorKind::SizeNotWhole, span))
+            Err((DataTypeErrorKind::SizeBelowZero, span))
         };
-        assert_eq!(logical("varchar(-5)"), not_whole(25, 27));
-        assert_eq!(logical("decimal(10, - 2)"), not_whole(29, 32));
+        assert_eq!(logical("varchar(-5)"), below_zero(25, 27));
+        assert_eq!(logical("decimal(10, - 2)"), below_zero(29, 32));
         assert_eq!(
             logical("varchar(+5)"),
             Ok(Logical::String { max_len: Some(5) })

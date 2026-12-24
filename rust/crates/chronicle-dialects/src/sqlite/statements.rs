@@ -21,14 +21,15 @@
 
 use super::expressions::{default_value, key_column, starred_table};
 use super::word;
-use crate::ansi::data_statements::{delete, insert, update};
+use crate::ansi::data_statements::{DefaultValues, delete, insert, update};
 use crate::ansi::parts::{
     COMMA, LPAREN, Parsed, RPAREN, at, eat, eat_any, expect, expect_any, expected_any, list,
     single_name_path,
 };
 use crate::ansi::query::select;
 use crate::ansi::schema_statements::{
-    Definitions, at_table_constraint, column_definition, if_exists, rename_action, table_constraint,
+    Definitions, at_table_constraint, bare_column, column_definition, if_exists, optional_type,
+    rename_action, table_constraint,
 };
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 use chronicle_authoring::operator_form::Symbol;
@@ -44,6 +45,7 @@ const TEMP: Terminal = word("TEMP");
 const TEMPORARY: Terminal = word("TEMPORARY");
 
 const DEFINITIONS: Definitions = Definitions {
+    column_type: optional_type,
     default_value,
     referenced_table: |p| single_name_path(p, NamePosition::Table),
     key_column,
@@ -127,13 +129,7 @@ fn table_elements(p: &mut ParserApi<'_>) -> Parsed {
 
 fn view_body(p: &mut ParserApi<'_>) -> Parsed {
     if p.at(&LPAREN)? {
-        p.brackets(|p| {
-            list(p, |p| {
-                p.wrap(SyntaxKind::ColumnDef, |p| {
-                    p.define_name(NamePosition::Column)
-                })
-            })
-        })?;
+        p.brackets(|p| list(p, bare_column))?;
     }
     as_query(p)
 }
@@ -241,7 +237,7 @@ impl SyntaxHook for Insert {
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        insert(p, |p| p.expr())
+        insert(p, |p| p.expr(), DefaultValues::AfterColumns)
     }
 }
 

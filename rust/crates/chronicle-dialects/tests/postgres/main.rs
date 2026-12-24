@@ -6,8 +6,8 @@
 use chronicle_authoring::operator_form::{Symbol, Word};
 use chronicle_authoring::spec::{NamePosition, Separator, Terminal};
 use chronicle_authoring::{
-    Delimiter, Expectation, FoundToken, IdentifierQuote, Keyword, Parse, ParseErrorKind,
-    SyntaxElement, SyntaxKind, SyntaxNode, parse,
+    Delimiter, Expectation, FoundToken, IdentifierQuote, Parse, ParseErrorKind, SyntaxElement,
+    SyntaxKind, SyntaxNode, parse,
 };
 use chronicle_dialect_testing::check_invariants;
 use chronicle_dialects::postgres;

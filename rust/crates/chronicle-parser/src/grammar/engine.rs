@@ -140,10 +140,11 @@ fn start_at<'d>(
     partial: Partial,
 ) -> Option<Found<'d>> {
     let all = parser.syntax().hooks();
+    let next = parser.nth(offset)?.text;
     let candidates = forms
         .iter()
         .map(|form| form.dispatch.as_slice())
-        .chain(hooks.iter().map(|&index| all[index].dispatch()));
+        .chain(hooks.iter().map(|&index| all[index].dispatch_at(next)));
     let choice = choose(parser, offset, candidates, partial)?;
     let start = match forms.get(choice.index) {
         Some(form) => Start::Rule {

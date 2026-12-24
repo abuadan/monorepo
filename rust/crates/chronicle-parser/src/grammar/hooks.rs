@@ -85,8 +85,9 @@ pub(super) struct OperatorHook<'d> {
 pub(super) fn operator_hook_at<'d>(parser: &Parser<'d>) -> Option<OperatorHook<'d>> {
     let syntax = parser.syntax();
     let places = &syntax.places().after_operand;
+    let next = parser.peek()?.text;
     let hooks = places.iter().filter_map(|&index| syntax.hooks().get(index));
-    let found = engine::choose_full(parser, hooks.map(HookSlot::dispatch))?;
+    let found = engine::choose_full(parser, hooks.map(|slot| slot.dispatch_at(next)))?;
     let slot = syntax.hooks().get(*places.get(found.index)?)?;
     let (level, kind) = match slot.place() {
         HookPlace::Infix(level) => (level, OpKind::Infix),
@@ -146,12 +147,15 @@ pub(crate) fn hook_at_data_type(parser: &Parser<'_>) -> bool {
 /// For [`ParserApi::at_path_then`].
 pub(crate) fn hook_at_path_then(
     parser: &Parser<'_>,
-    mut position: NamePosition,
+    position: NamePosition,
     after: &[Terminal],
 ) -> bool {
+    let at_name = |offset| match offset {
+        0 => parser.at_name(offset, position),
+        _ => parser.at_name_after_dot(offset, position),
+    };
     let mut end = 0;
-    while parser.at_name(end, position) {
-        position = position.after_dot();
+    while at_name(end) {
         end += 1;
         let follows = |(place, terminal)| engine::hook_at_nth(parser, end + place, terminal);
         if after.iter().enumerate().all(follows) {
@@ -174,8 +178,23 @@ pub(crate) fn hook_table_references(parser: &mut Parser<'_>) -> Result<(), Parse
     Ok(())
 }
 
-/// For [`ParserApi::clause`]: the clause `slot` parses, if the next tokens begin it.
-pub(crate) fn hook_clause(parser: &mut Parser<'_>, slot: &HookSlot) -> Result<(), ParseError> {
+/// For [`ParserApi::clause_of`]: the clause of the dialect that builds a node of `kind`, if one
+/// begins here.
+pub(crate) fn hook_clause_of(parser: &mut Parser<'_>, kind: SyntaxKind) -> Result<(), ParseError> {
+    let syntax = parser.syntax();
+    let mut clauses = syntax.hooks().iter().filter(|slot| {
+        matches!(slot.place(), HookPlace::Clause { .. })
+            && slot.kind() == kind
+            && way_at(parser, slot).is_some()
+    });
+    match clauses.next() {
+        Some(slot) => hook_clause(parser, slot),
+        None => Ok(()),
+    }
+}
+
+/// The clause `slot` parses, if the next tokens begin it.
+fn hook_clause(parser: &mut Parser<'_>, slot: &HookSlot) -> Result<(), ParseError> {
     if way_at(parser, slot).is_none() {
         return Ok(());
     }
@@ -261,5 +280,5 @@ pub(crate) fn hook_name(parser: &mut Parser<'_>, spec: NameSpec) -> Result<(), P
 
 /// For [`ParserApi::alias`].
 pub(crate) fn hook_alias(parser: &mut Parser<'_>) -> Result<(), ParseError> {
-    name::parse_opt_alias(parser)
+    name::parse_opt_alias(parser, name::Aliased::Column)
 }

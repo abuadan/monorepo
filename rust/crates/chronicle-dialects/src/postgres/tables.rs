@@ -18,7 +18,8 @@
 
 use super::explain::changes_rows;
 use super::parts::{
-    STAR, begins, behavior, clause_of, column_names, expect_clause, option_value, options, string,
+    STAR, begins, behavior, clause_of, column_names, eat_string, expect_clause, label,
+    option_value, options, string, utility_options,
 };
 use super::words::{word, words};
 use crate::ansi::parts::{LPAREN, Parsed, at_column_names, eat_any, list, where_clause};
@@ -69,7 +70,7 @@ impl SyntaxHook for Analyze {
         p.wrap(p.node_self(), |p| {
             p.expect(word!("ANALYZE"))?;
             if p.at(&LPAREN)? {
-                options(p, option_value)?;
+                utility_options(p)?;
             } else {
                 p.eat(word!("VERBOSE"))?;
             }
@@ -148,7 +149,7 @@ fn file(p: &mut ParserApi<'_>, client: &Terminal, what: &str) -> Parsed {
     if p.eat(word!("PROGRAM"))? {
         return string(p);
     }
-    if p.eat(client)? || p.eat(&Terminal::Literal)? {
+    if p.eat(client)? || eat_string(p)? {
         return Ok(());
     }
     Err(p.expected(Expectation::Named(what.into())))
@@ -157,7 +158,7 @@ fn file(p: &mut ParserApi<'_>, client: &Terminal, what: &str) -> Parsed {
 fn copy_options(p: &mut ParserApi<'_>) -> Parsed {
     p.eat(word!("WITH"))?;
     if p.at(&LPAREN)? {
-        return options(p, |p| {
+        return options(p, label, |p| {
             if p.at(&LPAREN)? {
                 return column_names(p);
             }

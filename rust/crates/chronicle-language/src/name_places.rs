@@ -16,7 +16,14 @@ pub enum NamePosition {
     /// The first name of an expression, which no `(` follows: the `a` of `a + 1` and of `a.b`.
     Operand,
     Table,
+    /// The alias of a table, and of whatever else is no [`Label`](Self::Label).
     Alias,
+    /// The label of a query's column with no `AS` before it: the `b` of `SELECT a b`.
+    BareAlias,
+    /// A name that cannot be mistaken for anything else, for where it stands: the label of a
+    /// query's column after `AS` (`SELECT a AS b`), and any name after a dot (`t.b`), where a word
+    /// may also stand that has the place of the path itself.
+    Label,
     CteName,
     /// A function's name, the first name of an expression that a `(` follows included.
     Function,
@@ -25,16 +32,20 @@ pub enum NamePosition {
     Window,
     Constraint,
     DataType,
+    /// The parameter of a function, where the function is defined.
+    Parameter,
     /// A setting of the database: the `user_version` of `PRAGMA user_version`.
     Setting,
 }
 
 impl NamePosition {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 15] = [
         Self::Column,
         Self::Operand,
         Self::Table,
         Self::Alias,
+        Self::BareAlias,
+        Self::Label,
         Self::CteName,
         Self::Function,
         Self::Schema,
@@ -42,6 +53,7 @@ impl NamePosition {
         Self::Window,
         Self::Constraint,
         Self::DataType,
+        Self::Parameter,
         Self::Setting,
     ];
 
@@ -53,6 +65,8 @@ impl NamePosition {
             Self::Column
             | Self::Table
             | Self::Alias
+            | Self::BareAlias
+            | Self::Label
             | Self::CteName
             | Self::Function
             | Self::Schema
@@ -60,6 +74,7 @@ impl NamePosition {
             | Self::Window
             | Self::Constraint
             | Self::DataType
+            | Self::Parameter
             | Self::Setting => self,
         }
     }
@@ -74,7 +89,7 @@ impl fmt::Display for NamePosition {
         f.write_str(match self {
             Self::Column | Self::Operand => "a column name",
             Self::Table => "a table name",
-            Self::Alias => "an alias",
+            Self::Alias | Self::BareAlias | Self::Label => "an alias",
             Self::CteName => "a common table expression name",
             Self::Function => "a function name",
             Self::Schema => "a schema name",
@@ -82,6 +97,7 @@ impl fmt::Display for NamePosition {
             Self::Window => "a window name",
             Self::Constraint => "a constraint name",
             Self::DataType => "a data type",
+            Self::Parameter => "a parameter name",
             Self::Setting => "a setting name",
         })
     }
@@ -126,6 +142,11 @@ impl NamePlaces {
         Self(Self::ANYWHERE.0 & !Self::only(places).0)
     }
 
+    /// Whether a word with these places names nothing: it is a label of a query's column at most.
+    pub(crate) const fn name_nothing(self) -> bool {
+        self.0 & !Self::only(&[NamePosition::Label, NamePosition::BareAlias]).0 == 0
+    }
+
     /// Whether `position` is one of these places.
     pub const fn allows(self, position: NamePosition) -> bool {
         self.0 & position.bit() != 0
@@ -157,8 +178,7 @@ mod tests {
         assert_eq!(NamePosition::ALL.len(), NamePosition::Setting as usize + 1);
     }
 
-    /// The four classes of a Postgres keyword. Three places it also needs are not here yet: a bare
-    /// alias, a label (`t.select`, `AS select`) and a parameter name (M20-30).
+    /// The four classes of a Postgres keyword, by the places of a name that is no label.
     #[test]
     fn places_are_stated_by_what_they_have_or_lack() {
         use NamePosition::{Alias, Column, DataType, Function, Table};

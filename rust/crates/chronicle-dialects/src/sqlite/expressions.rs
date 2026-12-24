@@ -15,7 +15,7 @@
 //! whole operand, and the operator where it is not.
 
 use super::word;
-use crate::ansi::expressions::{cast, parenthesized};
+use crate::ansi::expressions::{call_by_word, cast, in_brackets, no_window};
 use crate::ansi::parts::{
     COMMA, LPAREN, Parsed, at, eat, eat_any, expect, expect_any, single_name_path,
 };
@@ -40,17 +40,8 @@ impl SyntaxHook for Exists {
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        p.wrap(SyntaxKind::CallExpr, |p| {
-            p.wrap(SyntaxKind::Path, |p| {
-                p.wrap(SyntaxKind::NameRef, ParserApi::bump_name)
-            })?;
-            p.wrap(SyntaxKind::ArgList, |p| p.brackets(ParserApi::query))
-        })?;
-        // It is no function, so it has no window.
-        if at(p, Keyword::Over)? {
-            return Err(p.expected(Expectation::Named("the end of the expression".into())));
-        }
-        Ok(())
+        call_by_word(p, |p| p.brackets(ParserApi::query))?;
+        no_window(p)
     }
 }
 
@@ -157,11 +148,7 @@ impl SyntaxHook for In {
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        p.wrap(SyntaxKind::BinaryExpression, |p| {
-            eat(p, Keyword::Not)?;
-            expect(p, Keyword::In)?;
-            parenthesized(p)
-        })
+        in_brackets(p)
     }
 }
 
