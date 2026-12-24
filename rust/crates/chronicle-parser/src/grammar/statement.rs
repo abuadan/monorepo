@@ -17,6 +17,10 @@
 //! inside it does not start a new statement. The statements a dialect declares are interpreted by
 //! [`super::engine`]; a query, whose terms are the dialect's too, is a statement by itself.
 //!
+//! A statement that goes on with a construct the dialect lists as not supported yet is given up
+//! there (D93): the productions unwind as at the end of input, and what is left of the statement is
+//! skipped here, with no error but its lexical ones.
+//!
 //! Termination: every iteration of the loop consumes a token (a `;`, or the statement, or the
 //! tokens skipped by recovery, which always skips at least the token that failed).
 
@@ -41,25 +45,32 @@ fn parse_batch(parser: &mut Parser<'_>) {
         if engine::eat_terminator(parser) {
             continue;
         }
-        if !at_statement_start(parser) && !parser.at_word() {
-            parser.guard(
-                Recover::Statement,
-                |parser| engine::at_terminator(parser) || at_statement_start(parser),
-                |parser| Err(expected_statement(parser)),
-            );
-            continue;
-        }
-        parser.guard(Recover::Statement, engine::at_terminator, parse_statement);
-        match parser.peek() {
-            None => {}
-            Some(_) if engine::eat_terminator(parser) => {}
-            // Something follows a complete statement without a separator: report it and skip
-            // to the next statement.
-            Some(_) => parser.guard(Recover::Statement, engine::at_terminator, |parser| {
-                let separators = parser.syntax().separators();
-                Err(parser.error(Expectation::StatementEnd(separators.into())))
-            }),
-        }
+        parser.begin_statement();
+        parse_one(parser);
+        parser.end_statement(engine::at_terminator);
+    }
+}
+
+/// Parse a statement and what ends it, or skip what stands where one should start.
+fn parse_one(parser: &mut Parser<'_>) {
+    if !at_statement_start(parser) && !parser.at_word() {
+        parser.guard(
+            Recover::Statement,
+            |parser| engine::at_terminator(parser) || at_statement_start(parser),
+            |parser| Err(expected_statement(parser)),
+        );
+        return;
+    }
+    parser.guard(Recover::Statement, engine::at_terminator, parse_statement);
+    match parser.peek() {
+        None => {}
+        Some(_) if engine::eat_terminator(parser) => {}
+        // Something follows a complete statement without a separator: report it and skip to the
+        // next statement.
+        Some(_) => parser.guard(Recover::Statement, engine::at_terminator, |parser| {
+            let separators = parser.syntax().separators();
+            Err(parser.error(Expectation::StatementEnd(separators.into())))
+        }),
     }
 }
 

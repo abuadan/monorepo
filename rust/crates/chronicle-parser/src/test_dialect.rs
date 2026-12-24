@@ -4,8 +4,8 @@
 
 use crate::hook::{SlotOwner, SlotPlace, SyntaxHook};
 use crate::names::Name;
-use crate::operator_form::{Symbol, Word};
-use crate::spec::{ClauseSpec, FormSpec, Separator, SourceSpec};
+use crate::operator_form::{Form, Symbol, Word};
+use crate::spec::{ClauseSpec, FormSpec, Separator, SourceSpec, UnsupportedPlace};
 use crate::{Syntax, SyntaxBuilder, SyntaxError};
 use chronicle_language::{
     DialectLabel, KeywordClass, NamePlaces, NameRulesBuilder, OptionalNames, TypeSpellingsBuilder,
@@ -162,6 +162,16 @@ impl TestDialect {
 
     pub(crate) fn separator(mut self, separator: Separator) -> Self {
         self.syntax = self.syntax.separator(separator);
+        self
+    }
+
+    pub(crate) fn not_supported_yet(
+        mut self,
+        begins: impl Into<Form>,
+        place: UnsupportedPlace,
+        example: &str,
+    ) -> Self {
+        self.syntax = self.syntax.not_supported_yet(begins, place, example);
         self
     }
 

@@ -808,7 +808,10 @@ impl ParserApi<'_> {
             let to = self.parser.position();
             self.own_node = OwnNode::Closed { from, to };
         }
-        self.parser.finish();
+        match result {
+            Ok(_) => self.parser.finish(),
+            Err(_) => self.parser.finish_failed(),
+        }
         self.open_nodes -= 1;
         result
     }

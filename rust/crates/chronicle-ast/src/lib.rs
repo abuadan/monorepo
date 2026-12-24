@@ -29,7 +29,8 @@
 //! - `lower` takes the whole `Parse`, not a root node, because not every parse error leaves an
 //!   `Error` node in the tree.
 //! - [`Statement::Error`] stands for a syntax error and nothing else. A statement that parsed and
-//!   cannot be lowered is [`Statement::NotChecked`], with its reason.
+//!   cannot be lowered is [`Statement::NotChecked`], with its reason. So is a statement whose only
+//!   error is a construct its dialect does not read yet ([`NotCheckedReason::NotSupportedYet`]).
 //! - Queries and expressions always lower. A node of a shape lowering does not expect, down to one
 //!   extra word, is kept as [`NotChecked`] at its own location, never dropped (conventions.md R15),
 //!   and its reason ([`UnexpectedShape`]) names the node and what lowering looked for in it.
@@ -173,7 +174,7 @@ pub struct NotChecked {
 ///
 /// Most stand for parts that have a place in the AST: the binder reports them until it binds them.
 /// Lowering makes only [`UnexpectedShape`](Self::UnexpectedShape),
-/// [`DialectSyntax`](Self::DialectSyntax) and, for a dialect's statement no construct declares,
+/// [`NotSupportedYet`](Self::NotSupportedYet), [`DialectSyntax`](Self::DialectSyntax) and, for a dialect's statement no construct declares,
 /// [`StatementKind::Other`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum NotCheckedReason {
@@ -204,6 +205,17 @@ pub enum NotCheckedReason {
     Extension {
         /// The dialect's name for the construct ([`Extension::construct`]).
         construct: ConstructName,
+    },
+    /// A statement with a construct its dialect lists as not supported yet (D93). Nothing after
+    /// the construct was parsed, so what the statement does or defines is not known.
+    NotSupportedYet {
+        /// The dialect's name, as `Parse::dialect` shows it.
+        dialect: DialectName,
+        /// The words the construct begins with, as the dialect lists them.
+        construct: ConstructName,
+        /// The node of the statement, up to where the parser stopped, or `None` if the statement
+        /// begins with the construct.
+        statement: Option<SyntaxKind>,
     },
     /// A part of a shape lowering does not know, and what it looked for there.
     UnexpectedShape(UnexpectedShape),

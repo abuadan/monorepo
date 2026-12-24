@@ -13,7 +13,7 @@ use std::path::PathBuf;
     name = "chronicle",
     about = "Check SQL before it runs",
     after_help = "Exit codes:
-  0  no problems
+  0  no problems, or only constructs that are not supported yet
   1  problems in the SQL
   2  the command could not do its whole job: a usage error, an unknown dialect,
      or a path that could not be read, whatever else was found"

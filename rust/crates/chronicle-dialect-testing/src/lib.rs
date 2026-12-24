@@ -186,8 +186,14 @@ fn check_suggestion(
         let same = errors.iter().filter(|other| other.kind() == error.kind());
         same.count()
     };
+    // A construct that is not supported yet is no mistake, and a fix may let the parser reach one.
+    let mistakes = |errors: &[ParseError]| {
+        let mistakes = errors.iter().filter(|error| !error.is_not_supported_yet());
+        mistakes.count()
+    };
     let after = dialect.parse(&fixed);
-    if after.errors().len() < errors.len() && same_kind(after.errors()) < same_kind(errors) {
+    if mistakes(after.errors()) < mistakes(errors) && same_kind(after.errors()) < same_kind(errors)
+    {
         return Ok(());
     }
     Err(format!(
@@ -316,6 +322,25 @@ SELECT FROM t
         ] {
             check_invariants(&dialect, sql).unwrap_or_else(|problem| panic!("{sql:?}: {problem}"));
         }
+    }
+
+    #[test]
+    fn a_fix_that_reaches_a_construct_not_supported_yet_adds_no_error() {
+        let dialect = chronicle_dialects::postgres::dialect();
+        // The bracket hides the locking clause until it is closed.
+        let sql = "SELECT a FROM t WHERE (a FOR UPDATE";
+        let parsed = dialect.parse(sql);
+        let [error] = parsed.errors() else {
+            panic!("{:?}", parsed.errors());
+        };
+        assert!(!error.is_not_supported_yet());
+        let fix = Suggestion::new(
+            "close it",
+            Applicability::MachineApplicable,
+            [Edit::insert(24.into(), ")")],
+        );
+        let checked = check_suggestion(&dialect, sql, parsed.errors(), error, &fix);
+        assert_eq!(checked, Ok(()));
     }
 
     #[test]

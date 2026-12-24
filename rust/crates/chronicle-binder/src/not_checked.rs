@@ -64,6 +64,12 @@ fn message(reason: &NotCheckedReason) -> String {
             construct,
             form,
         } => dialect_message(dialect, construct, *form),
+        NotCheckedReason::NotSupportedYet {
+            dialect, construct, ..
+        } => format!(
+            "this statement is not checked: `{construct}` is not supported yet in the `{dialect}` \
+             dialect"
+        ),
         NotCheckedReason::UnexpectedShape(shape) => shape_message(*shape),
     }
 }
@@ -206,6 +212,19 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn a_statement_not_supported_yet_names_the_construct() {
+        let reason = NotCheckedReason::NotSupportedYet {
+            dialect: DialectName::new("acme"),
+            construct: ConstructName::new("FOR UPDATE"),
+            statement: None,
+        };
+        assert_eq!(
+            message(&reason),
+            "this statement is not checked: `FOR UPDATE` is not supported yet in the `acme` dialect"
+        );
     }
 
     /// It says what Chronicle lacks, never that the SQL is wrong.

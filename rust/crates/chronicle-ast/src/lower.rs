@@ -1,7 +1,10 @@
 use chronicle_language::{NameRules, QuotedName};
-use chronicle_lexer::{IdentifierContent, IdentifierQuote, Shape, TextRange, unquote_identifier};
+use chronicle_lexer::{
+    IdentifierContent, IdentifierQuote, Shape, TextRange, TextSize, unquote_identifier,
+};
+use chronicle_parser::operator_form::Form;
 use chronicle_parser::unicode::{DEFAULT_ESCAPE, UnicodeLiteral, unicode_escape_character};
-use chronicle_parser::{AddedConstruct, Parse};
+use chronicle_parser::{AddedConstruct, Parse, ParseErrorKind};
 use chronicle_source::{FileId, Span};
 use chronicle_syntax::{SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken};
 use chronicle_views::{self as views, AstNode};
@@ -56,6 +59,35 @@ impl Lowerer<'_> {
         self.not_checked(reason, node)
     }
 
+    /// A statement the parser gave up: not checked as a whole, or an error if one of `mistakes`,
+    /// which are in order, is in it.
+    fn given_up(&self, statement: GivenUp<'_>, mistakes: &[TextSize]) -> Statement {
+        let GivenUp {
+            stopped_at,
+            statement,
+            parts,
+        } = statement;
+        let ranges = parts.iter().map(SyntaxElement::text_range);
+        let range = ranges.fold(stopped_at.span, TextRange::cover);
+        let first = mistakes.partition_point(|at| *at < range.start());
+        if mistakes.get(first).is_some_and(|at| *at < range.end()) {
+            return Statement::Error(self.loc_at(range));
+        }
+        let tokens = parts.iter().flat_map(|part| match part {
+            SyntaxElement::Node(node) => significant_tokens(node).collect(),
+            SyntaxElement::Token(token) => vec![token.clone()],
+        });
+        Statement::NotChecked(NotChecked {
+            reason: NotCheckedReason::NotSupportedYet {
+                dialect: self.dialect.dialect.clone(),
+                construct: ConstructName::new(stopped_at.construct.to_string()),
+                statement,
+            },
+            tokens: tokens.map(|token| written(&token)).collect(),
+            loc: self.loc_at(range),
+        })
+    }
+
     /// One word of the syntax tree, kept because of `shape`.
     fn unknown_word(&self, shape: UnexpectedShape, token: &SyntaxToken) -> NotChecked {
         NotChecked {
@@ -76,7 +108,9 @@ impl Lowerer<'_> {
 /// else in between (a `;`, say) belongs to no statement and marks none as broken.
 ///
 /// [`Statement::Error`] always stands for a syntax error: a parse without errors has none, whatever
-/// nodes a dialect's hook built.
+/// nodes a dialect's hook built. A construct that is not supported yet (D93) is no syntax error: a
+/// statement with one is a [`NotCheckedReason::NotSupportedYet`] as a whole, the text the parser
+/// skipped after it included, unless something else in it is wrong.
 pub fn lower(parse: &Parse, name_rules: &NameRules, file: FileId) -> Vec<Statement> {
     let dialect = DialectNodes::of(parse, name_rules);
     let lowerer = Lowerer {
@@ -84,52 +118,132 @@ pub fn lower(parse: &Parse, name_rules: &NameRules, file: FileId) -> Vec<Stateme
         file,
     };
     let root = parse.syntax();
-    let has_errors = !parse.errors().is_empty();
-    // Every node is a statement but the text recovery skipped.
-    let is_skipped = |node: &SyntaxNode| has_errors && node.kind() == SyntaxKind::Error;
-    let nodes: Vec<SyntaxNode> = root.children().filter(|node| !is_skipped(node)).collect();
-    let statements: Vec<TextRange> = nodes.iter().map(SyntaxNode::text_range).collect();
-    let errors = parse.errors().iter().map(|error| error.span().start());
-    let tokens = significant_tokens(&root).map(|token| token.text_range());
-    let broken = ownership::broken_statements(&statements, tokens, errors);
-    let mut lowered = nodes.iter().zip(broken).map(|(node, broken)| {
-        if broken || (has_errors && has_error_node(node)) {
-            return Statement::Error(lowerer.loc(node));
+    let mut unsupported = Vec::new();
+    let mut mistakes = Vec::new();
+    for error in parse.errors() {
+        let span = error.span();
+        match error.kind() {
+            ParseErrorKind::NotSupportedYet { construct, .. } => {
+                unsupported.push(Unsupported { construct, span });
+            }
+            _ => mistakes.push(span.start()),
         }
-        lowerer.statement(node)
-    });
-    let mut out = Vec::with_capacity(nodes.len());
+    }
+    mistakes.sort_unstable();
+    let has_mistakes = !mistakes.is_empty();
+    // Every node is a statement but the text recovery skipped.
+    let has_skipped = !parse.errors().is_empty();
+    let is_skipped = |node: &SyntaxNode| has_skipped && node.kind() == SyntaxKind::Error;
+    let nodes = root.children().filter(|node| !is_skipped(node));
+    let statements: Vec<TextRange> = nodes.map(|node| node.text_range()).collect();
+    let tokens = significant_tokens(&root).map(|token| token.text_range());
+    let broken = ownership::broken_statements(&statements, tokens, mistakes.iter().copied());
+    let mut broken = broken.into_iter();
+    let mut unsupported = unsupported.into_iter().peekable();
+    let mut given_up: Option<GivenUp<'_>> = None;
+    // The last statement, which is lowered once what follows shows that the parser did not give it
+    // up: it did if a construct that is not supported yet comes next.
+    let mut last: Option<(SyntaxNode, bool)> = None;
+    let mut out = Vec::with_capacity(statements.len());
     let mut stray: Option<TextRange> = None;
     let flush = |stray: &mut Option<TextRange>, out: &mut Vec<Statement>| {
         if let Some(range) = stray.take() {
             out.push(Statement::Error(lowerer.loc_at(range)));
         }
     };
+    let settle = |last: &mut Option<(SyntaxNode, bool)>, out: &mut Vec<Statement>| {
+        if let Some((node, broken)) = last.take() {
+            out.push(if broken || (has_mistakes && has_error_node(&node)) {
+                Statement::Error(lowerer.loc(&node))
+            } else {
+                lowerer.statement(&node)
+            });
+        }
+    };
+    let end = |given_up: &mut Option<GivenUp<'_>>, out: &mut Vec<Statement>| {
+        if let Some(statement) = given_up.take() {
+            out.push(lowerer.given_up(statement, &mistakes));
+        }
+    };
     for element in root.children_with_tokens() {
+        if cursor::is_trivia(element.kind()) {
+            continue;
+        }
+        let separates = |token: &SyntaxToken| parse.is_separator(token);
+        if element.as_token().is_some_and(separates) {
+            settle(&mut last, &mut out);
+            flush(&mut stray, &mut out);
+            end(&mut given_up, &mut out);
+            continue;
+        }
+        if let Some(statement) = &mut given_up {
+            statement.parts.push(element);
+            continue;
+        }
+        let range = element.text_range();
+        let stopped_at = unsupported.next_if(|found| found.span.start() < range.end());
         match element {
             SyntaxElement::Node(node) if !is_skipped(&node) => {
+                settle(&mut last, &mut out);
                 flush(&mut stray, &mut out);
-                out.extend(lowered.next());
+                let broken = broken.next().unwrap_or_default();
+                match stopped_at {
+                    Some(stopped_at) => {
+                        given_up = Some(GivenUp {
+                            stopped_at,
+                            statement: Some(node.kind()),
+                            parts: vec![node.into()],
+                        });
+                    }
+                    None => last = Some((node, broken)),
+                }
             }
-            SyntaxElement::Token(token) if cursor::is_trivia(token.kind()) => {}
-            SyntaxElement::Token(token) if parse.is_separator(&token) => {
-                flush(&mut stray, &mut out);
+            skipped if let Some(stopped_at) = stopped_at => {
+                // The statement up to the construct, if any of it was parsed, is the one before.
+                let before = last.take().map(|(node, _)| node);
+                given_up = Some(GivenUp {
+                    stopped_at,
+                    statement: before.as_ref().map(SyntaxNode::kind),
+                    parts: before
+                        .map(SyntaxElement::Node)
+                        .into_iter()
+                        .chain([skipped])
+                        .collect(),
+                });
             }
-            SyntaxElement::Token(token) if !has_errors => {
+            SyntaxElement::Token(token) if !has_mistakes => {
+                settle(&mut last, &mut out);
                 let shape = UnexpectedShape {
                     node: root.kind(),
                     expected: ExpectedPart::Statement,
                 };
                 out.push(Statement::NotChecked(lowerer.unknown_word(shape, &token)));
             }
-            skipped => {
-                let range = skipped.text_range();
+            SyntaxElement::Node(_) | SyntaxElement::Token(_) => {
+                settle(&mut last, &mut out);
                 stray = Some(stray.map_or(range, |so_far| so_far.cover(range)));
             }
         }
     }
+    settle(&mut last, &mut out);
     flush(&mut stray, &mut out);
+    end(&mut given_up, &mut out);
     out
+}
+
+/// A construct the dialect does not read yet, and the words it begins with in the source.
+struct Unsupported<'p> {
+    construct: &'p Form,
+    span: TextRange,
+}
+
+/// A statement the parser gave up at a construct the dialect does not read yet.
+struct GivenUp<'p> {
+    stopped_at: Unsupported<'p>,
+    /// The kind of its node, if any of it was parsed.
+    statement: Option<SyntaxKind>,
+    /// Its node, and the text that was skipped after it.
+    parts: Vec<SyntaxElement>,
 }
 
 /// The node kinds a dialect adds to the grammar, with the names it declared for them (see

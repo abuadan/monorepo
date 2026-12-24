@@ -24,6 +24,7 @@ mod nodes;
 mod queries;
 mod shapes;
 mod statements;
+mod unsupported;
 
 /// A dialect over ANSI, with `lexical` as its lexing.
 fn over_ansi(name: &str, lexical: LexicalConfig) -> DialectBuilder {

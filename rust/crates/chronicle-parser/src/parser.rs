@@ -3,18 +3,25 @@
 //! Grammar productions live in `grammar/` and use only the `pub(crate)` methods here. The cursor
 //! sees significant tokens only; trivia is placed by the tree sink (see `sink.rs`).
 
+mod unsupported;
+#[cfg(test)]
+pub(crate) use unsupported::EVENTS_READ;
+
 use crate::KeywordClass;
 use crate::error::Delimiter;
 use crate::input::TreeKind;
 use crate::{Event, Expectation, Input, NamePosition, ParseError};
 use chronicle_lexer::{LexError, NumberShape, Shape, TextRange, TextSize, Token, TokenKind};
 use chronicle_syntax::{SyntaxKind, with_room};
+use std::ops::Range;
+use unsupported::{Began, ReadBack};
 
 pub(crate) struct Parser<'a> {
     input: &'a Input<'a>,
     pos: usize,
     /// The batch separator that ends the batch being parsed, if one follows: no construct sees it
-    /// or anything after it (`Separator::BatchLine`).
+    /// or anything after it (`Separator::BatchLine`). While the statement is
+    /// [given up](Self::given_up) it is the position itself, which hides the rest.
     batch_line: Option<usize>,
     events: Vec<Event>,
     errors: Vec<ParseError>,
@@ -27,6 +34,15 @@ pub(crate) struct Parser<'a> {
     parens: usize,
     /// The brackets open at the cursor.
     brackets: OpenBrackets,
+    began: Began,
+    /// Whether the statement goes on with something the dialect does not read yet, so nothing more
+    /// of it is parsed or reported (D93).
+    given_up: bool,
+    /// The events that closed the nodes of the production that failed last. They are the last
+    /// events only until something else is parsed.
+    failed: Range<usize>,
+    /// What was read back from the events, once an error needed it.
+    read_back: Option<Box<ReadBack>>,
 }
 
 /// The brackets consumed and not closed yet, outermost first: what recovery needs to tell a comma
@@ -143,6 +159,10 @@ impl<'a> Parser<'a> {
             depth: 0,
             parens: 0,
             brackets: OpenBrackets::default(),
+            began: Began::default(),
+            given_up: false,
+            failed: 0..0,
+            read_back: None,
         }
     }
 
@@ -198,9 +218,20 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Record an error without stopping.
+    /// Record an error without stopping. This is the one place that asks whether a construct the
+    /// dialect does not read yet caused it (D93), so an error nobody reports changes nothing; if one
+    /// did, the statement is given up.
     pub(crate) fn report(&mut self, error: ParseError) {
-        self.errors.push(error);
+        if self.given_up {
+            return;
+        }
+        match self.unsupported_for(&error) {
+            Some(unsupported) => {
+                self.errors.push(unsupported);
+                self.give_up_statement();
+            }
+            None => self.errors.push(error),
+        }
     }
 
     /// How many significant tokens have been consumed, to tell whether a construct made progress.
@@ -358,7 +389,11 @@ impl<'a> Parser<'a> {
     /// The significant token `n` places after the next one (0 is the next), without consuming it.
     /// A batch separator ends what can be seen, as the end of input does.
     pub(crate) fn nth(&self, n: usize) -> Option<Token<'a>> {
-        let index = self.pos + n;
+        self.token_at(self.pos + n)
+    }
+
+    /// The significant token at the position `index`, unless a batch separator hides it.
+    fn token_at(&self, index: usize) -> Option<Token<'a>> {
         if self.batch_line.is_some_and(|line| index >= line) {
             return None;
         }
@@ -495,15 +530,32 @@ impl<'a> Parser<'a> {
     /// which holds the operand before the hook. Like [`start_at`](Self::start_at), it shifts only
     /// the events since the checkpoint.
     pub(crate) fn open_at(&mut self, checkpoint: usize, kind: SyntaxKind) {
-        self.events.insert(checkpoint, Event::Start(kind));
+        self.insert_start(checkpoint, kind);
         self.open += 1;
+    }
+
+    fn insert_start(&mut self, checkpoint: usize, kind: SyntaxKind) {
+        self.events.insert(checkpoint, Event::Start(kind));
+        if let Some(read) = &mut self.read_back {
+            read.forget_from(checkpoint);
+        }
     }
 
     /// Close the nodes a failed production left open, down to `open` of them.
     pub(crate) fn finish_down_to(&mut self, open: usize) {
         while self.open > open {
-            self.finish();
+            self.finish_failed();
         }
+    }
+
+    /// Close a node whose contents failed: the tree needs it closed, but it is not a finished one.
+    pub(crate) fn finish_failed(&mut self) {
+        let before = self.events.len();
+        if self.failed.end != before {
+            self.failed = before..before;
+        }
+        self.finish();
+        self.failed.end = self.events.len();
     }
 
     /// A position in the event stream, to start a node at later with [`start_at`](Self::start_at).
@@ -526,7 +578,7 @@ impl<'a> Parser<'a> {
     /// The insertion shifts only the events since the checkpoint, which are that operand's own, and
     /// no other checkpoint is held across it.
     pub(crate) fn start_at(&mut self, checkpoint: usize, kind: SyntaxKind) {
-        self.events.insert(checkpoint, Event::Start(kind));
+        self.insert_start(checkpoint, kind);
         self.events.push(Event::Finish);
     }
 
@@ -653,7 +705,7 @@ impl<'a> Parser<'a> {
             if let Some(error) = lexical_error(token)
                 && self.errors.last().map(ParseError::span) != Some(error.span())
             {
-                self.report(error);
+                self.errors.push(error);
             }
             if track_parens {
                 match token.kind() {

@@ -44,8 +44,10 @@ use chronicle_parser::hook::{SlotOwner, SlotPlace, SyntaxHook};
 use chronicle_parser::names::{ClauseKey, Name};
 use chronicle_parser::operator_form::{Form, Symbol, Word};
 use chronicle_parser::operators::{Level, LevelPlacement, Operator, SetPlacement};
-use chronicle_parser::spec::{ClauseSpec, FormSpec, Role, Separator, SourceSpec};
-use chronicle_parser::{HexStrings, LiteralMeaning, Parse, Syntax, SyntaxBuilder, SyntaxError};
+use chronicle_parser::spec::{ClauseSpec, FormSpec, Role, Separator, SourceSpec, UnsupportedPlace};
+use chronicle_parser::{
+    HexStrings, LiteralMeaning, Parse, ParseError, Syntax, SyntaxBuilder, SyntaxError,
+};
 use std::{error::Error, fmt, sync::Arc};
 
 pub use chronicle_parser::Construct;
@@ -240,6 +242,11 @@ pub enum DialectError {
     },
     /// A dialect drops a literal word it does not inherit, or drops one twice.
     UnknownLiteralWord { word: Word },
+    /// A construct is listed as not supported yet, and the dialect reads its example.
+    SupportedConstructListed { construct: Form },
+    /// The example of a construct listed as not supported yet does not show it: it gives `error`,
+    /// and not (or not only) the construct's warning.
+    UnsupportedExampleFails { construct: Form, error: ParseError },
     /// A clause was added to the slot set of a hook type the dialect does not register. `owner` is
     /// its type name.
     UnknownSlotOwner { owner: String },
@@ -346,6 +353,19 @@ impl fmt::Display for DialectError {
                 "the literal word `{}` cannot be dropped: it is not inherited, or it is dropped twice",
                 word.text()
             ),
+            Self::SupportedConstructListed { construct } => write!(
+                f,
+                "`{construct}` is listed as not supported yet, but the dialect reads its example; remove it from the list"
+            ),
+            Self::UnsupportedExampleFails { construct, error } => {
+                let span = error.span();
+                write!(
+                    f,
+                    "the example of `{construct}`, listed as not supported yet, must give that warning and nothing else, but at bytes {}..{}: {error}",
+                    u32::from(span.start()),
+                    u32::from(span.end())
+                )
+            }
             Self::UnknownLevel { level } => write!(f, "there is no operator level named `{level}`"),
             Self::UnknownSetOperator { operator } => {
                 write!(f, "there is no set operator named `{}`", operator.text())
@@ -763,6 +783,52 @@ impl DialectBuilder {
         self
     }
 
+    /// List a construct the dialect's database has and this dialect does not read yet, beside those
+    /// of the base (D93). Where one that begins with `begins`, at `place`, stops a parse, the
+    /// statement gives a warning and not a syntax error, and is read no further. A parse that
+    /// succeeds never asks. A construct that stands in two places is listed twice.
+    ///
+    /// `example` is one statement with the construct in it and nothing else the dialect does not
+    /// read. [`build`](Self::build) parses it, and fails if this entry does not give its warning
+    /// there, or something else is wrong with it. So a construct cannot stay listed once the dialect
+    /// reads it.
+    ///
+    /// An inherited construct is dropped if this dialect reads its example with no error. Otherwise
+    /// it stays listed, and never fails the build.
+    ///
+    /// ```
+    /// use chronicle_authoring::operator_form::{Form, Word};
+    /// use chronicle_authoring::spec::UnsupportedPlace;
+    /// use chronicle_authoring::{Dialect, Keyword, SyntaxKind};
+    /// use chronicle_dialects::ansi;
+    ///
+    /// let acme = Dialect::builder("acme", ansi::dialect().lexical().clone())
+    ///     .extends(&ansi::dialect())
+    ///     .reserve([Word::other("SAMPLE")])
+    ///     .not_supported_yet(
+    ///         Word::other("SAMPLE"),
+    ///         UnsupportedPlace::After(SyntaxKind::Query),
+    ///         "SELECT a FROM t SAMPLE 10",
+    ///     )
+    ///     .build()?;
+    ///
+    /// let parsed = acme.parse("SELECT b FROM u SAMPLE 5; SELECT 1");
+    /// assert_eq!(
+    ///     parsed.errors()[0].to_string(),
+    ///     "`SAMPLE` is not supported yet in the `acme` dialect"
+    /// );
+    /// # Ok::<(), chronicle_authoring::DialectError>(())
+    /// ```
+    pub fn not_supported_yet(
+        mut self,
+        begins: impl Into<Form>,
+        place: UnsupportedPlace,
+        example: &str,
+    ) -> Self {
+        self.syntax = self.syntax.not_supported_yet(begins, place, example);
+        self
+    }
+
     /// Register an extension under `name`, for rules to run with `Primitive::Extension`.
     pub fn extension(mut self, name: Name, extension: impl ParserExtension + 'static) -> Self {
         self.syntax = self.syntax.extension(name, extension);
@@ -912,6 +978,12 @@ impl From<SyntaxError> for DialectError {
                 second,
             },
             SyntaxError::UnknownLiteralWord { word } => Self::UnknownLiteralWord { word },
+            SyntaxError::SupportedConstructListed { construct } => {
+                Self::SupportedConstructListed { construct }
+            }
+            SyntaxError::UnsupportedExampleFails { construct, error } => {
+                Self::UnsupportedExampleFails { construct, error }
+            }
         }
     }
 }
@@ -923,8 +995,8 @@ mod display_parity {
     use super::{Construct, DialectError, LiteralMeaning, SyntaxError};
     use chronicle_language::{Keyword, NameRulesError, TypeSpellingsError, Word, WordsError};
     use chronicle_lexer::{
-        Escapes, LexicalConfigError, StringContent, StringPrefix, StringPrefixConflict, Symbol,
-        WordPrefixConflict,
+        Escapes, LexError, LexErrorKind, LexicalConfigError, StringContent, StringPrefix,
+        StringPrefixConflict, Symbol, TextRange, WordPrefixConflict,
     };
     use chronicle_parser::name;
     use chronicle_parser::names::{ClauseKey, Name};
@@ -1096,6 +1168,17 @@ mod display_parity {
             SyntaxError::UnknownLiteralWord {
                 word: Keyword::Null.into(),
             },
+            SyntaxError::SupportedConstructListed {
+                construct: Keyword::Fetch.into(),
+            },
+            SyntaxError::UnsupportedExampleFails {
+                construct: Keyword::Fetch.into(),
+                error: LexError {
+                    kind: LexErrorKind::UnterminatedString,
+                    span: TextRange::new(3.into(), 5.into()),
+                }
+                .into(),
+            },
         ];
         for error in &errors {
             match error {
@@ -1128,7 +1211,9 @@ mod display_parity {
                 | SyntaxError::UnknownSlotOwner { .. }
                 | SyntaxError::UnknownExtension { .. }
                 | SyntaxError::ConflictingLiteralWord { .. }
-                | SyntaxError::UnknownLiteralWord { .. } => {}
+                | SyntaxError::UnknownLiteralWord { .. }
+                | SyntaxError::SupportedConstructListed { .. }
+                | SyntaxError::UnsupportedExampleFails { .. } => {}
             }
         }
         errors

@@ -8,10 +8,11 @@
 
 use crate::hook::HookClause;
 use crate::names::{ClauseKey, Name, NodeName};
-use crate::operator_form::{Symbol, Word};
+use crate::operator_form::{Form, Symbol, Word};
 use chronicle_language::Keyword;
 /// The place a name stands in, which a [`NameSpec`] states.
 pub use chronicle_language::NamePosition;
+use chronicle_syntax::SyntaxKind;
 use std::collections::BTreeSet;
 
 /// Declares a fieldless enum whose variants each have a dialect-file name, and derives from one
@@ -690,6 +691,50 @@ impl std::fmt::Display for Separator {
             Self::BatchLine(word) => write!(f, "`{}` on its own line", word.text()),
         }
     }
+}
+
+/// A construct the dialect's database has and the dialect does not read yet (D93). Where one stops
+/// a parse, the error says so and does not call the SQL wrong.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct UnsupportedSpec {
+    /// The words and symbols it begins with, enough of them to tell it from a mistake. The error
+    /// names the construct by them.
+    pub begins: Form,
+    /// Where it stands. A construct that stands in two places is two entries.
+    pub place: UnsupportedPlace,
+    /// One statement with the construct in it and nothing else the dialect does not read. It is
+    /// parsed when the dialect is built, to show that the entry is right and still needed.
+    pub example: String,
+}
+
+impl UnsupportedSpec {
+    pub fn new(begins: impl Into<Form>, place: UnsupportedPlace, example: &str) -> Self {
+        Self {
+            begins: begins.into(),
+            place,
+            example: example.to_owned(),
+        }
+    }
+}
+
+/// Where a construct the dialect does not read yet stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UnsupportedPlace {
+    /// Where a statement begins: `EXPLAIN`.
+    Statement,
+    /// Where an operand begins: `TIMESTAMPTZ '2024-01-01'`.
+    Operand,
+    /// Directly after an operand, where an operator could be: `ILIKE`, `[`.
+    AfterOperand,
+    /// Where a table of a `FROM` begins: `LATERAL`.
+    Table,
+    /// Directly inside a node of this kind that is still open and has begun before the construct:
+    /// the `ONLY` of `ALTER TABLE ONLY`, in an `AlterStatement`. A node the construct itself begins
+    /// is not one it is inside of.
+    Inside(SyntaxKind),
+    /// Directly after a node of this kind: `FOR UPDATE`, after a `Query`.
+    After(SyntaxKind),
 }
 
 #[cfg(test)]

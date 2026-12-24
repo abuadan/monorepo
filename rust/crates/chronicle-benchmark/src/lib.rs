@@ -134,6 +134,17 @@ fn accepted_ids(dialect: &Dialect, cases: Vec<Case>) -> Vec<String> {
         .collect()
 }
 
+/// How many of `cases` are rejected for nothing but constructs the dialect lists as not supported
+/// yet (D93). They are not among the accepted ones.
+pub fn not_supported_yet(dialect: &Dialect, cases: &[Case]) -> usize {
+    let only_unsupported = |case: &&Case| {
+        let parsed = chronicle::parse(&case.sql, dialect);
+        let mut errors = parsed.errors().iter();
+        !parsed.errors().is_empty() && errors.all(|error| error.is_not_supported_yet())
+    };
+    cases.iter().filter(only_unsupported).count()
+}
+
 /// Statements harvested from sqlparser-rs's per-dialect test suites, one file per dialect.
 /// IDs are `<dialect>_<line>`, the line in the upstream `tests/sqlparser_<dialect>.rs`.
 pub fn upstream_cases() -> Vec<(&'static str, Vec<Case>)> {
@@ -333,6 +344,25 @@ mod tests {
              in postgres_accepted.txt but not in the corpus: {unknown:?}\n\
              If only new cases pass, refresh with CHRONICLE_UPDATE_POSTGRES_BASELINE=1 cargo test -p chronicle-benchmark postgres"
         );
+    }
+
+    /// A case with a construct that is not supported yet is rejected (D93); it is counted apart only
+    /// if nothing else in it is wrong.
+    #[test]
+    fn cases_not_supported_yet_are_rejected_and_counted_apart() {
+        let case = |id: &str, sql: &str| super::Case {
+            id: id.to_owned(),
+            sql: sql.to_owned(),
+        };
+        let cases = vec![
+            case("read", "SELECT a FROM t"),
+            case("listed", "SELECT a FROM t FOR UPDATE"),
+            case("wrong", "SELECT FROM WHERE"),
+            case("both", "SELECT a FROM t FOR UPDATE; SELECT FROM WHERE"),
+        ];
+        let postgres = chronicle_dialects::postgres::dialect();
+        assert_eq!(super::not_supported_yet(&postgres, &cases), 1);
+        assert_eq!(super::accepted_ids(&postgres, cases), ["read"]);
     }
 
     /// M20-14: the upstream Postgres cases are parsed with the Postgres dialect.

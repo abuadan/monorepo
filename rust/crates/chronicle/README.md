@@ -54,7 +54,23 @@ cargo run -p chronicle-cli -- project --dialect postgres crates/chronicle-cli/te
 
 Every command takes `--sql TEXT` in place of a path. It exits 0 when it finds no problem, 1 when the SQL has problems, and 2 when it could not do its whole job: a usage error, an unknown dialect, or a path it could not read, whatever else it found.
 
-The last command checks one file for unknown tables (`project` takes one file or `--sql`; folders come with M21):
+SQL that a dialect is known not to read yet is not called a syntax error. It gets a warning, which changes no exit code and which the summary counts apart:
+
+```text
+$ chronicle check orders.sql --dialect postgres
+warning[chronicle::parse::not_supported_yet]: `FOR UPDATE` is not supported yet in the `postgres` dialect
+ --> orders.sql:1:17
+  |
+1 | SELECT a FROM t FOR UPDATE
+  |                 ^^^^^^^^^^
+  = note: the rest of this statement was not checked; the SQL may be valid
+
+checked 1 file(s): 0 error(s), 1 not supported yet, 0 unreadable
+```
+
+Postgres lists its row-locking clauses (`FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE`, `FOR KEY SHARE`) so far. Anything else that does not parse is a syntax error.
+
+The last command above checks one file for unknown tables (`project` takes one file or `--sql`; folders come with M21):
 
 ```text
 error[chronicle::bind::unknown_table]: no table named `order_lines`

@@ -88,3 +88,15 @@ rust_test(
     lint_config = ":lints",
     deps = ["@crates//:tempfile"],
 )
+
+# Cargo integration test: tests/not_supported_yet.rs, what every command says of a construct the
+# dialect does not read yet.
+rust_test(
+    name = "not_supported_yet_test",
+    srcs = ["tests/not_supported_yet.rs"],
+    data = [":chronicle"],
+    edition = "2024",
+    env = {"CHRONICLE_BIN": "$(rootpath :chronicle)"},
+    lint_config = ":lints",
+    deps = ["@crates//:tempfile"],
+)

@@ -38,6 +38,8 @@ mod test_sql;
 mod tests;
 mod tree;
 pub mod unicode;
+#[cfg(test)]
+mod unsupported_tests;
 
 pub use chronicle_diagnostics::{Code, Diagnostic};
 pub use chronicle_language::{DialectLabel, Keyword, KeywordClass, keywords, name};
@@ -144,6 +146,8 @@ impl Parse {
     }
 
     /// Every lexical and syntax error, in source order of discovery. Empty if the source is valid.
+    /// A construct the dialect does not read yet is among them, though it says nothing against the
+    /// source ([`ParseError::is_not_supported_yet`]).
     pub fn errors(&self) -> &[ParseError] {
         &self.errors
     }

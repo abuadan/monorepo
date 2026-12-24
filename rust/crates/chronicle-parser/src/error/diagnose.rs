@@ -14,14 +14,25 @@
 use super::{Expectation, FoundToken, Help, Misread, ParseError, ParseErrorKind, RelatedKind};
 use crate::operator_form::Symbol;
 use crate::spec::Terminal;
-use chronicle_diagnostics::{Applicability, Diagnostic, Edit, Label, Suggestion, closest_match};
+use chronicle_diagnostics::{
+    Applicability, Diagnostic, Edit, Label, Severity, Suggestion, closest_match,
+};
 use chronicle_lexer::{LexErrorKind, TextRange, TextSize};
 
 impl ParseError {
     /// This error as a diagnostic over `source`, the text it was parsed from.
     pub fn to_diagnostic(&self, source: &str) -> Diagnostic {
-        let here = Label::new(self.0.span, self.label());
-        let mut diagnostic = Diagnostic::error(self.code(), self.to_string(), here);
+        let label = self.label();
+        let here = Label {
+            span: self.0.span,
+            message: (!label.is_empty()).then_some(label),
+        };
+        let severity = if self.is_not_supported_yet() {
+            Severity::Warning
+        } else {
+            Severity::Error
+        };
+        let mut diagnostic = Diagnostic::new(self.code(), severity, self.to_string(), here);
         if let Some((span, kind)) = self.0.related {
             let text = match kind {
                 RelatedKind::OpeningDelimiter(delimiter) => {

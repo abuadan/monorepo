@@ -14,7 +14,7 @@ use crate::operators::{
 };
 use crate::spec::{
     Anchor, ClauseSlot, ClauseSpec, FormSlot, FormSpec, NodeRef, Place, Rule, Separator,
-    SlotClause, SourceSlot, SourceSpec, Terminal, TokenForm,
+    SlotClause, SourceSlot, SourceSpec, Terminal, TokenForm, UnsupportedSpec,
 };
 use chronicle_syntax::SyntaxKind;
 use std::collections::BTreeSet;
@@ -44,6 +44,8 @@ pub(crate) struct Grammar {
     /// The hook types that were replaced, each with the registered type that stands in its place.
     pub(crate) replaced: Vec<(HookType, HookType)>,
     pub(crate) separators: Vec<Separator>,
+    /// The constructs the dialect does not read yet, a base's first (D93).
+    pub(crate) unsupported: Vec<UnsupportedSpec>,
     pub(crate) places: Places,
     pub(crate) structure: Structure,
 }
@@ -133,6 +135,7 @@ impl Grammar {
             hook_kinds: 0,
             replaced: Vec::new(),
             separators: Vec::new(),
+            unsupported: Vec::new(),
             places: Places::default(),
             structure: Structure::default(),
         }
@@ -239,6 +242,7 @@ pub(crate) struct GrammarInput {
     pub(crate) hooks: Vec<HookSlot>,
     pub(crate) replacements: Vec<Replacement>,
     pub(crate) separators: Vec<Separator>,
+    pub(crate) unsupported: Vec<UnsupportedSpec>,
     pub(crate) alias_word: Option<Word>,
     pub(crate) set_quantifiers: Option<Vec<Word>>,
     pub(crate) operator_quantifiers: Vec<(Word, Vec<Word>)>,
@@ -517,6 +521,17 @@ pub(crate) fn compile(
     check_query_words(&config)?;
     add_operator_quantifiers(&mut config, input.operator_quantifiers, words)?;
     add_separators(input.separators, &mut config.separators, lexical, declared)?;
+    for spec in &input.unsupported {
+        let used_by = format!("the construct `{}`, not supported yet,", spec.begins);
+        for part in spec.begins.parts() {
+            let terminal = match part {
+                Part::Word(word) => Terminal::Word(word.clone()),
+                Part::Symbol(symbol) => Terminal::Symbol(symbol.clone()),
+            };
+            check_terminal(&terminal, &used_by, &config.token_forms, lexical, words)?;
+        }
+    }
+    config.unsupported.extend(input.unsupported);
     add_structure(
         &mut config.structure,
         input.alias_word,
@@ -841,7 +856,7 @@ fn add_hooks(
     }
 }
 
-/// Fail unless the dialect can read `terminal`, which `used_by` begins with: a word it declares, a
+/// Fail unless the dialect can read `terminal`, one of the first words of `used_by`: a word it declares, a
 /// symbol its lexing reads, or a token form it has.
 fn check_terminal(
     terminal: &Terminal,

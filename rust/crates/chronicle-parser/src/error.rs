@@ -19,6 +19,7 @@ use crate::operator_form::{Form, Symbol, Word};
 pub use crate::spec::NamePosition;
 use crate::unicode::UnicodeEscapeError;
 use chronicle_diagnostics::{Code, closest_match};
+use chronicle_language::DialectLabel;
 use chronicle_lexer::{
     IdentifierQuote, LexError, LexErrorKind, NumberShape, Shape, SourceTooLarge, StringContent,
     TextRange, TextSize, Token,
@@ -78,6 +79,15 @@ pub enum ParseErrorKind {
     OperatorNeedsCall {
         operator: Form,
     },
+    /// A construct the dialect's database has and the dialect does not read yet (D93): a gap of
+    /// Chronicle's, not a mistake, so its diagnostic is a warning. The span is the words it begins
+    /// with. Nothing after it in the statement was parsed.
+    NotSupportedYet {
+        /// What the construct begins with, as the dialect lists it.
+        construct: Form,
+        /// The dialect's name, for the message.
+        dialect: Box<str>,
+    },
     /// Constructs are nested more deeply than the parser follows. A limit of Chronicle's, not of any
     /// database: the SQL may be valid.
     NestingTooDeep {
@@ -130,6 +140,35 @@ pub enum ParseErrorKind {
     /// A hex string with an odd number of digits, in a dialect where two stand for each byte. The
     /// span is the whole string.
     OddHexDigits,
+}
+
+impl ParseErrorKind {
+    /// Whether the error is that the next token, or the end of input, is not what the grammar needs
+    /// there. The others are about something the parser did read, or about the dialect itself.
+    pub(crate) fn rejects_what_comes_next(&self) -> bool {
+        match self {
+            Self::Lexical(_)
+            | Self::UnexpectedToken { .. }
+            | Self::UnexpectedEof { .. }
+            | Self::UnclosedDelimiter { .. }
+            | Self::ReservedWordAsName { .. } => true,
+            Self::TooManyNameParts { .. }
+            | Self::DuplicateClause { .. }
+            | Self::ClauseOutOfOrder { .. }
+            | Self::NonAssociativeOperator { .. }
+            | Self::OperatorNeedsCall { .. }
+            | Self::NotSupportedYet { .. }
+            | Self::NestingTooDeep { .. }
+            | Self::SourceTooLarge { .. }
+            | Self::HookMadeNoProgress { .. }
+            | Self::HookNodeNotRegistered { .. }
+            | Self::HookMadeNoNode { .. }
+            | Self::WordWithoutKind { .. }
+            | Self::InvalidUnicodeEscape { .. }
+            | Self::InvalidStringContent { .. }
+            | Self::OddHexDigits => false,
+        }
+    }
 }
 
 /// The content kinds the parser checks character by character: `Text` takes any character, and
@@ -663,6 +702,27 @@ impl ParseError {
         .into()
     }
 
+    /// The dialect named `dialect` lists `construct`, whose words are at `span`, as not supported yet.
+    pub(crate) fn not_supported_yet(
+        construct: &Form,
+        dialect: &DialectLabel,
+        span: TextRange,
+    ) -> Self {
+        Details {
+            kind: ParseErrorKind::NotSupportedYet {
+                construct: construct.clone(),
+                dialect: dialect.to_string().into(),
+            },
+            span,
+            help: Some(Help::Static(
+                "the rest of this statement was not checked; the SQL may be valid",
+            )),
+            related: None,
+            misread: None,
+        }
+        .into()
+    }
+
     /// Nesting passed `limit` at `span`.
     pub(crate) fn nesting_too_deep(limit: usize, span: TextRange) -> Self {
         Details {
@@ -704,6 +764,12 @@ impl ParseError {
 
     pub fn kind(&self) -> &ParseErrorKind {
         &self.0.kind
+    }
+
+    /// Whether this says that Chronicle does not read the SQL yet, and not that the SQL is wrong
+    /// ([`ParseErrorKind::NotSupportedYet`]).
+    pub fn is_not_supported_yet(&self) -> bool {
+        matches!(self.0.kind, ParseErrorKind::NotSupportedYet { .. })
     }
 
     /// Half-open UTF-8 byte range in the original source.
@@ -774,6 +840,7 @@ impl ParseError {
                 "chronicle::parse::non_associative_operator"
             }
             ParseErrorKind::OperatorNeedsCall { .. } => "chronicle::parse::operator_needs_call",
+            ParseErrorKind::NotSupportedYet { .. } => "chronicle::parse::not_supported_yet",
             ParseErrorKind::NestingTooDeep { .. } => "chronicle::parse::nesting_too_deep",
             ParseErrorKind::SourceTooLarge { .. } => "chronicle::source::too_large",
             ParseErrorKind::HookMadeNoProgress { .. } => {
@@ -794,7 +861,7 @@ impl ParseError {
         })
     }
 
-    /// The short text under the primary span.
+    /// The short text under the primary span. Empty where the message says it all.
     fn label(&self) -> String {
         match &self.0.kind {
             ParseErrorKind::Lexical(LexErrorKind::UnexpectedCharacter) => {
@@ -834,6 +901,7 @@ impl ParseError {
             ParseErrorKind::OperatorNeedsCall { .. } => {
                 "needs a function call before it".to_owned()
             }
+            ParseErrorKind::NotSupportedYet { .. } => String::new(),
             ParseErrorKind::NestingTooDeep { .. } => "nested too deeply".to_owned(),
             ParseErrorKind::SourceTooLarge { .. } => "source is too large to index".to_owned(),
             ParseErrorKind::HookMadeNoProgress { cause, .. } => match cause {
@@ -930,6 +998,10 @@ impl fmt::Display for ParseError {
                 clause,
                 must_precede,
             } => write!(f, "the `{clause}` clause must come before `{must_precede}`"),
+            ParseErrorKind::NotSupportedYet { construct, dialect } => write!(
+                f,
+                "`{construct}` is not supported yet in the `{dialect}` dialect"
+            ),
             ParseErrorKind::NestingTooDeep { .. } => {
                 f.write_str("this SQL is nested more deeply than Chronicle can follow")
             }
@@ -1070,7 +1142,9 @@ mod wording_tests {
     //! stays as it was.
 
     use super::{Help, NamePosition, NoProgress, ParseError, ParseErrorKind};
+    use crate::operator_form::Word;
     use crate::test_sql as sql;
+    use chronicle_diagnostics::Severity;
     use chronicle_lexer::{LexErrorKind, Lexer, SourceText, TextRange, Token};
     use std::num::NonZeroU8;
 
@@ -1151,6 +1225,34 @@ mod wording_tests {
                 "this is a fault in the dialect: its hook must consume a token on every pass of a loop, or leave the loop"
             )
         );
+    }
+
+    #[test]
+    fn a_construct_not_supported_yet_is_a_warning_with_no_label() {
+        let construct = crate::operator_form::Form::words(["FOR", "UPDATE"].map(Word::other));
+        let source = "FOR UPDATE";
+        let error = ParseError::not_supported_yet(
+            &construct,
+            &chronicle_language::DialectLabel::new("acme"),
+            TextRange::up_to(chronicle_lexer::TextSize::of(source)),
+        );
+        assert!(error.is_not_supported_yet());
+        let diagnostic = error.to_diagnostic(source);
+        assert_eq!(diagnostic.severity, Severity::Warning);
+        assert_eq!(
+            diagnostic.code.as_str(),
+            "chronicle::parse::not_supported_yet"
+        );
+        assert_eq!(
+            diagnostic.message,
+            "`FOR UPDATE` is not supported yet in the `acme` dialect"
+        );
+        assert_eq!(diagnostic.primary.message, None);
+        assert_eq!(
+            diagnostic.notes,
+            ["the rest of this statement was not checked; the SQL may be valid"]
+        );
+        assert_eq!(diagnostic.suggestions, []);
     }
 
     #[test]

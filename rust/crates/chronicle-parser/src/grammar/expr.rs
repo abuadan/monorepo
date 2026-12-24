@@ -149,6 +149,7 @@ fn expr_bp_at_depth(
     min_bp: u8,
 ) -> Result<(), ParseError> {
     let start = parser.checkpoint();
+    parser.begin_operand();
     prefix_or_atom(parser, syntax, start)?;
     let mut wraps = 0;
     let result = operators_after(parser, syntax, min_bp, start, &mut wraps);
@@ -177,6 +178,7 @@ fn operators_after(
     // built here: another operator of that level joins it.
     let mut chain: Option<u8> = None;
     loop {
+        parser.end_operand();
         let look = Lookahead::scan(parser, syntax);
         if let Some(hook) = operator_hook_at(parser, syntax, &look) {
             if hook.binding.left < min_bp {

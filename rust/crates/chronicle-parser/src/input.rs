@@ -94,7 +94,7 @@ impl<'src> Input<'src> {
     }
 
     /// Whether `token`, the `n`th significant one, is one of the dialect's statement separators.
-    fn ends_statement(&self, n: usize, token: Token<'src>) -> bool {
+    pub(crate) fn ends_statement(&self, n: usize, token: Token<'src>) -> bool {
         self.batch_lines.binary_search(&n).is_ok()
             || self.syntax.separators().iter().any(|separator| {
                 matches!(separator, Separator::Terminator(symbol) if token.text == symbol.text())

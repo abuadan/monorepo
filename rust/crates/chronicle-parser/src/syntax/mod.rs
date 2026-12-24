@@ -33,8 +33,9 @@ use crate::operators::{
 };
 use crate::spec::{
     ClauseSlot, ClauseSpec, FormSlot, FormSpec, Role, Separator, SourceSlot, SourceSpec, Terminal,
-    TokenForm,
+    TokenForm, UnsupportedPlace, UnsupportedSpec,
 };
+use crate::{ParseError, parse};
 use chronicle_language::{DialectLabel, NameRules, TypeSpellings, Words};
 use chronicle_lexer::{
     LexicalConfig, LexicalConfigError, StringPrefix, StringPrefixConflict, WordPrefixConflict,
@@ -57,7 +58,7 @@ pub enum HexStrings {
 #[derive(Clone)]
 pub struct Syntax(Arc<Parts>);
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Parts {
     label: DialectLabel,
     words: Words,
@@ -207,6 +208,31 @@ impl Syntax {
     /// What may stand between statements.
     pub fn separators(&self) -> &[Separator] {
         &self.0.grammar.separators
+    }
+
+    /// The constructs the dialect lists as not supported yet, a base's first (D93).
+    pub fn unsupported(&self) -> &[UnsupportedSpec] {
+        &self.0.grammar.unsupported
+    }
+
+    /// Whether the example of `spec` gives the warning of `spec` and no other error. No other
+    /// construct is listed for this, so that one with the same words cannot stand in for it.
+    fn check_example(&self, spec: &UnsupportedSpec) -> Result<(), SyntaxError> {
+        let mut alone = self.clone();
+        Arc::make_mut(&mut alone.0).grammar.unsupported = vec![spec.clone()];
+        let construct = spec.begins.clone();
+        let parsed = parse(&spec.example, &alone);
+        let mut errors = parsed.errors().iter();
+        match errors.find(|error| !error.is_not_supported_yet()) {
+            Some(error) => Err(SyntaxError::UnsupportedExampleFails {
+                construct,
+                error: error.clone(),
+            }),
+            None if parsed.errors().is_empty() => {
+                Err(SyntaxError::SupportedConstructListed { construct })
+            }
+            None => Ok(()),
+        }
     }
 
     /// The extension registered under `name`, if any.
@@ -561,6 +587,30 @@ impl SyntaxBuilder {
         self
     }
 
+    /// List a construct the dialect's database has and this dialect does not read yet, beside those
+    /// of the base (D93). Where one that begins with `begins`, at `place`, stops a parse, the
+    /// statement gives a warning and not a syntax error, and is read no further. A parse that
+    /// succeeds never asks. A construct that stands in two places is listed twice.
+    ///
+    /// `example` is one statement with the construct in it and nothing else the dialect does not
+    /// read. [`build`](Self::build) parses it, and fails if this entry does not give its warning
+    /// there, or something else is wrong with it. So a construct cannot stay listed once the dialect
+    /// reads it.
+    ///
+    /// An inherited construct is dropped if this dialect reads its example with no error. Otherwise
+    /// it stays listed, and never fails the build.
+    pub fn not_supported_yet(
+        mut self,
+        begins: impl Into<Form>,
+        place: UnsupportedPlace,
+        example: &str,
+    ) -> Self {
+        self.input
+            .unsupported
+            .push(UnsupportedSpec::new(begins, place, example));
+        self
+    }
+
     /// Register an extension under `name`, for rules to run with `Primitive::Extension`.
     pub fn extension(mut self, name: Name, extension: impl ParserExtension + 'static) -> Self {
         self.input.extensions.push(ExtensionSlot {
@@ -594,15 +644,29 @@ impl SyntaxBuilder {
             Base::Nothing => Grammar::empty(),
             Base::Syntax(syntax) => syntax.0.grammar.clone(),
         };
+        let inherited = base.unsupported.len();
         let grammar = compile::compile(&base, &self.lexical, &words, self.input)?;
-        Ok(Syntax(Arc::new(Parts {
+        let mut syntax = Syntax(Arc::new(Parts {
             label: self.label,
             words,
             name_rules,
             lexical: self.lexical,
             types,
             grammar,
-        })))
+        }));
+        let (from_base, own) = syntax.unsupported().split_at(inherited);
+        for spec in own {
+            syntax.check_example(spec)?;
+        }
+        // An extension may read what its base does not. An example that fails for another reason
+        // says nothing about that, and the extension did not write it.
+        let mut list = from_base.to_vec();
+        list.retain(|spec| !parse(&spec.example, &syntax).errors().is_empty());
+        if list.len() < inherited {
+            list.extend_from_slice(own);
+            Arc::make_mut(&mut syntax.0).grammar.unsupported = list;
+        }
+        Ok(syntax)
     }
 }
 
@@ -739,6 +803,11 @@ pub enum SyntaxError {
     },
     /// A dialect drops a literal word it does not inherit, or drops one twice.
     UnknownLiteralWord { word: Word },
+    /// A construct is listed as not supported yet, and the dialect reads its example.
+    SupportedConstructListed { construct: Form },
+    /// The example of a construct listed as not supported yet does not show it: it gives `error`,
+    /// and not (or not only) the construct's warning.
+    UnsupportedExampleFails { construct: Form, error: ParseError },
 }
 
 impl From<LexicalConfigError> for SyntaxError {
@@ -822,6 +891,19 @@ impl fmt::Display for SyntaxError {
                 "the literal word `{}` cannot be dropped: it is not inherited, or it is dropped twice",
                 word.text()
             ),
+            Self::SupportedConstructListed { construct } => write!(
+                f,
+                "`{construct}` is listed as not supported yet, but the dialect reads its example; remove it from the list"
+            ),
+            Self::UnsupportedExampleFails { construct, error } => {
+                let span = error.span();
+                write!(
+                    f,
+                    "the example of `{construct}`, listed as not supported yet, must give that warning and nothing else, but at bytes {}..{}: {error}",
+                    u32::from(span.start()),
+                    u32::from(span.end())
+                )
+            }
             Self::UnknownLevel { level } => write!(f, "there is no operator level named `{level}`"),
             Self::UnknownSetOperator { operator } => {
                 write!(f, "there is no set operator named `{}`", operator.text())

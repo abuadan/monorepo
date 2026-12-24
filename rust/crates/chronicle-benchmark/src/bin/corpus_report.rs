@@ -1,12 +1,13 @@
 use chronicle::{Dialect, parse};
 use chronicle_benchmark::{
-    Case, Coverage, PostgresSource, ReportDialect, ReportScope, ansi_cases, pending_dialect_cases,
-    postgres_coverage, postgres_frozen_cases, postgres_hand_written_cases, snowflake_cases,
-    upstream_coverage,
+    Case, Coverage, PostgresSource, ReportDialect, ReportScope, ansi_cases, not_supported_yet,
+    pending_dialect_cases, postgres_coverage, postgres_frozen_cases, postgres_hand_written_cases,
+    snowflake_cases, upstream_coverage,
 };
 use std::process::ExitCode;
 
 fn report(name: &str, cases: Vec<Case>, dialect: &Dialect) {
+    let unsupported = not_supported_yet(dialect, &cases);
     let mut accepted = Vec::new();
     let mut rejected = Vec::new();
     for case in cases {
@@ -21,6 +22,7 @@ fn report(name: &str, cases: Vec<Case>, dialect: &Dialect) {
         accepted.len(),
         accepted.len() + rejected.len()
     );
+    print_unsupported(unsupported);
     println!("  accepted IDs: {}", accepted.join(", "));
     println!("  rejected:");
     for (id, sql, error) in rejected {
@@ -115,6 +117,19 @@ fn report_frozen_postgres(dialect: &Dialect) {
         print_coverage(source);
     }
     print_coverage(&coverage.frozen());
+    let sources = PostgresSource::ALL.into_iter();
+    let unsupported = sources.map(|source| {
+        let cases = postgres_frozen_cases(source);
+        not_supported_yet(dialect, &cases)
+    });
+    print_unsupported(unsupported.sum());
+}
+
+/// How many of the rejected cases have nothing wrong but constructs that are not supported yet.
+fn print_unsupported(count: usize) {
+    if count > 0 {
+        println!("  rejected only for what is not supported yet: {count}");
+    }
 }
 
 fn report_upstream(coverage: &[Coverage]) {

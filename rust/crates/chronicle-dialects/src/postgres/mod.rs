@@ -22,6 +22,7 @@
 //! | `tables`, `explain` | [`Truncate`], [`Analyze`], [`Copy`](struct@Copy); [`Explain`] |
 //! | `words` | every keyword, with the places where it is a name |
 //! | `operators`, `types` | the precedence levels ([`OperatorLevel`]) and the set operators; the types with a known meaning |
+//! | `unsupported` | what is known not to be read yet, which gives a warning (D93) |
 //! | `parts` | what several of them share |
 //!
 //! The body of a function or a `DO` is one string that nothing reads yet (D80), and none of the
@@ -32,7 +33,8 @@
 //! `research-q2-sql-clause-5.md` §3 (sources PG-LEX, PostgreSQL 19 §4.1, and PG-SCAN, `scan.l`).
 //!
 //! Not covered yet: `ON CONFLICT`, `ALTER TABLE ... OWNER TO`, array subscripts and the rest of what
-//! M20-20 and M20-32 list, procedures, and the rows after `COPY ... FROM stdin` in a dump.
+//! M20-20 and M20-32 list, procedures, and the rows after `COPY ... FROM stdin` in a dump. Of all
+//! that, only what `unsupported` lists gives a warning; the rest is a syntax error.
 //!
 //! ```
 //! let postgres = chronicle_dialects::postgres::dialect();
@@ -58,6 +60,7 @@ mod tables;
 mod transactions;
 mod triggers;
 mod types;
+mod unsupported;
 mod words;
 
 pub use access::{CreatePolicy, Grant, Revoke};
@@ -191,7 +194,7 @@ fn build() -> Dialect {
         .unicode_escape_word(Keyword::Uescape)
         .alias_word(Keyword::As)
         .set_quantifiers([Keyword::All, Keyword::Distinct]);
-    operators::declare(types::declare(words::declare(builder)))
+    unsupported::declare(operators::declare(types::declare(words::declare(builder))))
         .query(ansi::Query)
         .query_term(ansi::Select)
         .query_term(ansi::ParenthesizedQuery)

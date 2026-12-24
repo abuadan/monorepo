@@ -23,6 +23,7 @@ mod routines;
 mod sequences;
 mod sessions;
 mod triggers;
+mod unsupported;
 mod wrapped;
 
 fn range(node: &SyntaxNode) -> Range<usize> {

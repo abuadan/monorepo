@@ -5,7 +5,8 @@
 //!
 //! The exit code is 0 when no problem was found, 1 when the SQL has problems, and 2 when the
 //! command could not do its whole job: a usage error, an unknown dialect, a path that could not be
-//! read. A run that meets both exits 2, because its check is incomplete.
+//! read. A run that meets both exits 2, because its check is incomplete. A construct the dialect
+//! does not read yet is a warning (D93): it is counted apart and changes no exit code.
 //!
 //! Dialect names are looked up in `chronicle_dialects::Registry`. An unknown name is
 //! `CliError::UnknownDialect`, with a `help:` line saying how to add a dialect.
@@ -18,12 +19,12 @@ pub use error::CliError;
 
 use args::{CheckArgs, Command, CommandLine, Input};
 use chronicle::{
-    Dialect, FileId, SyntaxElement, SyntaxNode, WalkEvent, diagnostics, parse, render_parse_errors,
+    Dialect, FileId, Parse, SyntaxElement, SyntaxKind, SyntaxNode, WalkEvent, diagnostics, parse,
 };
-use chronicle_ast::lower;
+use chronicle_ast::{NotCheckedReason, Statement, lower};
 use chronicle_binder::bind;
 use chronicle_catalog::{Completeness, InMemoryCatalog, schema_changes};
-use chronicle_diagnostics::{render_mapped, render_mapped_short};
+use chronicle_diagnostics::{render, render_mapped, render_mapped_short};
 use chronicle_dialects::Registry;
 use chronicle_source::{DiskSources, SourceMap, SourceSet};
 use clap::Parser;
@@ -196,6 +197,7 @@ impl<'a> Run<'a> {
         match checked {
             Ok(checked) => {
                 tally.errors += checked.errors;
+                tally.unsupported += checked.unsupported;
                 self.note(Outcome::of_errors(checked.errors));
                 self.print_report(&checked.report)
             }
@@ -213,6 +215,7 @@ impl<'a> Run<'a> {
             Tally {
                 files,
                 errors: 0,
+                unsupported: 0,
                 unreadable: 0,
             } => writeln!(
                 self.console.out(),
@@ -221,10 +224,12 @@ impl<'a> Run<'a> {
             Tally {
                 files,
                 errors,
+                unsupported,
                 unreadable,
             } => writeln!(
                 self.console.err()?,
-                "checked {files} file(s): {errors} error(s), {unreadable} unreadable"
+                "checked {files} file(s): {errors} error(s), {}{unreadable} unreadable",
+                unsupported_count(unsupported)
             ),
         }
     }
@@ -266,13 +271,17 @@ impl<'a> Run<'a> {
         dialect: &Dialect,
     ) -> io::Result<()> {
         writeln!(self.console.out(), "==> {source_name}")?;
-        match parse(source, dialect).into_result() {
-            Ok(parsed) => print_tree(self.console.out(), &parsed.syntax()),
-            Err(errors) => {
-                self.note(Outcome::SqlProblems);
-                self.print_report(&render_parse_errors(&errors, source_name, source))
-            }
+        let parsed = parse(source, dialect);
+        let found = Found::in_parse(&parsed);
+        self.note(Outcome::of_errors(found.errors));
+        if found.errors == 0 {
+            print_tree(self.console.out(), &parsed.syntax())?;
         }
+        self.print_report(&render(
+            &diagnostics(parsed.errors(), source),
+            source_name,
+            source,
+        ))
     }
 
     /// `chronicle project`: parse, then bind every table name against the tables the SQL creates.
@@ -291,8 +300,10 @@ impl<'a> Run<'a> {
         };
         writeln!(
             out,
-            "checked 1 file(s): {} error(s), {} part(s) not checked",
-            checked.errors, checked.not_checked
+            "checked 1 file(s): {} error(s), {}{} part(s) not checked",
+            checked.errors,
+            unsupported_count(checked.unsupported),
+            checked.not_checked
         )
     }
 }
@@ -302,8 +313,38 @@ impl<'a> Run<'a> {
 struct Tally {
     files: usize,
     errors: usize,
+    /// Statements with a construct the dialect does not read yet.
+    unsupported: usize,
     /// Files and directories that could not be read, and paths with no SQL file.
     unreadable: usize,
+}
+
+/// What a parse found, the constructs the dialect does not read yet apart: they are no mistakes
+/// (D93), so only the errors decide the exit code.
+#[derive(Debug, Clone, Copy)]
+struct Found {
+    errors: usize,
+    unsupported: usize,
+}
+
+impl Found {
+    fn in_parse(parsed: &Parse) -> Self {
+        let errors = parsed.errors();
+        let unsupported = errors.iter().filter(|error| error.is_not_supported_yet());
+        let unsupported = unsupported.count();
+        Self {
+            errors: errors.len() - unsupported,
+            unsupported,
+        }
+    }
+}
+
+/// The part of a summary that counts what is not supported yet; empty when there is none.
+fn unsupported_count(count: usize) -> String {
+    if count == 0 {
+        return String::new();
+    }
+    format!("{count} not supported yet, ")
 }
 
 /// How much `chronicle check` prints for each diagnostic.
@@ -330,6 +371,8 @@ fn report(out: &mut dyn Write, error: &CliError) -> io::Result<()> {
 /// What checking one source found.
 struct Checked {
     errors: usize,
+    /// Statements with a construct the dialect does not read yet.
+    unsupported: usize,
     /// Every diagnostic, rendered; empty when there is none.
     report: String,
 }
@@ -360,13 +403,19 @@ fn check_text(
 /// it came from.
 fn check_source(map: &SourceMap, file: FileId, dialect: &Dialect, detail: Detail) -> Checked {
     let source = text_of(map, file);
-    let found = diagnostics(parse(source, dialect).errors(), source);
+    let parsed = parse(source, dialect);
+    let Found {
+        errors,
+        unsupported,
+    } = Found::in_parse(&parsed);
+    let found = diagnostics(parsed.errors(), source);
     let render = match detail {
         Detail::Full => render_mapped,
         Detail::Short => render_mapped_short,
     };
     Checked {
-        errors: found.len(),
+        errors,
+        unsupported,
         report: render(&found, map, file),
     }
 }
@@ -391,6 +440,8 @@ fn text_of(map: &SourceMap, file: FileId) -> &str {
 /// What checking a project found.
 struct CheckedProject {
     errors: usize,
+    /// Statements with a construct the dialect does not read yet.
+    unsupported: usize,
     not_checked: usize,
     /// Every diagnostic and every part not checked, rendered; empty when there is none.
     report: String,
@@ -417,7 +468,12 @@ fn check_project(input: &Input, dialect: &Dialect) -> Result<CheckedProject, Cli
     let parsed = parse(source, dialect);
     let mut problems = diagnostics(parsed.errors(), source);
     let statements = lower(&parsed, dialect.name_rules(), file);
-    let mut catalog = InMemoryCatalog::new(Completeness::Complete);
+    let completeness = if statements.iter().any(may_define_something_unread) {
+        Completeness::Incomplete
+    } else {
+        Completeness::Complete
+    };
+    let mut catalog = InMemoryCatalog::new(completeness);
     for change in schema_changes(&statements, dialect.name_rules()) {
         catalog.apply(&change);
     }
@@ -434,19 +490,48 @@ fn check_project(input: &Input, dialect: &Dialect) -> Result<CheckedProject, Cli
             .iter()
             .map(chronicle_binder::BindError::to_diagnostic),
     );
-    let errors = problems.len();
-    // Not checked is not wrong: the notes never change the exit code.
+    let Found {
+        errors,
+        unsupported,
+    } = Found::in_parse(&parsed);
+    // Not checked is not wrong: the notes never change the exit code. A statement with a construct
+    // that is not supported yet has its warning already, and is counted by that.
+    let mut not_checked = model.not_checked().to_vec();
+    not_checked.retain(|part| !matches!(part.reason, NotCheckedReason::NotSupportedYet { .. }));
     problems.extend(
-        model
-            .not_checked()
+        not_checked
             .iter()
             .map(chronicle_binder::not_checked_diagnostic),
     );
     Ok(CheckedProject {
-        errors,
-        not_checked: model.not_checked().len(),
+        errors: errors + model.errors().len(),
+        unsupported,
+        not_checked: not_checked.len(),
         report: render_mapped(&problems, &map, file),
     })
+}
+
+/// Whether `statement` was not read to its end and may define what later statements name: anything
+/// but a query or a change of rows. A table that is not found may then be its own.
+///
+/// SCAFFOLD(M22): remove when M22 records what such a statement defines (D93).
+fn may_define_something_unread(statement: &Statement) -> bool {
+    let Statement::NotChecked(part) = statement else {
+        return false;
+    };
+    match &part.reason {
+        NotCheckedReason::NotSupportedYet { statement, .. } => !matches!(
+            statement,
+            Some(
+                SyntaxKind::Query
+                    | SyntaxKind::InsertStatement
+                    | SyntaxKind::UpdateStatement
+                    | SyntaxKind::DeleteStatement
+                    | SyntaxKind::MergeStatement
+            )
+        ),
+        _ => false,
+    }
 }
 
 /// Prints a tree, one node or token a line, in a loop: a tree may be too deep to recurse over.
