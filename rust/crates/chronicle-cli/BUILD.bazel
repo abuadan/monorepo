@@ -48,6 +48,9 @@ rust_binary(
 
 rust_test(
     name = "chronicle_cli_lib_test",
+    # Its 200,000-term chains take about four minutes in an unoptimised build, and longer on CI's
+    # machine; the default limit is five.
+    timeout = "long",
     crate = ":chronicle_cli",
     lint_config = ":lints",
     deps = ["@crates//:tempfile"],

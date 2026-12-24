@@ -25,16 +25,12 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
   if grep -q '^rust/' <<<"$changed"; then touches_rust=true; fi
 done
 
-# Slow tests, run by CI only. Tests with a `long` or `eternal` timeout are left
-# out by the filter below; name here any other that takes more than 30 seconds.
-# chronicle_cli_lib_test takes about a minute and a half.
-slow=(-//rust/crates/chronicle-cli:chronicle_cli_lib_test)
-
 if $touches_rust; then
   quiet=('--ui_event_filters=-info,-debug' --noshow_progress --show_result=0)
   echo "pre-push: bazel build //rust/... (rustc + clippy)" >&2
   bazel build "${quiet[@]}" //rust/...
+  # CI alone runs the slow tests: those with a `long` or `eternal` timeout.
   echo "pre-push: bazel test //rust/... (fast tests)" >&2
   bazel test "${quiet[@]}" --test_timeout_filters=-long,-eternal \
-    --test_summary=terse -- //rust/... "${slow[@]}"
+    --test_summary=terse -- //rust/...
 fi
