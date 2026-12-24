@@ -34,8 +34,8 @@ pub(crate) mod words;
 pub use clauses::{Fetch, From, GroupBy, Having, Limit, OrderBy, Where};
 pub use data_statements::{Delete, Insert, Merge, Update};
 pub use expressions::{
-    ArrayLiteral, Case, Cast, Extract, Interval, Overlay, Parenthesized, Position, Quantified,
-    StructLiteral, Substring, Trim, TypedLiteral,
+    ArrayLiteral, Case, Cast, Exists, Extract, Interval, Overlay, Parenthesized, Position,
+    Quantified, StructLiteral, Substring, Trim, TypedLiteral,
 };
 pub use operators::OperatorLevel;
 pub use query::{ParenthesizedQuery, Query, Select};
@@ -62,7 +62,7 @@ fn build() -> Dialect {
         .separator(Separator::Terminator(Symbol::Semicolon))
         .alias_word(Keyword::As)
         .set_quantifiers([Keyword::All, Keyword::Distinct])
-        // `EXISTS (SELECT 1)`, and any other call: it is more than the standard has.
+        // `f(SELECT 1)`, in any call: it is more than the standard has.
         .query_arguments()
         .unicode_escape_word(Keyword::Uescape)
         .clause_words(words::clause_words());
@@ -90,6 +90,7 @@ fn build() -> Dialect {
         .expression(Position)
         .expression(Overlay)
         .expression(Quantified)
+        .expression(Exists)
         .expression(Interval)
         .expression(TypedLiteral)
         .expression(ArrayLiteral)

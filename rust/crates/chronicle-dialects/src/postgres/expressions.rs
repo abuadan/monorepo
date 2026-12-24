@@ -10,14 +10,15 @@
 //! typed_literal = ( "DATE" | "TIME" | "TIMESTAMP" ) string
 //! current_time = ( "CURRENT_TIME" | "CURRENT_TIMESTAMP" | "LOCALTIME" | "LOCALTIMESTAMP" )
 //!                "(" integer ")"
-//! query_call   = ( "EXISTS" | "ARRAY" ) "(" query ")"
+//! exists       = "EXISTS" "(" query ")"
+//! query_call   = "ARRAY" "(" query ")"
 //! keyword_call = word "(" [ expr { "," expr } ] ")"       as many as the word takes
 //! ```
 
 use super::operators::COMPARISONS;
 use super::parts::{at_any, begins};
 use super::words::{terminal, word, words};
-use crate::ansi::expressions::{call_by_word, in_brackets, interval, no_window};
+use crate::ansi::expressions::{call_by_word, exists, in_brackets, interval, no_window};
 use crate::ansi::parts::{
     COMMA, LPAREN, Parsed, RPAREN, any_of, at, eat, eat_any, expect, expect_any, expected_any,
     string,
@@ -252,16 +253,31 @@ impl SyntaxHook for CurrentTime {
     }
 }
 
-/// `EXISTS (SELECT ...)` and `ARRAY(SELECT ...)`: a query where no other call takes one without
-/// brackets of its own.
+/// `EXISTS (SELECT ...)`.
+#[derive(Debug, Clone, Copy)]
+pub struct Exists;
+
+impl SyntaxHook for Exists {
+    fn first_words(&self) -> FirstWords {
+        begins(words!["EXISTS"]).then(Symbol::LParen)
+    }
+
+    fn core_kind(&self) -> Option<SyntaxKind> {
+        Some(SyntaxKind::ExistsExpr)
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        exists(p)
+    }
+}
+
+/// `ARRAY(SELECT ...)`: a call that takes a query without brackets of its own.
 #[derive(Debug, Clone, Copy)]
 pub struct QueryCall;
 
 impl SyntaxHook for QueryCall {
     fn first_words(&self) -> FirstWords {
-        begins(words!["EXISTS"])
-            .then(Symbol::LParen)
-            .or(begins(words!["ARRAY"]).then(Symbol::LParen))
+        begins(words!["ARRAY"]).then(Symbol::LParen)
     }
 
     fn core_kind(&self) -> Option<SyntaxKind> {

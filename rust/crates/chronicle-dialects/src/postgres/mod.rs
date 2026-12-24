@@ -9,7 +9,7 @@
 //! |---|---|
 //! | `queries` | [`Values`] and [`Table`], which stand where a `SELECT` does; [`Fetch`] |
 //! | `joins` | [`Join`], whose condition is not optional; [`UserTable`], until functions are read in a `FROM` |
-//! | `expressions` | [`In`], [`Quantified`], [`QuantifiedLike`], [`Position`], [`Trim`], [`Interval`], [`TypedLiteral`], [`CurrentTime`], [`QueryCall`], [`KeywordCall`] |
+//! | `expressions` | [`In`], [`Quantified`], [`QuantifiedLike`], [`Position`], [`Trim`], [`Interval`], [`TypedLiteral`], [`CurrentTime`], [`Exists`], [`QueryCall`], [`KeywordCall`] |
 //! | `definitions` | [`Create`], where a column needs a type, and [`AlterTable`] |
 //! | `rows` | [`Insert`], [`Update`], [`Merge`] |
 //! | `indexes` | [`CreateIndex`], [`DropIndexConcurrently`], [`AlterIndex`] |
@@ -64,8 +64,8 @@ pub use access::{CreatePolicy, Grant, Revoke};
 pub use definitions::{AlterTable, Create};
 pub use explain::Explain;
 pub use expressions::{
-    CurrentTime, In, Interval, KeywordCall, Position, Quantified, QuantifiedLike, QueryCall, Trim,
-    TypedLiteral,
+    CurrentTime, Exists, In, Interval, KeywordCall, Position, Quantified, QuantifiedLike,
+    QueryCall, Trim, TypedLiteral,
 };
 pub use indexes::{AlterIndex, CreateIndex, DropIndexConcurrently};
 pub use joins::{Join, UserTable};
@@ -219,6 +219,7 @@ fn build() -> Dialect {
         .expression(Interval)
         .expression(TypedLiteral)
         .expression(CurrentTime)
+        .expression(Exists)
         .expression(QueryCall)
         .expression(KeywordCall)
         .prefix(OperatorLevel::Predicate, Position)

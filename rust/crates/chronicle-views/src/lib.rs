@@ -207,6 +207,10 @@ node!(
     QuantifiedExpr = QuantifiedExpr
 );
 node!(
+    /// `EXISTS (SELECT ...)`.
+    ExistsExpr = ExistsExpr
+);
+node!(
     /// `INTERVAL '1' DAY`.
     IntervalExpr = IntervalExpr
 );
@@ -273,6 +277,7 @@ node_enum!(
         Extract(ExtractExpr),
         SpecialCall(SpecialCallExpr),
         Quantified(QuantifiedExpr),
+        Exists(ExistsExpr),
         Interval(IntervalExpr),
         TypedLiteral(TypedLiteralExpr),
         Array(ArrayExpr),

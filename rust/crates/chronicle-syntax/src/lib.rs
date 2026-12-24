@@ -112,6 +112,7 @@ core_kinds! {
     CreateStatement,
     SpecialCallExpr,
     QuantifiedExpr,
+    ExistsExpr,
     WindowCallExpr,
     WindowSpec,
     WindowFrame,

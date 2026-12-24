@@ -205,7 +205,7 @@ fn only_exists_takes_a_bare_query_and_it_takes_nothing_else() {
     ]);
     assert_eq!(
         item("exists (SELECT 1)"),
-        "CallExpr(exists ArgList(( Query(Select(SELECT SelectList(SelectItem(1)))) )))"
+        "ExistsExpr(exists ( Query(Select(SELECT SelectList(SelectItem(1)))) ))"
     );
     assert_rejected(&[
         "SELECT f(SELECT 1)",

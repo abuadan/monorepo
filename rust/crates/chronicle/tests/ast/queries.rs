@@ -227,6 +227,18 @@ fn every_core_expression_has_a_place() {
     }
 }
 
+/// `EXISTS` is known by its node, so a function that only has its name stays a call.
+#[test]
+fn a_function_named_exists_is_a_call() {
+    for text in [
+        "\"exists\"(SELECT 1)",
+        "\"EXISTS\"(SELECT 1)",
+        "s.exists(SELECT 1)",
+    ] {
+        assert!(matches!(expr(text).kind, ExprKind::Call(_)), "{text}");
+    }
+}
+
 #[test]
 fn expressions_keep_what_is_written() {
     assert!(matches!(

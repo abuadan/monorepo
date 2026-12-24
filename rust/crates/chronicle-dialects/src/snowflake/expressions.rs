@@ -14,7 +14,7 @@
 
 use super::operators::COMPARISONS;
 use super::words::word;
-use crate::ansi::expressions::{RANGES, call_by_word, in_brackets, interval, no_window};
+use crate::ansi::expressions::{RANGES, exists, in_brackets, interval};
 use crate::ansi::parts::{COMMA, LPAREN, RPAREN, any_of, expect, expect_any, expected_any, string};
 use crate::ansi::window::{FOLLOWING, PRECEDING, WindowForms, window_spec};
 use chronicle_authoring::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
@@ -193,12 +193,11 @@ impl SyntaxHook for Exists {
     }
 
     fn core_kind(&self) -> Option<SyntaxKind> {
-        Some(SyntaxKind::CallExpr)
+        Some(SyntaxKind::ExistsExpr)
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        call_by_word(p, |p| p.brackets(ParserApi::query))?;
-        no_window(p)
+        exists(p)
     }
 }
 

@@ -268,6 +268,7 @@ fn contract(kind: SyntaxKind) -> Option<Contract> {
         K::ExtractExpr => Parts(vec![one(&[K::NameRef]), exprs(One)]),
         K::SpecialCallExpr => Parts(vec![exprs(Any)]),
         K::QuantifiedExpr => Parts(vec![part(What::ExpressionOr(&[K::Query]), One)]),
+        K::ExistsExpr => Parts(vec![one(&[K::Query])]),
         K::WindowCallExpr => Parts(vec![exprs(One), one(&[K::WindowSpec, K::NameRef])]),
         K::IntervalExpr | K::TypedLiteralExpr => Parts(vec![one(LITERAL)]),
         K::ArrayExpr => Parts(vec![exprs(Any)]),
@@ -719,7 +720,8 @@ mod tests {
             "SELECT CAST(a AS my.type), CAST(a AS INT[3]), CAST(a AS ARRAY<INT>)",
             "SELECT CAST(a AS STRUCT<x INT, y ARRAY<TEXT>>), STRUCT(1 AS a, b), ARRAY[1, 2], ARRAY[]",
             "SELECT EXTRACT(year FROM a), TRIM(BOTH 'x' FROM a), SUBSTRING(a FROM 1 FOR 2)",
-            "SELECT a = ANY (SELECT 1), a = ALL (b), INTERVAL '1' DAY, INTERVAL '1' DAY TO SECOND",
+            "SELECT a = ANY (SELECT 1), a = ALL (b), EXISTS (SELECT 1)",
+            "SELECT INTERVAL '1' DAY, INTERVAL '1' DAY TO SECOND",
             "SELECT DATE '2024-01-01', U&'d!0061t' UESCAPE '!', U&\"d!0061t\" UESCAPE '!'",
             "CREATE TABLE s.t (a INT NOT NULL DEFAULT 1 PRIMARY KEY, b TEXT REFERENCES u (x, y), \
              CONSTRAINT k UNIQUE (a, b), FOREIGN KEY (a) REFERENCES u, CHECK (a > 0))",

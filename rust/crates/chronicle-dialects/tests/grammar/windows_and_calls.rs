@@ -1,6 +1,7 @@
 //! Window functions, quantified comparisons, special calls and query tails.
 
 use super::*;
+use chronicle_dialects::{postgres, snowflake, sqlite};
 
 fn std_kinds(source: &str) -> Vec<SyntaxKind> {
     kinds_in(&parse(source, &ansi::dialect()).into_result().unwrap())
@@ -50,6 +51,58 @@ fn quantified_comparisons_take_a_subquery_or_an_expression() {
     }
     // `UNION ALL` is still a set quantifier, not a quantified expression.
     assert!(!std_kinds("SELECT 1 UNION ALL SELECT 2").contains(&SyntaxKind::QuantifiedExpr));
+}
+
+#[test]
+fn exists_with_a_query_is_no_call_in_any_dialect() {
+    for dialect in [
+        ansi::dialect(),
+        postgres::dialect(),
+        snowflake::dialect(),
+        sqlite::dialect(),
+    ] {
+        for source in ["SELECT EXISTS (SELECT 1)", "SELECT exists(SELECT 1)"] {
+            let kinds = kinds_in(&parse(source, &dialect).into_result().unwrap());
+            assert!(kinds.contains(&SyntaxKind::ExistsExpr), "{source}");
+            assert!(!kinds.contains(&SyntaxKind::CallExpr), "{source}");
+        }
+    }
+}
+
+/// `<exists predicate>` holds a query and nothing else, and has no window.
+#[test]
+fn exists_takes_a_query_alone() {
+    let a_query = || Expectation::Word(Keyword::Select.into());
+    let the_end = || Expectation::Named("the end of the expression".into());
+    for (source, found, expected, span) in [
+        ("SELECT EXISTS (1)", FoundToken::Number, a_query(), 15..16),
+        (
+            "SELECT EXISTS ()",
+            FoundToken::Symbol(Symbol::RParen),
+            a_query(),
+            15..16,
+        ),
+        (
+            "SELECT EXISTS (SELECT 1) OVER w",
+            FoundToken::Keyword(Keyword::Over.into()),
+            the_end(),
+            25..29,
+        ),
+    ] {
+        let error = first_error(source, &ansi::dialect());
+        let kind = ParseErrorKind::UnexpectedToken { found, expected };
+        assert_eq!(*error.kind(), kind, "{source}");
+        assert_eq!(error.span(), text_range(span.start, span.end), "{source}");
+    }
+}
+
+#[test]
+fn a_quoted_exists_is_a_function() {
+    for source in ["SELECT \"exists\"(SELECT 1)", "SELECT \"EXISTS\"(1)"] {
+        let kinds = std_kinds(source);
+        assert!(kinds.contains(&SyntaxKind::CallExpr), "{source}");
+        assert!(!kinds.contains(&SyntaxKind::ExistsExpr), "{source}");
+    }
 }
 
 #[test]

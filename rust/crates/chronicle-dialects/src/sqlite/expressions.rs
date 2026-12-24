@@ -15,7 +15,7 @@
 //! whole operand, and the operator where it is not.
 
 use super::word;
-use crate::ansi::expressions::{call_by_word, cast, in_brackets, no_window};
+use crate::ansi::expressions::{cast, exists, in_brackets};
 use crate::ansi::parts::{
     COMMA, LPAREN, Parsed, at, eat, eat_any, expect, expect_any, single_name_path,
 };
@@ -27,8 +27,7 @@ use chronicle_authoring::operator_form::{Symbol, Word};
 use chronicle_authoring::spec::{NamePosition, Terminal};
 use chronicle_authoring::{Expectation, Keyword, SyntaxKind};
 
-/// `EXISTS (SELECT ...)`: a call whose one argument is a query. The word is reserved, and takes
-/// nothing else.
+/// `EXISTS (SELECT ...)`. The word is reserved, and takes a query and nothing else.
 #[derive(Debug, Clone, Copy)]
 pub struct Exists;
 
@@ -38,12 +37,11 @@ impl SyntaxHook for Exists {
     }
 
     fn core_kind(&self) -> Option<SyntaxKind> {
-        Some(SyntaxKind::CallExpr)
+        Some(SyntaxKind::ExistsExpr)
     }
 
     fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
-        call_by_word(p, |p| p.brackets(ParserApi::query))?;
-        no_window(p)
+        exists(p)
     }
 }
 

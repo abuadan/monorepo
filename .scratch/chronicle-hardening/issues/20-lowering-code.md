@@ -1,7 +1,7 @@
 # Hardening-20 Lowering reads kinds, not text
 
 Type: task
-Status: in progress (parts 1 and 3 of 3 done; part 2 is open)
+Status: resolved
 Blocked by: none (17 and 29 are resolved and archived: `chronicle-archive/chronicle-m20-base/issues/17-owned-ast-statements-and-effects.md`, `chronicle-archive/chronicle-m20-base/issues/29-literal-words.md`)
 
 ## Goal
@@ -40,7 +40,7 @@ Built on 23 December 2026. Both name bugs were real.
 
 **Left.** No built-in dialect reads a quote as a path, so only a user's own dialect meets the second bug. As with too many parts, the names of statements that are not bound yet are not checked (M22). An empty quoted name that is one part (`""`) is not reported: databases differ, and no dialect declares its rule.
 
-## Answer (part 3; part 2 is open)
+## Answer (part 3)
 
 Built on 24 December 2026. No snapshot changed.
 
@@ -51,4 +51,12 @@ Built on 24 December 2026. No snapshot changed.
 - **Tidy-ups.** The name functions are methods of `Lowerer`, `loc_of` is gone, and functions that never used `self` are free functions or methods of `Cursor`. No `match` on a bool is left in lowering.
 - A set operator that is a symbol, which only a hook could build, is now `UnexpectedShape` and no longer a dialect's operator.
 
-**Left.** `EXISTS` is still recognised by its name, as a `Keyword` and not as text, until part 2 gives it a node kind.
+## Answer (part 2)
+
+Built on 24 December 2026.
+
+- **`ExistsExpr`** is a node kind with a view and a contract: one query. All four dialects build it, each with a hook of its own over one shared function, and lowering reads the kind. The name comparison is gone.
+- **The tree** is `ExistsExpr(EXISTS ( Query ))`, where it was `CallExpr(Path(NameRef(EXISTS)) ArgList(( Query )))`. One expected tree changed, in `chronicle-dialects/tests/sqlite.rs`.
+- **`ansi` is stricter.** It read `EXISTS` as any call. It now takes a query and nothing else, as the standard says and the other three dialects already did: `EXISTS (1)`, `EXISTS ()` and `EXISTS (SELECT 1) OVER w` are errors. `"exists"(...)` is still a function.
+- In Postgres, `QueryCall` is `ARRAY(query)` alone, still a `CallExpr`.
+- A user's dialect that extends `ansi` inherits the hook. One that extends nothing registers `ansi::Exists`; without it, `EXISTS (SELECT 1)` is an ordinary call there.

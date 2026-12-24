@@ -11,6 +11,7 @@
 //! position       = "POSITION" "(" expr { "," expr } ")"          `x IN y` is one expression
 //! overlay        = "OVERLAY" "(" expr "PLACING" expr "FROM" expr [ "FOR" expr ] ")"
 //! quantified     = ( "ANY" | "ALL" | "SOME" ) "(" ( query | expr ) ")"
+//! exists         = "EXISTS" "(" query ")"
 //! interval       = "INTERVAL" literal [ unit [ "TO" unit ] ]
 //! typed_literal  = ( "DATE" | "TIME" | "TIMESTAMP" | "DATETIME" ) literal
 //! array_literal  = "ARRAY" "[" [ expr { "," expr } ] "]"
@@ -75,8 +76,8 @@ pub(crate) fn in_brackets(p: &mut ParserApi<'_>) -> Parsed {
     })
 }
 
-/// `EXISTS (SELECT ...)` and its like: a call by a word that is no function, whose arguments
-/// `arguments` reads, brackets included.
+/// `COALESCE(a, b)` and its like: a call by a word that is no function, whose arguments `arguments`
+/// reads, brackets included.
 pub(crate) fn call_by_word<'p>(
     p: &mut ParserApi<'p>,
     arguments: impl FnOnce(&mut ParserApi<'p>) -> Parsed,
@@ -349,6 +350,33 @@ impl SyntaxHook for Quantified {
             p.expect(&RPAREN)
         })
     }
+}
+
+/// `EXISTS (SELECT ...)`. It holds a query and nothing else, and is no function, so it has no window.
+#[derive(Debug, Clone, Copy)]
+pub struct Exists;
+
+impl SyntaxHook for Exists {
+    fn first_words(&self) -> FirstWords {
+        call(Keyword::Exists)
+    }
+
+    fn core_kind(&self) -> Option<SyntaxKind> {
+        Some(SyntaxKind::ExistsExpr)
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        exists(p)
+    }
+}
+
+/// `EXISTS (query)`, from its word.
+pub(crate) fn exists(p: &mut ParserApi<'_>) -> Parsed {
+    p.wrap(SyntaxKind::ExistsExpr, |p| {
+        expect(p, Keyword::Exists)?;
+        p.brackets(ParserApi::query)
+    })?;
+    no_window(p)
 }
 
 /// `INTERVAL '1' DAY`.

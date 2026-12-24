@@ -121,6 +121,7 @@ fn it_registers_each_of_its_constructs_by_name() {
             "DropFunction",
             "DropIndexConcurrently",
             "DropTrigger",
+            "Exists",
             "Explain",
             "Extract",
             "Fetch",

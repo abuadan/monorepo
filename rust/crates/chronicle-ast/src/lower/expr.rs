@@ -146,13 +146,14 @@ impl Lowerer<'_> {
             SyntaxKind::PrefixExpression => self.prefix(&mut cursor),
             SyntaxKind::PostfixExpression => self.postfix(&mut cursor),
             SyntaxKind::SubqueryExpr => self.scalar_subquery(node, &mut cursor),
-            SyntaxKind::CallExpr => self.call_or_exists(&mut cursor),
+            SyntaxKind::CallExpr => self.plain_call(&mut cursor),
             SyntaxKind::WindowCallExpr => self.window_call(&mut cursor),
             SyntaxKind::SpecialCallExpr => self.keyword_call(&mut cursor),
             SyntaxKind::CastExpr => self.cast(&mut cursor),
             SyntaxKind::CaseExpr => self.case(&mut cursor),
             SyntaxKind::ExtractExpr => self.extract(&mut cursor),
             SyntaxKind::QuantifiedExpr => self.quantified(&mut cursor),
+            SyntaxKind::ExistsExpr => self.exists(&mut cursor),
             SyntaxKind::IntervalExpr => self.interval(&mut cursor),
             SyntaxKind::TypedLiteralExpr => self.typed_literal(&mut cursor),
             SyntaxKind::ArrayExpr => self.array(&mut cursor),
@@ -244,6 +245,15 @@ impl Lowerer<'_> {
             quantifier,
             operand,
         })
+    }
+
+    fn exists(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
+        cursor.expect(Keyword::Exists)?;
+        cursor.expect(&Symbol::LParen)?;
+        let node = cursor.expect_node(SyntaxKind::Query)?;
+        let query = self.query(&node, self.loc_at(with_parentheses(&node)));
+        cursor.expect(&Symbol::RParen)?;
+        Ok(ExprKind::Exists(Box::new(query)))
     }
 
     fn interval(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
@@ -482,24 +492,8 @@ impl Lowerer<'_> {
         }
     }
 
-    /// A call, or `EXISTS (query)`, which the grammar reads as a call of a function named `EXISTS`.
-    fn call_or_exists(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
-        let mut call = self.call(cursor)?;
-        let function = &call.function;
-        let is_exists = call.quantifier.is_none()
-            && function.qualifiers.is_empty()
-            && function.name.quote == crate::Quote::Unquoted
-            && Keyword::from_word(&function.name.value) == Some(Keyword::Exists);
-        if is_exists && call.args.len() == 1 {
-            match call.args.pop() {
-                Some(Arg::Expr(Expr {
-                    kind: ExprKind::Subquery(query),
-                    ..
-                })) => return Ok(ExprKind::Exists(query)),
-                other => call.args.extend(other),
-            }
-        }
-        Ok(ExprKind::Call(call))
+    fn plain_call(&self, cursor: &mut Cursor) -> Lowered<ExprKind> {
+        self.call(cursor).map(ExprKind::Call)
     }
 
     fn call(&self, cursor: &mut Cursor) -> Lowered<Call> {
@@ -532,7 +526,7 @@ impl Lowerer<'_> {
         Ok(Arg::Expr(self.query_or_operand(cursor)?))
     }
 
-    /// An operand, or a query whose brackets are the call's own, as in `EXISTS (SELECT 1)`.
+    /// An operand, or a query whose brackets are the call's own, as in `ANY (SELECT 1)`.
     fn query_or_operand(&self, cursor: &mut Cursor) -> Lowered<Expr> {
         let Some(node) = cursor.node(SyntaxKind::Query) else {
             return self.operand(cursor);
