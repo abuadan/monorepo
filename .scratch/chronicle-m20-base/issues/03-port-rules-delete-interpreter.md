@@ -24,8 +24,8 @@ A dialect author adds a statement, a clause at a slot and an infix form, each wi
 
 ## Touches
 
-- Snowflake's `QUALIFY` clause and `@stage` table source, the only rules left in `chronicle-dialects`, become hooks at the places 11 provides
-- **gating today's leaks** (roadmap.md known gaps): Postgres's `x::type` cast leaves the ANSI operator table; the dialects that have it state it themselves (30). (`$` as a word character is done: a declared choice since 22.) The `LIMIT` and `RETURNING` clauses leave `ansi` (D43; 27 only unreserved the words). The word `LIMIT` leaves with its clause, and so leaves `OUTSIDE_THE_STANDARD`; the word `RETURNING` stays, because it is a non-reserved word of SQL:2023. Postgres and SQLite have both clauses and Snowflake has `LIMIT` only (ruling of 22 December 2026, 27). `LIMIT` is a hook each registers, as 28 and 30 have done by then. `RETURNING` is no hook: the shared `insert`, `update` and `delete` always read it, so what follows the statement becomes something the calling dialect states. The ANSI corpus case `select_order_limit` uses `LIMIT`, so its accepted-list entry needs a ruling before it changes
+- Snowflake's `QUALIFY` clause and `@stage` table source, the only rules left in `chronicle-dialects`, become hooks at the places 11 provides. Snowflake is then built in one step, and its `SCAFFOLD(M20-03)` goes
+- **gating today's leaks** (roadmap.md known gaps): Postgres's `x::type` cast leaves the ANSI operator table; the dialects that have it state it themselves (30). (`$` as a word character is done: a declared choice since 22.) The `LIMIT` and `RETURNING` clauses leave `ansi` (D43; 27 only unreserved the words). The word `LIMIT` leaves with its clause, and so leaves `OUTSIDE_THE_STANDARD`; the word `RETURNING` stays, because it is a non-reserved word of SQL:2023. Postgres and SQLite have both clauses and Snowflake has `LIMIT` only (ruling of 22 December 2026, 27). `LIMIT` is a hook each registers, as 28 and 30 have done by then. `RETURNING` is no hook: `insert`, `update` and `delete` read it, and `insert_rows`, `update_rows` and `delete_rows` are the same without it (30). `ansi`'s hooks come to call the second three, as Snowflake's do; Postgres and SQLite keep the first, so Postgres no longer goes through `ansi`'s hooks for them: a `Delete` of its own replaces `ansi::Delete`, in `Explain` too, and its `Update`, which calls `ansi::Update`'s `parse` today, calls `update`. The ANSI corpus case `select_order_limit` uses `LIMIT`, so its accepted-list entry needs a ruling before it changes
 - the place **after a star** (D90), one for `*` and `t.*`, with Snowflake's `EXCLUDE` and `REPLACE` as its first hooks; the corpus case `name.* EXCLUDE department_id` parses. Settle Snowflake's `RENAME` in the same change: D42's `Wildcard` has no field for it
 - the standard statements and query forms 19 built as Postgres hooks (its Answer lists them) move to `ansi` with their standard spelling, and Postgres registers `ansi`'s hook where it has every form of it, its own where it does not (D74). If 19 has not landed yet, it builds them in `ansi` itself
 - deleting the `Rule` interpreter, `spec::seq`, `ParserExtension` and string-named extensions (R14)
@@ -36,12 +36,12 @@ Where a helper goes depends on whether it names an SQL word. The parser engine h
 
 | Helper | Today | Goes to |
 |---|---|---|
-| names no word: `eat_any`, `expect_any`, `expected_any`, `expected_either`, `list`, `column_names`, `single_name_path` | `ansi/parts.rs` | methods of `ParserApi` |
+| names no word: `eat_any`, `expect_any`, `expected_any`, `expected_either`, `list`, `column_names`, `single_name_path`, `string`, `eat_string` | `ansi/parts.rs` | methods of `ParserApi` |
 | names no word: `at_any`, `at_phrase`, `eat_phrase`, `expect_phrase`, `clause_of`, `expect_clause`, `bracketed_list`, `options` | `postgres/parts.rs` | methods of `ParserApi` |
 | `begins`, the first words of a phrase | `postgres/parts.rs` | a constructor of `FirstWords`, which takes the first word and the rest apart, so that an empty phrase cannot be written, and takes words only (R4) |
-| names a word, and more than one dialect uses it: `where_clause`, `at_column_names`, `if_exists`, `in_brackets`, `cast`, `select`, `fetch`, `insert`, `update`, `delete` and `set_clause`, the window functions with `WindowForms`, the column and constraint functions with `Definitions` | `ansi`'s modules | a new public module, `chronicle_dialects::shared` |
-| `strict_join`, which only Postgres uses | `ansi/tables.rs` | `postgres/joins.rs`, private; the parts of a join it shares with `ansi::Join` go to `chronicle_dialects::shared` |
-| `Limit` and `returning` | `ansi` | `chronicle_dialects::shared`, in part 2 |
+| `any_of`, the ways to begin with each of several words or symbols | `ansi/parts.rs` | a constructor of `FirstWords` |
+| names a word, and more than one dialect uses it: `where_clause`, `at_column_names`, `if_exists`, `in_brackets`, `cast`, `interval`, `select`, `fetch`, `insert_rows`, `update_rows`, `delete_rows` and `set_clause`, `strict_join` with `JoinCondition`, the window functions (`over`, `window_clause`, `window_spec`) with `WindowForms`, the column and constraint functions with `Definitions`, and `drop_column`, `retype_column` and `rename_action` | `ansi`'s modules | a new public module, `chronicle_dialects::shared` |
+| `Limit` and `returning`, with `insert`, `update` and `delete`, which are the three above and a `RETURNING` | `ansi` | `chronicle_dialects::shared`, in part 2 |
 | `same` and `contains`, which compare words while the program compiles | `ansi/words.rs` | `chronicle-language`, beside `Word`, which has a copy of the first |
 | the bodies of `Quantified` and `Trim`, which `postgres` copies from `ansi` | both | one function each in `chronicle_dialects::shared`; the hooks stay apart, because they begin differently or need different arguments |
 
@@ -52,7 +52,7 @@ Where a helper goes depends on whether it names an SQL word. The parser engine h
 - a function in `shared` states in its doc comment the grammar it reads and the words it names, because `build` checks only the words a hook begins with
 - `shared` names its words with `Word::from_static` or a `Keyword`, never with a dialect's `word!`, so it depends on no dialect's list
 - **stays private**: what only Postgres uses, such as `role`, `collation`, `tablespace` and `utility_options`, until another dialect needs it; and the engine, that is the token cursor, events, recovery and dispatch
-- **stays apart**: word lists, precedence rows, lexical settings and clause order, which D74, D82 and D91 make each dialect state for itself. The clause words behind "did you mean" are a word list too (D90): Postgres, which uses `ansi`'s, states its own, and `LIMIT` leaves `ansi`'s in part 2
+- **stays apart**: word lists, precedence rows, lexical settings and clause order, which D74, D82 and D91 make each dialect state for itself. The clause words behind "did you mean" are a word list too (D90): Postgres and Snowflake, which use `ansi`'s, each state their own, and `LIMIT` leaves `ansi`'s in part 2
 
 ## Notes
 
@@ -69,7 +69,7 @@ Tests first (conventions.md).
 - conformance harness and corpus results unchanged for every built-in dialect, except the gated forms, each with a test showing it rejected in `ansi` and accepted in its dialect, and the standard forms moved from Postgres, each with a test showing `ansi` accepts it
 - the `LIMIT` and `RETURNING` clauses are errors in `ansi` and parse in each dialect that has them, tested one by one; `RETURNING` is an error in Snowflake
 - a test dialect adds one statement, one clause and one infix form with one hook or table entry each, from a crate other than `chronicle-dialects`, and builds one of them from `ParserApi`'s helpers and a function of `shared`, copying none. `acme-dialect`, the example of a user's own dialect, is that dialect: it lists its constructs and no longer extends `ansi`
-- the `Rule` interpreter, `spec::seq`, `ParserExtension` and string-named extensions are deleted (R14)
+- the `Rule` interpreter, `spec::seq`, `ParserExtension` and string-named extensions are deleted, and so is Snowflake's `SCAFFOLD(M20-03)` (R14)
 
 ## Out of scope
 
@@ -94,3 +94,4 @@ Tests first (conventions.md).
 - 22 December 2026: the M20-16/15/08 review panel (`.scratch/chronicle-reviews/2026-12-22-docs/m20-16-15-08-panel/judge.md`, J16): `ExtensionContext` has no no-progress budget, unlike `ParserApi` (16), so an extension that loops without consuming is not stopped. Nothing is added to it: it goes when this ticket deletes the interpreter and `ParserExtension`. design.md "The parser engine" says so.
 - 22 December 2026, rulings after the M20 round 1 review (`.scratch/chronicle-reviews/2026-12-22-docs/m20-round1-panel/judge.md`, R2 and R3): no built-in dialect parses `* EXCEPT (a)` and `t.* EXCEPT (a)` could not be declared at all. This ticket builds the place after a star, with Snowflake's forms. Touches list it.
 - 24 December 2026, after a review of the four dialects: "public parsing functions" becomes the section "Shared helpers", which also covers Postgres's own helpers. A trial of small DuckDB and BigQuery dialects in another crate copied 88 lines because the helpers are private. The user approved the rule "everything a dialect author needs is public, engine internals are not"; D74 and D90 say so since the same day (`.scratch/chronicle-reviews/2026-12-24-docs/findings-m20-03-shared-helpers.md`).
+- 24 December 2026: "Shared helpers" is checked again against the code after 30 part 2 (7f184f8): `strict_join` is used by Snowflake too, so it goes to `shared`; the helpers 30 moved to `ansi` or added there are in the table.
