@@ -211,7 +211,7 @@ pub enum NotCheckedReason {
     NotSupportedYet {
         /// The dialect's name, as `Parse::dialect` shows it.
         dialect: DialectName,
-        /// The words the construct begins with, as the dialect lists them.
+        /// The words the construct begins with, or the name the dialect gives it in messages.
         construct: ConstructName,
         /// The node of the statement, up to where the parser stopped, or `None` if the statement
         /// begins with the construct.

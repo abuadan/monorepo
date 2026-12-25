@@ -44,7 +44,9 @@ use chronicle_parser::hook::{SlotOwner, SlotPlace, SyntaxHook};
 use chronicle_parser::names::{ClauseKey, Name};
 use chronicle_parser::operator_form::{Form, Symbol, Word};
 use chronicle_parser::operators::{Level, LevelPlacement, Operator, SetPlacement};
-use chronicle_parser::spec::{ClauseSpec, FormSpec, Role, Separator, SourceSpec, UnsupportedPlace};
+use chronicle_parser::spec::{
+    ClauseSpec, FormSpec, Role, Separator, SourceSpec, UnsupportedConstruct, UnsupportedPlace,
+};
 use chronicle_parser::{
     HexStrings, LiteralMeaning, Parse, ParseError, Syntax, SyntaxBuilder, SyntaxError,
 };
@@ -787,9 +789,10 @@ impl DialectBuilder {
     }
 
     /// List a construct the dialect's database has and this dialect does not read yet, beside those
-    /// of the base (D93). Where one that begins with `begins`, at `place`, stops a parse, the
-    /// statement gives a warning and not a syntax error, and is read no further. A parse that
-    /// succeeds never asks. A construct that stands in two places is listed twice.
+    /// of the base (D93). Where `construct`, at `place`, stops a parse, the statement gives a warning
+    /// and not a syntax error, and is read no further. A parse that succeeds never asks. A construct
+    /// that stands in two places is listed twice. The warning names it by the words it begins with;
+    /// where the dialect reads those elsewhere, give it a name ([`UnsupportedConstruct::named`]).
     ///
     /// `example` is one statement with the construct in it and nothing else the dialect does not
     /// read. [`build`](Self::build) parses it, and fails if this entry does not give its warning
@@ -824,11 +827,11 @@ impl DialectBuilder {
     /// ```
     pub fn not_supported_yet(
         mut self,
-        begins: impl Into<Form>,
+        construct: impl Into<UnsupportedConstruct>,
         place: UnsupportedPlace,
         example: &str,
     ) -> Self {
-        self.syntax = self.syntax.not_supported_yet(begins, place, example);
+        self.syntax = self.syntax.not_supported_yet(construct, place, example);
         self
     }
 

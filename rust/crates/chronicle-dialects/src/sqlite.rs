@@ -4,13 +4,14 @@
 //! your own.
 //!
 //! A construct is a hook. SQLite registers `ansi`'s where it has every form that hook accepts
-//! ([`ansi::From`], [`ansi::Case`], ...), and its own where it does not (D74). Its own are in two
-//! modules, and share `ansi`'s parsing of the parts that do not differ:
+//! ([`ansi::From`], [`ansi::Case`], ...), and its own where it does not (D74). Its own are in the
+//! first two modules, and share `ansi`'s parsing of the parts that do not differ:
 //!
 //! | Module | What it holds |
 //! |---|---|
 //! | `expressions` | [`Cast`], [`CurrentTime`], [`Exists`], [`Raise`], [`In`], [`InTable`], [`IsTest`], [`Over`] and [`Window`] |
 //! | `statements` | [`Select`], [`Create`], [`Drop`], [`AlterTable`], [`Insert`], [`Update`] and [`Delete`] |
+//! | `unsupported` | what is known not to be read yet, which gives a warning (D93) |
 //!
 //! [`PragmaStatement`], `PRAGMA [schema.]name [= value | (value)]`, is the example of a statement no
 //! other dialect has: a value is a number, a string, or a word such as `ON` or `WAL`.
@@ -20,8 +21,8 @@
 //! classification matrix in `research-q2-sql-clause-5.md` §3 (sources SQ-TOK, `tokenize.c`, and
 //! SQ-PARSE, `parse.y`).
 //!
-//! It does not claim to cover all of SQLite: SQL it does not have yet is an error, never read as
-//! something else.
+//! It does not claim to cover all of SQLite: SQL it does not have yet is a warning if `unsupported` lists
+//! it (D93) and a syntax error otherwise, never read as something else.
 //!
 //! ```
 //! let sqlite = chronicle_dialects::sqlite::dialect();
@@ -31,6 +32,7 @@
 
 mod expressions;
 mod statements;
+mod unsupported;
 
 pub use expressions::{Cast, CurrentTime, Exists, In, InTable, IsTest, Over, Raise, Window};
 pub use statements::{AlterTable, Create, Delete, Drop, Insert, Select, Update};
@@ -66,14 +68,24 @@ pub fn dialect() -> Dialect {
 /// SQLite's lexical choices. Item IDs are those of `research-q2-sql-clause-5.md` §4.1.
 #[allow(
     clippy::expect_used,
-    reason = "invariant: the prefix below is a literal that `new` accepts"
+    reason = "invariant: each symbol and prefix below is a literal that `custom` and `new` accept"
 )]
 pub fn lexical() -> LexicalConfig {
+    let symbol = |text: &str| Symbol::custom(text).expect("a standard token");
     LexicalConfig {
         // D4 `->` and `->>` (TK_PTR), and the `!=` operator. S5 `:` alone is illegal (`:name` is
         // a parameter), S6 `?` is a parameter, S7 `[` quotes, and S10 `{` `}` and D9 `{-` `-}`
         // are illegal.
-        symbols: vec![Symbol::Arrow, Symbol::LongArrow, Symbol::BangEq],
+        // Nothing reads `==`, `<<`, `>>` and `~` yet (`unsupported`).
+        symbols: vec![
+            Symbol::Arrow,
+            Symbol::LongArrow,
+            Symbol::BangEq,
+            symbol("=="),
+            symbol("<<"),
+            symbol(">>"),
+            Symbol::BitNot,
+        ],
         // SQLite accepts all three quote forms for compatibility (S7: `[x]` is a name).
         identifier_quotes: vec![
             IdentifierQuote::DoubleQuote,
@@ -138,7 +150,8 @@ fn build() -> Dialect {
         .hex_strings(HexStrings::WholeBytes)
         .alias_word(Keyword::As)
         .set_quantifiers([Keyword::All, Keyword::Distinct]);
-    set_operators(operators(types(words(builder))))
+    let builder = set_operators(operators(types(words(builder))));
+    crate::unsupported::declare(builder, unsupported::LISTED)
         .query(ansi::Query)
         .query_term(Select)
         .clause::<Select>(ansi::From, First)
@@ -358,6 +371,8 @@ fn words(builder: DialectBuilder) -> DialectBuilder {
     builder
         .reserve(RESERVED.map(Word::other))
         .non_reserved([Keyword::True, Keyword::False])
+        // No keywords: `parse.y` reads them as names where the options of a table stand.
+        .non_reserved(["ROWID", "STRICT"].map(Word::other))
         // `SELECT with FROM t` reads a column; `(with)` begins a query.
         .query_words_as_names([Keyword::With])
         .literal_words(LiteralMeaning::Null, [Keyword::Null])

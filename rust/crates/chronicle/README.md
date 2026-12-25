@@ -68,7 +68,7 @@ warning[chronicle::parse::not_supported_yet]: `FOR UPDATE` is not supported yet 
 checked 1 file(s): 0 error(s), 1 not supported yet, 0 unreadable
 ```
 
-Postgres lists its row-locking clauses (`FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE`, `FOR KEY SHARE`) so far. Anything else that does not parse is a syntax error.
+Postgres, SQLite and Snowflake each list what they are known not to read yet: in Postgres, for example, `ON CONFLICT`, `ALTER TABLE ONLY`, `LATERAL` and the row-locking clauses. Anything else that does not parse is a syntax error, also where the database accepts it, such as a function call in `FROM`.
 
 The last command above checks one file for unknown tables (`project` takes one file or `--sql`; folders come with M21):
 

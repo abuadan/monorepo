@@ -60,7 +60,7 @@ pub(super) const COMPARISONS: [Symbol; 7] = [
 ];
 
 /// Add the operator levels and the set operators (sql-reference/operators-query). Only `UNION` has a
-/// quantifier. `MINUS` and `BY NAME` are not supported yet.
+/// quantifier.
 pub(super) fn declare(builder: DialectBuilder) -> DialectBuilder {
     let union = || Word::from(Keyword::Union);
     // Each level is placed at the loose end, so the tightest is added first.

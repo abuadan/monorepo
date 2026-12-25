@@ -168,8 +168,7 @@ impl SyntaxHook for Drop {
     }
 }
 
-/// `ALTER TABLE` with its one action. `ALTER COLUMN ... NOT NULL` and `DROP CONSTRAINT` are not
-/// supported yet.
+/// `ALTER TABLE` with its one action.
 #[derive(Debug, Clone, Copy)]
 pub struct AlterTable;
 

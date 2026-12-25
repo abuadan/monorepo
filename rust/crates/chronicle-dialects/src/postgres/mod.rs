@@ -32,9 +32,8 @@
 //! Its lexing is stated in full in [`lexical`], each choice from the classification matrix in
 //! `research-q2-sql-clause-5.md` §3 (sources PG-LEX, PostgreSQL 19 §4.1, and PG-SCAN, `scan.l`).
 //!
-//! Not covered yet: `ON CONFLICT`, `ALTER TABLE ... OWNER TO`, array subscripts and the rest of what
-//! M20-20 and M20-32 list, procedures, and the rows after `COPY ... FROM stdin` in a dump. Of all
-//! that, only what `unsupported` lists gives a warning; the rest is a syntax error.
+//! Not covered yet: what M20-20 and M20-32 list, procedures, and the rows after `COPY ... FROM stdin` in
+//! a dump. What `unsupported` lists of that gives a warning; the rest is a syntax error.
 //!
 //! ```
 //! let postgres = chronicle_dialects::postgres::dialect();
@@ -126,6 +125,15 @@ pub fn lexical() -> LexicalConfig {
             Symbol::RBracket,
             Symbol::Arrow,
             Symbol::BangEq,
+            // Operators of `scan.l` that nothing reads yet (`unsupported`).
+            Symbol::Contains,
+            Symbol::ContainedBy,
+            Symbol::LongArrow,
+            Symbol::custom("#>>").expect("a standard token"),
+            Symbol::BitNot,
+            Symbol::custom("~*").expect("a standard token"),
+            Symbol::custom("!~").expect("a standard token"),
+            Symbol::custom("!~*").expect("a standard token"),
         ],
         identifier_quotes: vec![IdentifierQuote::DoubleQuote],
         // L1: PostgreSQL 19 has no `standard_conforming_strings = off`: `''` only.
@@ -199,7 +207,8 @@ fn build() -> Dialect {
         .unicode_escape_word(Keyword::Uescape)
         .alias_word(Keyword::As)
         .set_quantifiers([Keyword::All, Keyword::Distinct]);
-    unsupported::declare(operators::declare(types::declare(words::declare(builder))))
+    let builder = operators::declare(types::declare(words::declare(builder)));
+    crate::unsupported::declare(builder, unsupported::LISTED)
         .query(ansi::Query)
         .query_term(ansi::Select)
         .query_term(ansi::ParenthesizedQuery)

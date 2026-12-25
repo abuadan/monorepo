@@ -520,8 +520,11 @@ pub(crate) fn compile(
     add_operator_quantifiers(&mut config, input.operator_quantifiers, words)?;
     add_separators(input.separators, &mut config.separators, lexical, declared)?;
     for spec in &input.unsupported {
-        let used_by = format!("the construct `{}`, not supported yet,", spec.begins);
-        for part in spec.begins.parts() {
+        let used_by = format!(
+            "the construct {}, not supported yet,",
+            spec.construct.in_message()
+        );
+        for part in spec.construct.begins().parts() {
             let terminal = match part {
                 Part::Word(word) => Terminal::Word(word.clone()),
                 Part::Symbol(symbol) => Terminal::Symbol(symbol.clone()),

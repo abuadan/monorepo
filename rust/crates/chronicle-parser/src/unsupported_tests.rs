@@ -5,7 +5,7 @@ use super::{Parse, ParseErrorKind, Syntax, parse};
 use crate::SyntaxError;
 use crate::hook::{FirstWords, ParserApi, Reported, SyntaxHook};
 use crate::operator_form::{Form, Part, Symbol, Word};
-use crate::spec::{NamePosition, UnsupportedPlace as Place};
+use crate::spec::{NamePosition, UnsupportedConstruct, UnsupportedPlace as Place};
 use crate::test_dialect::TestDialect;
 use crate::test_sql as sql;
 use chronicle_language::Keyword;
@@ -204,6 +204,80 @@ fn inside_a_node_is_the_innermost_one_that_has_begun_before_the_words() {
             "{not_around:?}"
         );
     }
+}
+
+/// The name before the words ends nodes of its own, which are not around the words.
+#[test]
+fn a_node_that_ended_before_the_words_is_not_around_them() {
+    let example = "SELECT f(a LOCK ROWS)";
+    let inside = |kind| plain().not_supported_yet(words("LOCK ROWS"), Place::Inside(kind), example);
+    let syntax = inside(SyntaxKind::ArgList).build().unwrap();
+    for source in [
+        example,
+        "SELECT f(b, a + 1 LOCK ROWS)",
+        "SELECT f(g(a) LOCK ROWS)",
+    ] {
+        check(&syntax, source, &[("LOCK ROWS", "LOCK ROWS")]);
+    }
+    check(
+        &syntax,
+        "SELECT f((a LOCK ROWS))",
+        &[("error unexpected_token", "LOCK")],
+    );
+    for ended in [SyntaxKind::NameRef, SyntaxKind::ColumnRef] {
+        assert!(matches!(
+            inside(ended).build(),
+            Err(SyntaxError::UnsupportedExampleFails { .. })
+        ));
+    }
+}
+
+/// The query must end with its table, and both directly before the words.
+#[test]
+fn a_place_may_need_the_node_to_end_in_another() {
+    let after = |kind, last| {
+        plain().not_supported_yet(words("LOCK ROWS"), Place::AfterEndingIn(kind, last), LOCK)
+    };
+    let syntax = after(SyntaxKind::Query, SyntaxKind::TableReference)
+        .build()
+        .unwrap();
+    for source in [
+        LOCK,
+        "SELECT a FROM t, u LOCK ROWS",
+        "SELECT a FROM t WHERE a = (SELECT b FROM u LOCK ROWS)",
+    ] {
+        check(&syntax, source, &[("LOCK ROWS", "LOCK ROWS")]);
+    }
+    for source in [
+        "SELECT a FROM t WHERE a LOCK ROWS",
+        "SELECT a FROM t WHERE a = (SELECT b FROM u) LOCK ROWS",
+        "SELECT a LOCK ROWS",
+    ] {
+        check(&syntax, source, &[("error unexpected_token", "LOCK")]);
+    }
+    // The first of the two is the outer one.
+    assert!(matches!(
+        after(SyntaxKind::TableReference, SyntaxKind::Query).build(),
+        Err(SyntaxError::UnsupportedExampleFails { .. })
+    ));
+}
+
+#[test]
+fn a_construct_with_a_name_is_matched_by_its_words_and_called_by_its_name() {
+    let named = UnsupportedConstruct::from(words("LOCK ROWS")).named("`LOCK` on a query");
+    let syntax = plain()
+        .not_supported_yet(named, query(), LOCK)
+        .build()
+        .unwrap();
+    let parsed = parse(LOCK, &syntax);
+    let [error] = parsed.errors() else {
+        panic!("{:?}", parsed.errors());
+    };
+    assert_eq!(&LOCK[error.span()], "LOCK ROWS");
+    assert_eq!(
+        error.to_string(),
+        "`LOCK` on a query is not supported yet in the `acme` dialect"
+    );
 }
 
 /// `LOCK` is reserved, so the hook fails at it, and the nodes its failure closes are neither
@@ -462,6 +536,131 @@ fn many_mistakes_do_not_read_the_events_again_for_each() {
     let read = super::parser::EVENTS_READ.get();
     assert!(read > count, "{read}: the errors did not ask");
     assert!(read < 60 * count, "{read} events read for {count} mistakes");
+}
+
+/// `AMEND [(DROP)] [DROP] name [TO name]`.
+#[derive(Debug, Clone, Copy)]
+struct Amend;
+
+impl SyntaxHook for Amend {
+    fn first_words(&self) -> FirstWords {
+        FirstWords::word(Word::other("AMEND"))
+    }
+
+    fn parse(&self, p: &mut ParserApi<'_>) -> Result<(), Reported> {
+        p.wrap(p.node_self(), |p| {
+            p.expect(&Word::other("AMEND").into())?;
+            if p.at(&Symbol::LParen.into())? {
+                p.wrap(SyntaxKind::ArgList, |p| {
+                    p.brackets(|p| p.expect(&Keyword::Drop.into()))
+                })?;
+            }
+            p.eat(&Keyword::Drop.into())?;
+            p.name(NamePosition::Column)?;
+            if p.eat(&Keyword::To.into())? {
+                p.name(NamePosition::Column)?;
+            }
+            Ok(())
+        })
+    }
+}
+
+/// That SQL with `AMEND`, listing one construct at the place it has in or after that node.
+fn amend(begins: impl Into<Form>, place: impl Fn(SyntaxKind) -> Place, example: &str) -> Syntax {
+    let dialect = || {
+        plain()
+            .non_reserved([Word::other("AMEND")])
+            .statement(Amend)
+    };
+    let node = dialect().build().unwrap().hook_kind::<Amend>().unwrap();
+    let listed = dialect().not_supported_yet(begins, place(node), example);
+    listed.build().unwrap()
+}
+
+#[test]
+fn a_place_may_need_a_word_that_the_node_holds() {
+    let inside = amend(
+        words("LOCK ROWS"),
+        |node| Place::InsideWith(node, Keyword::Drop),
+        "AMEND DROP a TO LOCK ROWS",
+    );
+    let after = amend(
+        words("LOCK ROWS"),
+        |node| Place::AfterWith(node, Keyword::Drop),
+        "AMEND DROP a LOCK ROWS",
+    );
+    for (syntax, to) in [(&inside, " TO"), (&after, "")] {
+        for amended in ["DROP a", "drop a", "(DROP) DROP a"] {
+            let source = format!("SELECT 1; AMEND {amended}{to} LOCK ROWS x; SELECT 1");
+            check(syntax, &source, &[("LOCK ROWS", "LOCK ROWS")]);
+        }
+        // No such word, one in quotes, one in a node inside, and one in another statement.
+        for amended in ["a", "\"DROP\"", "(DROP) a", "DROP a; AMEND a"] {
+            let source = format!("AMEND {amended}{to} LOCK ROWS");
+            let parsed = parse(&source, syntax);
+            assert!(
+                !parsed.errors()[0].is_not_supported_yet(),
+                "{source}: {:?}",
+                parsed.errors()
+            );
+        }
+    }
+    // The place is after the node, not in it, and the other way round.
+    for (syntax, source) in [
+        (&inside, "AMEND DROP a LOCK ROWS"),
+        (&after, "AMEND DROP a TO LOCK ROWS"),
+    ] {
+        assert!(!parse(source, syntax).errors()[0].is_not_supported_yet());
+    }
+}
+
+/// `AS` begins the name of a table here. A word that cannot be one shows that something else was
+/// meant.
+#[test]
+fn a_construct_that_ends_in_the_alias_word_needs_what_can_be_an_alias() {
+    let syntax = amend(Keyword::As, Place::After, "AMEND a AS b");
+    for source in ["AMEND a AS b", "AMEND a AS \"select\"", "AMEND a AS (b)"] {
+        check(&syntax, source, &[("AS", "AS")]);
+    }
+    for source in ["AMEND a AS SELECT 1", "AMEND a AS;", "AMEND a AS"] {
+        check(&syntax, source, &[("error unexpected_token", "AS")]);
+    }
+}
+
+/// `&&` is no `&`: no operand begins with a second one.
+#[test]
+fn a_construct_that_ends_in_an_operator_needs_what_can_begin_an_operand() {
+    let and = || Symbol::custom("&").unwrap();
+    let bar = || Symbol::custom("|").unwrap();
+    let syntax = plain()
+        .not_supported_yet(and(), Place::AfterOperand, "SELECT a & b")
+        .not_supported_yet(bar(), Place::Operand, "SELECT | b")
+        .build()
+        .unwrap();
+    for source in [
+        "SELECT a & b",
+        "SELECT a & 'x'",
+        "SELECT a&(b)",
+        // A sign, and an operator before its operand that is listed itself.
+        "SELECT a & -b",
+        "SELECT a&|b",
+    ] {
+        check(&syntax, source, &[("&", "&")]);
+    }
+    for source in [
+        "SELECT a && b",
+        "SELECT a & = b",
+        "SELECT a & & b",
+        "SELECT a &, b",
+        "SELECT (a &)",
+        "SELECT a &;",
+        "SELECT a &",
+    ] {
+        let parsed = parse(source, &syntax);
+        assert!(!parsed.errors()[0].is_not_supported_yet(), "{source}");
+        let at = usize::from(parsed.errors()[0].span().start());
+        assert_eq!(Some(at), source.find('&'));
+    }
 }
 
 #[test]

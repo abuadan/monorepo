@@ -6,7 +6,8 @@
 //! `tests/snowflake_rules.rs` and `tests/lists/` hold what was decided.
 //!
 //! It is still small: it has the constructs `ansi` also has, `QUALIFY` (a clause after `HAVING`) and
-//! `@stage` (a table in a `FROM`), and SQL it does not have yet is an error. Its hooks are `ansi`'s where
+//! `@stage` (a table in a `FROM`). SQL it does not have yet is a warning if `unsupported` lists it (D93),
+//! and a syntax error otherwise. Its hooks are `ansi`'s where
 //! Snowflake has every form of them, and its own elsewhere, each a public type here:
 //!
 //! | Module | What it holds |
@@ -16,6 +17,7 @@
 //! | `statements` | [`Create`], [`Drop`], [`AlterTable`], [`Insert`], [`Update`], [`Delete`], [`Merge`] |
 //! | `words` | the words of "Reserved & limited keywords", with the places where each is a name |
 //! | `operators`, `types` | the precedence levels ([`OperatorLevel`]) and the set operators; the types with a known meaning |
+//! | `unsupported` | what is known not to be read yet, which gives a warning (D93) |
 //!
 //! A row in brackets, `(a, b)`, is documented before `IN` and in its list. `ansi`'s
 //! [`Parenthesized`](ansi::Parenthesized) reads one wherever an expression stands: not verified. So is
@@ -31,6 +33,7 @@ mod operators;
 mod queries;
 mod statements;
 mod types;
+mod unsupported;
 mod words;
 
 pub use expressions::{
@@ -182,7 +185,8 @@ fn hooks() -> Dialect {
         .set_quantifiers([Keyword::Distinct])
         // `SELECT func(SELECT 1)`: no page has it, and the corpus does. Not verified.
         .query_arguments();
-    operators::declare(types::declare(words::declare(builder)))
+    let builder = operators::declare(types::declare(words::declare(builder)));
+    crate::unsupported::declare(builder, unsupported::LISTED)
         .query(Query)
         .query_term(ansi::Select)
         .query_term(ansi::ParenthesizedQuery)

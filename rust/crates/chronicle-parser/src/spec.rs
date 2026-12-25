@@ -14,6 +14,7 @@ use chronicle_language::Keyword;
 pub use chronicle_language::NamePosition;
 use chronicle_syntax::SyntaxKind;
 use std::collections::BTreeSet;
+use std::fmt;
 
 /// Declares a fieldless enum whose variants each have a dialect-file name, and derives from one
 /// list the enum, `name`, `ALL` and `from_name`, so they cannot disagree and a new variant is
@@ -698,9 +699,8 @@ impl std::fmt::Display for Separator {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct UnsupportedSpec {
-    /// The words and symbols it begins with, enough of them to tell it from a mistake. The error
-    /// names the construct by them.
-    pub begins: Form,
+    /// The words and symbols it begins with, and what a message calls it.
+    pub construct: UnsupportedConstruct,
     /// Where it stands. A construct that stands in two places is two entries.
     pub place: UnsupportedPlace,
     /// One statement with the construct in it and nothing else the dialect does not read. It is
@@ -709,11 +709,87 @@ pub struct UnsupportedSpec {
 }
 
 impl UnsupportedSpec {
-    pub fn new(begins: impl Into<Form>, place: UnsupportedPlace, example: &str) -> Self {
+    pub fn new(
+        construct: impl Into<UnsupportedConstruct>,
+        place: UnsupportedPlace,
+        example: &str,
+    ) -> Self {
         Self {
-            begins: begins.into(),
+            construct: construct.into(),
             place,
             example: example.to_owned(),
+        }
+    }
+}
+
+/// What a construct the dialect does not read yet begins with, and what a message calls it: those
+/// words, or a name of its own where the dialect reads the same words elsewhere.
+///
+/// ```
+/// use chronicle_parser::Keyword;
+/// use chronicle_parser::spec::UnsupportedConstruct;
+///
+/// let join = UnsupportedConstruct::from(Keyword::Join);
+/// assert_eq!(join.in_message().to_string(), "`JOIN`");
+/// let join = join.named("`JOIN` in an `UPDATE`");
+/// assert_eq!(join.in_message().to_string(), "`JOIN` in an `UPDATE`");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnsupportedConstruct {
+    begins: Form,
+    name: Option<Box<str>>,
+}
+
+impl<F: Into<Form>> From<F> for UnsupportedConstruct {
+    fn from(begins: F) -> Self {
+        Self {
+            begins: begins.into(),
+            name: None,
+        }
+    }
+}
+
+impl From<&Form> for UnsupportedConstruct {
+    fn from(begins: &Form) -> Self {
+        begins.clone().into()
+    }
+}
+
+impl UnsupportedConstruct {
+    /// Call it `name` in a message. The name is written as it is, so it quotes its SQL itself.
+    #[must_use]
+    pub fn named(mut self, name: &str) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// The words and symbols it begins with, enough of them to tell it from a mistake. If the last is
+    /// the dialect's alias word or an operator, what follows must be able to be an alias or to begin
+    /// an operand: `&&` is no `&`.
+    pub fn begins(&self) -> &Form {
+        &self.begins
+    }
+
+    /// Its own name, if it has one.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// What a message calls it, its SQL in backticks.
+    pub fn in_message(&self) -> impl fmt::Display + '_ {
+        fmt::from_fn(|f| match &self.name {
+            Some(name) => f.write_str(name),
+            None => write!(f, "`{}`", self.begins),
+        })
+    }
+}
+
+/// The words it begins with, or its own name.
+impl fmt::Display for UnsupportedConstruct {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.name {
+            Some(name) => f.write_str(name),
+            None => self.begins.fmt(f),
         }
     }
 }
@@ -723,18 +799,29 @@ impl UnsupportedSpec {
 pub enum UnsupportedPlace {
     /// Where a statement begins: `EXPLAIN`.
     Statement,
-    /// Where an operand begins: `TIMESTAMPTZ '2024-01-01'`.
+    /// Where an operand begins, or is needed and nothing the dialect reads begins one:
+    /// `TIMESTAMPTZ '2024-01-01'`, `~a`.
     Operand,
     /// Directly after an operand, where an operator could be: `ILIKE`, `[`.
     AfterOperand,
     /// Where a table of a `FROM` begins: `LATERAL`.
     Table,
     /// Directly inside a node of this kind that is still open and has begun before the construct:
-    /// the `ONLY` of `ALTER TABLE ONLY`, in an `AlterStatement`. A node the construct itself begins
-    /// is not one it is inside of.
+    /// the `OWNER TO` of `ALTER TABLE t OWNER TO u`, in an `AlterStatement`. A node the construct
+    /// itself begins is not one it is inside of.
     Inside(SyntaxKind),
+    /// The same, in a node that holds this word already, as a token of its own: the `SET NOT NULL`
+    /// of `ALTER COLUMN a SET NOT NULL`, in an `AlterAction` with `ALTER`. After `RENAME a` it is a
+    /// mistake.
+    InsideWith(SyntaxKind, Keyword),
     /// Directly after a node of this kind: `FOR UPDATE`, after a `Query`.
     After(SyntaxKind),
+    /// The same, after a node that holds this word as a token of its own: `ON DELETE`, after a
+    /// `Constraint` with `REFERENCES`. After `NOT NULL` it is a mistake.
+    AfterWith(SyntaxKind, Keyword),
+    /// The same, after a node of the first kind that ends in one of the second: `JOIN`, after an
+    /// `UpdateStatement` that ends in a `TableReference`. After its `WHERE` it is a mistake.
+    AfterEndingIn(SyntaxKind, SyntaxKind),
 }
 
 #[cfg(test)]

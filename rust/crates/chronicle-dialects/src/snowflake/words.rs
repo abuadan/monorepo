@@ -134,8 +134,8 @@ const BEGIN_A_CONSTRAINT: [&str; 4] = ["CONSTRAINT", "DEFAULT", "PRIMARY", "REFE
 /// the type of somebody who made it.
 const UNSUPPORTED_TYPES: [&str; 3] = ["BLOB", "CLOB", "ENUM"];
 
-/// The other words the constructs here read. Each is a name anywhere.
-const NAMES: [&str; 58] = [
+/// The other words the constructs here read, or that `unsupported` names. Each is a name anywhere.
+const NAMES: [&str; 59] = [
     "ADD",
     "CASCADE",
     "CHAR",
@@ -161,6 +161,7 @@ const NAMES: [&str; 58] = [
     "MINUTES",
     "MONTH",
     "MONTHS",
+    "NAME",
     "NCHAR",
     "NEXT",
     "NULLS",

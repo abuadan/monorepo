@@ -382,7 +382,7 @@ impl SyntaxHook for Delete {
     }
 }
 
-/// `MERGE INTO t USING s ON ... WHEN ...` (merge). `ALL BY NAME` is not supported yet.
+/// `MERGE INTO t USING s ON ... WHEN ...` (merge).
 #[derive(Debug, Clone, Copy)]
 pub struct Merge;
 

@@ -7,8 +7,10 @@
 //! ended, so a text with thousands of mistakes is not read again for each.
 
 use super::{Parser, Recover, is_quoted_or_literal};
+use crate::operator_form::Part;
+use crate::operators::OpKind;
 use crate::spec::{UnsupportedPlace, UnsupportedSpec};
-use crate::{Event, ParseError};
+use crate::{Event, Expectation, Keyword, NamePosition, ParseError};
 use chronicle_lexer::{TextRange, Token, TokenKind};
 use chronicle_syntax::SyntaxKind;
 
@@ -76,31 +78,27 @@ impl ReadBack {
 /// The nodes open at a place after the one a [`ReadBack`] stands at.
 struct OpenNodes<'r> {
     read: &'r [OpenNode],
-    since: Vec<SyntaxKind>,
+    since: Vec<OpenNode>,
 }
 
 impl OpenNodes<'_> {
-    fn innermost(&self) -> Option<SyntaxKind> {
-        let read = self.read.last().map(|node| node.kind);
-        self.since.last().copied().or(read)
-    }
-
-    fn close(&mut self) -> Option<SyntaxKind> {
-        if let Some(kind) = self.since.pop() {
-            return Some(kind);
+    /// Close the innermost one.
+    fn close(&mut self) -> Option<OpenNode> {
+        if let Some(node) = self.since.pop() {
+            return Some(node);
         }
         let (last, rest) = self.read.split_last()?;
         self.read = rest;
-        Some(last.kind)
+        Some(*last)
     }
 }
 
 /// What is around the place between two tokens.
 struct Around {
-    /// The innermost node open there that holds the token before.
-    inside: Option<SyntaxKind>,
+    /// The innermost node that holds the token before and has not ended.
+    inside: Option<OpenNode>,
     /// The nodes that end between the two tokens.
-    after: Vec<SyntaxKind>,
+    after: Vec<OpenNode>,
 }
 
 impl Parser<'_> {
@@ -148,24 +146,32 @@ impl Parser<'_> {
     /// go on. The longest is chosen, then the one that begins first.
     pub(super) fn unsupported_for(&mut self, error: &ParseError) -> Option<ParseError> {
         let listed = self.syntax().unsupported();
-        let longest = listed.iter().map(|spec| spec.begins.len()).max()?;
+        let longest = listed
+            .iter()
+            .map(|spec| spec.construct.begins().len())
+            .max()?;
         if !error.kind().rejects_what_comes_next() || error.span() != self.next_span() {
             return None;
         }
-        let may_go_on = self.may_go_on();
+        // One that never began, because nothing here can begin it.
+        if error.expected().is_some_and(is_operand) && self.began.operand != Some(self.pos) {
+            self.begin_operand();
+        }
+        let may_go_on = self.may_go_on(self.pos);
         let first = self.pos.saturating_sub(longest).max(self.began.statement);
         let mut found: Option<(&UnsupportedSpec, TextRange)> = None;
         for at in first..=self.pos {
             for spec in listed {
-                let length = spec.begins.len();
+                let length = spec.construct.begins().len();
                 let end = at + length;
                 if end < self.pos
                     || (end == self.pos && !may_go_on)
-                    || found.is_some_and(|(longer, _)| longer.begins.len() >= length)
+                    || found.is_some_and(|(longer, _)| longer.construct.begins().len() >= length)
                 {
                     continue;
                 }
                 if let Some(span) = self.span_of(spec, at)
+                    && self.fits_before(spec, end)
                     && self.stands(spec.place, at, first)
                 {
                     found = Some((spec, span));
@@ -174,28 +180,62 @@ impl Parser<'_> {
         }
         let (spec, span) = found?;
         Some(ParseError::not_supported_yet(
-            &spec.begins,
+            spec.construct.clone(),
             self.syntax().label(),
             span,
         ))
     }
 
-    /// Whether the next token can belong to a construct whose first words end before it. If not,
-    /// those words were read as something else, such as a name, and the mistake is another.
-    fn may_go_on(&self) -> bool {
-        self.peek().is_some_and(|token| {
+    /// Whether the token at `position` can belong to a construct whose first words end before it. If
+    /// not, those words were read as something else, such as a name, and the mistake is another.
+    fn may_go_on(&self, position: usize) -> bool {
+        self.token_at(position).is_some_and(|token| {
             let ends_part = matches!(
                 token.kind(),
                 TokenKind::RParen | TokenKind::RBracket | TokenKind::Comma
             );
-            !ends_part && !self.input.ends_statement(self.pos, token)
+            !ends_part && !self.input.ends_statement(position, token)
         })
+    }
+
+    /// Whether the token at the position `next` can follow the words of `spec`. Where the last of
+    /// them says what comes next, another token, or none, shows a mistake: a word that is no alias
+    /// after the alias word (`INSERT INTO t AS SELECT ..`), and an operator that begins no operand
+    /// after an operator (`&&`, where `&` is listed).
+    fn fits_before(&self, spec: &UnsupportedSpec, next: usize) -> bool {
+        let syntax = self.syntax();
+        let is_operator = |token: Token<'_>| token.kind() == TokenKind::Operator;
+        let fits: &dyn Fn(Token<'_>) -> bool = match spec.construct.begins().parts().last() {
+            Some(Part::Word(word)) if syntax.structure().alias_word.as_ref() == Some(word) => {
+                &|token| token.kind() != TokenKind::Word || self.is_name(token, NamePosition::Alias)
+            }
+            Some(Part::Symbol(_)) if self.token_at(next - 1).is_some_and(is_operator) => {
+                &|token| !is_operator(token) || self.is_prefix(token)
+            }
+            _ => return true,
+        };
+        self.may_go_on(next) && self.token_at(next).is_some_and(fits)
+    }
+
+    /// Whether the operator `token` can stand before its operand, read already or listed.
+    fn is_prefix(&self, token: Token<'_>) -> bool {
+        let syntax = self.syntax();
+        let operators = syntax.operators();
+        let is_listed = |spec: &UnsupportedSpec| {
+            let first = spec.construct.begins().parts().first();
+            spec.place == UnsupportedPlace::Operand
+                && first.is_some_and(|first| first.matches(token.text))
+        };
+        operators
+            .longest_match(OpKind::Prefix, &[token.text])
+            .is_some()
+            || syntax.unsupported().iter().any(is_listed)
     }
 
     /// The words `spec` begins with, if they are the tokens from the position `at` on.
     fn span_of(&self, spec: &UnsupportedSpec, at: usize) -> Option<TextRange> {
         let mut span: Option<TextRange> = None;
-        for (offset, part) in spec.begins.parts().iter().enumerate() {
+        for (offset, part) in spec.construct.begins().parts().iter().enumerate() {
             let token: Token<'_> = self.token_at(at + offset)?;
             if token.error().is_some() || is_quoted_or_literal(token) || !part.matches(token.text) {
                 return None;
@@ -215,9 +255,72 @@ impl Parser<'_> {
             }
             UnsupportedPlace::AfterOperand => began.after_operand == Some(at),
             UnsupportedPlace::Table => began.table == Some(at),
-            UnsupportedPlace::Inside(kind) => self.around(at, first).inside == Some(kind),
-            UnsupportedPlace::After(kind) => self.around(at, first).after.contains(&kind),
+            UnsupportedPlace::Inside(kind) => self.is_inside(at, first, kind, None),
+            UnsupportedPlace::InsideWith(kind, word) => self.is_inside(at, first, kind, Some(word)),
+            UnsupportedPlace::After(kind) => self.is_after(at, first, kind, None),
+            UnsupportedPlace::AfterWith(kind, word) => self.is_after(at, first, kind, Some(word)),
+            UnsupportedPlace::AfterEndingIn(kind, last) => {
+                // The inner node ends first.
+                let after = self.around(at, first).after;
+                let mut kinds = after.iter().map(|node| node.kind);
+                kinds.any(|ended| ended == last) && kinds.any(|ended| ended == kind)
+            }
         }
+    }
+
+    fn is_inside(
+        &mut self,
+        at: usize,
+        first: usize,
+        kind: SyntaxKind,
+        with: Option<Keyword>,
+    ) -> bool {
+        let inside = self.around(at, first).inside;
+        inside.is_some_and(|node| self.is_node(node, kind, with))
+    }
+
+    fn is_after(
+        &mut self,
+        at: usize,
+        first: usize,
+        kind: SyntaxKind,
+        with: Option<Keyword>,
+    ) -> bool {
+        let after = self.around(at, first).after;
+        after.iter().any(|node| self.is_node(*node, kind, with))
+    }
+
+    /// Whether `node` is of this kind and holds the word `with`, if one is given.
+    fn is_node(&self, node: OpenNode, kind: SyntaxKind, with: Option<Keyword>) -> bool {
+        node.kind == kind && with.is_none_or(|word| self.holds(node, word))
+    }
+
+    /// Whether `word` was read as a keyword in `node`, and not in a node inside it.
+    fn holds(&self, node: OpenNode, word: Keyword) -> bool {
+        let events = &self.events[node.at + 1..];
+        #[cfg(test)]
+        EVENTS_READ.set(EVENTS_READ.get() + events.len());
+        let is_token = |event: &&Event| matches!(event, Event::Token { .. });
+        let mut position = self.pos - events.iter().filter(is_token).count();
+        let mut depth = 0_usize;
+        for event in events {
+            match event {
+                Event::Start(_) => depth += 1,
+                Event::Finish if depth == 0 => return false,
+                Event::Finish => depth -= 1,
+                Event::Token { kind } => {
+                    if depth == 0
+                        && *kind == SyntaxKind::Keyword
+                        && (self.token_at(position))
+                            .is_some_and(|token| word.as_str().eq_ignore_ascii_case(token.text))
+                    {
+                        return true;
+                    }
+                    position += 1;
+                }
+            }
+        }
+        false
     }
 
     /// What is around the place before the token at the position `at`.
@@ -235,16 +338,15 @@ impl Parser<'_> {
             read: &read.open,
             since: Vec::new(),
         };
-        let mut inside = None;
         let mut after = Vec::new();
         #[cfg(test)]
         EVENTS_READ.set(EVENTS_READ.get() + to.saturating_sub(read.upto));
         for (index, event) in self.events.iter().enumerate().take(to).skip(read.upto) {
-            if index == from {
-                inside = Some(open.innermost());
-            }
             match event {
-                Event::Start(kind) => open.since.push(*kind),
+                Event::Start(kind) => open.since.push(OpenNode {
+                    kind: *kind,
+                    at: index,
+                }),
                 Event::Finish => {
                     let closed = open.close();
                     if index >= from {
@@ -254,10 +356,12 @@ impl Parser<'_> {
                 Event::Token { .. } => {}
             }
         }
-        Around {
-            inside: inside.unwrap_or_else(|| open.innermost()),
-            after,
+        // A node that starts here is one the words begin, and not around them.
+        let mut inside = open.close();
+        while inside.is_some_and(|node| node.at >= from) {
+            inside = open.close();
         }
+        Around { inside, after }
     }
 
     /// The index of the event after the token before the position `at`, or 0 for the first token.
@@ -277,5 +381,14 @@ impl Parser<'_> {
         } else {
             self.events.len()
         }
+    }
+}
+
+/// Whether what was needed is an operand, or may begin with one.
+fn is_operand(expected: &Expectation) -> bool {
+    match expected {
+        Expectation::Expression | Expectation::SelectItem => true,
+        Expectation::Either { what, .. } => is_operand(what),
+        _ => false,
     }
 }

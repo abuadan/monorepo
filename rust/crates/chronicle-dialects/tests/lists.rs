@@ -68,6 +68,19 @@ fn each_statement_is_still_on_the_right_list() {
     }
 }
 
+/// The entries of what is not supported yet (D93) excuse nothing that the database rejects.
+#[test]
+fn no_statement_that_stays_rejected_is_only_not_supported_yet() {
+    for lists in lists() {
+        let statements = lists.rejected.lines().filter(|line| is_statement(line));
+        for sql in statements {
+            for error in parse(sql, &lists.dialect).errors() {
+                assert!(!error.is_not_supported_yet(), "{}: {sql}", lists.dialect);
+            }
+        }
+    }
+}
+
 /// The tickets that put an entry right, and the milestone whose tickets are not written yet.
 const TICKETS: [&str; 3] = ["M20-20", "M20-32", "M23"];
 

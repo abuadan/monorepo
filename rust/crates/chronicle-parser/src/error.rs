@@ -17,6 +17,7 @@ use crate::input::TreeKind;
 use crate::names::ClauseKey;
 use crate::operator_form::{Form, Symbol, Word};
 pub use crate::spec::NamePosition;
+use crate::spec::UnsupportedConstruct;
 use crate::unicode::UnicodeEscapeError;
 use chronicle_diagnostics::{Code, closest_match};
 use chronicle_language::DialectLabel;
@@ -83,8 +84,8 @@ pub enum ParseErrorKind {
     /// Chronicle's, not a mistake, so its diagnostic is a warning. The span is the words it begins
     /// with. Nothing after it in the statement was parsed.
     NotSupportedYet {
-        /// What the construct begins with, as the dialect lists it.
-        construct: Form,
+        /// What the construct begins with, and what a message calls it, as the dialect lists it.
+        construct: UnsupportedConstruct,
         /// The dialect's name, for the message.
         dialect: Box<str>,
     },
@@ -704,13 +705,13 @@ impl ParseError {
 
     /// The dialect named `dialect` lists `construct`, whose words are at `span`, as not supported yet.
     pub(crate) fn not_supported_yet(
-        construct: &Form,
+        construct: impl Into<UnsupportedConstruct>,
         dialect: &DialectLabel,
         span: TextRange,
     ) -> Self {
         Details {
             kind: ParseErrorKind::NotSupportedYet {
-                construct: construct.clone(),
+                construct: construct.into(),
                 dialect: dialect.to_string().into(),
             },
             span,
@@ -1000,7 +1001,8 @@ impl fmt::Display for ParseError {
             } => write!(f, "the `{clause}` clause must come before `{must_precede}`"),
             ParseErrorKind::NotSupportedYet { construct, dialect } => write!(
                 f,
-                "`{construct}` is not supported yet in the `{dialect}` dialect"
+                "{} is not supported yet in the `{dialect}` dialect",
+                construct.in_message()
             ),
             ParseErrorKind::NestingTooDeep { .. } => {
                 f.write_str("this SQL is nested more deeply than Chronicle can follow")

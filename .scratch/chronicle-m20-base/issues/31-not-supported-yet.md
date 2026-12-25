@@ -54,6 +54,22 @@ Tests first (conventions.md).
 
 - design.md "The parser engine" and the recovery bullet of "CST"; D93; roadmap.md's table of differences and known gaps; README.md, where it shows what `check` prints
 
+## Answer
+
+Built in two parts: the mechanism with Postgres's row-locking clauses, then the lists. Postgres lists 96 forms, SQLite 90, Snowflake 16, `ansi` none.
+
+The lists needed more of the mechanism: a place can need a word in its node (`ON DELETE` after a constraint with `REFERENCES`) or need the node to end in another (`JOIN` after an `UPDATE` that ends in a table); after a last word `AS` or a last operator, what follows must fit; and an entry can have a name for messages ("`JOIN` in an `UPDATE`"), where the dialect reads its first words elsewhere.
+
+New symbols: Postgres `@>` `<@` `~` `~*` `!~` `!~*` `->>` `#>>`; SQLite `==` `<<` `>>` `~`. New words, each still a name anywhere: Postgres `TIMESTAMPTZ`; SQLite `ROWID`, `STRICT`; Snowflake `NAME`. Postgres's operators `&&`, `~~`, `@@`, `#>`, `?`, `|` and `<<` are not listed and stay syntax errors.
+
+Of the 540 frozen Postgres cases that fail, 501 get only the warning and 39 a syntax error: a function call in `FROM` 32, `OFFSET` with an expression or without `ROW` 4, `t.*` as an argument 2, columns after a table's alias 1. Of the upstream cases, 15 of Postgres's 207 get only the warning and none of Snowflake's 278; SQLite has none.
+
+What cannot be listed, because it begins with nothing of its own, stays a syntax error. Postgres: a function call in `FROM` and `WITH ORDINALITY`, columns after a table's alias, `OFFSET` before `LIMIT`, without `ROW` or with an expression, `t.*` as an argument, a field of a row (`(a).b`). SQLite: its row in roadmap.md; `ESCAPE` after `GLOB` is there because an entry would excuse `a = b ESCAPE 'x'`. Snowflake: more than one pattern in `LIKE ANY`, `''` and `$$$$` in a `FETCH`, an interval's precision, and a second column in `ALTER TABLE .. ALTER`.
+
+One test changed, by the user's ruling: M20-30's `a_unit_an_interval_does_not_have_is_no_label` had a plural after an interval's string (`INTERVAL '3' DAYS`) as an error, which Snowflake's page allows. The six plurals are listed; `WEEK` and `QUARTER` stay errors there.
+
+Mistakes that still get the warning, because first words alone cannot tell them apart: a missing table name (`ALTER TABLE OWNER TO u`), nothing after an operator (`a ^ FROM t`), and a clause that stands where another form of the statement has it (`CREATE TEMP TABLE t AS SELECT 1 ON COMMIT DROP`; in SQLite, `CHECK (a) ON CONFLICT IGNORE` on a column).
+
 ## Comments
 
 - 24 December 2026: the user approved the plan and its nine rulings. They are written into the sections above; before, the ticket had an entry stand where hooks register, compared first words when the dialect is built, and removed both rows of roadmap.md. It lands in two parts: the mechanism with Postgres's row-locking clauses, then the lists of the three dialects.

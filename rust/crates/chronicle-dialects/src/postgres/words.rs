@@ -579,14 +579,15 @@ const NEEDS_AS: [&str; 41] = [
     "YEAR",
 ];
 
-/// Words that the constructs here read and that are no keywords of Postgres's: its grammar reads a
-/// name there and checks what it says.
-const POSTGRES: [&str; 6] = [
+/// Words that the constructs here read, or that `unsupported` names, and that are no keywords of
+/// Postgres's: its grammar reads a name there and checks what it says.
+const POSTGRES: [&str; 7] = [
     "MAINTAIN",
     "PERMISSIVE",
     "RESTRICTED",
     "RESTRICTIVE",
     "SAFE",
+    "TIMESTAMPTZ",
     "UNSAFE",
 ];
 

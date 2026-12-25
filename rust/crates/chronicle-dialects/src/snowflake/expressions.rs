@@ -245,13 +245,13 @@ impl SyntaxHook for Position {
 /// `INTERVAL '1 year, 2 days'` and `INTERVAL '1' DAY` (data-types-datetime). A precision (`DAY(2)`) is
 /// not supported yet.
 ///
-/// Another unit after the string (`WEEK`, `QUARTER`, `DAYS`) is an error and no label of the column: the
-/// page has it inside the string alone, and whoever writes it there means the unit. As a label it needs
-/// its `AS`.
+/// Another unit after the string is an error and no label of the column: whoever writes it there means
+/// the unit. The page has `WEEK` and `QUARTER` inside the string alone; a plural (`DAYS`) it has after the
+/// string too, which is not supported yet (D93). As a label it needs its `AS`.
 #[derive(Debug, Clone, Copy)]
 pub struct Interval;
 
-/// The units an interval has only inside its string. Each is a name anywhere else.
+/// The units that are read only inside an interval's string. Each is a name anywhere else.
 const IN_A_STRING: [Terminal; 10] = [
     word("DAYS"),
     word("HOURS"),

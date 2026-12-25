@@ -33,7 +33,7 @@ use crate::operators::{
 };
 use crate::spec::{
     ClauseSlot, ClauseSpec, FormSlot, FormSpec, Role, Separator, SourceSlot, SourceSpec, Terminal,
-    TokenForm, UnsupportedPlace, UnsupportedSpec,
+    TokenForm, UnsupportedConstruct, UnsupportedPlace, UnsupportedSpec,
 };
 use crate::{ParseError, parse};
 use chronicle_language::{DialectLabel, NameRules, TypeSpellings, Words};
@@ -226,7 +226,7 @@ impl Syntax {
     fn check_example(&self, spec: &UnsupportedSpec) -> Result<(), SyntaxError> {
         let mut alone = self.clone();
         Arc::make_mut(&mut alone.0).grammar.unsupported = vec![spec.clone()];
-        let construct = spec.begins.clone();
+        let construct = spec.construct.begins().clone();
         let parsed = parse(&spec.example, &alone);
         let mut errors = parsed.errors().iter();
         match errors.find(|error| !error.is_not_supported_yet()) {
@@ -594,9 +594,10 @@ impl SyntaxBuilder {
     }
 
     /// List a construct the dialect's database has and this dialect does not read yet, beside those
-    /// of the base (D93). Where one that begins with `begins`, at `place`, stops a parse, the
-    /// statement gives a warning and not a syntax error, and is read no further. A parse that
-    /// succeeds never asks. A construct that stands in two places is listed twice.
+    /// of the base (D93). Where `construct`, at `place`, stops a parse, the statement gives a warning
+    /// and not a syntax error, and is read no further. A parse that succeeds never asks. A construct
+    /// that stands in two places is listed twice. The warning names it by the words it begins with;
+    /// where the dialect reads those elsewhere, give it a name ([`UnsupportedConstruct::named`]).
     ///
     /// `example` is one statement with the construct in it and nothing else the dialect does not
     /// read. [`build`](Self::build) parses it, and fails if this entry does not give its warning
@@ -607,13 +608,13 @@ impl SyntaxBuilder {
     /// it stays listed, and never fails the build.
     pub fn not_supported_yet(
         mut self,
-        begins: impl Into<Form>,
+        construct: impl Into<UnsupportedConstruct>,
         place: UnsupportedPlace,
         example: &str,
     ) -> Self {
         self.input
             .unsupported
-            .push(UnsupportedSpec::new(begins, place, example));
+            .push(UnsupportedSpec::new(construct, place, example));
         self
     }
 

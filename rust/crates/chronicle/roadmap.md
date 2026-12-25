@@ -17,10 +17,10 @@ When each part of Chronicle gets built, and where things stand. What Chronicle i
 **Verification** (the rule is in [conventions.md](conventions.md)) was met in the real repository workspace with Rust 1.100.1 (checked 24 December 2026):
 
 - `cargo build --locked --all-targets`: no warnings; `rust/Cargo.lock` is current.
-- `cargo test --locked`: 1,231 tests in 69 test binaries (unit, integration and doc tests) pass.
+- `cargo test --locked`: 1,252 tests in 70 test binaries (unit, integration and doc tests) pass.
 - `cargo clippy --locked --all-targets -- -D warnings`: clean, with the workspace lints inherited.
 - `cargo doc --locked --no-deps`: no warnings.
-- `bazel test //rust/crates/...`: 54 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
+- `bazel test //rust/crates/...`: 55 test targets pass, with clippy and the same lints. They cover everything Cargo runs.
 
 Known gap: Bazel's clippy check does not cover `cargo_build_script` targets (`chronicle-language/build.rs`); `cargo clippy` does.
 
@@ -32,7 +32,6 @@ Re-run before quoting these counts.
 |---|---|---|
 | Snowflake's `QUALIFY` and `@stage` go through a `Rule` interpreter linked by name strings | typed hooks (D73) | M20 (03) |
 | the parsing functions `ansi`'s hooks are built from are private to `chronicle-dialects` | public, for a dialect in any crate (D74) | M20 (03) |
-| only Postgres's row-locking clauses are reported as not supported yet; other valid SQL a dialect is known not to read is a syntax error | reported as not supported yet (D93) | M20 (31) |
 | an operator means the same in every dialect | a dialect says where its own differs (D73) | M20 (33) |
 | there is no `Lowering`: lowering has no dialect hooks | `Lowering` in the AST layer, owned by dialect hooks (D21, D90) | M20 (07) |
 | missing name levels filled from dialect defaults (`public`, `main`) or `Qualifier::SessionDefault` | a stated, layered resolution context; nothing assumed (D46, D48, D50) | M21 |
@@ -156,8 +155,8 @@ Current behaviour that is wrong and not settled by a decision.
 | `sqlite` reads `TRUE` and `FALSE` as booleans always, but in SQLite a column of that name wins, so `SELECT true FROM t` can mean the column. | not yet planned (only binding knows the columns, M22) |
 | `snowflake` accepts four forms its documentation does not have: `IS TRUE`, `IS FALSE` and `IS UNKNOWN`; an alias of the table an `UPDATE` or `DELETE` changes; `NULL` as a column constraint; and the type `CHARACTER VARYING` (ruled 24 December 2026). | later (needs an account) |
 | In `snowflake`, two forms that parsed before M20-30 are errors when they are very long: `a LIKE ANY (..) ESCAPE '!'` where the brackets hold 256 tokens or more, and `POSITION(x IN y)` where `x` has 128 or more. The kind of a node is chosen before what it holds is read, and a hook looks ahead only so far. | not yet planned (needs a hook that can choose a node's kind late) |
-| SQLite lacks, among others, `INSERT OR REPLACE`, `ON CONFLICT`, `WITHOUT ROWID`, `@name`/`$name` parameters, string aliases, `LIMIT a, b`, `INSERT INTO t AS x`, `ISNULL`/`NOTNULL`/`NOT NULL`, `==`, `a IN ()`, `a IN f(1)`, `FROM (t)`, `FROM ((SELECT ..))`, `OVER (w ..)`, `EXCLUDE`, `FILTER`, `VALUES` queries, `WITH` before `INSERT`, `RETURNING *` and aliases, `CAST(a AS)`, unknown types of several words, `ALTER COLUMN .. NOT NULL`, `DROP CONSTRAINT`, `CONSTRAINT k` on a column, `DEFAULT now`, `UPDATE .. SET (a, b) =`, `COLLATE`, bit operators, `INDEXED BY`, table functions, `EXPLAIN`, a bare alias `window` or `over`, `count(DISTINCT)`, `GLOB .. ESCAPE`, `a BETWEEN 1 = 1 AND 2`, `PRAGMA x = "a"`, `FROM t, t u ON 1`, `UPDATE .. FROM t u JOIN ..`, `INTEGER[3]`, a string as a name anywhere (`FROM 's'`), `REPLACE INTO`, `BEGIN` and `COMMIT`, `CREATE INDEX`, `UPDATE` and `DELETE` with `LIMIT`. | later |
-| Forms of `FETCH` and `OFFSET` not supported yet. Postgres: `OFFSET 5` without `ROW`, `FETCH ..` before `OFFSET ..`, a function call or a name as the count without brackets, `LIMIT 5 OFFSET 5 ROWS`, `OFFSET 5 ROWS LIMIT 5`, `FETCH FIRST NULL ROWS ONLY`. Snowflake: `''` and `$$$$` as the count. | later |
+| SQLite has forms that cannot be listed as not supported yet (D93), because no words or symbols of their own tell them from a mistake, so they are syntax errors: `@name`/`$name` parameters, a string as an alias or a name (`FROM 's'`), `LIMIT a, b`, `a IN ()`, `a IN f(1)`, `a IN (VALUES ..)`, `FROM (t)`, `FROM ((SELECT ..))`, `OVER (w ..)`, `CAST(a AS)`, unknown types of several words, `INTEGER[3]`, `DEFAULT now`, table functions, a bare alias `window` or `over`, `count(DISTINCT)`, `GLOB .. ESCAPE`, `a BETWEEN 1 = 1 AND 2`, `PRAGMA x = "a"`, `FROM t, t u ON 1`. Not listed yet, though they could be: `DEFERRABLE` and `MATCH` after `REFERENCES`, `PRIMARY KEY DESC`. | later |
+| Forms that cannot be listed as not supported yet (D93), so they are syntax errors. Postgres: `OFFSET 5` without `ROW`, `FETCH ..` before `OFFSET ..`, a function call or a name as the count without brackets, `LIMIT 5 OFFSET 5 ROWS`, `OFFSET 5 ROWS LIMIT 5`, `FETCH FIRST NULL ROWS ONLY`. Snowflake: `''` and `$$$$` as the count, more than one pattern in `LIKE ANY`, an interval's precision (`DAY(2)`), a second column in `ALTER TABLE .. ALTER`. | later |
 
 ## Later
 

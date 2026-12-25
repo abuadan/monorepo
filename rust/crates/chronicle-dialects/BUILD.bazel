@@ -125,6 +125,18 @@ rust_test(
     ],
 )
 
+# Cargo integration test: tests/unsupported.rs (what SQLite and Snowflake do not read yet, D93).
+rust_test(
+    name = "unsupported_test",
+    srcs = ["tests/unsupported.rs"],
+    edition = "2024",
+    lint_config = ":lints",
+    deps = [
+        ":chronicle-dialects",
+        "//rust/crates/chronicle-authoring",
+    ],
+)
+
 # Cargo integration test: tests/diagnostics.rs (the fixes a diagnostic offers).
 rust_test(
     name = "diagnostics_test",

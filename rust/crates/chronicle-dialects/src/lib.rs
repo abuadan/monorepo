@@ -10,6 +10,7 @@ pub mod postgres;
 mod registry;
 pub mod snowflake;
 pub mod sqlite;
+mod unsupported;
 
 pub use registry::{DuplicateDialect, Registry, UnknownDialect};
 

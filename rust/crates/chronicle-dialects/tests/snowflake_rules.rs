@@ -619,8 +619,9 @@ fn a_date_and_an_interval_are_written_with_a_string() {
     );
 }
 
-/// `sql-reference/data-types-datetime`: a unit after the string is one of six. A week, a quarter and a
-/// plural are units inside the string alone, and never the label they would be read as.
+/// `sql-reference/data-types-datetime`: a unit after the string is one of six, or its plural, which is
+/// not supported yet (D93). A week and a quarter are units inside the string alone. None is the label it
+/// would be read as.
 #[test]
 fn a_unit_an_interval_does_not_have_is_no_label() {
     let units = ["YEAR", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND"];
@@ -628,12 +629,18 @@ fn a_unit_an_interval_does_not_have_is_no_label() {
         "week", "quarter", "years", "quarters", "months", "weeks", "days", "hours", "minutes",
         "seconds",
     ] {
-        assert_unexpected(
-            &format!("SELECT INTERVAL '1' {unit}"),
-            word(unit),
-            one_of(&units),
-            20..20 + unit.len(),
-        );
+        let source = format!("SELECT INTERVAL '1' {unit}");
+        let span = 20..20 + unit.len();
+        if ["week", "weeks", "quarter", "quarters"].contains(&unit) {
+            assert_unexpected(&source, word(unit), one_of(&units), span);
+        } else {
+            let [(ParseErrorKind::NotSupportedYet { construct, .. }, found)] = &errors(&source)[..]
+            else {
+                panic!("{source}: {:?}", errors(&source));
+            };
+            assert_eq!(construct.to_string(), unit.to_uppercase(), "{source}");
+            assert_eq!(*found, span, "{source}");
+        }
         assert_accepted(&[
             &format!("SELECT a {unit}, {unit} FROM {unit}"),
             &format!("SELECT INTERVAL '1' AS {unit}"),

@@ -2,7 +2,7 @@ use chronicle_language::{NameRules, QuotedName};
 use chronicle_lexer::{
     IdentifierContent, IdentifierQuote, Shape, TextRange, TextSize, unquote_identifier,
 };
-use chronicle_parser::operator_form::Form;
+use chronicle_parser::spec::UnsupportedConstruct;
 use chronicle_parser::unicode::{DEFAULT_ESCAPE, UnicodeLiteral, unicode_escape_character};
 use chronicle_parser::{AddedConstruct, Parse, ParseErrorKind};
 use chronicle_source::{FileId, Span};
@@ -80,7 +80,7 @@ impl Lowerer<'_> {
         Statement::NotChecked(NotChecked {
             reason: NotCheckedReason::NotSupportedYet {
                 dialect: self.dialect.dialect.clone(),
-                construct: ConstructName::new(stopped_at.construct.to_string()),
+                construct: construct_name(stopped_at.construct),
                 statement,
             },
             tokens: tokens.map(|token| written(&token)).collect(),
@@ -233,8 +233,16 @@ pub fn lower(parse: &Parse, name_rules: &NameRules, file: FileId) -> Vec<Stateme
 
 /// A construct the dialect does not read yet, and the words it begins with in the source.
 struct Unsupported<'p> {
-    construct: &'p Form,
+    construct: &'p UnsupportedConstruct,
     span: TextRange,
+}
+
+/// What the reasons call `construct`: the same as the parser's warning.
+fn construct_name(construct: &UnsupportedConstruct) -> ConstructName {
+    match construct.name() {
+        Some(name) => ConstructName::phrase(name),
+        None => ConstructName::new(construct.begins().to_string()),
+    }
 }
 
 /// A statement the parser gave up at a construct the dialect does not read yet.
