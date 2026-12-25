@@ -85,7 +85,7 @@ pub(super) struct OperatorHook<'d> {
 pub(super) fn operator_hook_at<'d>(parser: &Parser<'d>) -> Option<OperatorHook<'d>> {
     let syntax = parser.syntax();
     let places = &syntax.places().after_operand;
-    let next = parser.peek()?.text;
+    let next = parser.peek()?.text();
     let hooks = places.iter().filter_map(|&index| syntax.hooks().get(index));
     let found = engine::choose_full(parser, hooks.map(|slot| slot.dispatch_at(next)))?;
     let slot = syntax.hooks().get(*places.get(found.index)?)?;
@@ -99,7 +99,7 @@ pub(super) fn operator_hook_at<'d>(parser: &Parser<'d>) -> Option<OperatorHook<'
         slot,
         binding: binding(parser, level, kind)?,
         len: found.len,
-        span: TextRange::new(first.span.start(), last.span.end()),
+        span: TextRange::new(first.span().start(), last.span().end()),
     })
 }
 
@@ -252,7 +252,7 @@ pub(crate) fn hook_needs_call(parser: &Parser<'_>, hook: HookType) -> ParseError
     let form = slot.map_or_else(|| Form::from(Vec::new()), |slot| form_at(parser, slot));
     let start = parser.next_span();
     let last = form.len().checked_sub(1).and_then(|last| parser.nth(last));
-    let end = last.map_or(start.end(), |token| token.span.end());
+    let end = last.map_or(start.end(), |token| token.span().end());
     ParseError::needs_call(&form, TextRange::new(start.start(), end))
 }
 

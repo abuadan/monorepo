@@ -118,13 +118,13 @@ fn lexer_is_lossless_ordered_and_makes_progress() {
             let mut offset = 0_usize;
             let mut rebuilt = String::new();
             for token in lex_all(input, &dialect) {
-                let start = usize::from(token.span.start());
-                let end = usize::from(token.span.end());
-                assert_eq!(start, offset, "gap or overlap before {:?}", token.text);
+                let start = usize::from(token.span().start());
+                let end = usize::from(token.span().end());
+                assert_eq!(start, offset, "gap or overlap before {:?}", token.text());
                 assert!(end > start, "zero-length token");
                 assert!(input.is_char_boundary(end), "token ends inside a character");
-                assert_eq!(token.text, &input[start..end], "text does not match span");
-                rebuilt.push_str(token.text);
+                assert_eq!(token.text(), &input[start..end], "text does not match span");
+                rebuilt.push_str(token.text());
                 offset = end;
             }
             assert_eq!(offset, input.len(), "lexer stopped before the end of input");
@@ -155,8 +155,8 @@ fn error_spans_are_in_bounds_and_token_aligned() {
             let output = parse(input, &dialect);
             let mut edges: HashSet<usize> = HashSet::from([0, input.len()]);
             for token in lex_all(input, &dialect) {
-                edges.insert(usize::from(token.span.start()));
-                edges.insert(usize::from(token.span.end()));
+                edges.insert(usize::from(token.span().start()));
+                edges.insert(usize::from(token.span().end()));
             }
             for error in output.errors() {
                 let start = usize::from(error.span().start());
@@ -170,8 +170,8 @@ fn error_spans_are_in_bounds_and_token_aligned() {
                 if error.code().as_str() == "chronicle::parse::invalid_unicode_escape" {
                     assert!(
                         lex_all(input, &dialect).iter().any(|token| {
-                            token.span.start() <= error.span().start()
-                                && error.span().end() <= token.span.end()
+                            token.span().start() <= error.span().start()
+                                && error.span().end() <= token.span().end()
                         }),
                         "escape span is not inside one token ({start}..{end}): {error}"
                     );

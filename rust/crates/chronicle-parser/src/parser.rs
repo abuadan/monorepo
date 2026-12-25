@@ -210,7 +210,7 @@ impl<'a> Parser<'a> {
     /// significant token when input has ended (R8).
     pub(crate) fn next_span(&self) -> TextRange {
         match self.peek() {
-            Some(token) => token.span,
+            Some(token) => token.span(),
             None => TextRange::empty(
                 self.last_consumed()
                     .map_or_else(|| TextSize::from(0), |token| token.end()),
@@ -276,7 +276,7 @@ impl<'a> Parser<'a> {
             Some(token)
                 if token.error().is_none()
                     && self.input.is_identifier(token)
-                    && !self.input.may_be_name(token.text, position) =>
+                    && !self.input.may_be_name(token.text(), position) =>
             {
                 ParseError::reserved_word_as_name(
                     token,
@@ -468,7 +468,7 @@ impl<'a> Parser<'a> {
     /// dialect's words say. A token carrying a lexical error never can.
     pub(crate) fn is_name(&self, token: Token<'a>, position: NamePosition) -> bool {
         token.error().is_none()
-            && ((self.input.is_identifier(token) && self.input.may_be_name(token.text, position))
+            && ((self.input.is_identifier(token) && self.input.may_be_name(token.text(), position))
                 || token.kind() == TokenKind::QuotedIdentifier)
     }
 
@@ -494,7 +494,7 @@ impl<'a> Parser<'a> {
         self.peek().is_some_and(|token| {
             self.is_name(token, position)
                 && (token.kind() == TokenKind::QuotedIdentifier
-                    || (self.syntax().words()).may_be_optional_name(token.text, position))
+                    || (self.syntax().words()).may_be_optional_name(token.text(), position))
         })
     }
 
@@ -601,7 +601,7 @@ impl<'a> Parser<'a> {
         self.nth(n).is_some_and(|token| {
             token.error().is_none()
                 && token.kind() == TokenKind::Word
-                && token.text.eq_ignore_ascii_case(spelling)
+                && token.text().eq_ignore_ascii_case(spelling)
         })
     }
 
@@ -729,7 +729,7 @@ impl<'a> Parser<'a> {
             return;
         }
         if self.peek().is_some_and(|token| {
-            self.syntax().words().keyword_class(token.text) == Some(KeywordClass::Reserved)
+            self.syntax().words().keyword_class(token.text()) == Some(KeywordClass::Reserved)
         }) {
             self.bump_keyword();
         } else {
@@ -827,10 +827,10 @@ pub(crate) fn is_quoted_or_literal(token: Token<'_>) -> bool {
 pub(crate) fn lexical_error(token: Token<'_>) -> Option<ParseError> {
     let error = ParseError::from(LexError {
         kind: token.error()?,
-        span: token.span,
+        span: token.span(),
     });
     Some(match token.shape() {
-        Shape::Unterminated(missing) => match missing.text(token.text) {
+        Shape::Unterminated(missing) => match missing.text(token.text()) {
             Some(closer) => error.with_missing_closer(closer),
             None => error,
         },

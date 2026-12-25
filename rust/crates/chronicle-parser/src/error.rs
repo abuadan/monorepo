@@ -267,16 +267,16 @@ impl FoundToken {
         {
             return Self::PrefixedWord {
                 prefix: symbol_of(prefix),
-                word: token.text[prefix.len()..].into(),
+                word: token.text()[prefix.len()..].into(),
             };
         }
         let kind = match input.tree_kind(token) {
             // A found word is described by the dialect's word data: no grammar position consumed
             // it, so it has no tree kind (D91).
-            TreeKind::Word if input.is_keyword(token, token.text) => {
-                return Self::Keyword(Word::other(token.text));
+            TreeKind::Word if input.is_keyword(token, token.text()) => {
+                return Self::Keyword(Word::other(token.text()));
             }
-            TreeKind::Word => return Self::Identifier(token.text.into()),
+            TreeKind::Word => return Self::Identifier(token.text().into()),
             TreeKind::Fixed(kind) => kind,
         };
         match kind {
@@ -296,7 +296,7 @@ impl FoundToken {
             | SyntaxKind::LBracket
             | SyntaxKind::RBracket
             | SyntaxKind::Semicolon
-            | SyntaxKind::Operator => Self::Symbol(symbol_of(token.text)),
+            | SyntaxKind::Operator => Self::Symbol(symbol_of(token.text())),
             SyntaxKind::Parameter => Self::Parameter,
             _ => Self::Unrecognized,
         }
@@ -419,9 +419,9 @@ impl Misread {
         }
         let written = input.previous_word(token)?;
         let words = input.syntax().structure().clause_words.iter();
-        let best = closest_match(written.text, words.map(Word::text))?;
+        let best = closest_match(written.text(), words.map(Word::text))?;
         Some(Self {
-            span: written.span,
+            span: written.span(),
             word: best.into(),
         })
     }
@@ -446,7 +446,7 @@ impl ParseError {
                 found: FoundToken::describe(token, input),
                 expected,
             },
-            span: token.span,
+            span: token.span(),
             help: None,
             related: None,
         }
@@ -470,13 +470,13 @@ impl ParseError {
 
     /// `token` is a reserved word used as a name.
     pub(crate) fn reserved_word_as_name(token: Token<'_>, quote: Option<IdentifierQuote>) -> Self {
-        let word: Box<str> = token.text.to_ascii_uppercase().into();
+        let word: Box<str> = token.text().to_ascii_uppercase().into();
         Details {
             kind: ParseErrorKind::ReservedWordAsName {
                 word: word.clone(),
                 quote,
             },
-            span: token.span,
+            span: token.span(),
             help: Some(match quote {
                 Some(_) => Help::QuoteReservedWord(word),
                 None => Help::Static(
@@ -528,7 +528,7 @@ impl ParseError {
             kind: ParseErrorKind::DuplicateClause {
                 clause: clause.clone(),
             },
-            span: token.span,
+            span: token.span(),
             help: Some(Help::Static("remove one of the two clauses")),
             related: Some((first, RelatedKind::FirstClause)),
             misread: None,
@@ -548,7 +548,7 @@ impl ParseError {
                 clause: clause.clone(),
                 must_precede: must_precede.clone(),
             },
-            span: token.span,
+            span: token.span(),
             help: Some(Help::Static(
                 "move the clause to where the grammar expects it",
             )),
@@ -1173,7 +1173,7 @@ mod wording_tests {
         let error = ParseError::hook_made_no_progress(
             "pragma",
             NoProgress::ConsumedNothing,
-            token("PRAGMA").span,
+            token("PRAGMA").span(),
         );
         assert_eq!(
             error.code().as_str(),
@@ -1196,15 +1196,18 @@ mod wording_tests {
         let error = ParseError::hook_made_no_progress(
             "pragma",
             NoProgress::ConsumedNothing,
-            token("PRAGMA").span,
+            token("PRAGMA").span(),
         );
         assert_eq!(error.label(), "chosen here, then nothing parsed");
     }
 
     #[test]
     fn a_hook_that_looped_in_place_says_so_with_the_same_code() {
-        let error =
-            ParseError::hook_made_no_progress("pragma", NoProgress::LoopedInPlace, token("x").span);
+        let error = ParseError::hook_made_no_progress(
+            "pragma",
+            NoProgress::LoopedInPlace,
+            token("x").span(),
+        );
         assert_eq!(
             error.kind(),
             &ParseErrorKind::HookMadeNoProgress {
@@ -1272,7 +1275,7 @@ mod wording_tests {
             ParseError::too_many_name_parts(
                 NamePosition::Table,
                 NonZeroU8::new(most).expect("not zero"),
-                token("a").span,
+                token("a").span(),
             )
         };
         assert_eq!(error(2).to_string(), "a table name has at most 2 parts");
@@ -1290,7 +1293,7 @@ mod wording_tests {
 
     #[test]
     fn a_hex_string_with_an_odd_digit_says_what_to_write() {
-        let error = ParseError::odd_hex_digits(token("a").span);
+        let error = ParseError::odd_hex_digits(token("a").span());
         assert_eq!(error.code().as_str(), "chronicle::parse::odd_hex_digits");
         assert_eq!(error.label(), "an odd number of digits");
         assert_eq!(

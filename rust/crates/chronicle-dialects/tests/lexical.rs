@@ -513,9 +513,9 @@ fn lex(
     .map(|token| {
         (
             token.kind(),
-            token.text.to_owned(),
+            token.text().to_owned(),
             token.error(),
-            token.span,
+            token.span(),
         )
     })
     .collect()

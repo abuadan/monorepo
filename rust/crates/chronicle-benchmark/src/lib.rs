@@ -727,15 +727,15 @@ mod tests {
                         .collect();
                     let source = SourceText::try_from(case.sql.as_str()).unwrap();
                     for token in Lexer::new(source, dialect.checked_lexical()) {
-                        let found = tokens.get(&token.span).unwrap_or_else(|| {
-                            panic!("{}: no syntax token at {:?}", case.id, token.span)
+                        let found = tokens.get(&token.span()).unwrap_or_else(|| {
+                            panic!("{}: no syntax token at {:?}", case.id, token.span())
                         });
                         assert_eq!(
                             parsed.shape(found),
                             Some(token.shape()),
                             "{} {:?}",
                             case.id,
-                            token.text
+                            token.text()
                         );
                         checked += 1;
                     }

@@ -495,7 +495,7 @@ impl ParserApi<'_> {
         match self.parser.peek() {
             None => Err(self.expected(Expectation::AnyToken)),
             Some(token) if is_clean_word(token) => Err(Reported::new(
-                ParseError::word_without_kind(self.hook.name(), token.span),
+                ParseError::word_without_kind(self.hook.name(), token.span()),
             )),
             Some(_) => {
                 self.parser.eat_fixed();

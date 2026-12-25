@@ -224,10 +224,10 @@ impl Parser<'_> {
         let is_listed = |spec: &UnsupportedSpec| {
             let first = spec.construct.begins().parts().first();
             spec.place == UnsupportedPlace::Operand
-                && first.is_some_and(|first| first.matches(token.text))
+                && first.is_some_and(|first| first.matches(token.text()))
         };
         operators
-            .longest_match(OpKind::Prefix, &[token.text])
+            .longest_match(OpKind::Prefix, &[token.text()])
             .is_some()
             || syntax.unsupported().iter().any(is_listed)
     }
@@ -237,10 +237,11 @@ impl Parser<'_> {
         let mut span: Option<TextRange> = None;
         for (offset, part) in spec.construct.begins().parts().iter().enumerate() {
             let token: Token<'_> = self.token_at(at + offset)?;
-            if token.error().is_some() || is_quoted_or_literal(token) || !part.matches(token.text) {
+            if token.error().is_some() || is_quoted_or_literal(token) || !part.matches(token.text())
+            {
                 return None;
             }
-            span = Some(span.map_or(token.span, |span| span.cover(token.span)));
+            span = Some(span.map_or(token.span(), |span| span.cover(token.span())));
         }
         span
     }
@@ -312,7 +313,7 @@ impl Parser<'_> {
                     if depth == 0
                         && *kind == SyntaxKind::Keyword
                         && (self.token_at(position))
-                            .is_some_and(|token| word.as_str().eq_ignore_ascii_case(token.text))
+                            .is_some_and(|token| word.as_str().eq_ignore_ascii_case(token.text()))
                     {
                         return true;
                     }

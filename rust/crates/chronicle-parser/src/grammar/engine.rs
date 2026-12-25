@@ -74,7 +74,7 @@ pub(super) fn parse_clauses(parser: &mut Parser<'_>, slots: &[ClauseSlot]) {
                     *span,
                 ));
             }
-            seen.push((choice, token.span));
+            seen.push((choice, token.span()));
             let parsed = match &slots[index].clause {
                 SlotClause::Rule(spec) => parse_construct(parser, syntax, &spec.node, &spec.rule),
                 SlotClause::Hook(clause) => match syntax.hook(clause.hook()) {
@@ -140,7 +140,7 @@ fn start_at<'d>(
     partial: Partial,
 ) -> Option<Found<'d>> {
     let all = parser.syntax().hooks();
-    let next = parser.nth(offset)?.text;
+    let next = parser.nth(offset)?.text();
     let candidates = forms
         .iter()
         .map(|form| form.dispatch.as_slice())
@@ -311,7 +311,8 @@ pub(crate) fn hook_at_nth(parser: &Parser<'_>, offset: usize, terminal: &Termina
 /// [`ParserApi::at_bare_word`](crate::hook::ParserApi::at_bare_word).
 pub(crate) fn hook_at_bare_word(parser: &Parser<'_>) -> bool {
     clean_token(parser, 0).is_some_and(|token| {
-        token.kind() == TokenKind::Word && !parser.syntax().words().is_reserved_as_name(token.text)
+        token.kind() == TokenKind::Word
+            && !parser.syntax().words().is_reserved_as_name(token.text())
     })
 }
 
@@ -326,11 +327,11 @@ pub(crate) fn hook_at_number(parser: &Parser<'_>) -> bool {
 pub(crate) fn hook_at_literal(parser: &Parser<'_>, form: LiteralForm) -> bool {
     clean_token(parser, 0).is_some_and(|token| match form {
         LiteralForm::Integer => {
-            is_number(token) && token.text.bytes().all(|byte| byte.is_ascii_digit())
+            is_number(token) && token.text().bytes().all(|byte| byte.is_ascii_digit())
         }
-        LiteralForm::PlainNumber => is_number(token) && !token.text.contains('_'),
+        LiteralForm::PlainNumber => is_number(token) && !token.text().contains('_'),
         LiteralForm::PlainString => {
-            matches!(token.shape(), Shape::String(shape) if shape.prefix(token.text).is_none())
+            matches!(token.shape(), Shape::String(shape) if shape.prefix(token.text()).is_none())
         }
         LiteralForm::Parameter => matches!(token.shape(), Shape::Parameter(_)),
     })
@@ -537,7 +538,7 @@ fn clean_token<'a>(parser: &Parser<'a>, offset: usize) -> Option<Token<'a>> {
 
 fn at_word(parser: &Parser<'_>, offset: usize, word: &str) -> bool {
     clean_token(parser, offset).is_some_and(|token| {
-        token.kind() == TokenKind::Word && token.text.eq_ignore_ascii_case(word)
+        token.kind() == TokenKind::Word && token.text().eq_ignore_ascii_case(word)
     })
 }
 
@@ -581,7 +582,7 @@ fn at_token_form(parser: &Parser<'_>, syntax: &Syntax, offset: usize, name: &str
 
 /// Whether `token` is the punctuation or operator `symbol`.
 fn is_symbol_token(token: Token<'_>, symbol: &str) -> bool {
-    token.kind() != TokenKind::Word && !is_quoted_or_literal(token) && token.text == symbol
+    token.kind() != TokenKind::Word && !is_quoted_or_literal(token) && token.text() == symbol
 }
 
 /// Whether `token` is a prefixed word with `prefix`: the lexer's kind and prefix, not its text.
@@ -757,7 +758,7 @@ impl ExtensionContext for ExtensionCx<'_, '_> {
     }
 
     fn peek_text(&self, offset: usize) -> Option<&str> {
-        self.parser.nth(offset).map(|token| token.text)
+        self.parser.nth(offset).map(|token| token.text())
     }
 
     fn at_word(&self, offset: usize, word: &str) -> bool {
@@ -775,7 +776,7 @@ impl ExtensionContext for ExtensionCx<'_, '_> {
                 Err(self.fail(error))
             }
             Some(token) if token.error().is_none() && token.kind() == TokenKind::Word => {
-                let error = ParseError::word_without_kind(self.name.as_str(), token.span);
+                let error = ParseError::word_without_kind(self.name.as_str(), token.span());
                 Err(self.fail(error))
             }
             Some(_) => {

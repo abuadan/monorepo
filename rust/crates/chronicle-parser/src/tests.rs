@@ -152,7 +152,7 @@ fn parses_a_select_and_preserves_source() {
             Event::Token { kind } => {
                 let token = input.nth(significant).unwrap();
                 significant += 1;
-                Some(format!("Token({kind:?}, {:?})", token.text))
+                Some(format!("Token({kind:?}, {:?})", token.text()))
             }
             Event::Finish => None,
         })
@@ -338,7 +338,7 @@ fn an_undeclared_at_is_an_unexpected_character_covering_only_itself() {
     let input = Input::new(src(source), &sql::syntax());
     let at = input.nth(1).unwrap();
     assert_eq!(
-        (at.kind(), at.text, at.error()),
+        (at.kind(), at.text(), at.error()),
         (
             TokenKind::Unknown,
             "@",
@@ -356,7 +356,7 @@ fn the_parser_input_passes_the_lexers_prefixed_word_through_unchanged() {
     let kinds: Vec<_> = (0..3)
         .map(|n| {
             let token = input.nth(n).unwrap();
-            (token.kind(), token.text, input.tree_kind(token))
+            (token.kind(), token.text(), input.tree_kind(token))
         })
         .collect();
     assert_eq!(

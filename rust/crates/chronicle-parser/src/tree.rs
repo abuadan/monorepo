@@ -164,7 +164,7 @@ pub(crate) fn build_tree<'a>(events: impl IntoIterator<Item = Event>, input: &In
                     TreeKind::Fixed(kind) => kind,
                     TreeKind::Word => SyntaxKind::Error,
                 };
-                builder.token(kind, token.text);
+                builder.token(kind, token.text());
             }
             *next_token += 1;
         }
@@ -187,7 +187,7 @@ pub(crate) fn build_tree<'a>(events: impl IntoIterator<Item = Event>, input: &In
                 let index = input.token_index(significant);
                 flush_trivia(&mut builder, &mut next_token, index);
                 if let Some(token) = input.nth(significant) {
-                    builder.token(kind, token.text);
+                    builder.token(kind, token.text());
                     significant += 1;
                     next_token = index + 1;
                 } else {

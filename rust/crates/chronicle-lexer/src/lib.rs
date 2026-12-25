@@ -152,6 +152,15 @@ pub(crate) struct RawToken {
 
 /// A token classified from a scanner extent. Classification never changes its
 /// source text or span. The parser can attach grammar-position meaning later.
+///
+/// A token is read, never changed: what the lexer decided about a text stays with that text.
+///
+/// ```compile_fail,E0616
+/// fn renamed(mut token: chronicle_lexer::Token<'_>) -> chronicle_lexer::Token<'_> {
+///     token.text = "other";
+///     token
+/// }
+/// ```
 #[derive(Debug, Clone, Copy)]
 pub struct Token<'src> {
     kind: TokenKind,
@@ -160,8 +169,8 @@ pub struct Token<'src> {
     /// A malformed token keeps its lexical category, so a caller can report the error without
     /// losing the token's identity.
     error: Option<LexErrorKind>,
-    pub text: &'src str,
-    pub span: TextRange,
+    text: &'src str,
+    span: TextRange,
 }
 
 impl<'src> Token<'src> {
@@ -210,6 +219,16 @@ impl<'src> Token<'src> {
             | Shape::Parameter(_)
             | Shape::Unterminated(_) => None,
         }
+    }
+
+    /// The exact source slice.
+    pub fn text(self) -> &'src str {
+        self.text
+    }
+
+    /// Where the text is in the source.
+    pub fn span(self) -> TextRange {
+        self.span
     }
 
     pub fn start(self) -> TextSize {

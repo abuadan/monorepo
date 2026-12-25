@@ -193,23 +193,23 @@ fn check_content(parser: &mut Parser<'_>, literal: Token<'_>) {
     let StringQuoting::Quoted { .. } = shape.quoting() else {
         return;
     };
-    let Some(parts) = string_parts(literal.text, shape, parser.syntax().lexical()) else {
+    let Some(parts) = string_parts(literal.text(), shape, parser.syntax().lexical()) else {
         return;
     };
     let mut digits = 0;
     let valid = parts.into_iter().all(|part| {
         // A part is quoted: drop the quotes on each side.
-        let body = &literal.text[usize::from(part.start()) + 1..usize::from(part.end()) - 1];
+        let body = &literal.text()[usize::from(part.start()) + 1..usize::from(part.end()) - 1];
         digits += body.len();
         body.chars().all(is_digit)
     });
     if !valid {
-        parser.report(ParseError::invalid_string_content(content, literal.span));
+        parser.report(ParseError::invalid_string_content(content, literal.span()));
     } else if content == CheckedContent::Hex
         && parser.syntax().structure().hex_strings == HexStrings::WholeBytes
         && digits % 2 == 1
     {
-        parser.report(ParseError::odd_hex_digits(literal.span));
+        parser.report(ParseError::odd_hex_digits(literal.span()));
     }
 }
 
@@ -223,9 +223,9 @@ fn check_content(parser: &mut Parser<'_>, literal: Token<'_>) {
 /// ```
 fn unicode_escapes(parser: &mut Parser<'_>, literal: Token<'_>) {
     let unicode = match literal.shape() {
-        Shape::QuotedIdentifier(_) => UnicodeLiteral::identifier(literal.text, literal.shape()),
+        Shape::QuotedIdentifier(_) => UnicodeLiteral::identifier(literal.text(), literal.shape()),
         Shape::String(_) => {
-            UnicodeLiteral::string(literal.text, literal.shape(), parser.syntax().lexical())
+            UnicodeLiteral::string(literal.text(), literal.shape(), parser.syntax().lexical())
         }
         Shape::Plain
         | Shape::Number(_)
@@ -250,16 +250,16 @@ fn unicode_escapes(parser: &mut Parser<'_>, literal: Token<'_>) {
         };
         parser.eat_fixed();
         parser.finish();
-        match unicode_escape_character(value.text) {
+        match unicode_escape_character(value.text()) {
             Ok(character) => escape = character,
             Err(error) => {
-                parser.report(ParseError::invalid_unicode_escape(error, value.span));
+                parser.report(ParseError::invalid_unicode_escape(error, value.span()));
                 return;
             }
         }
     }
     if let Err(invalid) = unicode.decode(escape) {
-        let span = invalid.range() + literal.span.start();
+        let span = invalid.range() + literal.span().start();
         parser.report(ParseError::invalid_unicode_escape(invalid.error(), span));
     }
 }
@@ -419,7 +419,7 @@ fn at_symbol_text(parser: &Parser<'_>, offset: usize, text: &str) -> bool {
     parser.nth(offset).is_some_and(|token| {
         token.kind() != TokenKind::Word
             && !crate::parser::is_quoted_or_literal(token)
-            && token.text == text
+            && token.text() == text
     })
 }
 

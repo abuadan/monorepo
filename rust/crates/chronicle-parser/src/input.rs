@@ -97,7 +97,7 @@ impl<'src> Input<'src> {
     pub(crate) fn ends_statement(&self, n: usize, token: Token<'src>) -> bool {
         self.batch_lines.binary_search(&n).is_ok()
             || self.syntax.separators().iter().any(|separator| {
-                matches!(separator, Separator::Terminator(symbol) if token.text == symbol.text())
+                matches!(separator, Separator::Terminator(symbol) if token.text() == symbol.text())
             })
     }
 
@@ -114,8 +114,8 @@ impl<'src> Input<'src> {
     /// Whether `token` is the keyword `spelling` in this input's dialect.
     pub fn is_keyword(&self, token: Token<'src>, spelling: &str) -> bool {
         token.kind() == TokenKind::Word
-            && token.text.eq_ignore_ascii_case(spelling)
-            && self.syntax.words().keyword_class(token.text) == Some(KeywordClass::Reserved)
+            && token.text().eq_ignore_ascii_case(spelling)
+            && self.syntax.words().keyword_class(token.text()) == Some(KeywordClass::Reserved)
     }
 
     /// Whether the unquoted `word` may be a name at `position` in this input's dialect.
@@ -197,8 +197,11 @@ fn batch_lines(all: &[Token<'_>], significant: &[usize], syntax: &Syntax) -> Vec
     if words.is_empty() {
         return Vec::new();
     }
-    let breaks =
-        |trivia: &[Token<'_>]| trivia.iter().any(|token| token.text.contains(['\n', '\r']));
+    let breaks = |trivia: &[Token<'_>]| {
+        trivia
+            .iter()
+            .any(|token| token.text().contains(['\n', '\r']))
+    };
     let alone = |n: usize, index: usize| {
         let before = n
             .checked_sub(1)
@@ -218,7 +221,7 @@ fn batch_lines(all: &[Token<'_>], significant: &[usize], syntax: &Syntax) -> Vec
                 && token.kind() == TokenKind::Word
                 && words
                     .iter()
-                    .any(|word| token.text.eq_ignore_ascii_case(word))
+                    .any(|word| token.text().eq_ignore_ascii_case(word))
                 && alone(n, index)
         })
         .map(|(n, _)| n)

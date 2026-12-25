@@ -87,7 +87,7 @@ impl<'t> Lookahead<'t> {
             if token.error().is_some() || is_quoted_or_literal(token) {
                 break;
             }
-            texts[count] = token.text;
+            texts[count] = token.text();
             count += 1;
         }
         Self { texts, count }
@@ -114,7 +114,7 @@ fn operator_in<'d>(
         operator,
         binding,
         len,
-        span: TextRange::new(first.span.start(), last.span.end()),
+        span: TextRange::new(first.span().start(), last.span().end()),
     })
 }
 
@@ -307,7 +307,7 @@ fn is_chain_operator(found: &Found<'_>) -> bool {
 fn at_form(parser: &Parser<'_>, form: &Form) -> bool {
     form.parts().iter().enumerate().all(|(offset, part)| {
         parser.nth(offset).is_some_and(|token| {
-            token.error().is_none() && !is_quoted_or_literal(token) && part.matches(token.text)
+            token.error().is_none() && !is_quoted_or_literal(token) && part.matches(token.text())
         })
     })
 }
@@ -317,7 +317,7 @@ fn at_form(parser: &Parser<'_>, form: &Form) -> bool {
 fn expect_form(parser: &mut Parser<'_>, form: &Form) -> Result<(), ParseError> {
     for part in form.parts() {
         let matches = parser.peek().is_some_and(|token| {
-            token.error().is_none() && !is_quoted_or_literal(token) && part.matches(token.text)
+            token.error().is_none() && !is_quoted_or_literal(token) && part.matches(token.text())
         });
         if !matches {
             return Err(parser.error(match part {
@@ -410,7 +410,7 @@ fn literal_word_at(parser: &Parser<'_>) -> Option<LiteralMeaning> {
     let word = parser
         .peek()
         .filter(|token| token.kind() == TokenKind::Word && token.error().is_none())?;
-    let meaning = parser.syntax().literal_meaning(word.text)?;
+    let meaning = parser.syntax().literal_meaning(word.text())?;
     let is_name = parser
         .nth(1)
         .is_some_and(|next| matches!(next.kind(), TokenKind::Dot | TokenKind::LParen));

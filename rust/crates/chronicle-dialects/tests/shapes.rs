@@ -417,7 +417,7 @@ fn postgres_backslash_escapes_belong_to_the_e_prefix_alone() {
     .filter(|token| token.kind() == TokenKind::String)
     .collect();
     assert_eq!(tokens.len(), 1);
-    assert_eq!(tokens[0].text, "E'it\\'s'");
+    assert_eq!(tokens[0].text(), "E'it\\'s'");
     assert_eq!(tokens[0].error(), None);
     // One part: the shape says the quoted string is not continued.
     let Shape::String(shape) = tokens[0].shape() else {
@@ -441,7 +441,7 @@ fn postgres_backslash_escapes_belong_to_the_e_prefix_alone() {
     .filter(|token| token.kind() == TokenKind::String)
     .collect();
     assert_eq!(tokens.len(), 1);
-    assert_eq!(tokens[0].text, "'a\\'");
+    assert_eq!(tokens[0].text(), "'a\\'");
     assert_eq!(tokens[0].error(), None);
 }
 
@@ -497,15 +497,15 @@ fn parse_shape_equals_the_shape_stored_at_lex_time() {
                 let Some(found) = syntax
                     .descendants_with_tokens()
                     .filter_map(|element| element.into_token())
-                    .find(|candidate| candidate.text_range() == token.span)
+                    .find(|candidate| candidate.text_range() == token.span())
                 else {
-                    panic!("{name}: no syntax token at {:?}", token.span);
+                    panic!("{name}: no syntax token at {:?}", token.span());
                 };
                 assert_eq!(
                     parsed.shape(&found),
                     Some(token.shape()),
                     "{name}: {:?}",
-                    token.text
+                    token.text()
                 );
                 checked += 1;
             }

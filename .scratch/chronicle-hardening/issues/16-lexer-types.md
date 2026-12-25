@@ -1,7 +1,7 @@
 # Hardening-16 Lexer types that cannot be wrong
 
 Type: task
-Status: in progress (parts 1 and 3 done, part 2 done but for `Token`)
+Status: resolved
 Blocked by: none
 
 ## Goal
@@ -31,7 +31,7 @@ Tests first (conventions.md); token snapshots unchanged.
 
 - `chronicle-lexer/LEXING.md`; roadmap.md known gaps; D91 if ruled
 
-## Answer (all but `Token`'s fields, which are open)
+## Answer
 
 Built on 23 December 2026.
 
@@ -63,3 +63,7 @@ No token snapshot changed.
 - The shape tables in `chronicle-dialects/tests/shapes.rs` show the choice beside `UnicodeEscapes`. No token kind or span changed.
 
 **Speed of part 3**, before and after, two alternating rounds: no change beyond the noise (lexing 0.4% and 0.9% slower, parsing 0.1% faster and 1.1% slower).
+
+**Part 2, `Token`'s private fields.** Built on 25 December 2026, on M20-31 part 2. `Token::text` and `Token::span` are methods, like `kind`, `shape` and `error`, so no code outside the lexer can give a token a text that its kind and shape were not read from. A doc test on `Token` shows that assigning to `text` does not compile. The readers changed only in spelling, and no test expects anything else.
+
+**Speed of `Token`'s private fields**, before and after, two alternating rounds: no change beyond the noise (lexing 0.5% slower and 0.4% faster, parsing 0.1% and 0.8% slower).
