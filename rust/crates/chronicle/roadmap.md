@@ -4,7 +4,7 @@ When each part of Chronicle gets built, and where things stand. What Chronicle i
 
 ## Where we are
 
-**Built and verified** (M0 to M5, M6-01, M6-02, M7-01, M20-01, M20-02, M20-04 to M20-06, M20-08 to M20-19, M20-22 to M20-30; tickets in `.scratch/chronicle-archive/`):
+**Built and verified** (M0 to M5, M6-01, M6-02, M7-01, M20-01, M20-02, M20-04 to M20-06, M20-08 to M20-19, M20-22 to M20-31; tickets in `.scratch/chronicle-archive/`):
 
 - the parser: a lossless Rowan CST with UTF-8 byte spans; a two-stage lexer configured by `LexicalConfig`; a recursive-descent grammar with a Pratt expression parser reading the dialect's operator levels; queries, set operations, CTEs, joins, windows, DML and DDL; multi-statement files with recovery, including after stray punctuation;
 - dialects assembled in `chronicle-authoring` with `Dialect::builder` from language data (`chronicle-language`) and a `Syntax` the parser validates, with no default base and typed syntax hooks at ten places; `chronicle-dialects` with ANSI built from hooks (`ansi`), and Postgres, SQLite and a small Snowflake, which extend nothing; the conformance harness in `chronicle-dialect-testing`;

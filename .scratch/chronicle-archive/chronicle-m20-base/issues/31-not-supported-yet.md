@@ -1,7 +1,7 @@
 # M20-31 Say when a construct is not supported yet
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: none (30 is resolved and archived: `chronicle-archive/chronicle-m20-base/issues/30-postgres-and-snowflake-state-themselves.md`)
 
 ## Goal

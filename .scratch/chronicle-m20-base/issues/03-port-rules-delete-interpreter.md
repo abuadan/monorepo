@@ -2,7 +2,7 @@
 
 Type: task
 Status: open
-Blocked by: chronicle-m20-base/31 (11, 12 and 27 are resolved and archived: `chronicle-archive/chronicle-m20-base/issues/11-engine-places-and-building-blocks.md`, `chronicle-archive/chronicle-m20-base/issues/12-ansi-as-a-dialect.md`, `chronicle-archive/chronicle-m20-base/issues/27-ansi-word-data.md`)
+Blocked by: none (11, 12, 27 and 31 are resolved and archived: `chronicle-archive/chronicle-m20-base/issues/11-engine-places-and-building-blocks.md`, `chronicle-archive/chronicle-m20-base/issues/12-ansi-as-a-dialect.md`, `chronicle-archive/chronicle-m20-base/issues/27-ansi-word-data.md`, `chronicle-archive/chronicle-m20-base/issues/31-not-supported-yet.md`)
 
 ## Goal
 
